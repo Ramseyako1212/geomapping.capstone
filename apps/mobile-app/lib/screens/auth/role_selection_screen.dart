@@ -78,29 +78,55 @@ class _RoleSelectionScreenState extends State<RoleSelectionScreen> {
 
             const Spacer(),
 
-            // Action Button
-            ElevatedButton(
-              onPressed: selectedRole == null ? null : () {
-                if (selectedRole == 'owner') {
-                  Navigator.pushReplacementNamed(context, '/owner-dashboard');
-                } else {
-                  Navigator.pushReplacementNamed(context, '/user-dashboard');
-                }
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF0D9488),
-                foregroundColor: Colors.white,
-                disabledBackgroundColor: Colors.teal.withOpacity(0.1),
-                minimumSize: const Size(double.infinity, 64),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(20),
+            // Action Buttons
+            Column(
+              children: [
+                // Sign Up Button
+                ElevatedButton(
+                  onPressed: selectedRole == null ? null : () {
+                    Navigator.pushNamed(
+                      context,
+                      '/register',
+                      arguments: selectedRole,
+                    );
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF0D9488),
+                    foregroundColor: Colors.white,
+                    disabledBackgroundColor: Colors.teal.withOpacity(0.1),
+                    minimumSize: const Size(double.infinity, 64),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    elevation: 0,
+                  ),
+                  child: Text(
+                    selectedRole == null
+                        ? 'SELECT A ROLE'
+                        : 'SIGN UP AS ${selectedRole!.toUpperCase()}',
+                    style: const TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1),
+                  ),
                 ),
-                elevation: 0,
-              ),
-              child: Text(
-                selectedRole == null ? 'SELECT A ROLE' : 'CONTINUE AS ${selectedRole!.toUpperCase()}',
-                style: const TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1),
-              ),
+                const SizedBox(height: 12),
+                // Sign In Button
+                OutlinedButton(
+                  onPressed: () {
+                    Navigator.pushNamed(context, '/login');
+                  },
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF0D9488),
+                    side: const BorderSide(color: Color(0xFF0D9488), width: 2),
+                    minimumSize: const Size(double.infinity, 64),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                  ),
+                  child: const Text(
+                    'ALREADY HAVE AN ACCOUNT? SIGN IN',
+                    style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1),
+                  ),
+                ),
+              ],
             ),
           ],
         ),

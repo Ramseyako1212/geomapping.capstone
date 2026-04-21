@@ -122,9 +122,11 @@ class WelcomeScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 12),
                     TextButton(
-                      onPressed: () {},
+                      onPressed: () {
+                        Navigator.pushNamed(context, '/test-connection');
+                      },
                       child: const Text(
-                        'ALREADY HAVE AN ACCOUNT? SIGN IN',
+                        'TEST BACKEND CONNECTION',
                         style: TextStyle(
                           color: Colors.white70,
                           fontSize: 10,

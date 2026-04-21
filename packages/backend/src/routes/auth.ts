@@ -8,38 +8,91 @@ import {
   verifyVerificationToken,
 } from '../utils/auth';
 import { authMiddleware } from '../middleware/auth';
+import { OAuth2Client } from 'google-auth-library';
 
 const router = Router();
+
+// Initialize Google OAuth Client
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '795576483722-g733gnnvaoi0lad56u2bb4vgco7ag4n4.apps.googleusercontent.com';
+const oauthClient = new OAuth2Client(GOOGLE_CLIENT_ID);
 
 /**
  * POST /api/auth/google-login
  * Login or register with Google OAuth
- * Body: { email, google_id, full_name }
+ * Body: { id_token, role }
  */
 router.post('/google-login', async (req: Request, res: Response) => {
   try {
-    const { email, google_id, full_name } = req.body;
+    const { id_token, role } = req.body;
 
-    if (!email || !google_id) {
-      return res.status(400).json({ error: 'Email and Google ID required' });
+    if (!id_token) {
+      return res.status(400).json({ error: 'ID token required' });
     }
 
-    // Check if user exists
+    // Verify Google ID token or Access Token
+    let ticket;
+    let payload;
+    
+    try {
+      // Try verifying as ID token first
+      ticket = await oauthClient.verifyIdToken({
+        idToken: id_token,
+        audience: GOOGLE_CLIENT_ID,
+      });
+      payload = ticket.getPayload();
+    } catch (verifyError: any) {
+      console.warn('ID Token verification failed, trying access token info:', verifyError.message);
+      
+      // Fallback: If it's an access token instead of an ID token (common with useGoogleLogin)
+      try {
+        const userInfoResponse = await fetch(`https://www.googleapis.com/oauth2/v3/userinfo?access_token=${id_token}`);
+        if (!userInfoResponse.ok) {
+          throw new Error('Failed to fetch user info with access token');
+        }
+        payload = await userInfoResponse.json();
+      } catch (accessTokenError: any) {
+        console.error('Token verification failed entirely:', accessTokenError.message);
+        return res.status(401).json({ error: 'Invalid or expired Google token' });
+      }
+    }
+
+    if (!payload) {
+      return res.status(401).json({ error: 'Unable to retrieve token payload' });
+    }
+
+    const email = (payload as any).email;
+    const google_id = (payload as any).sub; // Subject ID from Google
+    const full_name = (payload as any).name || '';
+
+    if (!email) {
+      return res.status(400).json({ error: 'Email not found in token' });
+    }
+
+    // Check if user exists (check by email OR google_id)
     const { data: existingUser, error: selectError } = await supabase
       .from('users')
       .select('*')
-      .eq('email', email)
-      .single();
+      .or(`email.eq.${email},google_id.eq.${google_id}`)
+      .maybeSingle();
 
-    if (selectError && selectError.code !== 'PGRST116') {
-      // PGRST116 = no rows returned (expected for new user)
+    if (selectError) {
+      console.error('Supabase query error:', selectError);
       throw selectError;
     }
 
     if (existingUser) {
-      // User exists - verify Google ID matches
-      if (existingUser.google_id !== google_id) {
-        return res.status(400).json({ error: 'Email already registered with different method' });
+      // User exists - verify Google ID matches if already set
+      if (existingUser.google_id && existingUser.google_id !== google_id) {
+        return res.status(400).json({ error: 'Email already registered with different account' });
+      }
+
+      // Update google_id if it's missing but email matches
+      if (!existingUser.google_id && existingUser.email === email) {
+        console.log('Updating existing user with Google ID');
+        await supabase
+          .from('users')
+          .update({ google_id: google_id })
+          .eq('user_id', existingUser.user_id);
       }
 
       // Generate token for existing user
@@ -61,20 +114,41 @@ router.post('/google-login', async (req: Request, res: Response) => {
     }
 
     // Create new user
+    console.log('Creating new user from Google login:', email);
     const { data: newUser, error: insertError } = await supabase
       .from('users')
       .insert([
         {
           email,
           google_id,
-          role: 'customer', // Default role, will be updated when user selects
+          role: role || 'customer',
           is_active: true,
         },
       ])
       .select()
       .single();
 
-    if (insertError) throw insertError;
+    if (insertError) {
+      console.error('Supabase insert error:', insertError);
+      throw insertError;
+    }
+
+    // Attempt to create profile
+    try {
+      if (newUser.role === 'customer') {
+        await supabase.from('customer_profile').insert({
+          user_id: newUser.user_id,
+          full_name: full_name,
+        });
+      } else if (newUser.role === 'owner') {
+        await supabase.from('owner_profile').insert({
+          user_id: newUser.user_id,
+          full_name: full_name,
+        });
+      }
+    } catch (profileError) {
+      console.error('Error creating profile during Google login:', profileError);
+    }
 
     // Generate token
     const token = generateToken({
@@ -91,6 +165,7 @@ router.post('/google-login', async (req: Request, res: Response) => {
         email: newUser.email,
         role: newUser.role,
         isNewUser: true,
+        full_name: full_name
       },
     });
   } catch (error: any) {
