@@ -4,6 +4,12 @@
   "description": "",
   "main": "index.js",
   "scripts": {
+    "dev:admin": "cd apps/admin-web && npm run dev",
+    "dev:owner": "cd apps/owner-web && npm run dev",
+    "dev": "npm run dev:admin & npm run dev:owner",
+    "build:admin": "cd apps/admin-web && npm run build",
+    "build:owner": "cd apps/owner-web && npm run build",
+    "build": "npm run build:admin && npm run build:owner",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],

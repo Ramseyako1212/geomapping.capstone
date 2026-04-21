@@ -60,8 +60,33 @@ class LoyaltyScreen extends StatelessWidget {
             _buildRewardItem(
               icon: LucideIcons.gift,
               title: 'Free Basic Wash',
-              description: 'Redeem for a complimentary wash',
+              description: 'Redeem for a complimentary basic car wash',
               points: '500',
+              canRedeem: true,
+            ),
+            const SizedBox(height: 12),
+            _buildRewardItem(
+              icon: LucideIcons.gift,
+              title: '20% Off Premium Wash',
+              description: 'Get 20% discount on premium services',
+              points: '300',
+              canRedeem: true,
+            ),
+            const SizedBox(height: 12),
+            _buildRewardItem(
+              icon: LucideIcons.gift,
+              title: 'Interior Detailing',
+              description: 'Free interior cleaning and detailing',
+              points: '800',
+              canRedeem: false,
+            ),
+            const SizedBox(height: 12),
+            _buildRewardItem(
+              icon: LucideIcons.gift,
+              title: 'Wax Treatment',
+              description: 'Complimentary wax and polish service',
+              points: '400',
+              canRedeem: true,
             ),
           ],
         ),
@@ -229,6 +254,7 @@ class LoyaltyScreen extends StatelessWidget {
     required String title,
     required String description,
     required String points,
+    required bool canRedeem,
   }) {
     return Container(
       padding: const EdgeInsets.all(20),
@@ -271,20 +297,58 @@ class LoyaltyScreen extends StatelessWidget {
               ],
             ),
           ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: const Color(0xFFDCEBFF),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Text(
-              '$points PTS',
-              style: const TextStyle(
-                color: Color(0xFF2563EB),
-                fontSize: 10,
-                fontWeight: FontWeight.w900,
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFDCEBFF),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  '$points PTS',
+                  style: const TextStyle(
+                    color: Color(0xFF2563EB),
+                    fontSize: 10,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
               ),
-            ),
+              const SizedBox(height: 8),
+              if (canRedeem)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF0D9488),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Text(
+                    'REDEEM',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                )
+              else
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE2E8F0),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Text(
+                    'LOCKED',
+                    style: TextStyle(
+                      color: Color(0xFF94A3B8),
+                      fontSize: 10,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ),
+            ],
           ),
         ],
       ),

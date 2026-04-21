@@ -1,6 +1,7 @@
 "use client";
 
-import { Activity, MapPin, Users, Server, Zap } from "lucide-react";
+import Link from "next/link";
+import { Activity, MapPin, Users, Server, Zap, Megaphone, Settings, Droplets, Coins, MessageSquare, Map } from "lucide-react";
 
 export default function DashboardOverview() {
   const stats = [
@@ -72,6 +73,44 @@ export default function DashboardOverview() {
         })}
       </div>
 
+      {/* Quick Navigation Links */}
+      <div className="mb-10">
+        <h2 className="text-lg font-bold text-gray-900 mb-4">Quick Links</h2>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+          <Link href="/dashboard/network" className="bg-white rounded-[20px] p-5 border border-gray-100 shadow-sm hover:shadow-md hover:border-blue-200 transition-all group">
+            <div className="w-10 h-10 rounded-xl bg-blue-100 flex items-center justify-center mb-3 group-hover:bg-blue-200 transition-colors">
+              <MapPin className="w-5 h-5 text-blue-600" />
+            </div>
+            <div className="font-semibold text-gray-900 text-sm">Network</div>
+            <div className="text-xs text-gray-500 mt-1">Node distribution</div>
+          </Link>
+
+          <Link href="/dashboard/announcements" className="bg-white rounded-[20px] p-5 border border-gray-100 shadow-sm hover:shadow-md hover:border-purple-200 transition-all group">
+            <div className="w-10 h-10 rounded-xl bg-purple-100 flex items-center justify-center mb-3 group-hover:bg-purple-200 transition-colors">
+              <Megaphone className="w-5 h-5 text-purple-600" />
+            </div>
+            <div className="font-semibold text-gray-900 text-sm">Announcements</div>
+            <div className="text-xs text-gray-500 mt-1">Send messages</div>
+          </Link>
+
+          <Link href="/dashboard/approvals" className="bg-white rounded-[20px] p-5 border border-gray-100 shadow-sm hover:shadow-md hover:border-green-200 transition-all group">
+            <div className="w-10 h-10 rounded-xl bg-green-100 flex items-center justify-center mb-3 group-hover:bg-green-200 transition-colors">
+              <Users className="w-5 h-5 text-green-600" />
+            </div>
+            <div className="font-semibold text-gray-900 text-sm">Approvals</div>
+            <div className="text-xs text-gray-500 mt-1">Review requests</div>
+          </Link>
+
+          <Link href="/dashboard/map-layers" className="bg-white rounded-[20px] p-5 border border-gray-100 shadow-sm hover:shadow-md hover:border-orange-200 transition-all group">
+            <div className="w-10 h-10 rounded-xl bg-orange-100 flex items-center justify-center mb-3 group-hover:bg-orange-200 transition-colors">
+              <Map className="w-5 h-5 text-orange-600" />
+            </div>
+            <div className="font-semibold text-gray-900 text-sm">Map Layers</div>
+            <div className="text-xs text-gray-500 mt-1">Map configuration</div>
+          </Link>
+        </div>
+      </div>
+
       {/* Recent Activity */}
       <div className="bg-white rounded-[24px] p-8 border border-gray-100 shadow-sm relative overflow-hidden">
         <div className="flex items-center justify-between mb-8">
@@ -106,78 +145,6 @@ export default function DashboardOverview() {
               </div>
             </div>
           ))}
-        </div>
-      </div>
-    </div>
-  );
-}
-              <div key={index} className="flex items-center justify-between p-6 bg-slate-50 rounded-3xl border border-transparent hover:border-slate-200 transition-all group cursor-default">
-                <div className="flex items-center gap-6">
-                  <div className={`w-4 h-4 rounded-full ${
-                    activity.status === "online" ? "bg-teal-400 shadow-[0_0_12px_rgba(45,212,191,0.5)]" :
-                    activity.status === "offline" ? "bg-rose-400 shadow-[0_0_12px_rgba(251,113,133,0.5)]" :
-                    "bg-amber-400 shadow-[0_0_12px_rgba(251,191,36,0.5)]"
-                  }`} />
-                  <div>
-                    <div className="flex items-center gap-2 mb-1">
-                      <span className="font-black text-slate-900 tracking-tight">{activity.node}</span>
-                      <span className="px-2 py-0.5 rounded-lg bg-slate-200/50 text-[9px] font-black text-slate-500 uppercase tracking-widest">{activity.type}</span>
-                    </div>
-                    <div className="text-[11px] font-bold text-slate-400 uppercase tracking-widest">{activity.location}</div>
-                  </div>
-                </div>
-                <div className="text-right">
-                  <div className={`text-xs font-black uppercase tracking-widest mb-1 ${
-                    activity.status === "online" ? "text-teal-600" :
-                    activity.status === "offline" ? "text-rose-600" :
-                    "text-amber-600"
-                  }`}>
-                    {activity.status}
-                  </div>
-                  <div className="text-[10px] font-bold text-slate-400 uppercase tracking-widest italic">{activity.time}</div>    
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* System Health Card */}
-        <div className="bg-slate-900 rounded-[40px] p-10 text-white shadow-2xl flex flex-col border border-slate-800">
-          <div className="flex items-center justify-between mb-16">
-            <div className="w-14 h-14 rounded-2xl bg-white/10 flex items-center justify-center">
-              <ShieldAlert className="w-6 h-6 text-white" />
-            </div>
-            <div className="px-4 py-2 rounded-full bg-white/10 text-[10px] font-black tracking-widest uppercase border border-white/5">
-              SECURE
-            </div>
-          </div>
-          
-          <h2 className="text-2xl font-black italic tracking-tighter mb-4 leading-none uppercase">CORE HEALTH</h2>
-          <p className="text-xs text-slate-400 font-bold tracking-wide mb-12 uppercase leading-relaxed">
-            Global system integrity is optimal. No critical breeches detected in regional nodes.
-          </p>
-
-          <div className="space-y-8 mt-auto">
-            <div className="space-y-3">
-              <div className="flex justify-between text-[11px] font-black tracking-widest uppercase">
-                <span className="text-slate-400">DATABASE UPTIME</span>
-                <span className="text-teal-400">99.9%</span>
-              </div>
-              <div className="h-2 bg-white/5 rounded-full overflow-hidden">
-                <div className="h-full bg-teal-400 w-[99.9%] rounded-full shadow-[0_0_8px_rgba(45,212,191,0.5)]" />
-              </div>
-            </div>
-            
-            <div className="space-y-3">
-              <div className="flex justify-between text-[11px] font-black tracking-widest uppercase">
-                <span className="text-slate-400">API LATENCY</span>
-                <span className="text-blue-400">42MS</span>
-              </div>
-              <div className="h-2 bg-white/5 rounded-full overflow-hidden">
-                <div className="h-full bg-blue-400 w-[70%] rounded-full shadow-[0_0_8px_rgba(96,165,250,0.5)]" />
-              </div>
-            </div>
-          </div>
         </div>
       </div>
     </div>

@@ -155,9 +155,3 @@ export default function DashboardLayout({
     </div>
   );
 }
-          {children}
-        </div>
-      </main>
-    </div>
-  );
-}

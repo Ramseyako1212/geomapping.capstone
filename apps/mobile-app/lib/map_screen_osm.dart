@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:lucide_icons/lucide_icons.dart';
-import 'screens/customer/booking_form_screen.dart';
+import './screens/customer/booking_form_screen.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:geolocator/geolocator.dart';
 
