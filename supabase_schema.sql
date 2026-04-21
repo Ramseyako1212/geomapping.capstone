@@ -1,249 +1,373 @@
--- Supabase / PostgreSQL Schema for WASHQUEUE
+-- WASHQUEUE v2 Database Schema
+-- 21 Entities organized in 6 clusters with proper data types and constraints
+-- PostgreSQL / Supabase
 
--- 0. Enable extensions if needed
+-- Enable extensions
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 
--- 1. Admin_Account
-CREATE TABLE admin_account (
-    admin_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    full_name TEXT NOT NULL,
-    username TEXT UNIQUE NOT NULL,
-    email TEXT UNIQUE NOT NULL,
-    mobile_number TEXT,
-    password_hash TEXT NOT NULL,
-    role TEXT DEFAULT 'admin',
-    account_status TEXT DEFAULT 'active',
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-);
+-- ============================================================================
+-- ACCOUNT CLUSTER (4 entities) - Purple Theme
+-- ============================================================================
 
--- 2. Owner_Account
-CREATE TABLE owner_account (
-    owner_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    google_account_id TEXT UNIQUE,
-    full_name TEXT NOT NULL,
-    username TEXT UNIQUE NOT NULL,
+-- 1. Users (Unified Authentication - Role-Based)
+-- Constraint: Admins use password, Customers/Owners use Google OAuth
+CREATE TABLE users (
+    user_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     email TEXT UNIQUE NOT NULL,
-    mobile_number TEXT,
+    google_id TEXT UNIQUE,
+    role TEXT NOT NULL CHECK (role IN ('customer', 'owner', 'admin')),
     password_hash TEXT,
-    account_status TEXT DEFAULT 'pending',
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+    is_active BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    CONSTRAINT auth_check CHECK (
+        (role = 'admin' AND password_hash IS NOT NULL AND google_id IS NULL)
+        OR (role IN ('customer', 'owner') AND google_id IS NOT NULL AND password_hash IS NULL)
+    )
 );
+CREATE INDEX idx_users_email ON users(email);
+CREATE INDEX idx_users_google_id ON users(google_id);
+CREATE INDEX idx_users_role ON users(role);
 
--- 3. Customer_Account
-CREATE TABLE customer_account (
+-- 2. Customer_Profile
+CREATE TABLE customer_profile (
     customer_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    google_account_id TEXT UNIQUE,
+    user_id UUID UNIQUE NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
     full_name TEXT NOT NULL,
-    username TEXT UNIQUE NOT NULL,
-    email TEXT UNIQUE NOT NULL,
-    mobile_number TEXT,
-    password_hash TEXT,
-    account_status TEXT DEFAULT 'active',
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-);
-
--- 4. Location
-CREATE TABLE location (
-    location_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    address TEXT NOT NULL,
-    latitude DOUBLE PRECISION NOT NULL,
-    longitude DOUBLE PRECISION NOT NULL,
-    landmark TEXT,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-);
-
--- 5. Pending_Shop
-CREATE TABLE pending_shop (
-    pending_shop_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    owner_id UUID REFERENCES owner_account(owner_id),
-    location_id UUID REFERENCES location(location_id),
-    shop_name TEXT NOT NULL,
     contact_number TEXT,
-    shop_email TEXT,
-    business_permit_number TEXT,
-    operating_schedule JSONB,
-    services_offered JSONB,
-    queue_capacity INTEGER,
-    rewards_status BOOLEAN DEFAULT FALSE,
-    reward_points_rule JSONB,
-    reward_equivalent JSONB,
-    approval_status TEXT DEFAULT 'pending', -- pending, approved, rejected
-    rejection_reason TEXT,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+    profile_image_url TEXT,
+    date_registered TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
+CREATE INDEX idx_customer_profile_user_id ON customer_profile(user_id);
 
--- 6. Registered_Shop
-CREATE TABLE registered_shop (
-    registered_shop_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    owner_id UUID REFERENCES owner_account(owner_id),
-    location_id UUID REFERENCES location(location_id),
-    shop_name TEXT NOT NULL,
-    contact_number TEXT,
-    shop_email TEXT,
-    operating_schedule JSONB,
-    services_offered JSONB,
-    queue_capacity INTEGER,
-    rewards_status BOOLEAN DEFAULT TRUE,
-    reward_points_rule JSONB,
-    reward_equivalent JSONB,
-    approval_date TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-    availability_status TEXT DEFAULT 'open',
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-);
-
--- 7. Public_Restroom
-CREATE TABLE public_restroom (
-    public_restroom_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    location_id UUID REFERENCES location(location_id),
-    station_name TEXT NOT NULL,
-    location_name TEXT,
-    operating_hours TEXT,
-    status_flag BOOLEAN DEFAULT TRUE,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-);
-
--- 8. Peso_Vendo_Car_Wash
-CREATE TABLE peso_vendo_car_wash (
-    peso_vendo_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    location_id UUID REFERENCES location(location_id),
-    vendo_name TEXT NOT NULL,
-    location_name TEXT,
-    operating_hours TEXT,
-    status_flag BOOLEAN DEFAULT TRUE,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-);
-
--- 9. Staff
-CREATE TABLE staff (
-    staff_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    owner_id UUID REFERENCES owner_account(owner_id),
-    registered_shop_id UUID REFERENCES registered_shop(registered_shop_id),
+-- 3. Owner_Profile
+CREATE TABLE owner_profile (
+    owner_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID UNIQUE NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
     full_name TEXT NOT NULL,
-    role TEXT,
-    mobile_number TEXT,
-    employment_status TEXT DEFAULT 'active',
-    assignment_status TEXT DEFAULT 'available',
-    workload_count INTEGER DEFAULT 0,
-    assignment_history JSONB,
+    contact_number TEXT,
+    government_id_type TEXT,
+    government_id_number TEXT,
+    registration_status TEXT NOT NULL DEFAULT 'pending' CHECK (registration_status IN ('pending', 'approved', 'rejected', 'suspended')),
+    date_registered TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE INDEX idx_owner_profile_user_id ON owner_profile(user_id);
+CREATE INDEX idx_owner_profile_registration_status ON owner_profile(registration_status);
+
+-- 4. Admin_Profile
+CREATE TABLE admin_profile (
+    admin_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID UNIQUE NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    full_name TEXT NOT NULL,
+    contact_number TEXT,
+    date_assigned TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE INDEX idx_admin_profile_user_id ON admin_profile(user_id);
+
+-- ============================================================================
+-- BUSINESS CLUSTER (5 entities) - Blue Theme
+-- ============================================================================
+
+-- 5. Pending_Shop_Registrations (Initial shop registration submissions)
+CREATE TABLE pending_shop_registrations (
+    pending_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    owner_id UUID NOT NULL REFERENCES owner_profile(owner_id) ON DELETE CASCADE,
+    shop_name TEXT NOT NULL,
+    shop_address TEXT NOT NULL,
+    latitude NUMERIC(10, 8) NOT NULL,
+    longitude NUMERIC(11, 8) NOT NULL,
+    contact_number TEXT NOT NULL,
+    business_permit_url TEXT,
+    submission_date TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'under_review', 'approved', 'rejected')),
+    review_notes TEXT
+);
+CREATE INDEX idx_pending_shop_owner_id ON pending_shop_registrations(owner_id);
+CREATE INDEX idx_pending_shop_status ON pending_shop_registrations(status);
+
+-- 6. Approved_Business_Records (Approval audit trail)
+CREATE TABLE approved_business_records (
+    business_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    pending_id UUID UNIQUE REFERENCES pending_shop_registrations(pending_id) ON DELETE CASCADE,
+    owner_id UUID NOT NULL REFERENCES owner_profile(owner_id) ON DELETE CASCADE,
+    admin_id UUID NOT NULL REFERENCES admin_profile(admin_id) ON DELETE RESTRICT,
+    approval_date TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE INDEX idx_approved_business_pending_id ON approved_business_records(pending_id);
+CREATE INDEX idx_approved_business_owner_id ON approved_business_records(owner_id);
+CREATE INDEX idx_approved_business_admin_id ON approved_business_records(admin_id);
+
+-- 7. Shop_Profiles (Active shop information)
+CREATE TABLE shop_profiles (
+    shop_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    business_id UUID UNIQUE NOT NULL REFERENCES approved_business_records(business_id) ON DELETE CASCADE,
+    shop_name TEXT NOT NULL,
+    shop_description TEXT,
+    shop_address TEXT NOT NULL,
+    latitude NUMERIC(10, 8) NOT NULL,
+    longitude NUMERIC(11, 8) NOT NULL,
+    contact_number TEXT NOT NULL,
+    queue_capacity INTEGER,
+    rules_description TEXT,
+    grants_reward_points BOOLEAN DEFAULT TRUE,
+    accepts_point_redemption BOOLEAN DEFAULT TRUE,
+    points_per_service INTEGER DEFAULT 10,
+    min_points_for_redemption INTEGER DEFAULT 100,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE INDEX idx_shop_profiles_business_id ON shop_profiles(business_id);
+CREATE INDEX idx_shop_profiles_coordinates ON shop_profiles(latitude, longitude);
+
+-- 8. Services (Services offered by shops)
+CREATE TABLE services (
+    service_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    shop_id UUID NOT NULL REFERENCES shop_profiles(shop_id) ON DELETE CASCADE,
+    service_name TEXT NOT NULL,
+    service_description TEXT,
+    price NUMERIC(10, 2) NOT NULL,
+    estimated_duration_minutes INTEGER,
+    is_active BOOLEAN DEFAULT TRUE
+);
+CREATE INDEX idx_services_shop_id ON services(shop_id);
+
+-- 9. Operating_Hours (Shop operating hours by day)
+CREATE TABLE operating_hours (
+    hours_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    shop_id UUID NOT NULL REFERENCES shop_profiles(shop_id) ON DELETE CASCADE,
+    day_of_week INTEGER NOT NULL CHECK (day_of_week >= 0 AND day_of_week <= 6),
+    opening_time TIME NOT NULL,
+    closing_time TIME NOT NULL,
+    is_closed BOOLEAN DEFAULT FALSE,
+    UNIQUE(shop_id, day_of_week)
+);
+CREATE INDEX idx_operating_hours_shop_id ON operating_hours(shop_id);
+
+-- ============================================================================
+-- MAP CLUSTER (1 entity) - Gray Theme
+-- ============================================================================
+
+-- 10. Add_on_Map_Layers (Public amenities and map features)
+CREATE TABLE add_on_map_layers (
+    layer_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    admin_id UUID NOT NULL REFERENCES admin_profile(admin_id) ON DELETE RESTRICT,
+    layer_type TEXT NOT NULL CHECK (layer_type IN ('public_restroom', 'peso_vendo', 'fuel_station', 'atm', 'convenience_store')),
+    name TEXT NOT NULL,
+    address TEXT,
+    latitude NUMERIC(10, 8) NOT NULL,
+    longitude NUMERIC(11, 8) NOT NULL,
+    notes TEXT,
+    is_active BOOLEAN DEFAULT TRUE,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
+CREATE INDEX idx_add_on_map_layers_admin_id ON add_on_map_layers(admin_id);
+CREATE INDEX idx_add_on_map_layers_type ON add_on_map_layers(layer_type);
+CREATE INDEX idx_add_on_map_layers_coordinates ON add_on_map_layers(latitude, longitude);
 
--- 10. Appointment (Define before Queue for FK reference)
-CREATE TABLE appointment (
+-- ============================================================================
+-- QUEUE CLUSTER (4 entities) - Teal Theme
+-- ============================================================================
+
+-- 11. Appointments (Customer scheduled appointments)
+CREATE TABLE appointments (
     appointment_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    registered_shop_id UUID REFERENCES registered_shop(registered_shop_id),
-    customer_id UUID REFERENCES customer_account(customer_id),
-    assigned_staff_id UUID REFERENCES staff(staff_id),
-    selected_date DATE NOT NULL,
-    selected_time TIME NOT NULL,
-    service_type TEXT,
-    service_package TEXT,
-    vehicle_type TEXT,
-    vehicle_plate_number TEXT,
-    appointment_status TEXT DEFAULT 'scheduled',
-    cancellation_reason TEXT,
-    rescheduled_date DATE,
-    rescheduled_time TIME,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+    customer_id UUID NOT NULL REFERENCES customer_profile(customer_id) ON DELETE CASCADE,
+    shop_id UUID NOT NULL REFERENCES shop_profiles(shop_id) ON DELETE CASCADE,
+    service_id UUID NOT NULL REFERENCES services(service_id) ON DELETE RESTRICT,
+    scheduled_datetime TIMESTAMP WITH TIME ZONE NOT NULL,
+    status TEXT NOT NULL DEFAULT 'booked' CHECK (status IN ('booked', 'confirmed', 'in_progress', 'completed', 'cancelled', 'no_show')),
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
+CREATE INDEX idx_appointments_customer_id ON appointments(customer_id);
+CREATE INDEX idx_appointments_shop_id ON appointments(shop_id);
+CREATE INDEX idx_appointments_scheduled_datetime ON appointments(scheduled_datetime);
+CREATE INDEX idx_appointments_status ON appointments(status);
 
--- 12. Queue
+-- 12. Walk_ins (Walk-in customers encoded by owner)
+CREATE TABLE walk_ins (
+    walkin_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    owner_id UUID NOT NULL REFERENCES owner_profile(owner_id) ON DELETE CASCADE,
+    shop_id UUID NOT NULL REFERENCES shop_profiles(shop_id) ON DELETE CASCADE,
+    service_id UUID NOT NULL REFERENCES services(service_id) ON DELETE RESTRICT,
+    customer_name TEXT NOT NULL,
+    customer_contact TEXT,
+    plate_number TEXT,
+    vehicle_type TEXT,
+    entry_datetime TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    status TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'in_progress', 'completed', 'no_show')),
+    notes TEXT
+);
+CREATE INDEX idx_walk_ins_owner_id ON walk_ins(owner_id);
+CREATE INDEX idx_walk_ins_shop_id ON walk_ins(shop_id);
+CREATE INDEX idx_walk_ins_status ON walk_ins(status);
+
+-- 13. Queue (Real-time queue management)
 CREATE TABLE queue (
     queue_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    registered_shop_id UUID REFERENCES registered_shop(registered_shop_id),
-    customer_id UUID REFERENCES customer_account(customer_id),
-    linked_appointment_id UUID REFERENCES appointment(appointment_id),
-    assigned_staff_id UUID REFERENCES staff(staff_id),
-    queue_number TEXT NOT NULL,
-    queue_date DATE DEFAULT CURRENT_DATE,
-    arrival_time TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-    status TEXT DEFAULT 'waiting',
-    service_start_time TIMESTAMP WITH TIME ZONE,
-    service_end_time TIMESTAMP WITH TIME ZONE,
-    missed_no_show_flag BOOLEAN DEFAULT FALSE,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+    shop_id UUID NOT NULL REFERENCES shop_profiles(shop_id) ON DELETE CASCADE,
+    appointment_id UUID REFERENCES appointments(appointment_id) ON DELETE CASCADE,
+    walkin_id UUID REFERENCES walk_ins(walkin_id) ON DELETE CASCADE,
+    queue_position INTEGER,
+    entry_type TEXT NOT NULL CHECK (entry_type IN ('appointment', 'walkin')),
+    queue_status TEXT NOT NULL DEFAULT 'waiting' CHECK (queue_status IN ('waiting', 'called', 'in_service', 'served', 'abandoned')),
+    joined_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    grace_period_ends_at TIMESTAMP WITH TIME ZONE,
+    left_queue_at TIMESTAMP WITH TIME ZONE,
+    CONSTRAINT exactly_one_reference CHECK (
+        (appointment_id IS NOT NULL AND walkin_id IS NULL)
+        OR (appointment_id IS NULL AND walkin_id IS NOT NULL)
+    )
 );
+CREATE INDEX idx_queue_shop_id ON queue(shop_id);
+CREATE INDEX idx_queue_appointment_id ON queue(appointment_id);
+CREATE INDEX idx_queue_walkin_id ON queue(walkin_id);
+CREATE INDEX idx_queue_position ON queue(shop_id, queue_position);
 
--- 11. Walk_In_Customer
-CREATE TABLE walk_in_customer (
-    walk_in_customer_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    registered_shop_id UUID REFERENCES registered_shop(registered_shop_id),
-    encoded_by_owner_id UUID REFERENCES owner_account(owner_id),
-    assigned_staff_id UUID REFERENCES staff(staff_id),
-    linked_queue_id UUID REFERENCES queue(queue_id),
-    customer_name TEXT NOT NULL,
-    walk_in_date DATE DEFAULT CURRENT_DATE,
-    walk_in_time TIME DEFAULT CURRENT_TIME,
-    requested_service TEXT,
-    vehicle_details TEXT,
-    accommodation_status TEXT,
-    walk_in_status TEXT,
-    completion_status TEXT,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+-- 14. Employees (Shop staff)
+CREATE TABLE employees (
+    employee_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    shop_id UUID NOT NULL REFERENCES shop_profiles(shop_id) ON DELETE CASCADE,
+    full_name TEXT NOT NULL,
+    contact_number TEXT,
+    position TEXT,
+    date_hired DATE NOT NULL,
+    assigned_task TEXT,
+    productivity_score NUMERIC(3, 2) DEFAULT 0.00,
+    is_active BOOLEAN DEFAULT TRUE
 );
+CREATE INDEX idx_employees_shop_id ON employees(shop_id);
 
--- 13. Customer_Record
-CREATE TABLE customer_record (
-    customer_record_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    customer_id UUID REFERENCES customer_account(customer_id),
-    missed_no_show_count INTEGER DEFAULT 0,
-    completed_visit_count INTEGER DEFAULT 0,
-    total_service_count INTEGER DEFAULT 0,
-    points_balance INTEGER DEFAULT 0,
-    earned_points_total INTEGER DEFAULT 0,
-    redeemed_points_total INTEGER DEFAULT 0,
-    latest_activity_date TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+-- 15. Service_Records (Completed service transactions)
+CREATE TABLE service_records (
+    service_record_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    queue_id UUID NOT NULL REFERENCES queue(queue_id) ON DELETE RESTRICT,
+    shop_id UUID NOT NULL REFERENCES shop_profiles(shop_id) ON DELETE RESTRICT,
+    customer_id UUID REFERENCES customer_profile(customer_id) ON DELETE SET NULL,
+    walkin_id UUID REFERENCES walk_ins(walkin_id) ON DELETE SET NULL,
+    service_id UUID NOT NULL REFERENCES services(service_id) ON DELETE RESTRICT,
+    employee_id UUID NOT NULL REFERENCES employees(employee_id) ON DELETE RESTRICT,
+    service_start_time TIMESTAMP WITH TIME ZONE NOT NULL,
+    service_end_time TIMESTAMP WITH TIME ZONE NOT NULL,
+    final_status TEXT NOT NULL DEFAULT 'completed' CHECK (final_status IN ('completed', 'cancelled', 'incomplete')),
+    points_granted INTEGER DEFAULT 0
 );
+CREATE INDEX idx_service_records_queue_id ON service_records(queue_id);
+CREATE INDEX idx_service_records_shop_id ON service_records(shop_id);
+CREATE INDEX idx_service_records_customer_id ON service_records(customer_id);
+CREATE INDEX idx_service_records_employee_id ON service_records(employee_id);
 
--- 14. Announcement
-CREATE TABLE announcement (
+-- ============================================================================
+-- ENGAGEMENT CLUSTER (3 entities) - Amber Theme
+-- ============================================================================
+
+-- 16. Announcements (Admin/owner announcements)
+CREATE TABLE announcements (
     announcement_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    owner_id UUID REFERENCES owner_account(owner_id),
-    admin_id UUID REFERENCES admin_account(admin_id),
-    registered_shop_id UUID REFERENCES registered_shop(registered_shop_id),
+    author_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    author_type TEXT NOT NULL CHECK (author_type IN ('admin', 'owner')),
+    shop_id UUID REFERENCES shop_profiles(shop_id) ON DELETE CASCADE,
     title TEXT NOT NULL,
-    message TEXT NOT NULL,
-    target_recipient TEXT, -- e.g., 'all', 'customers', 'staff'
-    announcement_status TEXT DEFAULT 'posted',
-    posted_date TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+    body TEXT NOT NULL,
+    visibility TEXT NOT NULL DEFAULT 'public' CHECK (visibility IN ('public', 'registered_customers_only', 'staff_only')),
+    publish_date TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    expiry_date TIMESTAMP WITH TIME ZONE,
+    is_active BOOLEAN DEFAULT TRUE
 );
+CREATE INDEX idx_announcements_author_id ON announcements(author_id);
+CREATE INDEX idx_announcements_shop_id ON announcements(shop_id);
+CREATE INDEX idx_announcements_is_active ON announcements(is_active);
 
--- 15. Notification
-CREATE TABLE notification (
-    notification_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    customer_id UUID REFERENCES customer_account(customer_id),
-    registered_shop_id UUID REFERENCES registered_shop(registered_shop_id),
-    appointment_id UUID REFERENCES appointment(appointment_id),
-    queue_id UUID REFERENCES queue(queue_id),
-    type TEXT,
-    title TEXT,
-    message TEXT,
-    notification_status TEXT DEFAULT 'unread',
-    sent_timestamp TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-    read_timestamp TIMESTAMP WITH TIME ZONE,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+-- 17. Rewards (Customer reward points account)
+CREATE TABLE rewards (
+    reward_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    customer_id UUID UNIQUE NOT NULL REFERENCES customer_profile(customer_id) ON DELETE CASCADE,
+    total_points_earned INTEGER DEFAULT 0,
+    total_points_redeemed INTEGER DEFAULT 0,
+    current_balance INTEGER DEFAULT 0,
+    last_updated TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
+CREATE INDEX idx_rewards_customer_id ON rewards(customer_id);
 
--- 16. Feedback
-CREATE TABLE feedback (
+-- 18. Point_Transactions (Reward transaction history)
+CREATE TABLE point_transactions (
+    transaction_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    reward_id UUID NOT NULL REFERENCES rewards(reward_id) ON DELETE CASCADE,
+    customer_id UUID NOT NULL REFERENCES customer_profile(customer_id) ON DELETE CASCADE,
+    shop_id UUID NOT NULL REFERENCES shop_profiles(shop_id) ON DELETE RESTRICT,
+    service_record_id UUID REFERENCES service_records(service_record_id) ON DELETE SET NULL,
+    transaction_type TEXT NOT NULL CHECK (transaction_type IN ('earned', 'redeemed', 'adjusted', 'expired')),
+    point_amount INTEGER NOT NULL,
+    transaction_date TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    notes TEXT
+);
+CREATE INDEX idx_point_transactions_reward_id ON point_transactions(reward_id);
+CREATE INDEX idx_point_transactions_customer_id ON point_transactions(customer_id);
+CREATE INDEX idx_point_transactions_shop_id ON point_transactions(shop_id);
+CREATE INDEX idx_point_transactions_transaction_date ON point_transactions(transaction_date);
+
+-- ============================================================================
+-- FEEDBACK CLUSTER (2 entities) - Pink Theme
+-- ============================================================================
+
+-- 19. Feedbacks (Customer feedback/reviews)
+CREATE TABLE feedbacks (
     feedback_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    customer_id UUID REFERENCES customer_account(customer_id),
-    registered_shop_id UUID REFERENCES registered_shop(registered_shop_id),
-    appointment_id UUID REFERENCES appointment(appointment_id),
+    service_record_id UUID UNIQUE NOT NULL REFERENCES service_records(service_record_id) ON DELETE CASCADE,
+    customer_id UUID NOT NULL REFERENCES customer_profile(customer_id) ON DELETE CASCADE,
+    shop_id UUID NOT NULL REFERENCES shop_profiles(shop_id) ON DELETE CASCADE,
     emoji_rating TEXT,
-    numerical_rating INTEGER CHECK (numerical_rating >= 1 AND numerical_rating <= 5),
     review_text TEXT,
-    submission_date TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-    visibility_status BOOLEAN DEFAULT TRUE,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+    submitted_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
+CREATE INDEX idx_feedbacks_customer_id ON feedbacks(customer_id);
+CREATE INDEX idx_feedbacks_shop_id ON feedbacks(shop_id);
 
--- 17. Sentiment_Lexicon
+-- 20. Analysis_Results (Consolidated sentiment and descriptive analysis)
+CREATE TABLE analysis_results (
+    analysis_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    feedback_id UUID UNIQUE NOT NULL REFERENCES feedbacks(feedback_id) ON DELETE CASCADE,
+    shop_id UUID NOT NULL REFERENCES shop_profiles(shop_id) ON DELETE CASCADE,
+    extracted_keywords TEXT[],
+    detected_themes JSONB,
+    complaint_categories TEXT[],
+    compliment_categories TEXT[],
+    sentiment_score NUMERIC DEFAULT 0.0 CHECK (sentiment_score >= -1.0 AND sentiment_score <= 1.0),
+    sentiment_category TEXT CHECK (sentiment_category IN ('very_negative', 'negative', 'neutral', 'positive', 'very_positive')),
+    analyzed_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE INDEX idx_analysis_results_feedback_id ON analysis_results(feedback_id);
+CREATE INDEX idx_analysis_results_shop_id ON analysis_results(shop_id);
+
+-- ============================================================================
+-- SUPPORT CLUSTER (1 entity) - Green Theme
+-- ============================================================================
+
+-- 21. Audit_Logs (System audit trail)
+CREATE TABLE audit_logs (
+    log_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID REFERENCES users(user_id) ON DELETE SET NULL,
+    event_type TEXT NOT NULL CHECK (event_type IN ('registration', 'authentication_google', 'authentication_password', 'shop_registration', 'approval', 'announcement', 'appointment', 'service', 'reward', 'feedback')),
+    action TEXT NOT NULL,
+    target_entity TEXT,
+    target_id UUID,
+    details JSONB,
+    ip_address INET,
+    timestamp TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE INDEX idx_audit_logs_user_id ON audit_logs(user_id);
+CREATE INDEX idx_audit_logs_event_type ON audit_logs(event_type);
+CREATE INDEX idx_audit_logs_timestamp ON audit_logs(timestamp);
+CREATE INDEX idx_audit_logs_target ON audit_logs(target_entity, target_id);
+
+-- ============================================================================
+-- UTILITY TABLES (Optional - Reference Data)
+-- ============================================================================
+
+-- Sentiment Lexicon (VADER sentiment reference - static data)
 CREATE TABLE sentiment_lexicon (
     sentiment_lexicon_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    word TEXT NOT NULL,
+    word TEXT NOT NULL UNIQUE,
     language TEXT DEFAULT 'English',
     sentiment_value NUMERIC,
     polarity_type TEXT,
@@ -252,10 +376,10 @@ CREATE TABLE sentiment_lexicon (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
--- 18. Descriptive_Lexicon
+-- Descriptive Lexicon (Keyword/theme reference - static data)
 CREATE TABLE descriptive_lexicon (
     descriptive_lexicon_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    keyword_or_phrase TEXT NOT NULL,
+    keyword_or_phrase TEXT NOT NULL UNIQUE,
     language TEXT DEFAULT 'English',
     theme_category TEXT,
     subcategory TEXT,
@@ -264,27 +388,23 @@ CREATE TABLE descriptive_lexicon (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
--- 19. Sentiment_Analysis
-CREATE TABLE sentiment_analysis (
-    sentiment_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    feedback_id UUID REFERENCES feedback(feedback_id),
-    sentiment_label TEXT,
-    sentiment_score NUMERIC,
-    polarity_score NUMERIC,
-    compound_score NUMERIC,
-    confidence_level NUMERIC,
-    analysis_method TEXT DEFAULT 'VADER',
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-);
-
--- 20. Descriptive_Analysis
-CREATE TABLE descriptive_analysis (
-    descriptive_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    feedback_id UUID REFERENCES feedback(feedback_id),
-    extracted_keywords JSONB,
-    detected_service_themes JSONB,
-    complaint_category TEXT,
-    compliment_category TEXT,
-    summary_label TEXT,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-);
+-- ============================================================================
+-- SUMMARY
+-- ============================================================================
+-- Total Entities: 21
+-- Account Cluster: 4 (Users, Customer_Profile, Owner_Profile, Admin_Profile)
+-- Business Cluster: 5 (Pending_Shop_Registrations, Approved_Business_Records, Shop_Profiles, Services, Operating_Hours)
+-- Map Cluster: 1 (Add_on_Map_Layers)
+-- Queue Cluster: 5 (Appointments, Walk_ins, Queue, Employees, Service_Records)
+-- Engagement Cluster: 3 (Announcements, Rewards, Point_Transactions)
+-- Feedback Cluster: 2 (Feedbacks, Analysis_Results)
+-- Support Cluster: 1 (Audit_Logs)
+-- Utility Tables: 2 (Sentiment_Lexicon, Descriptive_Lexicon)
+--
+-- Key Constraints:
+--   - Users.auth_check: Role-based auth enforcement (admin=password, customer/owner=google)
+--   - Queue.exactly_one_reference: One-of-two FK constraint (appointment XOR walkin)
+--   - All timestamps: TIMESTAMP WITH TIME ZONE (timezone-aware)
+--   - Coordinates: NUMERIC(10,8) and NUMERIC(11,8) for latitude/longitude
+--   - Cascading deletes: Enabled for data integrity
+-- ============================================================================
