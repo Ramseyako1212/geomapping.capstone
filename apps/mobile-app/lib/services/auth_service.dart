@@ -1,15 +1,88 @@
+import 'dart:async';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
 import '../config/backend_config.dart';
+import 'package:google_sign_in/google_sign_in.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class AuthService {
   static final AuthService _instance = AuthService._internal();
+  late GoogleSignIn _googleSignIn;
 
   factory AuthService() {
     return _instance;
   }
 
-  AuthService._internal();
+  Future<void> _saveSession({
+    required String token,
+    required Map<String, dynamic> user,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('auth_token', token);
+    await prefs.setString('user_role', (user['role'] ?? '').toString());
+    await prefs.setString('user_id', (user['user_id'] ?? user['id'] ?? '').toString());
+    await prefs.setString('user_email', (user['email'] ?? '').toString());
+  }
+
+  Future<String?> getAuthToken() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString('auth_token');
+  }
+
+  Future<String?> getUserRole() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString('user_role');
+  }
+
+  Future<void> clearSession() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('auth_token');
+    await prefs.remove('user_role');
+    await prefs.remove('user_id');
+    await prefs.remove('user_email');
+  }
+
+  AuthService._internal() {
+    _googleSignIn = GoogleSignIn(
+      scopes: [
+        'email',
+        'profile',
+      ],
+    );
+  }
+
+  /// Save user name to local storage
+  Future<void> _saveUserName(String name) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('user_name', name);
+      print('Saved user name locally: $name');
+    } catch (e) {
+      print('Error saving user name: $e');
+    }
+  }
+
+  /// Get current user's display name
+  Future<String> getUserName() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final localName = prefs.getString('user_name');
+      if (localName != null && localName.isNotEmpty) {
+        return localName;
+      }
+
+      // Priority 2: Google Sign-In user
+      final googleUser = _googleSignIn.currentUser;
+      if (googleUser != null && googleUser.displayName != null) {
+        return googleUser.displayName!;
+      }
+
+      return 'Guest User';
+    } catch (e) {
+      print('Error getting user name: $e');
+      return 'Guest User';
+    }
+  }
 
   /// Register with email and password
   Future<Map<String, dynamic>> registerWithPassword({
@@ -30,6 +103,10 @@ class AuthService {
 
       if (response.statusCode == 201 || response.statusCode == 200) {
         final data = jsonDecode(response.body);
+        await _saveSession(
+          token: data['token'] ?? '',
+          user: (data['user'] ?? {}) as Map<String, dynamic>,
+        );
         return {
           'status': 'success',
           'user': data['user'],
@@ -70,6 +147,10 @@ class AuthService {
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
+        await _saveSession(
+          token: data['token'] ?? '',
+          user: (data['user'] ?? {}) as Map<String, dynamic>,
+        );
         return {
           'status': 'success',
           'user': data['user'],
@@ -93,48 +174,299 @@ class AuthService {
     }
   }
 
-  /// Create customer profile after registration
-  Future<Map<String, dynamic>> createCustomerProfile({
+  /// Create profile after registration
+  Future<Map<String, dynamic>> createProfile({
     required String userId,
     required String fullName,
     required String phone,
     required String token,
+    required String role,
   }) async {
     try {
-      final response = await http.post(
-        Uri.parse(BackendConfig.getApiUrl(path: '/customers/profile')),
+      final apiUrl = BackendConfig.getApiUrl(path: '/auth/profile');
+      print('createProfile -> PUT $apiUrl');
+      print('createProfile payload: full_name=$fullName, phone=$phone, role=$role, user_id=$userId');
+      final response = await http.put(
+        // Use unified profile endpoint to avoid role-specific table mismatch issues
+        Uri.parse(apiUrl),
         headers: {
           'Content-Type': 'application/json',
           'Authorization': 'Bearer $token',
         },
         body: jsonEncode({
-          'user_id': userId,
+          'user_id': userId, // backend mostly uses token but some endpoints might need this
           'full_name': fullName,
           'phone': phone,
+          'contact_number': phone,
         }),
       );
+      print('createProfile response status: ${response.statusCode}');
+      print('createProfile response body: ${response.body}');
 
       if (response.statusCode == 201 || response.statusCode == 200) {
-        final data = jsonDecode(response.body);
         return {
           'status': 'success',
-          'profile': data,
           'message': 'Profile created successfully',
         };
       } else {
-        final error = jsonDecode(response.body);
+        Map<String, dynamic> error = {};
+        try {
+          error = jsonDecode(response.body) as Map<String, dynamic>;
+        } catch (_) {
+          error = {
+            'message': 'Server returned non-JSON response (${response.statusCode})',
+            'raw': response.body,
+          };
+        }
         return {
           'status': 'error',
-          'message': error['message'] ?? 'Profile creation failed',
+          'message': error['error'] ?? error['message'] ?? 'Profile creation failed',
           'error': error,
         };
       }
     } catch (e) {
       return {
         'status': 'error',
-        'message': 'Profile creation error: $e',
-        'error': e.toString(),
+        'message': 'Profile setup error: $e',
       };
     }
   }
+
+  /// Update phone number for current user profile
+  Future<Map<String, dynamic>> updatePhoneNumber({
+    required String phone,
+    required String token,
+  }) async {
+    try {
+      final response = await http.put(
+        Uri.parse(BackendConfig.getApiUrl(path: '/auth/profile')),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
+        body: jsonEncode({
+          'phone': phone,
+          'contact_number': phone,
+        }),
+      );
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        return {
+          'status': 'success',
+          'message': data['message'] ?? 'Phone number updated successfully',
+          'profile': data['profile'],
+        };
+      } else {
+        Map<String, dynamic> error = {};
+        try {
+          error = jsonDecode(response.body) as Map<String, dynamic>;
+        } catch (_) {
+          error = {
+            'message': 'Server returned non-JSON response (${response.statusCode})',
+            'raw': response.body,
+          };
+        }
+        return {
+          'status': 'error',
+          'message': error['error'] ?? error['message'] ?? 'Phone update failed',
+          'error': error,
+        };
+      }
+    } catch (e) {
+      return {
+        'status': 'error',
+        'message': 'Phone update error: $e',
+      };
+    }
+  }
+
+  /// Create customer profile after registration
+  @Deprecated('Use createProfile instead')
+  Future<Map<String, dynamic>> createCustomerProfile({
+    required String userId,
+    required String fullName,
+    required String phone,
+    required String token,
+  }) async {
+    return createProfile(
+      userId: userId,
+      fullName: fullName,
+      phone: phone,
+      token: token,
+      role: 'customer',
+    );
+  }
+
+  /// Sign in with Google
+  Future<Map<String, dynamic>> signInWithGoogle({
+    required String role, // 'customer' or 'owner'
+    bool isRegister = false,
+  }) async {
+    try {
+      print('=== Starting Google Sign-In ===');
+
+      // Step 1: Google Sign-In (user picks account)
+      final GoogleSignInAccount? googleUser;
+      try {
+        googleUser = await _googleSignIn.signIn().timeout(
+          const Duration(seconds: 60),
+          onTimeout: () => throw TimeoutException('Google account selection timed out'),
+        );
+      } catch (e) {
+        if (e is TimeoutException) rethrow;
+        print('Google signIn() error: $e');
+        return {
+          'status': 'error',
+          'message': 'Google Sign-In failed. Please try again.',
+        };
+      }
+
+      if (googleUser == null) {
+        return {
+          'status': 'error',
+          'message': 'Google Sign-In cancelled',
+        };
+      }
+
+      print('=== Google Sign-In Success ===');
+      print('User Email: ${googleUser.email}');
+
+      // Step 2: Get authentication tokens
+      final GoogleSignInAuthentication googleAuth;
+      try {
+        googleAuth = await googleUser.authentication.timeout(
+          const Duration(seconds: 30),
+          onTimeout: () => throw TimeoutException('Getting auth tokens timed out'),
+        );
+      } catch (e) {
+        if (e is TimeoutException) rethrow;
+        print('authentication error: $e');
+        return {
+          'status': 'error',
+          'message': 'Failed to get Google authentication tokens. Please try again.',
+        };
+      }
+
+      print('Auth AccessToken: ${googleAuth.accessToken != null ? "present" : "null"}');
+      print('Auth IdToken: ${googleAuth.idToken != null ? "present" : "null"}');
+
+      // Use whichever token is available, prioritize idToken
+      final tokenToVerify = googleAuth.idToken ?? googleAuth.accessToken;
+
+      if (tokenToVerify == null) {
+        return {
+          'status': 'error',
+          'message': 'Failed to get identification token from Google',
+        };
+      }
+
+      print('Using token type: ${googleAuth.idToken != null ? "idToken" : "accessToken"}');
+
+      // Step 3: Send token to backend for verification
+      final apiUrl = BackendConfig.getApiUrl(path: '/auth/google-login');
+      print('Calling API: $apiUrl');
+      
+      final response = await http.post(
+        Uri.parse(apiUrl),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'id_token': tokenToVerify,
+          'role': role,
+        }),
+      ).timeout(const Duration(seconds: 30));
+
+      print('Backend Response Status: ${response.statusCode}');
+      print('Backend Response: ${response.body}');
+
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        final data = jsonDecode(response.body);
+        final isNewUser = data['isNewUser'] == true;
+
+        // (Removed strict Login vs Register flows for smoother UX)
+
+        await _saveSession(
+          token: data['token'] ?? '',
+          user: (data['user'] ?? {}) as Map<String, dynamic>,
+        );
+
+        // Save name if provided by backend or Google
+        final name = data['user']['full_name'] ?? googleUser.displayName;
+        if (name != null) {
+          await _saveUserName(name);
+        }
+
+        return {
+          'status': 'success',
+          'user': data['user'],
+          'token': data['token'],
+          'isNewUser': data['isNewUser'] == true,
+          'nextStep': data['nextStep'],
+          'message': 'Google Sign-In successful',
+        };
+      } else {
+        final error = jsonDecode(response.body);
+        return {
+          'status': 'error',
+          'message': error['error'] ?? error['message'] ?? 'Google Sign-In failed',
+          'error': error,
+        };
+      }
+    } on TimeoutException catch (e) {
+      print('Google Sign-In Timeout: $e');
+      return {
+        'status': 'error',
+        'message': 'Could not reach the server. Make sure your phone is on the same WiFi as your computer and the backend is running.',
+      };
+    } catch (e) {
+      print('Google Sign-In Exception: $e');
+      final errorStr = e.toString();
+      String userMessage;
+      if (errorStr.contains('SocketException') || errorStr.contains('Connection refused')) {
+        userMessage = 'Cannot connect to backend server. Check that the server is running.';
+      } else if (errorStr.contains('network_error') || errorStr.contains('NetworkError')) {
+        userMessage = 'Network error. Please check your internet connection.';
+      } else if (errorStr.contains('sign_in_canceled') || errorStr.contains('CANCELED')) {
+        userMessage = 'Google Sign-In was cancelled.';
+      } else {
+        userMessage = 'Google Sign-In error. Please try again.';
+      }
+      return {
+        'status': 'error',
+        'message': userMessage,
+        'error': errorStr,
+      };
+    }
+  }
+
+  /// Sign out
+  Future<void> signOut() async {
+    await _googleSignIn.signOut();
+  }
+
+  /// Get current user
+  GoogleSignInAccount? getCurrentUser() {
+    return _googleSignIn.currentUser;
+  }
+
+  Future<Map<String, dynamic>> updateLocation(double lat, double lng) async {
+    final token = await getAuthToken();
+    if (token == null) return {'status': 'error', 'message': 'No token'};
+    
+    try {
+      final response = await http.patch(
+        Uri.parse(BackendConfig.getApiUrl(path: '/profile/location')),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
+        body: jsonEncode({'latitude': lat, 'longitude': lng}),
+      );
+      return {'status': response.statusCode == 200 ? 'success' : 'error'};
+    } catch (e) {
+      return {'status': 'error', 'message': e.toString()};
+    }
+  }
 }
+
+

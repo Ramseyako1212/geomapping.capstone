@@ -1,95 +1,400 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:fl_chart/fl_chart.dart';
+import 'services/owner_registration_service.dart';
+import 'services/auth_service.dart';
+import 'screens/owner/queue_management_screen.dart';
+import 'screens/owner/staff_management_screen.dart';
+import 'screens/owner/shop_profile_screen.dart';
+import 'screens/owner/settings_screen.dart';
+import 'screens/owner/bookings_management_screen.dart';
+import 'screens/owner/feedback_insights_screen.dart';
+import 'screens/common/notification_screen.dart';
 
-class OwnerDashboardScreen extends StatelessWidget {
+import 'services/notification_service.dart';
+import 'services/owner_dashboard_service.dart';
+import 'package:intl/intl.dart';
+
+
+class OwnerDashboardScreen extends StatefulWidget {
   const OwnerDashboardScreen({super.key});
 
   @override
+  State<OwnerDashboardScreen> createState() => _OwnerDashboardScreenState();
+}
+
+class _OwnerDashboardScreenState extends State<OwnerDashboardScreen> {
+  int _selectedIndex = 0;
+  bool _isGateChecking = true;
+  final OwnerRegistrationService _ownerRegistrationService = OwnerRegistrationService();
+  final AuthService _authService = AuthService();
+
+  @override
+  void initState() {
+    super.initState();
+    _checkOwnerRegistrationGate();
+  }
+
+  Future<void> _checkOwnerRegistrationGate() async {
+    final result = await _ownerRegistrationService.getRegistrationStatus();
+    if (!mounted) return;
+
+    if (result['status'] != 'success') {
+      final code = result['code'];
+      if (code == 401 || code == 403) {
+        await _authService.clearSession();
+        if (!mounted) return;
+        Navigator.pushNamedAndRemoveUntil(context, '/login', (route) => false);
+        return;
+      }
+      // If status check fails, keep owner inside dashboard to avoid dead-end.
+      setState(() => _isGateChecking = false);
+      return;
+    }
+
+    final data = (result['data'] ?? {}) as Map<String, dynamic>;
+    final ownerStatus = (data['owner_registration_status'] ?? '').toString().toLowerCase();
+    final latest = data['latest_shop_registration'] as Map<String, dynamic>?;
+    final latestStatus = (latest?['status'] ?? '').toString().toLowerCase();
+
+    if (ownerStatus == 'approved' || latestStatus == 'approved') {
+      setState(() => _isGateChecking = false);
+      return;
+    }
+
+    if (latest == null || latestStatus.isEmpty) {
+      Navigator.pushReplacementNamed(context, '/owner-shop-registration');
+      return;
+    }
+
+    if (latestStatus == 'pending' || latestStatus == 'under_review') {
+      Navigator.pushReplacementNamed(context, '/owner-pending-approval');
+      return;
+    }
+
+    if (latestStatus == 'rejected' || ownerStatus == 'rejected') {
+      Navigator.pushReplacementNamed(context, '/owner-shop-registration');
+      return;
+    }
+
+    // Fallback for any unknown status.
+    Navigator.pushReplacementNamed(context, '/owner-shop-registration');
+  }
+
+  Widget _buildPage() {
+    switch (_selectedIndex) {
+      case 0:
+        return _OwnerDashboardHome(onNavigate: (index) => setState(() => _selectedIndex = index));
+      case 1:
+        return const QueueManagementScreen();
+      case 2:
+        return const BookingsManagementScreen();
+      case 3:
+        return const StaffManagementScreen();
+      case 4:
+        return const ShopProfileScreen();
+      case 5:
+        return const SettingsScreen();
+      default:
+        return _OwnerDashboardHome(onNavigate: (index) => setState(() => _selectedIndex = index));
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    if (_isGateChecking) {
+      return const Scaffold(
+        backgroundColor: Color(0xFFF8FAFC),
+        body: Center(
+          child: CircularProgressIndicator(color: Color(0xFF0D9488)),
+        ),
+      );
+    }
+
+    return Scaffold(
+      body: _buildPage(),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _selectedIndex,
+        onDestinationSelected: (index) {
+          setState(() => _selectedIndex = index);
+        },
+        height: 74,
+        backgroundColor: Colors.white,
+        indicatorColor: const Color(0xFFE2F7F5),
+        destinations: const [
+          NavigationDestination(icon: Icon(LucideIcons.layoutGrid), label: 'Dashboard'),
+          NavigationDestination(icon: Icon(LucideIcons.users), label: 'Queue'),
+          NavigationDestination(icon: Icon(LucideIcons.calendarCheck), label: 'Bookings'),
+          NavigationDestination(icon: Icon(LucideIcons.userCog), label: 'Staff'),
+          NavigationDestination(icon: Icon(LucideIcons.store), label: 'Shop'),
+          NavigationDestination(icon: Icon(LucideIcons.settings), label: 'Settings'),
+        ],
+      ),
+    );
+  }
+}
+
+class _OwnerDashboardHome extends StatefulWidget {
+  final void Function(int index) onNavigate;
+  const _OwnerDashboardHome({required this.onNavigate});
+
+  @override
+  State<_OwnerDashboardHome> createState() => _OwnerDashboardHomeState();
+}
+
+class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
+  String _userName = 'Owner';
+  Map<String, dynamic> _stats = {};
+  int _unreadNotifications = 0;
+  bool _isLoadingStats = true;
+  final OwnerDashboardService _dashboardService = OwnerDashboardService();
+  final NotificationService _notificationService = NotificationService();
+
+  @override
+  void initState() {
+    super.initState();
+    _loadData();
+  }
+
+  Future<void> _loadData() async {
+    setState(() => _isLoadingStats = true);
+    await Future.wait([
+      _loadUserName(),
+      _fetchStats(),
+      _fetchNotificationCount(),
+    ]);
+    if (mounted) setState(() => _isLoadingStats = false);
+  }
+
+  Future<void> _fetchStats() async {
+    final result = await _dashboardService.getDashboardStats();
+    if (mounted && result['status'] == 'success') {
+      setState(() {
+        _stats = result['data'];
+      });
+    }
+  }
+
+  Future<void> _fetchNotificationCount() async {
+    final result = await _notificationService.getNotifications();
+    if (mounted && result['status'] == 'success') {
+      final list = result['data'] as List;
+      setState(() {
+        _unreadNotifications = list.where((n) => n['is_read'] == false).length;
+      });
+    }
+  }
+
+  Future<void> _loadUserName() async {
+    final name = await AuthService().getUserName();
+    if (mounted) {
+      setState(() {
+        _userName = name;
+      });
+    }
+  }
+
+  Widget _buildStaffSummaryItem(Map<String, dynamic> staff) {
+    final score = (staff['productivity_score'] ?? 0.0).toDouble();
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: Colors.white, borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Row(
+        children: [
+          CircleAvatar(
+            radius: 16,
+            backgroundColor: const Color(0xFF0D9488).withOpacity(0.1),
+            child: Text(
+              (staff['full_name'] ?? '?')[0].toUpperCase(),
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0D9488)),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(staff['full_name'] ?? 'Unknown', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                Text(staff['position'] ?? 'Staff', style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+              ],
+            ),
+          ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text('${(score * 10).toStringAsFixed(1)}%', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF0D9488))),
+              const Text('Productivity', style: TextStyle(fontSize: 9, color: Color(0xFF94A3B8))),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+
+    final points = _stats['points_tracking'] ?? {};
+    final topStaff = _stats['productivity_summary'] as List? ?? [];
+
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
         backgroundColor: Colors.white,
         elevation: 0,
-        title: const Text(
-          'Owner Dashboard',
-          style: TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.bold),
+        title: Row(
+          children: [
+            CircleAvatar(
+              backgroundColor: const Color(0xFF0D9488).withOpacity(0.1),
+              child: Text(
+                _userName.isNotEmpty ? _userName[0].toUpperCase() : 'O',
+                style: const TextStyle(
+                  color: Color(0xFF0D9488),
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Welcome back,',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Color(0xFF64748B),
+                  ),
+                ),
+                Text(
+                  _userName,
+                  style: const TextStyle(
+                    color: Color(0xFF0F172A),
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
         actions: [
-          IconButton(
-            icon: const Icon(LucideIcons.bell, color: Color(0xFF64748B)),
-            onPressed: () {},
+          Stack(
+            children: [
+              IconButton(
+                icon: const Icon(LucideIcons.bell, color: Color(0xFF64748B)),
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const NotificationScreen()),
+                ).then((_) => _fetchNotificationCount()),
+              ),
+              if (_unreadNotifications > 0)
+                Positioned(
+                  right: 8, top: 8,
+                  child: Container(
+                    padding: const EdgeInsets.all(2),
+                    decoration: const BoxDecoration(color: Colors.red, shape: BoxShape.circle),
+                    constraints: const BoxConstraints(minWidth: 14, minHeight: 14),
+                    child: Text(
+                      '$_unreadNotifications',
+                      style: const TextStyle(color: Colors.white, fontSize: 8, fontWeight: FontWeight.bold),
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                ),
+            ],
           ),
           const SizedBox(width: 8),
         ],
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              "Today's Overview",
-              style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
-            ),
-            const SizedBox(height: 4),
-            Row(
-              children: const [
-                Icon(LucideIcons.calendar, size: 14, color: Color(0xFF64748B)),
-                SizedBox(width: 6),
-                Text(
-                  'Friday, March 13, 2026',
-                  style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
+      body: RefreshIndicator(
+        onRefresh: _loadData,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16.0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                "Today's Overview",
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+              ),
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  const Icon(LucideIcons.calendar, size: 14, color: Color(0xFF64748B)),
+                  const SizedBox(width: 6),
+                  Text(
+                    DateFormat('EEEE, MMMM d, y').format(DateTime.now()),
+                    style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
 
-            // Stats Grid
-            GridView.count(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              crossAxisCount: 2,
-              crossAxisSpacing: 12,
-              mainAxisSpacing: 12,
-              childAspectRatio: 1.3,
-              children: const [
-                StatCard(
-                  title: 'Active Queue',
-                  value: '8',
-                  subtitle: 'customers waiting',
-                  icon: LucideIcons.users,
-                  color: Colors.blue,
-                  trend: '+2%',
-                ),
-                StatCard(
-                  title: 'Completed',
-                  value: '23',
-                  subtitle: 'services done',
-                  icon: LucideIcons.checkCircle,
-                  color: Colors.green,
-                  trend: '+8%',
-                ),
-                StatCard(
-                  title: 'No-Shows',
-                  value: '2',
-                  subtitle: 'missed visits',
-                  icon: LucideIcons.xCircle,
-                  color: Colors.red,
-                  trend: '-3%',
-                ),
-                StatCard(
-                  title: 'Points',
-                  value: '1.2K',
-                  subtitle: 'earned today',
-                  icon: LucideIcons.sparkles,
-                  color: Colors.purple,
-                ),
-              ],
-            ),
+              // Stats Grid
+              GridView.count(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                crossAxisCount: 2,
+                crossAxisSpacing: 12,
+                mainAxisSpacing: 12,
+                childAspectRatio: 1.3,
+                children: [
+                  const StatCard(
+                    title: 'Active Queue',
+                    value: '8', // Still hardcoded for now, could fetch from queue stats
+                    subtitle: 'customers waiting',
+                    icon: LucideIcons.users,
+                    color: Colors.blue,
+                    trend: '+2%',
+                  ),
+                  StatCard(
+                    title: '30d Revenue',
+                    value: '₱${_stats['revenue_30d'] ?? '0'}',
+                    subtitle: 'completed services',
+                    icon: LucideIcons.wallet,
+                    color: Colors.green,
+                  ),
+                  StatCard(
+                    title: 'Points Earned',
+                    value: '${points['granted_30d'] ?? '0'}',
+                    subtitle: 'granted this month',
+                    icon: LucideIcons.sparkles,
+                    color: Colors.purple,
+                  ),
+                  StatCard(
+                    title: 'Points Used',
+                    value: '${points['redeemed_30d'] ?? '0'}',
+                    subtitle: 'redeemed by users',
+                    icon: LucideIcons.gift,
+                    color: Colors.orange,
+                  ),
+                ],
+              ),
 
-            const SizedBox(height: 24),
+              const SizedBox(height: 24),
+
+              // Workforce Section (Productivity Summary)
+              const Text(
+                "Top Performance",
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+              ),
+              const SizedBox(height: 12),
+              if (topStaff.isEmpty)
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.white, borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: const Center(child: Text('No employee data yet', style: TextStyle(color: Color(0xFF64748B)))),
+                )
+              else
+                ...topStaff.map((s) => _buildStaffSummaryItem(s)),
+
 
             // Workforce Action Card
             GestureDetector(
@@ -227,43 +532,62 @@ class OwnerDashboardScreen extends StatelessWidget {
             GridView.count(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
-              crossAxisCount: 2,
-              crossAxisSpacing: 12,
-              mainAxisSpacing: 12,
-              childAspectRatio: 1.5,
+              crossAxisCount: 3,
+              crossAxisSpacing: 8,
+              mainAxisSpacing: 8,
+              childAspectRatio: 1.0,
               children: [
                 _QuickActionButton(
-                  label: 'Manage Queue',
+                  label: 'Queue',
                   icon: LucideIcons.users,
                   color: const Color(0xFF0D9488),
-                  onTap: () {},
+                  onTap: () => widget.onNavigate(1),
                 ),
                 _QuickActionButton(
-                  label: 'Manage Staff',
+                  label: 'Bookings',
+                  icon: LucideIcons.calendarCheck,
+                  color: const Color(0xFF2563EB),
+                  onTap: () => widget.onNavigate(2),
+                ),
+                _QuickActionButton(
+                  label: 'Staff',
                   icon: LucideIcons.userCog,
                   color: const Color(0xFF8B5CF6),
-                  onTap: () {},
+                  onTap: () => widget.onNavigate(3),
                 ),
                 _QuickActionButton(
-                  label: 'View Reports',
-                  icon: LucideIcons.trendingUp,
+                  label: 'Shop',
+                  icon: LucideIcons.store,
                   color: const Color(0xFF3B82F6),
-                  onTap: () {},
+                  onTap: () => widget.onNavigate(4),
+                ),
+                _QuickActionButton(
+                  label: 'Insights',
+                  icon: LucideIcons.brain,
+                  color: const Color(0xFFF59E0B),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const FeedbackInsightsScreen()),
+                  ),
                 ),
                 _QuickActionButton(
                   label: 'Settings',
                   icon: LucideIcons.settings,
-                  color: const Color(0xFFF97316),
-                  onTap: () {},
+                  color: const Color(0xFF64748B),
+                  onTap: () => widget.onNavigate(5),
                 ),
               ],
             ),
+
           ],
         ),
       ),
-    );
-  }
+    ),
+  );
 }
+}
+
+// Placeholder page removed — replaced by real screens
 
 class StatCard extends StatelessWidget {
   final String title;

@@ -15,6 +15,8 @@ const AUTH_REQUIRED_ROUTES = [
   '/setup-profile',
   '/setup-shop',
   '/dashboard',
+  '/owner-dashboard',
+  '/customer-dashboard',
   '/pending-approval',
   '/approval-success',
   '/approval-rejected',
@@ -23,8 +25,10 @@ const AUTH_REQUIRED_ROUTES = [
 // Routes that require specific roles
 const ROLE_PROTECTED_ROUTES: Record<string, string[]> = {
   '/setup-profile': ['customer'], // Customers only
+  '/customer-dashboard': ['customer'], // Customers only
   '/setup-shop': ['owner'], // Owners only
   '/shop-setup': ['owner'], // Owners only
+  '/owner-dashboard': ['owner'], // Owners only
 };
 
 export function middleware(request: NextRequest) {
@@ -56,9 +60,10 @@ export function middleware(request: NextRequest) {
 
   // Allow public routes
   if (PUBLIC_ROUTES.includes(pathname)) {
-    // If already logged in and visiting login/register, redirect to choose-role or dashboard
+    // If already logged in and visiting login/register, redirect based on role
     if (token && user && (pathname === '/login' || pathname === '/register')) {
-      const redirectPath = !user.role || user.role === 'customer' ? '/choose-role' : '/dashboard';
+      if (!user.role) return NextResponse.redirect(new URL('/choose-role', request.url));
+      const redirectPath = user.role === 'owner' ? '/owner-dashboard' : '/customer-dashboard';
       return NextResponse.redirect(new URL(redirectPath, request.url));
     }
     return NextResponse.next();
@@ -73,6 +78,19 @@ export function middleware(request: NextRequest) {
       return NextResponse.redirect(new URL('/login', request.url));
     }
 
+    // Redirect /dashboard to the specific dashboard based on role
+    if (pathname === '/dashboard') {
+      const target = user.role === 'owner' ? '/owner-dashboard' : '/customer-dashboard';
+      return NextResponse.redirect(new URL(target, request.url));
+    }
+
+    // Handle /dashboard subpaths
+    if (pathname.startsWith('/dashboard/')) {
+      const subpath = pathname.substring(11);
+      const targetBase = user.role === 'owner' ? '/owner-dashboard' : '/customer-dashboard';
+      return NextResponse.redirect(new URL(`${targetBase}/${subpath}`, request.url));
+    }
+
     // Check for role-specific routes
     const roleRoute = Object.entries(ROLE_PROTECTED_ROUTES).find(([route]) =>
       pathname.startsWith(route)
@@ -81,24 +99,26 @@ export function middleware(request: NextRequest) {
     if (roleRoute) {
       const [route, allowedRoles] = roleRoute;
       if (!allowedRoles.includes(user.role)) {
-        // Redirect to dashboard if user doesn't have permission
-        return NextResponse.redirect(new URL('/dashboard', request.url));
+        // Redirect to their respective dashboard if they don't have permission for this route
+        const target = user.role === 'owner' ? '/owner-dashboard' : '/customer-dashboard';
+        return NextResponse.redirect(new URL(target, request.url));
       }
     }
 
     // For choose-role, redirect to dashboard if role already selected
     if (pathname === '/choose-role' && user.role) {
-      return NextResponse.redirect(new URL('/dashboard', request.url));
+      const target = user.role === 'owner' ? '/owner-dashboard' : '/customer-dashboard';
+      return NextResponse.redirect(new URL(target, request.url));
     }
 
     // For setup-profile, redirect to dashboard if not a customer
     if (pathname === '/setup-profile' && user.role !== 'customer') {
-      return NextResponse.redirect(new URL('/dashboard', request.url));
+      return NextResponse.redirect(new URL('/owner-dashboard', request.url));
     }
 
     // For setup-shop, redirect if not an owner
     if ((pathname === '/setup-shop' || pathname === '/shop-setup') && user.role !== 'owner') {
-      return NextResponse.redirect(new URL('/dashboard', request.url));
+      return NextResponse.redirect(new URL('/customer-dashboard', request.url));
     }
   }
 

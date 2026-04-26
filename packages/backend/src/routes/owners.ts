@@ -4,14 +4,22 @@ import { authMiddleware } from '../middleware/auth';
 
 const router = Router();
 
+const isValidCoordinate = (value: any, min: number, max: number) => {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= min && parsed <= max;
+};
+
+const normalizeContactNumber = (contactNumber: string) => contactNumber.trim();
+
 /**
  * POST /api/owners/profile
  * Create or update owner profile
  */
 router.post('/profile', authMiddleware, async (req: Request, res: Response) => {
   try {
-    const { full_name, phone } = req.body;
+    const { full_name, phone, contact_number } = req.body;
     const user_id = req.user?.user_id;
+    const normalizedContactNumber = contact_number ?? phone;
 
     if (!user_id) {
       return res.status(401).json({ error: 'Unauthorized' });
@@ -35,7 +43,7 @@ router.post('/profile', authMiddleware, async (req: Request, res: Response) => {
         .from('owner_profile')
         .update({
           full_name,
-          contact_number: phone,
+          contact_number: normalizedContactNumber,
         })
         .eq('user_id', user_id)
         .select()
@@ -48,7 +56,7 @@ router.post('/profile', authMiddleware, async (req: Request, res: Response) => {
           {
             user_id,
             full_name,
-            contact_number: phone,
+            contact_number: normalizedContactNumber,
             registration_status: 'pending'
           },
         ])
@@ -65,6 +73,298 @@ router.post('/profile', authMiddleware, async (req: Request, res: Response) => {
   } catch (error: any) {
     console.error('Owner profile creation error:', error);
     res.status(400).json({ message: error.message || 'Profile creation failed' });
+  }
+});
+
+/**
+ * POST /api/owners/shop-registration
+ * Create (or refresh) owner shop registration for admin approval
+ */
+router.post('/shop-registration', authMiddleware, async (req: Request, res: Response) => {
+  try {
+    const user_id = req.user?.user_id;
+    const role = req.user?.role;
+    const {
+      shop_name,
+      shop_address,
+      latitude,
+      longitude,
+      contact_number,
+      phone,
+      business_permit_url,
+    } = req.body;
+
+    const normalizedContact = normalizeContactNumber(contact_number ?? phone ?? '');
+
+    if (!user_id || !role) {
+      return res.status(401).json({ error: 'Unauthorized' });
+    }
+
+    if (role !== 'owner') {
+      return res.status(403).json({ error: 'Only owners can register shops' });
+    }
+
+    if (!shop_name || !shop_address || !normalizedContact) {
+      return res.status(400).json({
+        error: 'shop_name, shop_address, and contact_number are required',
+      });
+    }
+
+    if (!isValidCoordinate(latitude, -90, 90) || !isValidCoordinate(longitude, -180, 180)) {
+      return res.status(400).json({ error: 'Invalid latitude or longitude' });
+    }
+
+    const { data: ownerProfile, error: ownerProfileError } = await supabase
+      .from('owner_profile')
+      .select('owner_id')
+      .eq('user_id', user_id)
+      .maybeSingle();
+
+    if (ownerProfileError) {
+      throw ownerProfileError;
+    }
+
+    if (!ownerProfile) {
+      return res.status(404).json({ error: 'Owner profile not found. Complete owner setup first.' });
+    }
+
+    const { data: pendingRows, error: pendingFetchError } = await supabase
+      .from('pending_shop_registrations')
+      .select('*')
+      .eq('owner_id', ownerProfile.owner_id)
+      .in('status', ['pending', 'under_review'])
+      .order('submission_date', { ascending: false })
+      .limit(1);
+
+    if (pendingFetchError) {
+      throw pendingFetchError;
+    }
+
+    const existingPending = pendingRows?.[0];
+
+    let pendingRegistration: any = null;
+    if (existingPending) {
+      const { data, error: updateError } = await supabase
+        .from('pending_shop_registrations')
+        .update({
+          shop_name: String(shop_name).trim(),
+          shop_address: String(shop_address).trim(),
+          latitude: Number(latitude),
+          longitude: Number(longitude),
+          contact_number: normalizedContact,
+          business_permit_url: business_permit_url || null,
+          status: 'pending',
+          review_notes: null,
+        })
+        .eq('pending_id', existingPending.pending_id)
+        .select()
+        .single();
+
+      if (updateError) {
+        throw updateError;
+      }
+      pendingRegistration = data;
+    } else {
+      const { data, error: insertError } = await supabase
+        .from('pending_shop_registrations')
+        .insert([
+          {
+            owner_id: ownerProfile.owner_id,
+            shop_name: String(shop_name).trim(),
+            shop_address: String(shop_address).trim(),
+            latitude: Number(latitude),
+            longitude: Number(longitude),
+            contact_number: normalizedContact,
+            business_permit_url: business_permit_url || null,
+            status: 'pending',
+          },
+        ])
+        .select()
+        .single();
+
+      if (insertError) {
+        throw insertError;
+      }
+      pendingRegistration = data;
+    }
+
+    // Owner account remains pending until admin approval.
+    await supabase
+      .from('owner_profile')
+      .update({ registration_status: 'pending' })
+      .eq('owner_id', ownerProfile.owner_id);
+
+    res.status(existingPending ? 200 : 201).json({
+      success: true,
+      message: 'Shop registration submitted for admin approval',
+      pending_registration: pendingRegistration,
+      next_step: 'pending-approval',
+    });
+  } catch (error: any) {
+    console.error('Shop registration error:', error);
+    res.status(500).json({ error: error.message || 'Failed to submit shop registration' });
+  }
+});
+
+/**
+ * GET /api/owners/shop-registration
+ * Get latest owner shop registration status
+ */
+router.get('/shop-registration', authMiddleware, async (req: Request, res: Response) => {
+  try {
+    const user_id = req.user?.user_id;
+    if (!user_id) {
+      return res.status(401).json({ error: 'Unauthorized' });
+    }
+
+    const { data: ownerProfile, error: ownerProfileError } = await supabase
+      .from('owner_profile')
+      .select('owner_id, registration_status')
+      .eq('user_id', user_id)
+      .maybeSingle();
+
+    if (ownerProfileError) {
+      throw ownerProfileError;
+    }
+
+    if (!ownerProfile) {
+      return res.status(404).json({ error: 'Owner profile not found' });
+    }
+
+    const { data: latestPending, error: latestPendingError } = await supabase
+      .from('pending_shop_registrations')
+      .select('*')
+      .eq('owner_id', ownerProfile.owner_id)
+      .order('submission_date', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (latestPendingError && latestPendingError.code !== 'PGRST116') {
+      throw latestPendingError;
+    }
+
+    res.json({
+      owner_registration_status: ownerProfile.registration_status,
+      latest_shop_registration: latestPending || null,
+    });
+  } catch (error: any) {
+    console.error('Get owner shop registration error:', error);
+    res.status(500).json({ error: error.message || 'Failed to fetch shop registration status' });
+  }
+});
+
+/**
+ * PUT /api/owners/shop-location
+ * Keep map data in sync by updating pending registration or approved shop profile.
+ */
+router.put('/shop-location', authMiddleware, async (req: Request, res: Response) => {
+  try {
+    const user_id = req.user?.user_id;
+    const role = req.user?.role;
+    const { latitude, longitude } = req.body;
+
+    if (!user_id || !role) {
+      return res.status(401).json({ error: 'Unauthorized' });
+    }
+
+    if (role !== 'owner') {
+      return res.status(403).json({ error: 'Only owners can update shop location' });
+    }
+
+    if (!isValidCoordinate(latitude, -90, 90) || !isValidCoordinate(longitude, -180, 180)) {
+      return res.status(400).json({ error: 'Invalid latitude or longitude' });
+    }
+
+    const { data: ownerProfile, error: ownerProfileError } = await supabase
+      .from('owner_profile')
+      .select('owner_id')
+      .eq('user_id', user_id)
+      .maybeSingle();
+
+    if (ownerProfileError) {
+      throw ownerProfileError;
+    }
+
+    if (!ownerProfile) {
+      return res.status(404).json({ error: 'Owner profile not found' });
+    }
+
+    // 1) Pending registrations (before approval) are updated in pending_shop_registrations.
+    const { data: pendingRows, error: pendingFetchError } = await supabase
+      .from('pending_shop_registrations')
+      .select('*')
+      .eq('owner_id', ownerProfile.owner_id)
+      .in('status', ['pending', 'under_review'])
+      .order('submission_date', { ascending: false })
+      .limit(1);
+
+    if (pendingFetchError) {
+      throw pendingFetchError;
+    }
+
+    const pendingRegistration = pendingRows?.[0];
+    if (pendingRegistration) {
+      const { data, error: updatePendingError } = await supabase
+        .from('pending_shop_registrations')
+        .update({
+          latitude: Number(latitude),
+          longitude: Number(longitude),
+        })
+        .eq('pending_id', pendingRegistration.pending_id)
+        .select()
+        .single();
+
+      if (updatePendingError) {
+        throw updatePendingError;
+      }
+
+      return res.json({
+        success: true,
+        source: 'pending_shop_registrations',
+        data,
+      });
+    }
+
+    // 2) Approved shops are updated in shop_profiles (keeps admin map + user map in sync).
+    const { data: latestBusinessRows, error: latestBusinessError } = await supabase
+      .from('approved_business_records')
+      .select('business_id')
+      .eq('owner_id', ownerProfile.owner_id)
+      .order('approval_date', { ascending: false })
+      .limit(1);
+
+    if (latestBusinessError) {
+      throw latestBusinessError;
+    }
+
+    const latestBusiness = latestBusinessRows?.[0];
+    if (!latestBusiness) {
+      return res.status(404).json({ error: 'No pending or approved shop found for this owner' });
+    }
+
+    const { data, error: updateShopProfileError } = await supabase
+      .from('shop_profiles')
+      .update({
+        latitude: Number(latitude),
+        longitude: Number(longitude),
+        updated_at: new Date().toISOString(),
+      })
+      .eq('business_id', latestBusiness.business_id)
+      .select()
+      .single();
+
+    if (updateShopProfileError) {
+      throw updateShopProfileError;
+    }
+
+    res.json({
+      success: true,
+      source: 'shop_profiles',
+      data,
+    });
+  } catch (error: any) {
+    console.error('Update owner shop location error:', error);
+    res.status(500).json({ error: error.message || 'Failed to update shop location' });
   }
 });
 

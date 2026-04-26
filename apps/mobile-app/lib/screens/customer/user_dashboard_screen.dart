@@ -1,34 +1,107 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import '../../services/auth_service.dart';
+import '../../services/rewards_service.dart';
+import '../../services/booking_service.dart';
 
-class UserDashboardScreen extends StatelessWidget {
+class UserDashboardScreen extends StatefulWidget {
   const UserDashboardScreen({super.key});
+
+  @override
+  State<UserDashboardScreen> createState() => _UserDashboardScreenState();
+}
+
+class _UserDashboardScreenState extends State<UserDashboardScreen> {
+  final AuthService _authService = AuthService();
+  final RewardsService _rewardsService = RewardsService();
+  final BookingService _bookingService = BookingService();
+  
+  String _userName = 'Loading...';
+  int _points = 0;
+  int _washes = 0;
+  Map<String, dynamic>? _activeQueueEntry;
+  bool _isQueueLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadUserName();
+    _loadStats();
+    _loadQueueStatus();
+  }
+
+  Future<void> _loadUserName() async {
+    final name = await _authService.getUserName();
+    if (mounted) setState(() => _userName = name);
+  }
+
+  Future<void> _loadStats() async {
+    final res = await _rewardsService.getMyRewards();
+    if (!mounted) return;
+    if (res['status'] == 'success') {
+      final rewards = res['rewards'] as Map<String, dynamic>?;
+      setState(() {
+        _points = int.tryParse(rewards?['current_balance']?.toString() ?? '0') ?? 0;
+        _washes = int.tryParse(res['total_services']?.toString() ?? '0') ?? 0;
+      });
+    }
+  }
+
+  Future<void> _loadQueueStatus() async {
+    setState(() => _isQueueLoading = true);
+    final res = await _bookingService.getMyBookings(filter: 'active');
+    if (!mounted) return;
+    
+    setState(() {
+      _isQueueLoading = false;
+      if (res['status'] == 'success' && res['active'] is List) {
+        final List<dynamic> active = res['active'];
+        if (active.isNotEmpty) {
+          // Find the first booking that is actually in the live queue
+          _activeQueueEntry = active.firstWhere(
+            (a) => a is Map && a['queue'] != null && ['waiting', 'called', 'in_service'].contains(a['queue']['queue_status']),
+            orElse: () => null,
+          );
+        }
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
-      body: CustomScrollView(
-        slivers: [
-          _buildSliverAppBar(),
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.all(24.0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _buildStatsGrid(),
-                  const SizedBox(height: 32),
-                  _buildGarageSection(),
-                  const SizedBox(height: 32),
-                  _buildPreferencesSection(),
-                  const SizedBox(height: 32),
-                  _buildLogoutButton(),
-                ],
+      body: RefreshIndicator(
+        onRefresh: () async {
+          await Future.wait([_loadStats(), _loadQueueStatus()]);
+        },
+        color: const Color(0xFF0D9488),
+        child: CustomScrollView(
+          slivers: [
+            _buildSliverAppBar(),
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.all(24.0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (_activeQueueEntry != null) ...[
+                      _buildLiveQueueCard(),
+                      const SizedBox(height: 32),
+                    ],
+                    _buildStatsGrid(),
+                    const SizedBox(height: 32),
+                    _buildGarageSection(),
+                    const SizedBox(height: 32),
+                    _buildPreferencesSection(),
+                    const SizedBox(height: 32),
+                    _buildLogoutButton(),
+                  ],
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -81,9 +154,9 @@ class UserDashboardScreen extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 20),
-                const Text(
-                  'Juan Dela Cruz',
-                  style: TextStyle(
+                Text(
+                  _userName,
+                  style: const TextStyle(
                     fontSize: 28,
                     fontWeight: FontWeight.w900,
                     color: Color(0xFF0F172A),
@@ -125,9 +198,9 @@ class UserDashboardScreen extends StatelessWidget {
   Widget _buildStatsGrid() {
     return Row(
       children: [
-        _StatItem(title: 'WASHES', value: '24', color: const Color(0xFFDDF4E6)),
+        _StatItem(title: 'WASHES', value: '$_washes', color: const Color(0xFFDDF4E6)),
         const SizedBox(width: 12),
-        _StatItem(title: 'POINTS', value: '650', color: const Color(0xFFDCEBFF)),
+        _StatItem(title: 'POINTS', value: '$_points', color: const Color(0xFFDCEBFF)),
         const SizedBox(width: 12),
         _StatItem(title: 'SCORE', value: '4.8', color: const Color(0xFFF1E4FF)),
       ],
@@ -226,7 +299,12 @@ class UserDashboardScreen extends StatelessWidget {
 
   Widget _buildLogoutButton() {
     return TextButton(
-      onPressed: () {},
+      onPressed: () async {
+        await _authService.signOut();
+        if (mounted) {
+          Navigator.pushReplacementNamed(context, '/login');
+        }
+      },
       style: TextButton.styleFrom(
         minimumSize: const Size(double.infinity, 50),
         shape: RoundedRectangleBorder(
@@ -244,6 +322,113 @@ class UserDashboardScreen extends StatelessWidget {
       ),
     );
   }
+
+  Widget _buildLiveQueueCard() {
+    final queue = _activeQueueEntry!['queue'];
+    final shop = _activeQueueEntry!['shop_profiles'];
+    final service = _activeQueueEntry!['services'];
+    final status = queue['queue_status'];
+    final pos = queue['queue_position'] ?? '?';
+
+    Color statusColor;
+    String statusText;
+    IconData icon;
+
+    switch (status) {
+      case 'waiting':
+        statusColor = const Color(0xFFF59E0B);
+        statusText = 'WAITING IN LINE';
+        icon = LucideIcons.clock;
+        break;
+      case 'called':
+        statusColor = const Color(0xFF3B82F6);
+        statusText = 'YOU ARE CALLED';
+        icon = LucideIcons.megaphone;
+        break;
+      case 'in_service':
+        statusColor = const Color(0xFF8B5CF6);
+        statusText = 'SERVICE IN PROGRESS';
+        icon = LucideIcons.wrench;
+        break;
+      default:
+        statusColor = const Color(0xFF94A3B8);
+        statusText = 'QUEUED';
+        icon = LucideIcons.info;
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0F172A),
+        borderRadius: BorderRadius.circular(32),
+        boxShadow: [
+          BoxShadow(color: statusColor.withOpacity(0.3), blurRadius: 20, offset: const Offset(0, 10)),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(color: statusColor.withOpacity(0.2), borderRadius: BorderRadius.circular(12)),
+                child: Row(
+                  children: [
+                    Icon(icon, size: 10, color: statusColor),
+                    const SizedBox(width: 6),
+                    Text(statusText, style: TextStyle(color: statusColor, fontSize: 9, fontWeight: FontWeight.w900, letterSpacing: 0.5)),
+                  ],
+                ),
+              ),
+              const Icon(LucideIcons.radio, color: Color(0xFFEF4444), size: 16), // Live indicator
+            ],
+          ),
+          const SizedBox(height: 20),
+          Text(
+            shop?['shop_name'] ?? 'Car Wash',
+            style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w900),
+          ),
+          Text(
+            service?['service_name']?.toUpperCase() ?? 'WASH SERVICE',
+            style: TextStyle(color: Colors.white.withOpacity(0.5), fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 1),
+          ),
+          const SizedBox(height: 24),
+          Row(
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('POSITION', style: TextStyle(color: Colors.white.withOpacity(0.4), fontSize: 10, fontWeight: FontWeight.bold)),
+                  Text('#$pos', style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w900)),
+                ],
+              ),
+              const SizedBox(width: 40),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('EST. WAIT', style: TextStyle(color: Colors.white.withOpacity(0.4), fontSize: 10, fontWeight: FontWeight.bold)),
+                  Text('${pos * 15} MIN', style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w900)),
+                ],
+              ),
+              const Spacer(),
+              GestureDetector(
+                onTap: () => Navigator.pushNamed(context, '/bookings'),
+                child: Container(
+                  width: 48,
+                  height: 48,
+                  decoration: BoxDecoration(color: Colors.white.withOpacity(0.1), borderRadius: BorderRadius.circular(16)),
+                  child: const Icon(LucideIcons.arrowRight, color: Colors.white, size: 20),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
 }
 
 class _StatItem extends StatelessWidget {

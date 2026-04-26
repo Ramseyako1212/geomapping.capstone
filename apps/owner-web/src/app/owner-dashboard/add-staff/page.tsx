@@ -63,7 +63,7 @@ export default function AddStaffPage() {
 
     toast.success(`${formData.name} added successfully!`);
     setIsSubmitting(false);
-    router.push('/dashboard/workforce');
+    router.push('/owner-dashboard/workforce');
   };
 
   return (
@@ -72,7 +72,7 @@ export default function AddStaffPage() {
       <div className="bg-white border-b border-gray-200 px-4 py-4">
         <div className="flex items-center gap-3">
           <button
-            onClick={() => router.push('/dashboard/workforce')}
+            onClick={() => router.push('/owner-dashboard/workforce')}
             className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
           >
             <ArrowLeft size={20} className="text-gray-600" />
@@ -284,7 +284,7 @@ export default function AddStaffPage() {
           </button>
 
           <button
-            onClick={() => router.push('/dashboard/workforce')}
+            onClick={() => router.push('/owner-dashboard/workforce')}
             className="w-full bg-white border border-gray-300 text-gray-700 py-3 rounded-xl font-semibold active:scale-95 transition-transform"
           >
             Cancel

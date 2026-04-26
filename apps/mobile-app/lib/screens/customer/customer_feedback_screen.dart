@@ -1,18 +1,24 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import '../../services/feedback_service.dart';
 
 class CustomerFeedbackScreen extends StatefulWidget {
-  const CustomerFeedbackScreen({super.key});
+  final String? serviceRecordId;
+  final String? shopId;
+  
+  const CustomerFeedbackScreen({super.key, this.serviceRecordId, this.shopId});
 
   @override
   State<CustomerFeedbackScreen> createState() => _CustomerFeedbackScreenState();
 }
 
 class _CustomerFeedbackScreenState extends State<CustomerFeedbackScreen> {
-  int _selectedEmojiIndex = -1;
+  final FeedbackService _service = FeedbackService();
   final TextEditingController _reviewController = TextEditingController();
-  bool _isAnalyzing = false;
-  String? _sentimentResult;
+  int _selectedEmojiIndex = -1;
+  bool _isLoading = false;
+  String? _analysisResult;
+
 
   final List<Map<String, dynamic>> _emojis = [
     {'emoji': '😡', 'label': 'Very Poor', 'color': Colors.red},
@@ -64,19 +70,19 @@ class _CustomerFeedbackScreenState extends State<CustomerFeedbackScreen> {
               ),
             ),
             const SizedBox(height: 32),
-            if (_sentimentResult != null) _buildSentimentResult(),
+            if (_analysisResult != null) _buildSentimentResult(),
             const SizedBox(height: 32),
             SizedBox(
               width: double.infinity,
               height: 56,
               child: ElevatedButton(
-                onPressed: _isAnalyzing ? null : _submitFeedback,
+                onPressed: _isLoading ? null : _submitFeedback,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFF0D9488),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                   elevation: 0,
                 ),
-                child: _isAnalyzing 
+                child: _isLoading 
                   ? const CircularProgressIndicator(color: Colors.white) 
                   : const Text('Submit Review', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white)),
               ),
@@ -122,6 +128,7 @@ class _CustomerFeedbackScreenState extends State<CustomerFeedbackScreen> {
     );
   }
 
+
   Widget _buildSentimentResult() {
     return Container(
       padding: const EdgeInsets.all(16),
@@ -134,9 +141,11 @@ class _CustomerFeedbackScreenState extends State<CustomerFeedbackScreen> {
         children: [
           const Icon(LucideIcons.brain, color: Color(0xFF0D9488)),
           const SizedBox(width: 12),
-          Text(
-            'Sentiment Result: $_sentimentResult',
-            style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+          Expanded(
+            child: Text(
+              'AI Insight: $_analysisResult',
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A)),
+            ),
           ),
         ],
       ),
@@ -145,46 +154,49 @@ class _CustomerFeedbackScreenState extends State<CustomerFeedbackScreen> {
 
   void _submitFeedback() async {
     if (_selectedEmojiIndex == -1) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please select an emoji rating.')),
-      );
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Please select an emoji rating.')));
       return;
     }
 
-    setState(() => _isAnalyzing = true);
-
-    // Simulate VADER Sentiment Analysis
-    await Future.delayed(const Duration(seconds: 1));
-    
-    String text = _reviewController.text.toLowerCase();
-    String sentiment = 'Neutral';
-    if (text.contains('good') || text.contains('great') || text.contains('best') || text.contains('happy')) {
-      sentiment = 'Positive';
-    } else if (text.contains('bad') || text.contains('poor') || text.contains('worst') || text.contains('wait')) {
-      sentiment = 'Negative';
+    // For testing/standalone development, if IDs aren't passed, we'll notify the user
+    // In a real flow, these come from the booking history
+    if (widget.serviceRecordId == null || widget.shopId == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Error: Missing service context. Submission disabled.')));
+      return;
     }
 
-    setState(() {
-      _sentimentResult = sentiment;
-      _isAnalyzing = false;
-    });
+    setState(() => _isLoading = true);
 
-    // Final Success Message
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Review Submitted!'),
-        content: Text('Thank you! Our AI detected this as a $sentiment review.'),
-        actions: [
-          TextButton(
-            onPressed: () {
-              Navigator.pop(context); // Dialog
-              Navigator.pop(context); // Feedback Screen
-            },
-            child: const Text('Close'),
-          ),
-        ],
-      ),
+    final result = await _service.submitFeedback(
+      serviceRecordId: widget.serviceRecordId!,
+      shopId: widget.shopId!,
+      emojiRating: _emojis[_selectedEmojiIndex]['label'],
+      reviewText: _reviewController.text,
     );
+
+    if (!mounted) return;
+    setState(() => _isLoading = false);
+
+    if (result['status'] == 'success') {
+      showDialog(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Review Submitted!'),
+          content: const Text('Thank you! Your feedback helps us improve our service.'),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.pop(context); // Dialog
+                Navigator.pop(context); // Screen
+              },
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(result['message']), backgroundColor: Colors.red));
+    }
   }
 }
+

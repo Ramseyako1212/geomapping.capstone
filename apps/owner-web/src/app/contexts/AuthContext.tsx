@@ -1,3 +1,5 @@
+'use client';
+
 import { createContext, useContext, useState, ReactNode, useEffect } from 'react';
 
 interface User {
@@ -25,9 +27,13 @@ interface AuthContextType {
   isAuthenticated: boolean;
   isLoading: boolean;
   token: string | null;
+  refreshToken: string | null;
+
+  // Check if email exists
+  checkEmailExists: (email: string) => Promise<boolean>;
 
   // Google OAuth login
-  loginWithGoogle: (email: string, googleId: string, profile: { name: string; picture?: string }) => Promise<void>;
+  loginWithGoogle: (idToken: string) => Promise<void>;
 
   // Email registration (new)
   registerWithEmail: (email: string, password: string, name: string) => Promise<{ verification_token: string }>;
@@ -41,11 +47,25 @@ interface AuthContextType {
   // Resend verification email (new)
   resendVerificationEmail: (email: string) => Promise<void>;
 
+  // Forgot password - request reset email (NEW)
+  requestPasswordReset: (email: string) => Promise<void>;
+
+  // Reset password with token (NEW)
+  resetPassword: (token: string, newPassword: string, confirmPassword: string) => Promise<void>;
+
   // Select role after registration (new)
   selectRole: (role: 'customer' | 'owner') => Promise<void>;
 
   // Password login (for admin only)
   loginWithPassword: (email: string, passwordHash: string) => Promise<void>;
+
+  // Refresh token (NEW)
+  refreshAccessToken: () => Promise<void>;
+
+  // Account management (NEW)
+  updateProfile: (fullName?: string, contactNumber?: string, profilePicture?: string) => Promise<void>;
+  changePassword: (oldPassword: string, newPassword: string, confirmPassword: string) => Promise<void>;
+  deactivateAccount: (password?: string) => Promise<void>;
 
   logout: () => void;
 
@@ -60,27 +80,94 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
+  const [refreshToken, setRefreshToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  // Load token from localStorage on mount
+  // Helper to decode JWT and get expiry time
+  const getTokenExpiry = (token: string): number | null => {
+    try {
+      const payload = JSON.parse(atob(token.split('.')[1]));
+      return payload.exp ? payload.exp * 1000 : null; // Convert to milliseconds
+    } catch {
+      return null;
+    }
+  };
+
+  // Helper to check if token needs refresh (within 5 minutes of expiry)
+  const isTokenExpiringSoon = (token: string): boolean => {
+    const expiry = getTokenExpiry(token);
+    if (!expiry) return false;
+    const fiveMinutesMs = 5 * 60 * 1000;
+    return expiry - Date.now() < fiveMinutesMs;
+  };
+
+  // Load tokens from localStorage on mount and refresh if needed
   useEffect(() => {
-    const savedToken = localStorage.getItem('auth_token');
-    const savedUser = localStorage.getItem('user');
+    const initializeAuth = async () => {
+      const savedToken = localStorage.getItem('auth_token');
+      const savedRefreshToken = localStorage.getItem('refresh_token');
+      const savedUser = localStorage.getItem('user');
 
-    if (savedToken) {
-      setToken(savedToken);
-    }
+      if (savedToken) {
+        setToken(savedToken);
 
-    if (savedUser) {
-      try {
-        setUser(JSON.parse(savedUser));
-      } catch (e) {
-        console.error('Failed to parse saved user:', e);
-        localStorage.removeItem('user');
+        // Check if token is expiring soon and refresh if needed
+        if (isTokenExpiringSoon(savedToken) && savedRefreshToken) {
+          setRefreshToken(savedRefreshToken);
+          try {
+            console.log('Token expiring soon, attempting refresh...');
+            const headers: HeadersInit = {
+              'Content-Type': 'application/json',
+            };
+
+            const response = await fetch(`${API_URL}/auth/refresh-token`, {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({ refreshToken: savedRefreshToken }),
+            });
+
+            if (response.ok) {
+              const data = await response.json();
+              setToken(data.token);
+              localStorage.setItem('auth_token', data.token);
+
+              if (data.user) {
+                const userData = createUserObject(data.user);
+                setUser(userData);
+                localStorage.setItem('user', JSON.stringify(userData));
+              }
+            } else {
+              console.warn('Token refresh failed, clearing auth');
+              localStorage.removeItem('auth_token');
+              localStorage.removeItem('refresh_token');
+              localStorage.removeItem('user');
+            }
+          } catch (error) {
+            console.error('Token refresh error during init:', error);
+            localStorage.removeItem('auth_token');
+            localStorage.removeItem('refresh_token');
+            localStorage.removeItem('user');
+          }
+        }
       }
-    }
 
-    setIsLoading(false);
+      if (savedRefreshToken) {
+        setRefreshToken(savedRefreshToken);
+      }
+
+      if (savedUser) {
+        try {
+          setUser(JSON.parse(savedUser));
+        } catch (e) {
+          console.error('Failed to parse saved user:', e);
+          localStorage.removeItem('user');
+        }
+      }
+
+      setIsLoading(false);
+    };
+
+    initializeAuth();
   }, []);
 
   // Helper to make API calls
@@ -131,36 +218,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   };
 
-  const loginWithGoogle = async (email: string, googleId: string, profile: { name: string; picture?: string }) => {
+  const loginWithGoogle = async (idToken: string) => {
     setIsLoading(true);
     try {
       const response = await apiCall('/auth/google-login', 'POST', {
-        email,
-        google_id: googleId,
-        full_name: profile.name,
+        id_token: idToken,
       });
 
       setToken(response.token);
+      if (response.refreshToken) {
+        setRefreshToken(response.refreshToken);
+        localStorage.setItem('refresh_token', response.refreshToken);
+      }
       localStorage.setItem('auth_token', response.token);
 
-      // If new user, store temporary user info and redirect to role selection
-      if (response.user.isNewUser) {
-        const tempUser: User = {
-          user_id: response.user.user_id,
-          email: response.user.email,
-          role: response.user.role || 'customer',
-          is_active: true,
-          full_name: profile.name,
-          avatar: profile.picture || profile.name.split(' ').map((n: string) => n[0]).join('').toUpperCase(),
-          google_id: googleId,
-        };
-        setUser(tempUser);
-        localStorage.setItem('user', JSON.stringify(tempUser));
-      } else {
-        const userData = createUserObject(response.user);
-        setUser(userData);
-        localStorage.setItem('user', JSON.stringify(userData));
-      }
+      const userData = createUserObject(response.user);
+      setUser(userData);
+      localStorage.setItem('user', JSON.stringify(userData));
+
+      return response;
     } catch (error) {
       console.error('Google login error:', error);
       throw error;
@@ -209,6 +285,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
 
       setToken(response.token);
+      if (response.refreshToken) {
+        setRefreshToken(response.refreshToken);
+        localStorage.setItem('refresh_token', response.refreshToken);
+      }
       localStorage.setItem('auth_token', response.token);
 
       const userData = createUserObject(response.user);
@@ -249,6 +329,80 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return response;
     } catch (error) {
       console.error('Resend verification error:', error);
+      throw error;
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const checkEmailExists = async (email: string): Promise<boolean> => {
+    try {
+      const response = await fetch(`${API_URL}/auth/check-email?email=${encodeURIComponent(email)}`);
+      const data = await response.json();
+      return data.exists || false;
+    } catch (error) {
+      console.error('Check email error:', error);
+      throw error;
+    }
+  };
+
+  const requestPasswordReset = async (email: string) => {
+    setIsLoading(true);
+    try {
+      const response = await apiCall('/auth/forgot-password', 'POST', {
+        email,
+      });
+      return response;
+    } catch (error) {
+      console.error('Password reset request error:', error);
+      throw error;
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const resetPassword = async (resetToken: string, newPassword: string, confirmPassword: string) => {
+    setIsLoading(true);
+    try {
+      const response = await apiCall('/auth/reset-password', 'POST', {
+        token: resetToken,
+        newPassword,
+        confirmPassword,
+      });
+      return response;
+    } catch (error) {
+      console.error('Password reset error:', error);
+      throw error;
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const refreshAccessToken = async () => {
+    setIsLoading(true);
+    try {
+      if (!refreshToken) {
+        throw new Error('No refresh token available');
+      }
+
+      const response = await apiCall('/auth/refresh-token', 'POST', {
+        refreshToken,
+      });
+
+      setToken(response.token);
+      localStorage.setItem('auth_token', response.token);
+
+      if (response.user) {
+        const userData = createUserObject(response.user);
+        setUser(userData);
+        localStorage.setItem('user', JSON.stringify(userData));
+      }
+
+      return response;
+    } catch (error) {
+      console.error('Token refresh error:', error);
+      // If refresh fails, logout
+      logout();
       throw error;
     } finally {
       setIsLoading(false);
@@ -300,11 +454,83 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const updateProfile = async (fullName?: string, contactNumber?: string, profilePicture?: string) => {
+    setIsLoading(true);
+    try {
+      const response = await apiCall('/auth/profile', 'PUT', {
+        full_name: fullName,
+        contact_number: contactNumber,
+        profile_picture: profilePicture,
+      });
+
+      // Update user in state
+      if (user) {
+        const updatedUser = {
+          ...user,
+          ...(fullName && { full_name: fullName }),
+          ...(contactNumber && { contact_number: contactNumber }),
+          ...(profilePicture && { profileImageUrl: profilePicture }),
+        };
+        setUser(updatedUser);
+        localStorage.setItem('user', JSON.stringify(updatedUser));
+      }
+
+      return response;
+    } catch (error) {
+      console.error('Profile update error:', error);
+      throw error;
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const changePassword = async (oldPassword: string, newPassword: string, confirmPassword: string) => {
+    setIsLoading(true);
+    try {
+      const response = await apiCall('/auth/change-password', 'PUT', {
+        oldPassword,
+        newPassword,
+        confirmPassword,
+      });
+
+      // Log out user after password change (force re-login)
+      logout();
+
+      return response;
+    } catch (error) {
+      console.error('Change password error:', error);
+      throw error;
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const deactivateAccount = async (password?: string) => {
+    setIsLoading(true);
+    try {
+      const response = await apiCall('/auth/deactivate-account', 'POST', {
+        password,
+      });
+
+      // Clear auth data
+      logout();
+
+      return response;
+    } catch (error) {
+      console.error('Account deactivation error:', error);
+      throw error;
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   const logout = () => {
     setUser(null);
     setToken(null);
+    setRefreshToken(null);
     localStorage.removeItem('user');
     localStorage.removeItem('auth_token');
+    localStorage.removeItem('refresh_token');
   };
 
   const hasRole = (role: 'customer' | 'owner' | 'admin'): boolean => {
@@ -318,13 +544,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isAuthenticated: !!user && user.is_active && !!token,
         isLoading,
         token,
+        refreshToken,
+        checkEmailExists,
         loginWithGoogle,
         registerWithEmail,
         loginWithEmail,
         verifyEmail,
         resendVerificationEmail,
+        requestPasswordReset,
+        resetPassword,
         selectRole,
         loginWithPassword,
+        refreshAccessToken,
+        updateProfile,
+        changePassword,
+        deactivateAccount,
         logout,
         hasRole,
       }}

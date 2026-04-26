@@ -1,10 +1,10 @@
-'use client';
+"use client";
 
-import {
-  Users,
-  UserPlus,
-  CheckSquare,
-  TrendingUp,
+import { 
+  Users, 
+  UserPlus, 
+  CheckSquare, 
+  TrendingUp, 
   Calendar,
   Clock,
   Award,
@@ -73,8 +73,8 @@ export default function WorkforcePage() {
 
       {/* Quick Actions */}
       <div className="grid grid-cols-2 gap-2">
-        <button
-          onClick={() => router.push('/dashboard/add-staff')}
+        <button 
+          onClick={() => router.push('/owner-dashboard/add-staff')}
           className="bg-teal-500 hover:bg-teal-600 active:scale-95 text-white px-4 py-4 rounded-2xl font-bold transition-all flex items-center justify-center gap-2 shadow-lg shadow-teal-500/30"
         >
           <UserPlus size={20} />
@@ -117,9 +117,9 @@ export default function WorkforcePage() {
       <div className="flex items-center gap-2">
         <div className="flex-1 relative">
           <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input
-            type="text"
-            placeholder="Search employees..."
+          <input 
+            type="text" 
+            placeholder="Search employees..." 
             className="w-full pl-10 pr-4 py-3 bg-white border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
           />
         </div>
@@ -136,10 +136,10 @@ export default function WorkforcePage() {
             View All <ChevronRight size={12} />
           </button>
         </div>
-
+        
         {staff.map((employee) => (
-          <div
-            key={employee.id}
+          <div 
+            key={employee.id} 
             className="bg-white rounded-2xl p-4 border border-gray-200 active:scale-[0.98] transition-transform"
           >
             {/* Employee Header */}
@@ -177,7 +177,7 @@ export default function WorkforcePage() {
                 </span>
               </div>
               <div className="w-full h-2 bg-gray-200 rounded-full overflow-hidden">
-                <div
+                <div 
                   className="h-full bg-teal-500 rounded-full transition-all"
                   style={{ width: `${employee.tasksAssigned > 0 ? (employee.tasksCompleted / employee.tasksAssigned) * 100 : 0}%` }}
                 />

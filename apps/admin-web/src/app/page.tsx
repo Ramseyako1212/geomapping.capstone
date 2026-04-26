@@ -1,52 +1,132 @@
-import Link from "next/link";
-import { Store, ShieldCheck } from "lucide-react";
+"use client";
 
-export default function Home() {
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { Zap, ShieldCheck, Loader2, AlertCircle, Lock } from "lucide-react";
+import { useAuth } from "@/contexts/AuthContext";
+
+export default function AdminLoginPage() {
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
+  
+  const { login } = useAuth();
+  const router = useRouter();
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    setIsLoggingIn(true);
+
+    try {
+      const success = await login(email, password);
+      if (success) {
+        router.push("/dashboard");
+      } else {
+        setError("Invalid administrative credentials.");
+      }
+    } catch (err) {
+      setError("Secure link establishment failed.");
+    } finally {
+      setIsLoggingIn(false);
+    }
+  };
+
   return (
-    <div className="flex h-screen bg-gray-50 items-center justify-center">
-      <div className="bg-white p-10 rounded-2xl shadow-xl w-full max-w-md border border-gray-100 flex flex-col items-center">
-        <div className="bg-blue-100 p-4 rounded-full mb-6">
-          <Store className="w-10 h-10 text-blue-600" />
+    <main className="min-h-screen flex items-center justify-center p-6 relative overflow-hidden">
+      {/* Background Ambience */}
+      <div className="absolute inset-0 z-0">
+        <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] bg-teal-500/20 rounded-full blur-[120px] animate-pulse" />
+        <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] bg-blue-600/20 rounded-full blur-[120px]" />
+      </div>
+
+      <div className="w-full max-w-md z-10 animate-in">
+        {/* Logo Cluster */}
+        <div className="flex flex-col items-center mb-12">
+          <div className="w-20 h-20 bg-white rounded-[32px] flex items-center justify-center shadow-2xl shadow-teal-500/30 mb-6 group hover:rotate-12 transition-transform duration-500">
+            <Zap className="w-10 h-10 text-[#0D9488] fill-[#0D9488]" />
+          </div>
+          <h1 className="text-4xl font-black italic tracking-tighter uppercase mb-2">WASHQUEUE</h1>
+          <p className="text-teal-400 font-black tracking-[0.4em] uppercase text-[10px] opacity-80">Precision Control Hub</p>
         </div>
 
-        <h1 className="text-2xl font-bold text-gray-900 mb-2 text-center">Admin Portal</h1>
-        <p className="text-gray-500 mb-8 text-center text-sm">Car Wash Queuing & Geomapping</p>
-
-        <form className="flex flex-col gap-5 w-full">
-          <div className="flex flex-col gap-1.5">
-            <label className="text-sm font-semibold text-gray-700">Admin Email</label>
-            <input
-              type="email"
-              placeholder="admin@platform.com"
-              className="border border-gray-300 px-4 py-3 rounded-lg outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500 transition-all bg-gray-50 focus:bg-white"
-            />
+        {/* Auth Card */}
+        <div className="glass-card p-10 space-y-8">
+          <div className="space-y-2">
+            <h2 className="text-xl font-bold uppercase tracking-tight">Security Access</h2>
+            <p className="text-white/40 text-xs font-bold uppercase tracking-widest">Identify yourself to initialize system</p>
           </div>
 
-          <div className="flex flex-col gap-1.5">
-            <label className="text-sm font-semibold text-gray-700">Password</label>
-            <input
-              type="password"
-              placeholder="••••••••"
-              className="border border-gray-300 px-4 py-3 rounded-lg outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500 transition-all bg-gray-50 focus:bg-white"
-            />
+          <form onSubmit={handleLogin} className="space-y-6">
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <label className="text-[10px] font-black text-white/30 uppercase tracking-widest ml-1">Admin Email</label>
+                <div className="relative group">
+                  <ShieldCheck className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-white/20 group-focus-within:text-teal-400 transition-colors" />
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className="w-full bg-white/5 border border-white/5 rounded-2xl pl-12 pr-6 py-4 focus:outline-none focus:ring-2 focus:ring-teal-500/50 transition-all font-medium text-sm placeholder:text-white/10"
+                    placeholder="name@precision.com"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <label className="text-[10px] font-black text-white/30 uppercase tracking-widest ml-1">Secure Token</label>
+                <div className="relative group">
+                  <Lock className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-white/20 group-focus-within:text-teal-400 transition-colors" />
+                  <input
+                    type="password"
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="w-full bg-white/5 border border-white/5 rounded-2xl pl-12 pr-6 py-4 focus:outline-none focus:ring-2 focus:ring-teal-500/50 transition-all font-medium text-sm placeholder:text-white/10"
+                    placeholder="••••••••"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {error && (
+              <div className="bg-red-500/10 border border-red-500/20 p-4 rounded-2xl flex items-center gap-3 text-red-400 animate-pulse">
+                <AlertCircle size={18} />
+                <span className="text-[10px] font-black uppercase tracking-widest">{error}</span>
+              </div>
+            )}
+
+            <button
+              disabled={isLoggingIn}
+              type="submit"
+              className="btn-primary w-full flex items-center justify-center gap-3 active:scale-95 disabled:opacity-50"
+            >
+              {isLoggingIn ? (
+                <>
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                  INITIALIZING...
+                </>
+              ) : (
+                <>
+                  <ShieldCheck className="w-5 h-5" />
+                  AUTHORIZE ACCESS
+                </>
+              )}
+            </button>
+          </form>
+        </div>
+
+        {/* Footer Metrics */}
+        <div className="mt-12 flex justify-between px-2 opacity-20 text-[9px] font-black tracking-widest uppercase">
+          <div className="flex items-center gap-2">
+            <div className="w-1.5 h-1.5 bg-teal-500 rounded-full animate-ping" />
+            V.2.4.0 NODE_SYNC
           </div>
-
-          <Link href="/dashboard" className="w-full">
-            <button type="button" className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 rounded-lg mt-2 shadow-sm shadow-blue-200 transition-colors">
-              <ShieldCheck className="w-5 h-5" />
-              Sign in as Admin
-            </button>
-          </Link>
-        </form>
-
-        <div className="mt-6 w-full border-t border-gray-200 pt-6">
-          <Link href="/dashboard" className="w-full">
-            <button type="button" className="w-full py-2 px-4 bg-gray-200 hover:bg-gray-300 text-gray-800 font-semibold rounded-lg transition-colors text-sm">
-              Bypass Login
-            </button>
-          </Link>
+          <div>ESTABLISHING ENCRYPTED LINK...</div>
         </div>
       </div>
-    </div>
+    </main>
   );
 }

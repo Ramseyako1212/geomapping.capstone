@@ -10,7 +10,7 @@ CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 -- ============================================================================
 
 -- 1. Users (Unified Authentication - Role-Based)
--- Constraint: Admins use password, Customers/Owners use Google OAuth
+-- Supports: Admin (password), Customers/Owners (Google OAuth or email/password)
 CREATE TABLE users (
     user_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     email TEXT UNIQUE NOT NULL,
@@ -18,11 +18,12 @@ CREATE TABLE users (
     role TEXT NOT NULL CHECK (role IN ('customer', 'owner', 'admin')),
     password_hash TEXT,
     is_active BOOLEAN DEFAULT TRUE,
+    is_email_verified BOOLEAN DEFAULT FALSE,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
     CONSTRAINT auth_check CHECK (
         (role = 'admin' AND password_hash IS NOT NULL AND google_id IS NULL)
-        OR (role IN ('customer', 'owner') AND google_id IS NOT NULL AND password_hash IS NULL)
+        OR (role IN ('customer', 'owner') AND (google_id IS NOT NULL OR password_hash IS NOT NULL))
     )
 );
 CREATE INDEX idx_users_email ON users(email);
@@ -36,6 +37,9 @@ CREATE TABLE customer_profile (
     full_name TEXT NOT NULL,
     contact_number TEXT,
     profile_image_url TEXT,
+    current_latitude NUMERIC(10, 8),
+    current_longitude NUMERIC(11, 8),
+    location_updated_at TIMESTAMP WITH TIME ZONE,
     date_registered TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 CREATE INDEX idx_customer_profile_user_id ON customer_profile(user_id);
@@ -361,6 +365,52 @@ CREATE INDEX idx_audit_logs_timestamp ON audit_logs(timestamp);
 CREATE INDEX idx_audit_logs_target ON audit_logs(target_entity, target_id);
 
 -- ============================================================================
+-- AUTHENTICATION TOKENS (2 entities) - Token Management
+-- ============================================================================
+
+-- Password Reset Tokens (Secure password recovery)
+CREATE TABLE password_reset_tokens (
+    reset_token_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    token VARCHAR(255) UNIQUE NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    used_at TIMESTAMP WITH TIME ZONE NULL,
+    CONSTRAINT single_active_token_per_user UNIQUE (user_id, used_at) WHERE (used_at IS NULL)
+);
+CREATE INDEX idx_password_reset_user_id ON password_reset_tokens(user_id);
+CREATE INDEX idx_password_reset_token ON password_reset_tokens(token);
+CREATE INDEX idx_password_reset_expires_at ON password_reset_tokens(expires_at);
+
+-- Refresh Tokens (Session management)
+CREATE TABLE refresh_tokens (
+    refresh_token_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    token VARCHAR(255) UNIQUE NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    revoked_at TIMESTAMP WITH TIME ZONE NULL
+);
+CREATE INDEX idx_refresh_tokens_user_id ON refresh_tokens(user_id);
+CREATE INDEX idx_refresh_tokens_token ON refresh_tokens(token);
+CREATE INDEX idx_refresh_tokens_expires_at ON refresh_tokens(expires_at);
+
+-- Email Verification Tokens (Email verification during registration)
+CREATE TABLE email_verification_tokens (
+    verification_token_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    token VARCHAR(255) UNIQUE NOT NULL,
+    email TEXT NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    verified_at TIMESTAMP WITH TIME ZONE NULL,
+    CONSTRAINT single_active_verification_per_user UNIQUE (user_id, verified_at) WHERE (verified_at IS NULL)
+);
+CREATE INDEX idx_email_verification_user_id ON email_verification_tokens(user_id);
+CREATE INDEX idx_email_verification_token ON email_verification_tokens(token);
+CREATE INDEX idx_email_verification_expires_at ON email_verification_tokens(expires_at);
+
+-- ============================================================================
 -- UTILITY TABLES (Optional - Reference Data)
 -- ============================================================================
 
@@ -388,10 +438,24 @@ CREATE TABLE descriptive_lexicon (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
+-- 19. Notifications (In-app alerts)
+CREATE TABLE notifications (
+    notification_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    type TEXT CHECK (type IN ('appointment', 'queue', 'announcement', 'system')),
+    is_read BOOLEAN DEFAULT FALSE,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE INDEX idx_notifications_user_id ON notifications(user_id);
+CREATE INDEX idx_notifications_is_read ON notifications(is_read);
+
 -- ============================================================================
 -- SUMMARY
+
 -- ============================================================================
--- Total Entities: 21
+-- Total Entities: 24 (21 main + 3 auth tokens)
 -- Account Cluster: 4 (Users, Customer_Profile, Owner_Profile, Admin_Profile)
 -- Business Cluster: 5 (Pending_Shop_Registrations, Approved_Business_Records, Shop_Profiles, Services, Operating_Hours)
 -- Map Cluster: 1 (Add_on_Map_Layers)
@@ -399,12 +463,16 @@ CREATE TABLE descriptive_lexicon (
 -- Engagement Cluster: 3 (Announcements, Rewards, Point_Transactions)
 -- Feedback Cluster: 2 (Feedbacks, Analysis_Results)
 -- Support Cluster: 1 (Audit_Logs)
+-- Authentication Tokens: 3 (Password_Reset_Tokens, Refresh_Tokens, Email_Verification_Tokens)
 -- Utility Tables: 2 (Sentiment_Lexicon, Descriptive_Lexicon)
 --
 -- Key Constraints:
---   - Users.auth_check: Role-based auth enforcement (admin=password, customer/owner=google)
+--   - Users.auth_check: Role-based auth enforcement (admin=password, customer/owner=google OR password)
+--   - Users.is_email_verified: NEW - Tracks email verification status for password-based auth
 --   - Queue.exactly_one_reference: One-of-two FK constraint (appointment XOR walkin)
 --   - All timestamps: TIMESTAMP WITH TIME ZONE (timezone-aware)
 --   - Coordinates: NUMERIC(10,8) and NUMERIC(11,8) for latitude/longitude
 --   - Cascading deletes: Enabled for data integrity
+--   - Password reset: One active token per user (used_at NULL constraint)
+--   - Email verification: One active token per user (verified_at NULL constraint)
 -- ============================================================================

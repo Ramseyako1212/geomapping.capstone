@@ -62,7 +62,7 @@ export default function NotificationsPage() {
           <p className="text-sm text-gray-500">{notifications.filter(n => !n.read).length} unread messages</p>
         </div>
         <button
-          onClick={() => router.push('/dashboard/notifications')}
+          onClick={() => router.push('/owner-dashboard/notifications')}
           className="p-2 hover:bg-gray-100 rounded-xl transition-colors"
         >
           <SettingsIcon size={20} className="text-gray-600" />

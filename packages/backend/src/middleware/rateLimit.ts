@@ -1,0 +1,269 @@
+import { Request, Response, NextFunction } from 'express';
+
+interface RateLimitStore {
+  [key: string]: {
+    count: number;
+    resetTime: number;
+  };
+}
+
+/**
+ * Simple in-memory rate limiter
+ * For production, use Redis instead of memory
+ */
+class RateLimiter {
+  private store: RateLimitStore = {};
+  private cleanupInterval: NodeJS.Timeout;
+
+  constructor() {
+    // Cleanup expired entries every minute
+    this.cleanupInterval = setInterval(() => {
+      this.cleanup();
+    }, 60000);
+  }
+
+  /**
+   * Check if request exceeds rate limit
+   */
+  isRateLimited(
+    key: string,
+    maxRequests: number,
+    windowMs: number
+  ): boolean {
+    const now = Date.now();
+
+    if (!this.store[key]) {
+      this.store[key] = {
+        count: 1,
+        resetTime: now + windowMs,
+      };
+      return false;
+    }
+
+    const record = this.store[key];
+
+    // Reset if window has passed
+    if (now > record.resetTime) {
+      record.count = 1;
+      record.resetTime = now + windowMs;
+      return false;
+    }
+
+    // Increment and check limit
+    record.count++;
+    return record.count > maxRequests;
+  }
+
+  /**
+   * Get remaining requests
+   */
+  getRemaining(key: string, maxRequests: number): number {
+    const record = this.store[key];
+    if (!record) return maxRequests;
+    return Math.max(0, maxRequests - record.count);
+  }
+
+  /**
+   * Get reset time
+   */
+  getResetTime(key: string): number | null {
+    const record = this.store[key];
+    if (!record) return null;
+    return record.resetTime;
+  }
+
+  /**
+   * Clear a specific key
+   */
+  clear(key: string): void {
+    delete this.store[key];
+  }
+
+  /**
+   * Cleanup expired entries
+   */
+  private cleanup(): void {
+    const now = Date.now();
+    for (const key in this.store) {
+      if (this.store[key].resetTime < now) {
+        delete this.store[key];
+      }
+    }
+  }
+
+  /**
+   * Destroy the cleanup interval
+   */
+  destroy(): void {
+    clearInterval(this.cleanupInterval);
+  }
+}
+
+// Create global rate limiters
+const loginLimiter = new RateLimiter();
+const registerLimiter = new RateLimiter();
+const passwordResetLimiter = new RateLimiter();
+const emailCheckLimiter = new RateLimiter();
+const googleLoginLimiter = new RateLimiter();
+
+/**
+ * Get client IP address from request
+ */
+function getClientIp(req: Request): string {
+  return (
+    (req.headers['x-forwarded-for'] as string)?.split(',')[0] ||
+    (req.socket.remoteAddress as string) ||
+    'unknown'
+  );
+}
+
+/**
+ * Middleware: Rate limit login attempts
+ * 5 attempts per 15 minutes per IP
+ */
+export function rateLimitLogin(req: Request, res: Response, next: NextFunction) {
+  const ip = getClientIp(req);
+  const maxAttempts = 5;
+  const windowMs = 15 * 60 * 1000; // 15 minutes
+
+  if (loginLimiter.isRateLimited(ip, maxAttempts, windowMs)) {
+    const resetTime = loginLimiter.getResetTime(ip);
+    const retryAfter = resetTime ? Math.ceil((resetTime - Date.now()) / 1000) : 900;
+
+    return res.status(429).json({
+      error: `Too many login attempts. Please try again in ${retryAfter} seconds.`,
+      retryAfter,
+    });
+  }
+
+  // Add rate limit info to response
+  res.set({
+    'X-RateLimit-Limit': String(maxAttempts),
+    'X-RateLimit-Remaining': String(loginLimiter.getRemaining(ip, maxAttempts)),
+  });
+
+  next();
+}
+
+/**
+ * Middleware: Rate limit registration attempts
+ * 3 attempts per hour per IP
+ */
+export function rateLimitRegister(req: Request, res: Response, next: NextFunction) {
+  const ip = getClientIp(req);
+  const maxAttempts = 3;
+  const windowMs = 60 * 60 * 1000; // 1 hour
+
+  if (registerLimiter.isRateLimited(ip, maxAttempts, windowMs)) {
+    const resetTime = registerLimiter.getResetTime(ip);
+    const retryAfter = resetTime ? Math.ceil((resetTime - Date.now()) / 1000) : 3600;
+
+    return res.status(429).json({
+      error: `Too many registration attempts. Please try again in ${retryAfter} seconds.`,
+      retryAfter,
+    });
+  }
+
+  res.set({
+    'X-RateLimit-Limit': String(maxAttempts),
+    'X-RateLimit-Remaining': String(registerLimiter.getRemaining(ip, maxAttempts)),
+  });
+
+  next();
+}
+
+/**
+ * Middleware: Rate limit password reset requests
+ * 3 attempts per hour per email (using email from body)
+ */
+export function rateLimitPasswordReset(req: Request, res: Response, next: NextFunction) {
+  const email = (req.body.email || '').toLowerCase();
+  const maxAttempts = 3;
+  const windowMs = 60 * 60 * 1000; // 1 hour
+
+  // Use email as the key if available, otherwise use IP
+  const key = email || getClientIp(req);
+
+  if (passwordResetLimiter.isRateLimited(key, maxAttempts, windowMs)) {
+    const resetTime = passwordResetLimiter.getResetTime(key);
+    const retryAfter = resetTime ? Math.ceil((resetTime - Date.now()) / 1000) : 3600;
+
+    return res.status(429).json({
+      error: `Too many password reset requests. Please try again in ${retryAfter} seconds.`,
+      retryAfter,
+    });
+  }
+
+  res.set({
+    'X-RateLimit-Limit': String(maxAttempts),
+    'X-RateLimit-Remaining': String(passwordResetLimiter.getRemaining(key, maxAttempts)),
+  });
+
+  next();
+}
+
+/**
+ * Middleware: Rate limit email checks
+ * 10 attempts per minute per IP
+ */
+export function rateLimitEmailCheck(req: Request, res: Response, next: NextFunction) {
+  const ip = getClientIp(req);
+  const maxAttempts = 10;
+  const windowMs = 60 * 1000; // 1 minute
+
+  if (emailCheckLimiter.isRateLimited(ip, maxAttempts, windowMs)) {
+    const resetTime = emailCheckLimiter.getResetTime(ip);
+    const retryAfter = resetTime ? Math.ceil((resetTime - Date.now()) / 1000) : 60;
+
+    return res.status(429).json({
+      error: `Too many email checks. Please try again in ${retryAfter} seconds.`,
+      retryAfter,
+    });
+  }
+
+  res.set({
+    'X-RateLimit-Limit': String(maxAttempts),
+    'X-RateLimit-Remaining': String(emailCheckLimiter.getRemaining(ip, maxAttempts)),
+  });
+
+  next();
+}
+
+/**
+ * Middleware: Rate limit Google login attempts
+ * 10 attempts per minute per IP
+ */
+export function rateLimitGoogleLogin(req: Request, res: Response, next: NextFunction) {
+  const ip = getClientIp(req);
+  const maxAttempts = 10;
+  const windowMs = 60 * 1000; // 1 minute
+
+  if (googleLoginLimiter.isRateLimited(ip, maxAttempts, windowMs)) {
+    const resetTime = googleLoginLimiter.getResetTime(ip);
+    const retryAfter = resetTime ? Math.ceil((resetTime - Date.now()) / 1000) : 60;
+
+    return res.status(429).json({
+      error: `Too many login attempts. Please try again in ${retryAfter} seconds.`,
+      retryAfter,
+    });
+  }
+
+  res.set({
+    'X-RateLimit-Limit': String(maxAttempts),
+    'X-RateLimit-Remaining': String(googleLoginLimiter.getRemaining(ip, maxAttempts)),
+  });
+
+  next();
+}
+
+/**
+ * Cleanup function to clear all rate limiters
+ * Call this when shutting down the server
+ */
+export function cleanupRateLimiters(): void {
+  loginLimiter.destroy();
+  registerLimiter.destroy();
+  passwordResetLimiter.destroy();
+  emailCheckLimiter.destroy();
+  googleLoginLimiter.destroy();
+}

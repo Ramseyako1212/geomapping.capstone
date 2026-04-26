@@ -1,5 +1,3 @@
-'use client';
-
 import { MapPin, Phone, Mail, Clock, Star, Edit, ExternalLink } from "lucide-react";
 
 export default function ShopProfilePage() {
@@ -87,8 +85,8 @@ export default function ShopProfilePage() {
             { day: "Saturday", hours: "8:00 AM - 8:00 PM", today: false },
             { day: "Sunday", hours: "9:00 AM - 6:00 PM", today: false },
           ].map((schedule, index) => (
-            <div
-              key={index}
+            <div 
+              key={index} 
               className={`flex justify-between items-center p-3 rounded-xl ${schedule.today ? 'bg-teal-50' : 'bg-gray-50'}`}
             >
               <div className="flex items-center gap-2">
@@ -117,8 +115,8 @@ export default function ShopProfilePage() {
             { name: "Exterior Detail", popular: false },
             { name: "Full Detail", popular: false },
           ].map((service, index) => (
-            <div
-              key={index}
+            <div 
+              key={index} 
               className={`flex justify-between items-center p-3 rounded-xl ${service.popular ? 'bg-gradient-to-r from-teal-50 to-purple-50 border border-teal-200' : 'bg-gray-50'}`}
             >
               <div>

@@ -72,7 +72,7 @@ export default function AddWalkInPage() {
 
     toast.success(`${formData.customer} added to queue!`);
     setIsSubmitting(false);
-    router.push('/dashboard/operations');
+    router.push('/owner-dashboard/operations');
   };
 
   return (
@@ -81,7 +81,7 @@ export default function AddWalkInPage() {
       <div className="bg-white border-b border-gray-200 px-4 py-4">
         <div className="flex items-center gap-3">
           <button
-            onClick={() => router.push('/dashboard/operations')}
+            onClick={() => router.push('/owner-dashboard/operations')}
             className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
           >
             <ArrowLeft size={20} className="text-gray-600" />
@@ -257,7 +257,7 @@ export default function AddWalkInPage() {
           </button>
 
           <button
-            onClick={() => router.push('/dashboard/operations')}
+            onClick={() => router.push('/owner-dashboard/operations')}
             className="w-full bg-white border border-gray-300 text-gray-700 py-3 rounded-xl font-semibold active:scale-95 transition-transform"
           >
             Cancel

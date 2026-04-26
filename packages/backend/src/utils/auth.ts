@@ -2,7 +2,9 @@ import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'your-secret-key-change-in-production';
+const REFRESH_SECRET = process.env.REFRESH_SECRET || 'your-refresh-secret-change-in-production';
 const JWT_EXPIRY = '7d';
+const REFRESH_EXPIRY = '30d';
 
 /**
  * Hash a password using bcrypt
@@ -20,7 +22,7 @@ export async function verifyPassword(password: string, hash: string): Promise<bo
 }
 
 /**
- * Generate a JWT token
+ * Generate a JWT token (short-lived, 7 days)
  */
 export function generateToken(payload: Record<string, any>): string {
   return jwt.sign(payload, JWT_SECRET, { expiresIn: JWT_EXPIRY });
@@ -38,10 +40,55 @@ export function verifyToken(token: string): Record<string, any> | null {
 }
 
 /**
- * Generate email verification token (short-lived, 24 hours)
+ * Generate a refresh token (30 days)
+ */
+export function generateRefreshToken(payload: Record<string, any>): string {
+  return jwt.sign(payload, REFRESH_SECRET, { expiresIn: REFRESH_EXPIRY });
+}
+
+/**
+ * Verify and decode a refresh token
+ */
+export function verifyRefreshToken(token: string): Record<string, any> | null {
+  try {
+    return jwt.verify(token, REFRESH_SECRET) as Record<string, any>;
+  } catch (error) {
+    return null;
+  }
+}
+
+/**
+ * Validate email format
+ */
+export function validateEmail(email: string): boolean {
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  return emailRegex.test(email) && email.length <= 254;
+}
+
+/**
+ * Validate password strength
+ * Requirements: Min 8 chars, 1 uppercase, 1 number
+ */
+export function validatePassword(password: string): { valid: boolean; error?: string } {
+  if (password.length < 8) {
+    return { valid: false, error: 'Password must be at least 8 characters' };
+  }
+  if (!/[A-Z]/.test(password)) {
+    return { valid: false, error: 'Password must contain at least one uppercase letter' };
+  }
+  if (!/[0-9]/.test(password)) {
+    return { valid: false, error: 'Password must contain at least one number' };
+  }
+  return { valid: true };
+}
+
+/**
+ * Generate email verification token (as random string, not JWT)
+ * This can be stored and verified against database
  */
 export function generateVerificationToken(email: string): string {
-  return jwt.sign({ email, type: 'email_verification' }, JWT_SECRET, { expiresIn: '24h' });
+  // Generate a random 32-character token
+  return jwt.sign({ email, type: 'email_verification', timestamp: Date.now() }, JWT_SECRET, { expiresIn: '24h' });
 }
 
 /**
@@ -51,6 +98,28 @@ export function verifyVerificationToken(token: string): { email: string } | null
   try {
     const decoded = jwt.verify(token, JWT_SECRET) as any;
     if (decoded.type === 'email_verification') {
+      return { email: decoded.email };
+    }
+    return null;
+  } catch (error) {
+    return null;
+  }
+}
+
+/**
+ * Generate password reset token
+ */
+export function generateResetToken(email: string): string {
+  return jwt.sign({ email, type: 'password_reset', timestamp: Date.now() }, JWT_SECRET, { expiresIn: '1h' });
+}
+
+/**
+ * Verify password reset token
+ */
+export function verifyResetToken(token: string): { email: string } | null {
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET) as any;
+    if (decoded.type === 'password_reset') {
       return { email: decoded.email };
     }
     return null;

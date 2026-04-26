@@ -1,1 +1,32 @@
-node_modules
+# Dependencies
+node_modules/
+
+# Environment files — NEVER push these, they have passwords/keys
+.env
+.env.local
+.env.production
+packages/backend/.env
+
+# Compiled/built output — not needed in GitHub
+packages/backend/dist/
+apps/mobile-app/build/
+
+# Logs
+*.log
+packages/backend/backend_dev.log
+
+# Flutter
+apps/mobile-app/.dart_tool/
+apps/mobile-app/.flutter-plugins
+apps/mobile-app/.flutter-plugins-dependencies
+
+# Android build artifacts
+apps/mobile-app/android/.gradle/
+apps/mobile-app/android/app/build/
+
+# Google credentials — contains secret keys, don't upload
+apps/mobile-app/android/app/google-services.json
+
+# OS files
+.DS_Store
+Thumbs.db

@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/app/contexts/AuthContext';
-import { Store, MapPin, Phone, Mail, Clock, CheckCircle, AlertCircle, Upload, ArrowRight, ArrowLeft } from 'lucide-react';
+import { Store, Phone, Mail, Clock, CheckCircle, AlertCircle, ArrowRight, ArrowLeft } from 'lucide-react';
 import { toast } from 'sonner';
 
 interface ShopDetails {
@@ -18,6 +18,8 @@ interface ShopDetails {
   saturday: string;
   sunday: string;
   services: string[];
+  latitude: string;
+  longitude: string;
 }
 
 const availableServices = [
@@ -33,7 +35,7 @@ const availableServices = [
 
 export default function ShopSetupPage() {
   const router = useRouter();
-  const { updateRegistrationStatus } = useAuth();
+  const { user, token } = useAuth();
   const [step, setStep] = useState(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [details, setDetails] = useState<ShopDetails>({
@@ -47,9 +49,12 @@ export default function ShopSetupPage() {
     mondayFriday: '7:00 AM - 7:00 PM',
     saturday: '8:00 AM - 8:00 PM',
     sunday: '9:00 AM - 6:00 PM',
-    services: ['Basic Wash', 'Premium Wash']
+    services: ['Basic Wash', 'Premium Wash'],
+    latitude: '',
+    longitude: '',
   });
   const [errors, setErrors] = useState<Partial<Record<keyof ShopDetails, string>>>({});
+  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
 
   const validateStep = (currentStep: number) => {
     const newErrors: Partial<Record<keyof ShopDetails, string>> = {};
@@ -61,9 +66,13 @@ export default function ShopSetupPage() {
       if (!details.state.trim()) newErrors.state = 'State is required';
       if (!details.zip.trim()) newErrors.zip = 'ZIP code is required';
       else if (!/^\d{5}$/.test(details.zip)) newErrors.zip = 'Invalid ZIP code';
+      if (!details.latitude.trim()) newErrors.latitude = 'Latitude is required';
+      else if (Number(details.latitude) < -90 || Number(details.latitude) > 90) newErrors.latitude = 'Latitude must be between -90 and 90';
+      if (!details.longitude.trim()) newErrors.longitude = 'Longitude is required';
+      else if (Number(details.longitude) < -180 || Number(details.longitude) > 180) newErrors.longitude = 'Longitude must be between -180 and 180';
     } else if (currentStep === 2) {
       if (!details.phone.trim()) newErrors.phone = 'Phone number is required';
-      else if (!/^\d{3}-\d{3}-\d{4}$/.test(details.phone)) newErrors.phone = 'Format: 555-123-4567';
+      else if (details.phone.replace(/\D/g, '').length < 10) newErrors.phone = 'Phone number must be at least 10 digits';
       if (!details.email.trim()) newErrors.email = 'Email is required';
       else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(details.email)) newErrors.email = 'Invalid email';
     } else if (currentStep === 3) {
@@ -82,16 +91,43 @@ export default function ShopSetupPage() {
 
   const handleSubmit = async () => {
     if (!validateStep(step)) return;
+    if (!token || !user || user.role !== 'owner') {
+      toast.error('Owner authentication required. Please sign in again.');
+      router.push('/login');
+      return;
+    }
 
     setIsSubmitting(true);
 
-    // Simulate API submission
-    await new Promise(resolve => setTimeout(resolve, 2000));
+    try {
+      const response = await fetch(`${API_URL}/owners/shop-registration`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          shop_name: details.name.trim(),
+          shop_address: `${details.address.trim()}, ${details.city.trim()}, ${details.state.trim()} ${details.zip.trim()}`,
+          latitude: Number(details.latitude),
+          longitude: Number(details.longitude),
+          contact_number: details.phone.trim(),
+          business_permit_url: null,
+        }),
+      });
 
-    updateRegistrationStatus('pending');
-    toast.success('Shop details submitted for review!');
-    setIsSubmitting(false);
-    router.push('/pending-approval');
+      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(result.error || result.message || 'Failed to submit shop registration');
+      }
+
+      toast.success('Shop details submitted for admin approval.');
+      router.push('/pending-approval');
+    } catch (error: any) {
+      toast.error(error.message || 'Failed to submit shop details');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const toggleService = (service: string) => {
@@ -249,6 +285,51 @@ export default function ShopSetupPage() {
                     <span className="text-xs">{errors.zip}</span>
                   </div>
                 )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-sm font-semibold text-gray-700 mb-2">
+                    Latitude <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    value={details.latitude}
+                    onChange={(e) => setDetails({ ...details, latitude: e.target.value })}
+                    placeholder="10.3157"
+                    className={`w-full px-4 py-3 border-2 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 ${
+                      errors.latitude ? 'border-red-300' : 'border-gray-200'
+                    }`}
+                  />
+                  {errors.latitude && (
+                    <div className="flex items-center gap-1.5 mt-2 text-red-600">
+                      <AlertCircle size={14} />
+                      <span className="text-xs">{errors.latitude}</span>
+                    </div>
+                  )}
+                </div>
+                <div>
+                  <label className="block text-sm font-semibold text-gray-700 mb-2">
+                    Longitude <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    value={details.longitude}
+                    onChange={(e) => setDetails({ ...details, longitude: e.target.value })}
+                    placeholder="123.8854"
+                    className={`w-full px-4 py-3 border-2 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 ${
+                      errors.longitude ? 'border-red-300' : 'border-gray-200'
+                    }`}
+                  />
+                  {errors.longitude && (
+                    <div className="flex items-center gap-1.5 mt-2 text-red-600">
+                      <AlertCircle size={14} />
+                      <span className="text-xs">{errors.longitude}</span>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           )}

@@ -1,65 +1,97 @@
+"use client";
+
+import { useEffect, useState } from "react";
+
+type PendingShop = {
+  pending_id: string;
+  shop_name: string;
+  shop_address: string;
+  latitude: number;
+  longitude: number;
+  status: string;
+};
+
+type ApprovedShop = {
+  shop_id: string;
+  shop_name: string;
+  shop_address: string;
+  latitude: number;
+  longitude: number;
+  updated_at: string;
+};
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3002/api";
+
 export default function MapLayersPage() {
+  const [pending, setPending] = useState<PendingShop[]>([]);
+  const [approved, setApproved] = useState<ApprovedShop[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    const fetchMapData = async () => {
+      setLoading(true);
+      setError(null);
+      try {
+        const response = await fetch(`${API_URL}/admin/maps/shops`, { cache: "no-store" });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Failed to fetch map data");
+        setPending(data.pending || []);
+        setApproved(data.approved || []);
+      } catch (err: any) {
+        setError(err.message || "Failed to fetch map data");
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchMapData();
+  }, []);
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 p-8">
       <div className="flex justify-between items-center">
-        <h1 className="text-3xl font-bold text-gray-900">Map Layers Registration</h1>
+        <h1 className="text-3xl font-bold text-gray-900">Map Synchronization</h1>
       </div>
+
+      {loading ? <p className="text-sm text-gray-500">Loading map records...</p> : null}
+      {error ? <p className="text-sm text-red-600">{error}</p> : null}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-        
-        {/* Register Pee Station */}
         <div className="bg-white shadow-sm border border-gray-100 rounded-xl p-6">
-          <h2 className="text-xl font-bold text-green-700 mb-4">Register Public Pee Station</h2>
-          <form className="flex flex-col gap-4">
-            <div className="flex flex-col gap-1">
-              <label className="text-sm font-medium text-gray-700">Location Name</label>
-              <input type="text" placeholder="e.g., Gas Station Restroom" className="border px-3 py-2 rounded-lg outline-none focus:ring-2 focus:border-blue-500 transition"/>
-            </div>
-            
-            <div className="flex gap-4">
-              <div className="flex flex-col gap-1 flex-1">
-                <label className="text-sm font-medium text-gray-700">Latitude</label>
-                <input type="text" placeholder="14.5995" className="border px-3 py-2 rounded-lg outline-none focus:ring-2 focus:border-blue-500 transition"/>
+          <h2 className="text-xl font-bold text-amber-700 mb-4">Pending Shop Markers (Admin Only)</h2>
+          <div className="space-y-3">
+            {pending.length === 0 ? <p className="text-sm text-gray-500">No pending registrations.</p> : null}
+            {pending.map((item) => (
+              <div key={item.pending_id} className="border rounded-lg p-3">
+                <div className="font-semibold text-gray-900">{item.shop_name}</div>
+                <div className="text-xs text-gray-500">{item.shop_address}</div>
+                <div className="text-xs text-gray-500">
+                  {item.latitude}, {item.longitude}
+                </div>
+                <div className="text-xs text-amber-700 uppercase font-bold mt-1">{item.status}</div>
               </div>
-              <div className="flex flex-col gap-1 flex-1">
-                <label className="text-sm font-medium text-gray-700">Longitude</label>
-                <input type="text" placeholder="120.9842" className="border px-3 py-2 rounded-lg outline-none focus:ring-2 focus:border-blue-500 transition"/>
-              </div>
-            </div>
-
-            <button type="button" className="bg-green-600 hover:bg-green-700 text-white font-medium py-2 rounded-lg mt-2">
-              Save Pee Station
-            </button>
-          </form>
+            ))}
+          </div>
         </div>
 
-        {/* Register Pisonet */}
         <div className="bg-white shadow-sm border border-gray-100 rounded-xl p-6">
-          <h2 className="text-xl font-bold text-blue-700 mb-4">Register Pisonet / Self-Service Wash</h2>
-          <form className="flex flex-col gap-4">
-            <div className="flex flex-col gap-1">
-              <label className="text-sm font-medium text-gray-700">Business Name</label>
-              <input type="text" placeholder="e.g., Coinslot Carwash Hub" className="border px-3 py-2 rounded-lg outline-none focus:ring-2 focus:border-blue-500 transition"/>
-            </div>
-            
-            <div className="flex gap-4">
-              <div className="flex flex-col gap-1 flex-1">
-                <label className="text-sm font-medium text-gray-700">Latitude</label>
-                <input type="text" placeholder="14.5995" className="border px-3 py-2 rounded-lg outline-none focus:ring-2 focus:border-blue-500 transition"/>
+          <h2 className="text-xl font-bold text-green-700 mb-4">Approved Shop Markers (Admin + User Map)</h2>
+          <div className="space-y-3">
+            {approved.length === 0 ? <p className="text-sm text-gray-500">No approved shops yet.</p> : null}
+            {approved.map((item) => (
+              <div key={item.shop_id} className="border rounded-lg p-3">
+                <div className="font-semibold text-gray-900">{item.shop_name}</div>
+                <div className="text-xs text-gray-500">{item.shop_address}</div>
+                <div className="text-xs text-gray-500">
+                  {item.latitude}, {item.longitude}
+                </div>
+                <div className="text-xs text-green-700 uppercase font-bold mt-1">approved</div>
               </div>
-              <div className="flex flex-col gap-1 flex-1">
-                <label className="text-sm font-medium text-gray-700">Longitude</label>
-                <input type="text" placeholder="120.9842" className="border px-3 py-2 rounded-lg outline-none focus:ring-2 focus:border-blue-500 transition"/>
-              </div>
-            </div>
-
-            <button type="button" className="bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 rounded-lg mt-2">
-              Save Self-Service Location
-            </button>
-          </form>
+            ))}
+          </div>
         </div>
       </div>
-
     </div>
   );
 }

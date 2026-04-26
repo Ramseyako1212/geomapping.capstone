@@ -8,8 +8,9 @@ class BackendConfig {
       'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxqdWlpb2RoZHN0aW90dGh3eHRuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYyMjg3NzEsImV4cCI6MjA5MTgwNDc3MX0.PD6M-sDwfbRum_RtzBgUsPoEc5WLFMLWYstSDncdR7w';
 
   // Backend Server Configuration
+  // ⚠️ Update this IP if your machine's local IP changes (run `ipconfig` to check)
   static const String apiBaseUrl =
-      'http://192.168.56.1:3001/api';
+      'http://192.168.1.4:3001/api';
 
   // Platform-specific configurations
   static String getApiUrl({String path = ''}) {

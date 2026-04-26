@@ -8,7 +8,7 @@ import { toast } from 'sonner';
 
 export default function PendingApprovalPage() {
   const router = useRouter();
-  const { user, updateRegistrationStatus, logout } = useAuth();
+  const { user, logout } = useAuth();
   const [isSimulating, setIsSimulating] = useState(false);
 
   // Simulate approval/rejection for demo purposes
@@ -17,11 +17,9 @@ export default function PendingApprovalPage() {
     await new Promise(resolve => setTimeout(resolve, 2000));
 
     if (approved) {
-      updateRegistrationStatus('approved');
       toast.success('Your shop has been approved!');
       router.push('/approval-success');
     } else {
-      updateRegistrationStatus('rejected');
       toast.error('Your registration was not approved');
       router.push('/approval-rejected');
     }

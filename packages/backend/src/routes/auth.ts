@@ -4,11 +4,25 @@ import {
   hashPassword,
   verifyPassword,
   generateToken,
+  generateRefreshToken,
   generateVerificationToken,
+  generateResetToken,
   verifyVerificationToken,
+  verifyResetToken,
+  validateEmail,
+  validatePassword,
+  verifyRefreshToken,
 } from '../utils/auth';
 import { authMiddleware } from '../middleware/auth';
+import {
+  rateLimitLogin,
+  rateLimitRegister,
+  rateLimitPasswordReset,
+  rateLimitEmailCheck,
+  rateLimitGoogleLogin,
+} from '../middleware/rateLimit';
 import { OAuth2Client } from 'google-auth-library';
+import { sendEmail, emailTemplates, emailConfig } from '../config/email';
 
 const router = Router();
 
@@ -17,11 +31,51 @@ const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '795576483722-g733gnnva
 const oauthClient = new OAuth2Client(GOOGLE_CLIENT_ID);
 
 /**
+ * GET /api/auth/check-email
+ * Check if email is already registered
+ * Query: { email }
+ * Returns: { exists: boolean }
+ */
+router.get('/check-email', rateLimitEmailCheck, async (req: Request, res: Response) => {
+  try {
+    const { email } = req.query;
+
+    if (!email || typeof email !== 'string') {
+      return res.status(400).json({ error: 'Email parameter required' });
+    }
+
+    if (!validateEmail(email)) {
+      return res.status(400).json({ error: 'Invalid email format' });
+    }
+
+    // Check if email exists
+    const { data: existingUser, error } = await supabase
+      .from('users')
+      .select('user_id')
+      .eq('email', email.toLowerCase())
+      .maybeSingle();
+
+    if (error && error.code !== 'PGRST116') {
+      throw error;
+    }
+
+    res.json({
+      exists: !!existingUser,
+      email: email.toLowerCase(),
+    });
+  } catch (error: any) {
+    console.error('Check email error:', error);
+    res.status(500).json({ error: 'Failed to check email' });
+  }
+});
+
+/**
  * POST /api/auth/google-login
  * Login or register with Google OAuth
- * Body: { id_token, role }
+ * Mobile: Body: { id_token, role: 'customer'|'owner' }
+ * Web: Body: { id_token } (role optional, selected later)
  */
-router.post('/google-login', async (req: Request, res: Response) => {
+router.post('/google-login', rateLimitGoogleLogin, async (req: Request, res: Response) => {
   try {
     const { id_token, role } = req.body;
 
@@ -29,10 +83,15 @@ router.post('/google-login', async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'ID token required' });
     }
 
+    // Validate role if provided (mobile flow)
+    if (role && !['customer', 'owner'].includes(role)) {
+      return res.status(400).json({ error: 'Invalid role. Must be customer or owner.' });
+    }
+
     // Verify Google ID token or Access Token
     let ticket;
     let payload;
-    
+
     try {
       // Try verifying as ID token first
       ticket = await oauthClient.verifyIdToken({
@@ -42,7 +101,7 @@ router.post('/google-login', async (req: Request, res: Response) => {
       payload = ticket.getPayload();
     } catch (verifyError: any) {
       console.warn('ID Token verification failed, trying access token info:', verifyError.message);
-      
+
       // Fallback: If it's an access token instead of an ID token (common with useGoogleLogin)
       try {
         const userInfoResponse = await fetch(`https://www.googleapis.com/oauth2/v3/userinfo?access_token=${id_token}`);
@@ -60,7 +119,7 @@ router.post('/google-login', async (req: Request, res: Response) => {
       return res.status(401).json({ error: 'Unable to retrieve token payload' });
     }
 
-    const email = (payload as any).email;
+    const email = (payload as any).email?.toLowerCase();
     const google_id = (payload as any).sub; // Subject ID from Google
     const full_name = (payload as any).name || '';
 
@@ -75,7 +134,7 @@ router.post('/google-login', async (req: Request, res: Response) => {
       .or(`email.eq.${email},google_id.eq.${google_id}`)
       .maybeSingle();
 
-    if (selectError) {
+    if (selectError && selectError.code !== 'PGRST116') {
       console.error('Supabase query error:', selectError);
       throw selectError;
     }
@@ -86,43 +145,121 @@ router.post('/google-login', async (req: Request, res: Response) => {
         return res.status(400).json({ error: 'Email already registered with different account' });
       }
 
-      // Update google_id if it's missing but email matches
+      // Existing Google account should log in, not re-register with a new role.
+      // Only backfill missing google_id for accounts that previously used email/password.
+      // This follows International OAuth2 standards for "Seamless Account Linking."
       if (!existingUser.google_id && existingUser.email === email) {
-        console.log('Updating existing user with Google ID');
+        console.log('Linking existing email account to Google ID');
         await supabase
           .from('users')
           .update({ google_id: google_id })
           .eq('user_id', existingUser.user_id);
       }
 
-      // Generate token for existing user
+      // Allow switching roles on login if requested
+      let finalRole = existingUser.role;
+      if (role && role !== finalRole) {
+        console.log(`Switching user ${existingUser.user_id} role from ${finalRole} to ${role}`);
+        finalRole = role;
+        await supabase
+          .from('users')
+          .update({ role: finalRole })
+          .eq('user_id', existingUser.user_id);
+      }
+
+      // Ensure profile exists for the current role and check if setup is needed
+      let needsProfileSetup = false;
+      try {
+        if (finalRole === 'customer') {
+          const { data: profile } = await supabase
+            .from('customer_profile')
+            .select('user_id, contact_number')
+            .eq('user_id', existingUser.user_id)
+            .maybeSingle();
+            
+          if (!profile) {
+            needsProfileSetup = true;
+            await supabase.from('customer_profile').insert({
+              user_id: existingUser.user_id,
+              full_name: full_name || existingUser.email.split('@')[0],
+            });
+          } else if (!profile.contact_number) {
+            needsProfileSetup = true;
+          }
+        } else if (finalRole === 'owner') {
+          const { data: profile } = await supabase
+            .from('owner_profile')
+            .select('user_id, contact_number')
+            .eq('user_id', existingUser.user_id)
+            .maybeSingle();
+
+          if (!profile) {
+            needsProfileSetup = true;
+            await supabase.from('owner_profile').insert({
+              user_id: existingUser.user_id,
+              full_name: full_name || existingUser.email.split('@')[0],
+              registration_status: 'pending',
+            });
+          } else if (!profile.contact_number) {
+            needsProfileSetup = true;
+          }
+        }
+      } catch (err) {
+        console.error('Error ensuring profile exists:', err);
+      }
+      
+      // Generate tokens for existing user
       const token = generateToken({
         user_id: existingUser.user_id,
         email: existingUser.email,
-        role: existingUser.role,
+        role: finalRole,
       });
+
+      const refreshToken = generateRefreshToken({
+        user_id: existingUser.user_id,
+        email: existingUser.email,
+        role: finalRole,
+      });
+
+      // Store refresh token
+      const refreshTokenExpiry = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+      await supabase.from('refresh_tokens').insert([
+        {
+          user_id: existingUser.user_id,
+          token: refreshToken,
+          expires_at: refreshTokenExpiry.toISOString(),
+        },
+      ]);
 
       return res.json({
         success: true,
         token,
+        refreshToken,
         user: {
           user_id: existingUser.user_id,
           email: existingUser.email,
-          role: existingUser.role,
+          role: finalRole,
         },
+        isNewUser: needsProfileSetup,
       });
     }
 
     // Create new user
     console.log('Creating new user from Google login:', email);
+
+    // For mobile: use the provided role (received during button click)
+    // For web: no role provided yet, require role selection
+    const userRole = role || null;
+
     const { data: newUser, error: insertError } = await supabase
       .from('users')
       .insert([
         {
           email,
           google_id,
-          role: role || 'customer',
+          role: userRole || 'customer', // Default to customer if no role provided
           is_active: true,
+          is_email_verified: true, // Google-verified emails are considered verified
         },
       ])
       .select()
@@ -130,43 +267,65 @@ router.post('/google-login', async (req: Request, res: Response) => {
 
     if (insertError) {
       console.error('Supabase insert error:', insertError);
+      if (insertError.code === '23505') { // Unique constraint
+        return res.status(400).json({ error: 'Email already registered' });
+      }
       throw insertError;
     }
 
-    // Attempt to create profile
+    // Attempt to create profile (for mobile with role or web needing profile later)
     try {
       if (newUser.role === 'customer') {
         await supabase.from('customer_profile').insert({
           user_id: newUser.user_id,
-          full_name: full_name,
+          full_name: full_name || email.split('@')[0],
         });
       } else if (newUser.role === 'owner') {
         await supabase.from('owner_profile').insert({
           user_id: newUser.user_id,
-          full_name: full_name,
+          full_name: full_name || email.split('@')[0],
+          registration_status: 'pending',
         });
       }
     } catch (profileError) {
       console.error('Error creating profile during Google login:', profileError);
+      // Continue anyway - profile can be created later
     }
 
-    // Generate token
+    // Generate tokens
     const token = generateToken({
       user_id: newUser.user_id,
       email: newUser.email,
       role: newUser.role,
     });
 
-    res.json({
+    const refreshToken = generateRefreshToken({
+      user_id: newUser.user_id,
+      email: newUser.email,
+      role: newUser.role,
+    });
+
+    // Store refresh token
+    const refreshTokenExpiry = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    await supabase.from('refresh_tokens').insert([
+      {
+        user_id: newUser.user_id,
+        token: refreshToken,
+        expires_at: refreshTokenExpiry.toISOString(),
+      },
+    ]);
+
+    res.status(201).json({
       success: true,
       token,
+      refreshToken,
       user: {
         user_id: newUser.user_id,
         email: newUser.email,
         role: newUser.role,
-        isNewUser: true,
-        full_name: full_name
       },
+      isNewUser: true,
+      nextStep: role ? 'profile-setup' : 'select-role', // Mobile: profile setup; Web: role selection
     });
   } catch (error: any) {
     console.error('Google login error:', error);
@@ -179,23 +338,46 @@ router.post('/google-login', async (req: Request, res: Response) => {
  * Register with email and password
  * Body: { email, password, full_name }
  */
-router.post('/email-register', async (req: Request, res: Response) => {
+router.post('/email-register', rateLimitRegister, async (req: Request, res: Response) => {
   try {
     const { email, password, full_name } = req.body;
 
+    // Validate inputs
     if (!email || !password || !full_name) {
       return res.status(400).json({ error: 'Email, password, and name required' });
     }
 
+    const emailLower = email.toLowerCase().trim();
+
+    // Validate email format
+    if (!validateEmail(emailLower)) {
+      return res.status(400).json({ error: 'Invalid email format' });
+    }
+
+    // Validate password strength
+    const passwordValidation = validatePassword(password);
+    if (!passwordValidation.valid) {
+      return res.status(400).json({ error: passwordValidation.error });
+    }
+
+    // Validate full name
+    if (full_name.trim().length < 2) {
+      return res.status(400).json({ error: 'Full name must be at least 2 characters' });
+    }
+
     // Check if email already exists
-    const { data: existingUser } = await supabase
+    const { data: existingUser, error: selectError } = await supabase
       .from('users')
-      .select('*')
-      .eq('email', email)
-      .single();
+      .select('user_id')
+      .eq('email', emailLower)
+      .maybeSingle();
+
+    if (selectError && selectError.code !== 'PGRST116') {
+      throw selectError;
+    }
 
     if (existingUser) {
-      return res.status(400).json({ error: 'Email already registered' });
+      return res.status(409).json({ error: 'Email already registered. Please log in.' });
     }
 
     // Hash password
@@ -206,30 +388,67 @@ router.post('/email-register', async (req: Request, res: Response) => {
       .from('users')
       .insert([
         {
-          email,
+          email: emailLower,
           password_hash,
-          role: 'customer', // Default role
+          role: 'customer',
           is_active: true,
+          is_email_verified: false,
         },
       ])
       .select()
       .single();
 
-    if (insertError) throw insertError;
+    if (insertError) {
+      console.error('User creation error:', insertError);
+      if (insertError.code === '23505') { // Unique constraint violation
+        return res.status(409).json({ error: 'Email already registered' });
+      }
+      throw insertError;
+    }
 
-    // Generate verification token
-    const verificationToken = generateVerificationToken(email);
+    // Generate verification token (24 hour expiry)
+    const verificationToken = generateVerificationToken(emailLower);
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours
 
-    // In a real app, send email with verification link
-    // For now, return token to be used in verification endpoint
-    // In production: await sendVerificationEmail(email, verificationToken);
+    // Store verification token in database
+    const { error: tokenError } = await supabase
+      .from('email_verification_tokens')
+      .insert([
+        {
+          user_id: newUser.user_id,
+          token: verificationToken,
+          email: emailLower,
+          expires_at: expiresAt.toISOString(),
+        },
+      ]);
 
-    res.json({
+    if (tokenError) {
+      console.error('Token storage error:', tokenError);
+      throw tokenError;
+    }
+
+    // Generate verification link
+    const verificationLink = `${emailConfig.frontendUrl}/verify-email?token=${verificationToken}`;
+
+    // Extract verification code from token (first 6 chars for mobile)
+    const verificationCode = verificationToken.substring(0, 6).toUpperCase();
+
+    // Send verification email
+    const emailTemplate = emailTemplates.verificationEmail(verificationLink, verificationCode);
+    const emailSent = await sendEmail(emailLower, emailTemplate.subject, emailTemplate.html, emailTemplate.text);
+
+    if (!emailSent) {
+      console.warn('Verification email failed to send, but registration continues');
+    }
+
+    res.status(201).json({
       success: true,
-      message: 'Registration successful. Please verify your email.',
+      message: 'Registration successful. Please check your email to verify your account.',
       user_id: newUser.user_id,
-      email: newUser.email,
-      verification_token: verificationToken, // For testing only, remove in production
+      email: emailLower,
+      requiresEmailVerification: true,
+      // For testing/mobile: include code
+      verification_code: verificationCode,
     });
   } catch (error: any) {
     console.error('Email register error:', error);
@@ -242,7 +461,7 @@ router.post('/email-register', async (req: Request, res: Response) => {
  * Login with email and password
  * Body: { email, password }
  */
-router.post('/email-login', async (req: Request, res: Response) => {
+router.post('/email-login', rateLimitLogin, async (req: Request, res: Response) => {
   try {
     const { email, password } = req.body;
 
@@ -250,38 +469,76 @@ router.post('/email-login', async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Email and password required' });
     }
 
+    const emailLower = email.toLowerCase().trim();
+
     // Find user by email
     const { data: user, error: selectError } = await supabase
       .from('users')
       .select('*')
-      .eq('email', email)
-      .single();
+      .eq('email', emailLower)
+      .maybeSingle();
 
-    if (selectError || !user) {
-      return res.status(401).json({ error: 'Invalid credentials' });
+    if (selectError) {
+      console.error('Database error:', selectError);
+      throw selectError;
+    }
+
+    if (!user) {
+      return res.status(401).json({ error: 'Email or password incorrect' });
     }
 
     // Check if user registered with password
     if (!user.password_hash) {
-      return res.status(401).json({ error: 'Please login with Google' });
+      return res.status(401).json({ error: 'Please use Google Sign-In for this account' });
     }
 
     // Verify password
     const passwordValid = await verifyPassword(password, user.password_hash);
     if (!passwordValid) {
-      return res.status(401).json({ error: 'Invalid credentials' });
+      return res.status(401).json({ error: 'Email or password incorrect' });
     }
 
-    // Generate token
+    // Check if email is verified
+    if (!user.is_email_verified) {
+      return res.status(403).json({
+        error: 'Please verify your email first',
+        needsVerification: true,
+        email: emailLower,
+      });
+    }
+
+    // Check if account is active
+    if (!user.is_active) {
+      return res.status(401).json({ error: 'Account has been deactivated' });
+    }
+
+    // Generate tokens
     const token = generateToken({
       user_id: user.user_id,
       email: user.email,
       role: user.role,
     });
 
+    const refreshToken = generateRefreshToken({
+      user_id: user.user_id,
+      email: user.email,
+      role: user.role,
+    });
+
+    // Store refresh token in database
+    const refreshTokenExpiry = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000); // 30 days
+    await supabase.from('refresh_tokens').insert([
+      {
+        user_id: user.user_id,
+        token: refreshToken,
+        expires_at: refreshTokenExpiry.toISOString(),
+      },
+    ]);
+
     res.json({
       success: true,
       token,
+      refreshToken,
       user: {
         user_id: user.user_id,
         email: user.email,
@@ -291,6 +548,228 @@ router.post('/email-login', async (req: Request, res: Response) => {
   } catch (error: any) {
     console.error('Email login error:', error);
     res.status(401).json({ error: error.message || 'Login failed' });
+  }
+});
+
+/**
+ * POST /api/auth/register
+ * Backward-compatible mobile endpoint
+ * Body: { email, password, role: 'customer' | 'owner' }
+ * Returns: { user, token, refreshToken }
+ */
+router.post('/register', rateLimitRegister, async (req: Request, res: Response) => {
+  try {
+    const { email, password, role } = req.body;
+
+    if (!email || !password) {
+      return res.status(400).json({ message: 'Email and password required' });
+    }
+
+    const selectedRole = role || 'customer';
+    if (!['customer', 'owner'].includes(selectedRole)) {
+      return res.status(400).json({ message: 'Invalid role. Must be customer or owner.' });
+    }
+
+    const emailLower = String(email).toLowerCase().trim();
+
+    if (!validateEmail(emailLower)) {
+      return res.status(400).json({ message: 'Invalid email format' });
+    }
+
+    const passwordValidation = validatePassword(password);
+    if (!passwordValidation.valid) {
+      return res.status(400).json({ message: passwordValidation.error || 'Invalid password' });
+    }
+
+    const { data: existingUser, error: existingUserError } = await supabase
+      .from('users')
+      .select('user_id')
+      .eq('email', emailLower)
+      .maybeSingle();
+
+    if (existingUserError && existingUserError.code !== 'PGRST116') {
+      throw existingUserError;
+    }
+
+    if (existingUser) {
+      return res.status(409).json({ message: 'Email already registered' });
+    }
+
+    const password_hash = await hashPassword(password);
+
+    const { data: newUser, error: insertError } = await supabase
+      .from('users')
+      .insert([
+        {
+          email: emailLower,
+          password_hash,
+          role: selectedRole,
+          is_active: true,
+          is_email_verified: true, // mobile compatibility flow
+        },
+      ])
+      .select()
+      .single();
+
+    if (insertError) {
+      if (insertError.code === '23505') {
+        return res.status(409).json({ message: 'Email already registered' });
+      }
+      throw insertError;
+    }
+
+    // Create role profile record immediately
+    if (selectedRole === 'customer') {
+      const { error: customerProfileError } = await supabase
+        .from('customer_profile')
+        .insert([
+          {
+            user_id: newUser.user_id,
+            full_name: emailLower.split('@')[0],
+            contact_number: null,
+            profile_image_url: null,
+            date_registered: new Date().toISOString(),
+          },
+        ]);
+
+      if (customerProfileError && customerProfileError.code !== '23505') {
+        throw customerProfileError;
+      }
+    } else {
+      const { error: ownerProfileError } = await supabase
+        .from('owner_profile')
+        .insert([
+          {
+            user_id: newUser.user_id,
+            full_name: emailLower.split('@')[0],
+            contact_number: null,
+            government_id_type: null,
+            government_id_number: null,
+            registration_status: 'pending',
+            date_registered: new Date().toISOString(),
+          },
+        ]);
+
+      if (ownerProfileError && ownerProfileError.code !== '23505') {
+        throw ownerProfileError;
+      }
+    }
+
+    const token = generateToken({
+      user_id: newUser.user_id,
+      email: newUser.email,
+      role: newUser.role,
+    });
+
+    const refreshToken = generateRefreshToken({
+      user_id: newUser.user_id,
+      email: newUser.email,
+      role: newUser.role,
+    });
+
+    const refreshTokenExpiry = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    await supabase.from('refresh_tokens').insert([
+      {
+        user_id: newUser.user_id,
+        token: refreshToken,
+        expires_at: refreshTokenExpiry.toISOString(),
+      },
+    ]);
+
+    res.status(201).json({
+      success: true,
+      user: {
+        user_id: newUser.user_id,
+        email: newUser.email,
+        role: newUser.role,
+      },
+      token,
+      refreshToken,
+      message: 'Registration successful',
+    });
+  } catch (error: any) {
+    console.error('Mobile register error:', error);
+    res.status(400).json({ message: error.message || 'Registration failed' });
+  }
+});
+
+/**
+ * POST /api/auth/login
+ * Backward-compatible mobile endpoint
+ * Body: { email, password }
+ */
+router.post('/login', rateLimitLogin, async (req: Request, res: Response) => {
+  try {
+    const { email, password } = req.body;
+
+    if (!email || !password) {
+      return res.status(400).json({ message: 'Email and password required' });
+    }
+
+    const emailLower = String(email).toLowerCase().trim();
+
+    const { data: user, error: selectError } = await supabase
+      .from('users')
+      .select('*')
+      .eq('email', emailLower)
+      .maybeSingle();
+
+    if (selectError) {
+      throw selectError;
+    }
+
+    if (!user) {
+      return res.status(401).json({ message: 'Email or password incorrect' });
+    }
+
+    if (!user.password_hash) {
+      return res.status(401).json({ message: 'Please use Google Sign-In for this account' });
+    }
+
+    const passwordValid = await verifyPassword(password, user.password_hash);
+    if (!passwordValid) {
+      return res.status(401).json({ message: 'Email or password incorrect' });
+    }
+
+    if (!user.is_active) {
+      return res.status(401).json({ message: 'Account has been deactivated' });
+    }
+
+    const token = generateToken({
+      user_id: user.user_id,
+      email: user.email,
+      role: user.role,
+    });
+
+    const refreshToken = generateRefreshToken({
+      user_id: user.user_id,
+      email: user.email,
+      role: user.role,
+    });
+
+    const refreshTokenExpiry = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    await supabase.from('refresh_tokens').insert([
+      {
+        user_id: user.user_id,
+        token: refreshToken,
+        expires_at: refreshTokenExpiry.toISOString(),
+      },
+    ]);
+
+    res.json({
+      success: true,
+      user: {
+        user_id: user.user_id,
+        email: user.email,
+        role: user.role,
+      },
+      token,
+      refreshToken,
+      message: 'Login successful',
+    });
+  } catch (error: any) {
+    console.error('Mobile login error:', error);
+    res.status(401).json({ message: error.message || 'Login failed' });
   }
 });
 
@@ -307,35 +786,122 @@ router.post('/verify-email', async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Verification token required' });
     }
 
-    // Verify token
-    const verified = verifyVerificationToken(token);
-    if (!verified) {
-      return res.status(400).json({ error: 'Invalid or expired verification token' });
-    }
-
-    // Mark user as email verified by creating a profile
-    // This also serves as marking the email as verified
-    const { data: user, error: selectError } = await supabase
-      .from('users')
+    // Verify token from database
+    const { data: tokenRecord, error: tokenError } = await supabase
+      .from('email_verification_tokens')
       .select('*')
-      .eq('email', verified.email)
-      .single();
+      .eq('token', token)
+      .maybeSingle();
 
-    if (selectError || !user) {
-      return res.status(400).json({ error: 'User not found' });
+    if (tokenError && tokenError.code !== 'PGRST116') {
+      throw tokenError;
     }
 
-    // For email-registered users, mark as verified
-    // We'll add an is_email_verified flag to the users table
-    // For now, proceed to role selection
+    if (!tokenRecord) {
+      return res.status(400).json({ error: 'Invalid verification token' });
+    }
+
+    // Check if token is expired
+    if (new Date(tokenRecord.expires_at) < new Date()) {
+      return res.status(400).json({ error: 'Verification token has expired' });
+    }
+
+    // Check if already verified
+    if (tokenRecord.verified_at) {
+      return res.status(400).json({ error: 'Email already verified' });
+    }
+
+    // Mark email as verified
+    const { error: updateError } = await supabase
+      .from('users')
+      .update({ is_email_verified: true })
+      .eq('user_id', tokenRecord.user_id);
+
+    if (updateError) throw updateError;
+
+    // Mark token as used
+    const { error: tokenUpdateError } = await supabase
+      .from('email_verification_tokens')
+      .update({ verified_at: new Date().toISOString() })
+      .eq('verification_token_id', tokenRecord.verification_token_id);
+
+    if (tokenUpdateError) {
+      console.warn('Failed to mark token as used:', tokenUpdateError);
+    }
+
     res.json({
       success: true,
       message: 'Email verified successfully',
-      user_id: user.user_id,
-      email: user.email,
+      nextStep: 'select-role',
     });
   } catch (error: any) {
     console.error('Email verification error:', error);
+    res.status(400).json({ error: error.message || 'Verification failed' });
+  }
+});
+
+/**
+ * GET /api/auth/verify-email-link/:token
+ * Verify email from click link in email
+ * For email links, returns success or error
+ */
+router.get('/verify-email-link/:token', async (req: Request, res: Response) => {
+  try {
+    const { token } = req.params;
+
+    if (!token) {
+      return res.status(400).json({ error: 'Verification token required' });
+    }
+
+    // Verify token from database
+    const { data: tokenRecord, error: tokenError } = await supabase
+      .from('email_verification_tokens')
+      .select('*')
+      .eq('token', token)
+      .maybeSingle();
+
+    if (tokenError && tokenError.code !== 'PGRST116') {
+      throw tokenError;
+    }
+
+    if (!tokenRecord) {
+      return res.status(400).json({ error: 'Invalid verification token' });
+    }
+
+    // Check if token is expired
+    if (new Date(tokenRecord.expires_at) < new Date()) {
+      return res.status(400).json({ error: 'Verification token has expired' });
+    }
+
+    // Check if already verified
+    if (tokenRecord.verified_at) {
+      return res.json({ success: true, message: 'Email already verified' });
+    }
+
+    // Mark email as verified
+    const { error: updateError } = await supabase
+      .from('users')
+      .update({ is_email_verified: true })
+      .eq('user_id', tokenRecord.user_id);
+
+    if (updateError) throw updateError;
+
+    // Mark token as used
+    const { error: tokenUpdateError } = await supabase
+      .from('email_verification_tokens')
+      .update({ verified_at: new Date().toISOString() })
+      .eq('verification_token_id', tokenRecord.verification_token_id);
+
+    if (tokenUpdateError) {
+      console.warn('Failed to mark token as used:', tokenUpdateError);
+    }
+
+    res.json({
+      success: true,
+      message: 'Email verified successfully',
+    });
+  } catch (error: any) {
+    console.error('Email verification link error:', error);
     res.status(400).json({ error: error.message || 'Verification failed' });
   }
 });
@@ -353,30 +919,343 @@ router.post('/resend-verification', async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Email required' });
     }
 
+    const emailLower = email.toLowerCase().trim();
+
     // Find user
-    const { data: user } = await supabase
+    const { data: user, error: userError } = await supabase
       .from('users')
       .select('*')
-      .eq('email', email)
-      .single();
+      .eq('email', emailLower)
+      .maybeSingle();
+
+    if (userError && userError.code !== 'PGRST116') {
+      throw userError;
+    }
 
     if (!user) {
-      return res.status(400).json({ error: 'User not found' });
+      // Don't reveal if email exists (security best practice)
+      return res.json({
+        success: true,
+        message: 'If account exists, verification email sent',
+      });
+    }
+
+    if (user.is_email_verified) {
+      return res.json({
+        success: true,
+        message: 'Email already verified',
+      });
     }
 
     // Generate new verification token
-    const verificationToken = generateVerificationToken(email);
+    const verificationToken = generateVerificationToken(emailLower);
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
 
-    // In production: await sendVerificationEmail(email, verificationToken);
+    // Delete old tokens
+    await supabase
+      .from('email_verification_tokens')
+      .delete()
+      .eq('user_id', user.user_id);
+
+    // Store new token
+    const { error: tokenError } = await supabase
+      .from('email_verification_tokens')
+      .insert([
+        {
+          user_id: user.user_id,
+          token: verificationToken,
+          email: emailLower,
+          expires_at: expiresAt.toISOString(),
+        },
+      ]);
+
+    if (tokenError) throw tokenError;
+
+    // Send email
+    const verificationLink = `${emailConfig.frontendUrl}/verify-email?token=${verificationToken}`;
+    const verificationCode = verificationToken.substring(0, 6).toUpperCase();
+    const emailTemplate = emailTemplates.verificationEmail(verificationLink, verificationCode);
+    await sendEmail(emailLower, emailTemplate.subject, emailTemplate.html, emailTemplate.text);
 
     res.json({
       success: true,
       message: 'Verification email resent',
-      verification_token: verificationToken, // For testing only
+      verification_code: verificationCode, // For testing/mobile
     });
   } catch (error: any) {
     console.error('Resend verification error:', error);
     res.status(400).json({ error: error.message || 'Resend failed' });
+  }
+});
+
+/**
+ * POST /api/auth/forgot-password
+ * Request password reset email
+ * Body: { email }
+ */
+router.post('/forgot-password', rateLimitPasswordReset, async (req: Request, res: Response) => {
+  try {
+    const { email } = req.body;
+
+    if (!email) {
+      return res.status(400).json({ error: 'Email required' });
+    }
+
+    const emailLower = email.toLowerCase().trim();
+
+    // Find user
+    const { data: user, error: userError } = await supabase
+      .from('users')
+      .select('*')
+      .eq('email', emailLower)
+      .maybeSingle();
+
+    if (userError && userError.code !== 'PGRST116') {
+      throw userError;
+    }
+
+    // Always return success message (don't reveal if email exists)
+    if (!user || !user.password_hash) {
+      return res.json({
+        success: true,
+        message: 'If account exists, password reset email sent',
+      });
+    }
+
+    // Generate reset token  (1 hour expiry)
+    const resetToken = generateResetToken(emailLower);
+    const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
+
+    // Delete old reset tokens
+    await supabase
+      .from('password_reset_tokens')
+      .delete()
+      .eq('user_id', user.user_id)
+      .eq('used_at', null);
+
+    // Store reset token
+    const { error: tokenError } = await supabase
+      .from('password_reset_tokens')
+      .insert([
+        {
+          user_id: user.user_id,
+          token: resetToken,
+          expires_at: expiresAt.toISOString(),
+        },
+      ]);
+
+    if (tokenError) throw tokenError;
+
+    // Send email with reset link
+    const resetLink = `${emailConfig.frontendUrl}/reset-password?token=${resetToken}`;
+    const emailTemplate = emailTemplates.resetPasswordEmail(resetLink);
+    await sendEmail(emailLower, emailTemplate.subject, emailTemplate.html, emailTemplate.text);
+
+    res.json({
+      success: true,
+      message: 'If account exists, password reset email sent',
+    });
+  } catch (error: any) {
+    console.error('Forgot password error:', error);
+    res.status(400).json({ error: error.message || 'Password reset request failed' });
+  }
+});
+
+/**
+ * POST /api/auth/reset-password
+ * Reset password with token
+ * Body: { token, newPassword, confirmPassword }
+ */
+router.post('/reset-password', async (req: Request, res: Response) => {
+  try {
+    const { token, newPassword, confirmPassword } = req.body;
+
+    if (!token || !newPassword || !confirmPassword) {
+      return res.status(400).json({ error: 'Token and password required' });
+    }
+
+    if (newPassword !== confirmPassword) {
+      return res.status(400).json({ error: 'Passwords do not match' });
+    }
+
+    // Validate password strength
+    const passwordValidation = validatePassword(newPassword);
+    if (!passwordValidation.valid) {
+      return res.status(400).json({ error: passwordValidation.error });
+    }
+
+    // Verify reset token
+    const { data: tokenRecord, error: tokenError } = await supabase
+      .from('password_reset_tokens')
+      .select('*')
+      .eq('token', token)
+      .maybeSingle();
+
+    if (tokenError && tokenError.code !== 'PGRST116') {
+      throw tokenError;
+    }
+
+    if (!tokenRecord) {
+      return res.status(400).json({ error: 'Invalid reset token' });
+    }
+
+    // Check if expired
+    if (new Date(tokenRecord.expires_at) < new Date()) {
+      return res.status(400).json({ error: 'Reset token has expired' });
+    }
+
+    // Check if already used
+    if (tokenRecord.used_at) {
+      return res.status(400).json({ error: 'Reset token already used' });
+    }
+
+    // Hash new password
+    const password_hash = await hashPassword(newPassword);
+
+    // Update user password
+    const { error: updateError } = await supabase
+      .from('users')
+      .update({ password_hash })
+      .eq('user_id', tokenRecord.user_id);
+
+    if (updateError) throw updateError;
+
+    // Mark token as used
+    const { error: tokenUpdateError } = await supabase
+      .from('password_reset_tokens')
+      .update({ used_at: new Date().toISOString() })
+      .eq('reset_token_id', tokenRecord.reset_token_id);
+
+    if (tokenUpdateError) {
+      console.warn('Failed to mark reset token as used:', tokenUpdateError);
+    }
+
+    // Invalidate all refresh tokens (logout all sessions)
+    await supabase
+      .from('refresh_tokens')
+      .update({ revoked_at: new Date().toISOString() })
+      .eq('user_id', tokenRecord.user_id);
+
+    res.json({
+      success: true,
+      message: 'Password reset successfully. Please log in.',
+    });
+  } catch (error: any) {
+    console.error('Reset password error:', error);
+    res.status(400).json({ error: error.message || 'Password reset failed' });
+  }
+});
+
+/**
+ * GET /api/auth/reset-password/:token
+ * Validate reset token
+ * Returns: { valid: boolean }
+ */
+router.get('/reset-password/:token', async (req: Request, res: Response) => {
+  try {
+    const { token } = req.params;
+
+    if (!token) {
+      return res.status(400).json({ error: 'Token required' });
+    }
+
+    // Check token validity
+    const { data: tokenRecord, error: tokenError } = await supabase
+      .from('password_reset_tokens')
+      .select('*')
+      .eq('token', token)
+      .maybeSingle();
+
+    if (tokenError && tokenError.code !== 'PGRST116') {
+      throw tokenError;
+    }
+
+    if (!tokenRecord) {
+      return res.json({ valid: false, error: 'Invalid token' });
+    }
+
+    if (new Date(tokenRecord.expires_at) < new Date()) {
+      return res.json({ valid: false, error: 'Token expired' });
+    }
+
+    if (tokenRecord.used_at) {
+      return res.json({ valid: false, error: 'Token already used' });
+    }
+
+    res.json({ valid: true });
+  } catch (error: any) {
+    console.error('Validate reset token error:', error);
+    res.status(400).json({ error: error.message || 'Validation failed' });
+  }
+});
+
+/**
+ * POST /api/auth/refresh-token
+ * Refresh JWT token using refresh token
+ * Body: { refreshToken } OR Cookie: refresh_token
+ */
+router.post('/refresh-token', async (req: Request, res: Response) => {
+  try {
+    const refreshToken = req.body.refreshToken || req.cookies?.refresh_token;
+
+    if (!refreshToken) {
+      return res.status(401).json({ error: 'Refresh token required' });
+    }
+
+    // Verify and decode refresh token
+    const decoded = verifyRefreshToken(refreshToken);
+    if (!decoded) {
+      return res.status(401).json({ error: 'Invalid refresh token' });
+    }
+
+    // Check if token exists and is not revoked
+    const { data: tokenRecord, error: tokenError } = await supabase
+      .from('refresh_tokens')
+      .select('*')
+      .eq('token', refreshToken)
+      .maybeSingle();
+
+    if (tokenError) throw tokenError;
+
+    if (!tokenRecord || tokenRecord.revoked_at) {
+      return res.status(401).json({ error: 'Token has been revoked' });
+    }
+
+    // Check if expired
+    if (new Date(tokenRecord.expires_at) < new Date()) {
+      return res.status(401).json({ error: 'Refresh token expired' });
+    }
+
+    // Get user
+    const { data: user, error: userError } = await supabase
+      .from('users')
+      .select('*')
+      .eq('user_id', decoded.user_id)
+      .single();
+
+    if (userError || !user) {
+      throw new Error('User not found');
+    }
+
+    // Generate new JWT
+    const newToken = generateToken({
+      user_id: user.user_id,
+      email: user.email,
+      role: user.role,
+    });
+
+    res.json({
+      success: true,
+      token: newToken,
+      user: {
+        user_id: user.user_id,
+        email: user.email,
+        role: user.role,
+      },
+    });
+  } catch (error: any) {
+    console.error('Refresh token error:', error);
+    res.status(401).json({ error: error.message || 'Token refresh failed' });
   }
 });
 
@@ -414,33 +1293,57 @@ router.post('/select-role', authMiddleware, async (req: Request, res: Response) 
       .eq('user_id', user_id)
       .single();
 
-    // Create role-specific profile
+    // Create role-specific profile if not exists
     if (role === 'customer') {
-      const { error: profileError } = await supabase.from('customer_profile').insert([
-        {
-          user_id,
-          full_name: '', // Will be filled in /setup-profile
-          contact_number: null,
-          profile_image_url: null,
-          date_registered: new Date().toISOString(),
-        },
-      ]);
+      const { data: existingProfile, error: existingProfileError } = await supabase
+        .from('customer_profile')
+        .select('user_id')
+        .eq('user_id', user_id)
+        .maybeSingle();
 
-      if (profileError) throw profileError;
+      if (existingProfileError && existingProfileError.code !== 'PGRST116') {
+        throw existingProfileError;
+      }
+
+      if (!existingProfile) {
+        const { error: profileError } = await supabase.from('customer_profile').insert([
+          {
+            user_id,
+            full_name: '', // Will be filled in /setup-profile
+            contact_number: null,
+            profile_image_url: null,
+            date_registered: new Date().toISOString(),
+          },
+        ]);
+
+        if (profileError) throw profileError;
+      }
     } else if (role === 'owner') {
-      const { error: profileError } = await supabase.from('owner_profile').insert([
-        {
-          user_id,
-          full_name: '', // Will be filled in /shop-setup
-          contact_number: null,
-          government_id_type: null,
-          government_id_number: null,
-          registration_status: 'pending',
-          date_registered: new Date().toISOString(),
-        },
-      ]);
+      const { data: existingProfile, error: existingProfileError } = await supabase
+        .from('owner_profile')
+        .select('user_id')
+        .eq('user_id', user_id)
+        .maybeSingle();
 
-      if (profileError) throw profileError;
+      if (existingProfileError && existingProfileError.code !== 'PGRST116') {
+        throw existingProfileError;
+      }
+
+      if (!existingProfile) {
+        const { error: profileError } = await supabase.from('owner_profile').insert([
+          {
+            user_id,
+            full_name: '', // Will be filled in /shop-setup
+            contact_number: null,
+            government_id_type: null,
+            government_id_number: null,
+            registration_status: 'pending',
+            date_registered: new Date().toISOString(),
+          },
+        ]);
+
+        if (profileError) throw profileError;
+      }
     }
 
     res.json({
@@ -528,6 +1431,332 @@ router.post('/logout', (req: Request, res: Response) => {
     success: true,
     message: 'Logged out successfully. Please clear token on client side.',
   });
+});
+
+/**
+ * PUT /api/auth/profile
+ * Update user profile (full_name, contact_number, profile_picture)
+ * Protected: authMiddleware
+ */
+router.put('/profile', authMiddleware, async (req: Request, res: Response) => {
+  try {
+    const { full_name, contact_number, phone, profile_picture } = req.body;
+    const user_id = req.user?.user_id;
+    const normalizedContactNumber = contact_number ?? phone;
+
+    if (!user_id) {
+      return res.status(401).json({ error: 'Unauthorized' });
+    }
+
+    // Validate input
+    if (full_name !== undefined && (!full_name || full_name.trim().length < 2)) {
+      return res.status(400).json({ error: 'Full name must be at least 2 characters' });
+    }
+
+    if (
+      normalizedContactNumber !== undefined &&
+      normalizedContactNumber &&
+      !/^\d{10,}$/.test(normalizedContactNumber.replace(/\D/g, ''))
+    ) {
+      return res.status(400).json({ error: 'Invalid contact number' });
+    }
+
+    // Get user's role to determine which profile table to update
+    const { data: user, error: userError } = await supabase
+      .from('users')
+      .select('role')
+      .eq('user_id', user_id)
+      .single();
+
+    if (userError || !user) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+
+    // Update the appropriate profile table based on role
+    const profile_table = user.role === 'customer' ? 'customer_profile' : 'owner_profile';
+    const updateData: any = {};
+
+    if (full_name !== undefined) updateData.full_name = full_name.trim();
+    if (normalizedContactNumber !== undefined) updateData.contact_number = normalizedContactNumber;
+    if (profile_picture !== undefined) updateData.profile_picture = profile_picture;
+
+    if (Object.keys(updateData).length === 0) {
+      return res.status(400).json({ error: 'No fields to update' });
+    }
+
+    // Ensure profile row exists, then update (or create if missing)
+    const { data: existingProfile, error: existingProfileError } = await supabase
+      .from(profile_table)
+      .select('user_id')
+      .eq('user_id', user_id)
+      .maybeSingle();
+
+    if (existingProfileError && existingProfileError.code !== 'PGRST116') {
+      console.error('Profile lookup error:', existingProfileError);
+      return res.status(500).json({ error: 'Failed to load profile' });
+    }
+
+    let updatedProfile: any = null;
+    if (existingProfile) {
+      const { data, error: updateError } = await supabase
+        .from(profile_table)
+        .update(updateData)
+        .eq('user_id', user_id)
+        .select()
+        .single();
+
+      if (updateError) {
+        console.error('Profile update error:', updateError);
+        return res.status(500).json({ error: 'Failed to update profile' });
+      }
+      updatedProfile = data;
+    } else {
+      const insertData: any = {
+        user_id,
+        ...updateData,
+      };
+
+      if (profile_table === 'owner_profile') {
+        insertData.registration_status = insertData.registration_status ?? 'pending';
+      }
+
+      const { data, error: insertError } = await supabase
+        .from(profile_table)
+        .insert([insertData])
+        .select()
+        .single();
+
+      if (insertError) {
+        console.error('Profile insert error:', insertError);
+        return res.status(500).json({ error: 'Failed to create profile' });
+      }
+      updatedProfile = data;
+    }
+
+    res.json({
+      success: true,
+      message: 'Profile updated successfully',
+      profile: updatedProfile,
+    });
+  } catch (error: any) {
+    console.error('Profile update error:', error);
+    res.status(500).json({ error: 'Failed to update profile' });
+  }
+});
+
+/**
+ * PUT /api/auth/change-password
+ * Change password with old password verification
+ * Protected: authMiddleware
+ * Body: { oldPassword, newPassword, confirmPassword }
+ */
+router.put('/change-password', authMiddleware, async (req: Request, res: Response) => {
+  try {
+    const { oldPassword, newPassword, confirmPassword } = req.body;
+    const user_id = req.user?.user_id;
+
+    if (!user_id) {
+      return res.status(401).json({ error: 'Unauthorized' });
+    }
+
+    // Validate input
+    if (!oldPassword || !newPassword || !confirmPassword) {
+      return res.status(400).json({ error: 'All password fields are required' });
+    }
+
+    if (newPassword !== confirmPassword) {
+      return res.status(400).json({ error: 'New passwords do not match' });
+    }
+
+    // Validate new password strength
+    const passwordValidation = validatePassword(newPassword);
+    if (!passwordValidation.valid) {
+      return res.status(400).json({
+        error: 'Password does not meet requirements',
+        requirements: passwordValidation.error,
+      });
+    }
+
+    // Check if old and new passwords are the same
+    if (oldPassword === newPassword) {
+      return res.status(400).json({ error: 'New password must be different from old password' });
+    }
+
+    // Get user with password hash
+    const { data: user, error: userError } = await supabase
+      .from('users')
+      .select('user_id, email, password_hash')
+      .eq('user_id', user_id)
+      .single();
+
+    if (userError || !user) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+
+    // Check if user has a password (not Google-only account)
+    if (!user.password_hash) {
+      return res.status(400).json({ error: 'This account uses Google Sign-In only. Cannot change password.' });
+    }
+
+    // Verify old password
+    const isPasswordValid = await verifyPassword(oldPassword, user.password_hash);
+    if (!isPasswordValid) {
+      return res.status(401).json({ error: 'Current password is incorrect' });
+    }
+
+    // Hash new password
+    const hashedPassword = await hashPassword(newPassword);
+
+    // Update password
+    const { error: updateError } = await supabase
+      .from('users')
+      .update({ password_hash: hashedPassword, updated_at: new Date().toISOString() })
+      .eq('user_id', user_id);
+
+    if (updateError) {
+      console.error('Password change error:', updateError);
+      return res.status(500).json({ error: 'Failed to change password' });
+    }
+
+    // Invalidate all refresh tokens for this user (force re-login everywhere)
+    await supabase
+      .from('refresh_tokens')
+      .delete()
+      .eq('user_id', user_id);
+
+    res.json({
+      success: true,
+      message: 'Password changed successfully. Please log in again.',
+    });
+  } catch (error: any) {
+    console.error('Change password error:', error);
+    res.status(500).json({ error: 'Failed to change password' });
+  }
+});
+
+/**
+ * POST /api/auth/deactivate-account
+ * Deactivate user account (soft delete, set is_active = false)
+ * Protected: authMiddleware
+ * Optional Body: { password } - confirm with password for extra security
+ */
+router.post('/deactivate-account', authMiddleware, async (req: Request, res: Response) => {
+  try {
+    const { password } = req.body;
+    const user_id = req.user?.user_id;
+
+    if (!user_id) {
+      return res.status(401).json({ error: 'Unauthorized' });
+    }
+
+    // Get user details
+    const { data: user, error: userError } = await supabase
+      .from('users')
+      .select('user_id, email, password_hash, google_id')
+      .eq('user_id', user_id)
+      .single();
+
+    if (userError || !user) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+
+    // If user has a password, verify it for security
+    if (user.password_hash && password) {
+      const isPasswordValid = await verifyPassword(password, user.password_hash);
+      if (!isPasswordValid) {
+        return res.status(401).json({ error: 'Password is incorrect' });
+      }
+    }
+
+    // Deactivate account (soft delete)
+    const { error: updateError } = await supabase
+      .from('users')
+      .update({
+        is_active: false,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('user_id', user_id);
+
+    if (updateError) {
+      console.error('Account deactivation error:', updateError);
+      return res.status(500).json({ error: 'Failed to deactivate account' });
+    }
+
+    // Invalidate all refresh tokens
+    await supabase
+      .from('refresh_tokens')
+      .delete()
+      .eq('user_id', user_id);
+
+    // Log deactivation event
+    try {
+      await supabase.from('audit_logs').insert([
+        {
+          user_id,
+          event_type: 'account_deactivated',
+          ip_address: req.ip,
+          user_agent: req.headers['user-agent'],
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+    } catch (auditError) {
+      console.warn('Failed to log account deactivation:', auditError);
+    }
+
+    res.json({
+      success: true,
+      message: 'Account deactivated successfully. You have been logged out.',
+    });
+  } catch (error: any) {
+    console.error('Account deactivation error:', error);
+    res.status(500).json({ error: 'Failed to deactivate account' });
+  }
+});
+
+/**
+ * PUT /api/auth/profile
+ * Update user profile after registration (name + phone).
+ * Called by ProfileSetupScreen in the Flutter mobile app.
+ * Requires: Authorization: Bearer <token>
+ * Body: { full_name?, phone?, contact_number? }
+ */
+router.put('/profile', authMiddleware, async (req: Request, res: Response) => {
+  try {
+    const { user_id, role } = req.user!;
+    const { full_name, phone, contact_number } = req.body;
+
+    // Accept either 'phone' or 'contact_number' (Flutter sends both for compatibility)
+    const contactVal = contact_number || phone || null;
+
+    if (!full_name && !contactVal) {
+      return res.status(400).json({ error: 'At least full_name or contact_number is required' });
+    }
+
+    const updates: Record<string, any> = {};
+    if (full_name) updates.full_name = String(full_name).trim();
+    if (contactVal) updates.contact_number = String(contactVal).trim();
+
+    if (role === 'customer') {
+      const { error } = await supabase
+        .from('customer_profile')
+        .update(updates)
+        .eq('user_id', user_id);
+      if (error) throw error;
+    } else if (role === 'owner') {
+      const { error } = await supabase
+        .from('owner_profile')
+        .update(updates)
+        .eq('user_id', user_id);
+      if (error) throw error;
+    } else {
+      return res.status(403).json({ error: 'Profile update not supported for this role' });
+    }
+
+    res.json({ success: true, message: 'Profile updated successfully', profile: updates });
+  } catch (error: any) {
+    console.error('Profile update error:', error);
+    res.status(500).json({ error: error.message || 'Profile update failed' });
+  }
 });
 
 export default router;

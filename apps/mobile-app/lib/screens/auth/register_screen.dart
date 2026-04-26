@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
 import 'package:lucide_icons/lucide_icons.dart';
-import '../services/auth_service.dart';
+import '../../services/auth_service.dart';
 
 class RegisterScreen extends StatefulWidget {
   const RegisterScreen({super.key});
@@ -77,6 +78,54 @@ class _RegisterScreenState extends State<RegisterScreen> {
     }
 
     setState(() => _isLoading = false);
+  }
+
+  Future<void> _handleGoogleSignUp() async {
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+
+    try {
+      final role = ModalRoute.of(context)?.settings.arguments as String? ?? 'customer';
+
+      final result = await _authService.signInWithGoogle(role: role);
+
+      if (!mounted) return;
+
+      if (result['status'] == 'success') {
+        final isNewUser = result['isNewUser'] == true;
+        final savedRole = result['user']?['role']?.toString().toLowerCase();
+
+        if (isNewUser) {
+          Navigator.pushNamed(
+            context,
+            '/profile-setup',
+            arguments: {
+              'user': result['user'],
+              'token': result['token'],
+              'role': savedRole ?? role,
+            },
+          );
+        } else {
+          if (savedRole == 'owner') {
+            Navigator.pushReplacementNamed(context, '/owner-dashboard');
+          } else {
+            Navigator.pushReplacementNamed(context, '/user-dashboard');
+          }
+        }
+      } else {
+        setState(() => _errorMessage = result['message'] ?? 'Google Sign-Up failed');
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _errorMessage = 'An unexpected error occurred: $e');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
+    }
   }
 
   @override
@@ -313,6 +362,45 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
               const SizedBox(height: 20),
 
+              // Google Sign-Up Button
+              SizedBox(
+                width: double.infinity,
+                height: 56,
+                child: OutlinedButton.icon(
+                  onPressed: _isLoading ? null : _handleGoogleSignUp,
+                  style: OutlinedButton.styleFrom(
+                    side: const BorderSide(color: Color(0xFFE2E8F0), width: 2),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                  ),
+                  icon: _isLoading
+                      ? const SizedBox(
+                          height: 20,
+                          width: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            valueColor: AlwaysStoppedAnimation<Color>(Color(0xFF0D9488)),
+                          ),
+                        )
+                      : const Text(
+                          '🔐',
+                          style: TextStyle(fontSize: 20),
+                        ),
+                  label: Text(
+                    _isLoading ? 'CONNECTING...' : 'SIGN UP WITH GOOGLE',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 1,
+                      fontSize: 14,
+                      color: Color(0xFF0F172A),
+                    ),
+                  ),
+                ),
+              ),
+
+              const SizedBox(height: 20),
+
               // Login Link
               Center(
                 child: RichText(
@@ -329,6 +417,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
                           color: Color(0xFF0D9488),
                           fontWeight: FontWeight.bold,
                         ),
+                        recognizer: TapGestureRecognizer()
+                          ..onTap = () {
+                            Navigator.pushReplacementNamed(context, '/login');
+                          },
                       ),
                     ],
                   ),

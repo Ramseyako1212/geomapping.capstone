@@ -1,0 +1,360 @@
+import 'package:flutter/material.dart';
+import 'package:lucide_icons/lucide_icons.dart';
+import '../../services/owner_dashboard_service.dart';
+
+class ShopProfileScreen extends StatefulWidget {
+  const ShopProfileScreen({super.key});
+
+  @override
+  State<ShopProfileScreen> createState() => _ShopProfileScreenState();
+}
+
+class _ShopProfileScreenState extends State<ShopProfileScreen> {
+  final OwnerDashboardService _service = OwnerDashboardService();
+  Map<String, dynamic> _shop = {};
+  Map<String, dynamic> _owner = {};
+  List<dynamic> _hours = [];
+  List<dynamic> _services = [];
+  bool _isLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadProfile();
+  }
+
+  Future<void> _loadProfile() async {
+    setState(() => _isLoading = true);
+    final result = await _service.getShopProfile();
+    if (!mounted) return;
+    setState(() {
+      _isLoading = false;
+      if (result['status'] == 'success') {
+        final data = result['data'] as Map<String, dynamic>;
+        _shop = (data['shop'] ?? {}) as Map<String, dynamic>;
+        _owner = (data['owner'] ?? {}) as Map<String, dynamic>;
+        _hours = data['operating_hours'] ?? [];
+        _services = data['services'] ?? [];
+      }
+    });
+  }
+
+  static const _dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+  void _showEditProfileDialog() {
+    final nameCtrl = TextEditingController(text: _shop['shop_name'] ?? '');
+    final descCtrl = TextEditingController(text: _shop['shop_description'] ?? '');
+    final addressCtrl = TextEditingController(text: _shop['shop_address'] ?? '');
+    final contactCtrl = TextEditingController(text: _shop['contact_number'] ?? '');
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        padding: EdgeInsets.only(left: 24, right: 24, top: 24, bottom: MediaQuery.of(ctx).viewInsets.bottom + 24),
+        decoration: const BoxDecoration(color: Colors.white, borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Center(child: Container(width: 40, height: 4, decoration: BoxDecoration(color: const Color(0xFFE2E8F0), borderRadius: BorderRadius.circular(2)))),
+            const SizedBox(height: 16),
+            const Text('Edit Shop Profile', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 20),
+            TextField(controller: nameCtrl, decoration: _inputDecor('Shop Name')),
+            const SizedBox(height: 12),
+            TextField(controller: descCtrl, decoration: _inputDecor('Description'), maxLines: 3),
+            const SizedBox(height: 12),
+            TextField(controller: addressCtrl, decoration: _inputDecor('Address')),
+            const SizedBox(height: 12),
+            TextField(controller: contactCtrl, decoration: _inputDecor('Contact Number'), keyboardType: TextInputType.phone),
+            const SizedBox(height: 20),
+            SizedBox(width: double.infinity, height: 50, child: ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D9488), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
+              onPressed: () async {
+                final result = await _service.updateShopProfile({
+                  'shop_name': nameCtrl.text.trim(),
+                  'shop_description': descCtrl.text.trim(),
+                  'shop_address': addressCtrl.text.trim(),
+                  'contact_number': contactCtrl.text.trim(),
+                });
+                if (!mounted) return;
+                Navigator.pop(ctx);
+                if (result['status'] == 'success') {
+                  _loadProfile();
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Shop profile updated!'), backgroundColor: Color(0xFF10B981)));
+                } else {
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(result['message'] ?? 'Failed'), backgroundColor: Colors.red));
+                }
+              },
+              child: const Text('Save', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
+            )),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  void _showAddServiceDialog() {
+    final nameCtrl = TextEditingController();
+    final descCtrl = TextEditingController();
+    final priceCtrl = TextEditingController();
+    final durationCtrl = TextEditingController();
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        padding: EdgeInsets.only(left: 24, right: 24, top: 24, bottom: MediaQuery.of(ctx).viewInsets.bottom + 24),
+        decoration: const BoxDecoration(color: Colors.white, borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Center(child: Container(width: 40, height: 4, decoration: BoxDecoration(color: const Color(0xFFE2E8F0), borderRadius: BorderRadius.circular(2)))),
+            const SizedBox(height: 16),
+            const Text('Add Service', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 20),
+            TextField(controller: nameCtrl, decoration: _inputDecor('Service Name *')),
+            const SizedBox(height: 12),
+            TextField(controller: descCtrl, decoration: _inputDecor('Description'), maxLines: 2),
+            const SizedBox(height: 12),
+            Row(children: [
+              Expanded(child: TextField(controller: priceCtrl, decoration: _inputDecor('Price (₱) *'), keyboardType: TextInputType.number)),
+              const SizedBox(width: 12),
+              Expanded(child: TextField(controller: durationCtrl, decoration: _inputDecor('Duration (min)'), keyboardType: TextInputType.number)),
+            ]),
+            const SizedBox(height: 20),
+            SizedBox(width: double.infinity, height: 50, child: ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D9488), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
+              onPressed: () async {
+                if (nameCtrl.text.trim().isEmpty || priceCtrl.text.trim().isEmpty) {
+                  ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('Name and price are required')));
+                  return;
+                }
+                final result = await _service.addService({
+                  'service_name': nameCtrl.text.trim(),
+                  'service_description': descCtrl.text.trim(),
+                  'price': double.tryParse(priceCtrl.text.trim()) ?? 0,
+                  'estimated_duration_minutes': int.tryParse(durationCtrl.text.trim()),
+                });
+                if (!mounted) return;
+                Navigator.pop(ctx);
+                if (result['status'] == 'success') {
+                  _loadProfile();
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Service added!'), backgroundColor: Color(0xFF10B981)));
+                } else {
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(result['message'] ?? 'Failed'), backgroundColor: Colors.red));
+                }
+              },
+              child: const Text('Add Service', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
+            )),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  InputDecoration _inputDecor(String label) => InputDecoration(
+    labelText: label,
+    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFFF8FAFC),
+      appBar: AppBar(
+        backgroundColor: Colors.white, elevation: 0,
+        title: const Text('Shop Profile', style: TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.bold)),
+        actions: [
+          IconButton(icon: const Icon(LucideIcons.refreshCw, color: Color(0xFF64748B)), onPressed: _loadProfile),
+        ],
+      ),
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator(color: Color(0xFF0D9488)))
+          : RefreshIndicator(
+              onRefresh: _loadProfile,
+              color: const Color(0xFF0D9488),
+              child: ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  // Shop Info Card
+                  Container(
+                    padding: const EdgeInsets.all(20),
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(colors: [Color(0xFF0D9488), Color(0xFF0F766E)]),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Row(children: [
+                        const Icon(LucideIcons.store, color: Colors.white, size: 28),
+                        const SizedBox(width: 12),
+                        Expanded(child: Text(_shop['shop_name'] ?? 'Your Shop', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 20))),
+                        IconButton(
+                          icon: const Icon(LucideIcons.edit3, color: Colors.white70, size: 20),
+                          onPressed: _showEditProfileDialog,
+                        ),
+                      ]),
+                      if (_shop['shop_description'] != null && _shop['shop_description'].toString().isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Text(_shop['shop_description'], style: const TextStyle(color: Colors.white70, fontSize: 13)),
+                      ],
+                      const SizedBox(height: 12),
+                      Row(children: [
+                        const Icon(LucideIcons.mapPin, color: Colors.white70, size: 14),
+                        const SizedBox(width: 6),
+                        Expanded(child: Text(_shop['shop_address'] ?? 'No address', style: const TextStyle(color: Colors.white70, fontSize: 12))),
+                      ]),
+                      const SizedBox(height: 6),
+                      Row(children: [
+                        const Icon(LucideIcons.phone, color: Colors.white70, size: 14),
+                        const SizedBox(width: 6),
+                        Text(_shop['contact_number'] ?? 'No contact', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                      ]),
+                    ]),
+                  ),
+
+                  const SizedBox(height: 20),
+
+                  // Owner Profile
+                  _sectionHeader('Owner Information', LucideIcons.user),
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: Colors.white, borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Row(children: [
+                        const Icon(LucideIcons.userCheck, color: Color(0xFF64748B), size: 16),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Name: ${_owner['full_name'] ?? 'Not set'}',
+                            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                          ),
+                        ),
+                      ]),
+                      const SizedBox(height: 8),
+                      Row(children: [
+                        const Icon(LucideIcons.phoneCall, color: Color(0xFF64748B), size: 16),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Contact: ${_owner['contact_number'] ?? 'Not set'}',
+                            style: const TextStyle(color: Color(0xFF64748B), fontSize: 13),
+                          ),
+                        ),
+                      ]),
+                    ]),
+                  ),
+                  const SizedBox(height: 20),
+
+                  // Operating Hours
+                  _sectionHeader('Operating Hours', LucideIcons.clock),
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: Colors.white, borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: _hours.isEmpty
+                        ? const Padding(
+                            padding: EdgeInsets.all(16),
+                            child: Text('No operating hours set', style: TextStyle(color: Color(0xFF94A3B8))),
+                          )
+                        : Column(
+                            children: _hours.map<Widget>((h) {
+                              final day = h['day_of_week'] as int;
+                              final isClosed = h['is_closed'] == true;
+                              return Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 6),
+                                child: Row(children: [
+                                  SizedBox(width: 90, child: Text(_dayNames[day], style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13))),
+                                  const Spacer(),
+                                  Text(
+                                    isClosed ? 'Closed' : '${h['opening_time'] ?? ''} - ${h['closing_time'] ?? ''}',
+                                    style: TextStyle(
+                                      color: isClosed ? const Color(0xFFEF4444) : const Color(0xFF10B981),
+                                      fontWeight: FontWeight.bold, fontSize: 13,
+                                    ),
+                                  ),
+                                ]),
+                              );
+                            }).toList(),
+                          ),
+                  ),
+
+                  const SizedBox(height: 20),
+
+                  // Services
+                  Row(children: [
+                    Expanded(child: _sectionHeader('Services', LucideIcons.sparkles)),
+                    TextButton.icon(
+                      onPressed: _showAddServiceDialog,
+                      icon: const Icon(LucideIcons.plus, size: 16, color: Color(0xFF0D9488)),
+                      label: const Text('Add', style: TextStyle(color: Color(0xFF0D9488))),
+                    ),
+                  ]),
+                  const SizedBox(height: 8),
+
+                  if (_services.isEmpty)
+                    Container(
+                      padding: const EdgeInsets.all(24),
+                      decoration: BoxDecoration(
+                        color: Colors.white, borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: const Center(child: Text('No services yet', style: TextStyle(color: Color(0xFF94A3B8)))),
+                    )
+                  else
+                    ..._services.map((s) => Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: Colors.white, borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: s['is_active'] == true ? const Color(0xFFE2E8F0) : const Color(0xFFFEE2E2)),
+                      ),
+                      child: Row(children: [
+                        Container(
+                          width: 40, height: 40,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0D9488).withOpacity(0.1),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Icon(LucideIcons.droplets, color: Color(0xFF0D9488), size: 20),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text(s['service_name'] ?? '', style: const TextStyle(fontWeight: FontWeight.bold)),
+                          if (s['estimated_duration_minutes'] != null)
+                            Text('~${s['estimated_duration_minutes']} min', style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                        ])),
+                        Text('₱${s['price'] ?? 0}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0D9488))),
+                        if (s['is_active'] != true)
+                          Container(
+                            margin: const EdgeInsets.only(left: 8),
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(color: const Color(0xFFFEE2E2), borderRadius: BorderRadius.circular(4)),
+                            child: const Text('OFF', style: TextStyle(fontSize: 9, color: Color(0xFFEF4444), fontWeight: FontWeight.bold)),
+                          ),
+                      ]),
+                    )),
+
+                  const SizedBox(height: 80),
+                ],
+              ),
+            ),
+    );
+  }
+
+  Widget _sectionHeader(String title, IconData icon) {
+    return Row(children: [
+      Icon(icon, size: 18, color: const Color(0xFF0F172A)),
+      const SizedBox(width: 8),
+      Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
+    ]);
+  }
+}

@@ -58,7 +58,7 @@ export default function SetupProfilePage() {
       await new Promise(resolve => setTimeout(resolve, 1500));
 
       toast.success('Profile updated successfully!');
-      router.push('/dashboard');
+      router.push('/customer-dashboard');
     } catch (err: any) {
       setError(err.message || 'Failed to update profile. Please try again.');
       toast.error('Update failed');
@@ -69,7 +69,7 @@ export default function SetupProfilePage() {
 
   const handleSkip = () => {
     toast.info('You can complete your profile later');
-    router.push('/dashboard');
+    router.push('/customer-dashboard');
   };
 
   return (

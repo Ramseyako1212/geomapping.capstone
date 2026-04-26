@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
 import 'package:lucide_icons/lucide_icons.dart';
-import '../services/auth_service.dart';
+import '../../services/auth_service.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -43,14 +44,101 @@ class _LoginScreenState extends State<LoginScreen> {
     if (!mounted) return;
 
     if (result['status'] == 'success') {
-      // Store token if needed (e.g., in shared preferences)
-      // Navigate to appropriate dashboard based on role
-      Navigator.pushReplacementNamed(context, '/user-dashboard');
+      final role = result['user']?['role']?.toString().toLowerCase();
+      if (role == 'owner') {
+        Navigator.pushReplacementNamed(context, '/owner-dashboard');
+      } else {
+        Navigator.pushReplacementNamed(context, '/user-dashboard');
+      }
     } else {
       setState(() => _errorMessage = result['message'] ?? 'Login failed');
     }
 
     setState(() => _isLoading = false);
+  }
+
+  Future<void> _handleGoogleSignIn() async {
+    // Show role selection BEFORE Google sign in so we know where to store the data
+    final String? role = await showModalBottomSheet<String>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (context) => Container(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'CONTINUE AS',
+              style: TextStyle(
+                fontWeight: FontWeight.w900,
+                fontSize: 16,
+                letterSpacing: 2,
+              ),
+            ),
+            const SizedBox(height: 24),
+            ListTile(
+              leading: const Icon(LucideIcons.user, color: Color(0xFF0D9488)),
+              title: const Text('CUSTOMER', style: TextStyle(fontWeight: FontWeight.bold)),
+              onTap: () => Navigator.pop(context, 'customer'),
+            ),
+            const Divider(),
+            ListTile(
+              leading: const Icon(LucideIcons.briefcase, color: Color(0xFF0D9488)),
+              title: const Text('BUSINESS OWNER', style: TextStyle(fontWeight: FontWeight.bold)),
+              onTap: () => Navigator.pop(context, 'owner'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (role == null) return;
+
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+
+    try {
+      final result = await _authService.signInWithGoogle(role: role);
+
+      if (!mounted) return;
+
+      if (result['status'] == 'success') {
+        final isNewUser = result['isNewUser'] == true;
+        final savedRole = result['user']?['role']?.toString().toLowerCase();
+
+        if (isNewUser) {
+          Navigator.pushReplacementNamed(
+            context,
+            '/profile-setup',
+            arguments: {
+              'user': result['user'],
+              'token': result['token'],
+              'role': savedRole ?? role,
+            },
+          );
+        } else {
+          if (savedRole == 'owner') {
+            Navigator.pushReplacementNamed(context, '/owner-dashboard');
+          } else {
+            Navigator.pushReplacementNamed(context, '/user-dashboard');
+          }
+        }
+      } else {
+        setState(() => _errorMessage = result['message'] ?? 'Google Sign-In failed');
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _errorMessage = 'An unexpected error occurred: $e');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
+    }
   }
 
   @override
@@ -240,6 +328,45 @@ class _LoginScreenState extends State<LoginScreen> {
 
               const SizedBox(height: 20),
 
+              // Google Sign-In Button
+              SizedBox(
+                width: double.infinity,
+                height: 56,
+                child: OutlinedButton.icon(
+                  onPressed: _isLoading ? null : _handleGoogleSignIn,
+                  style: OutlinedButton.styleFrom(
+                    side: const BorderSide(color: Color(0xFFE2E8F0), width: 2),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                  ),
+                  icon: _isLoading
+                      ? const SizedBox(
+                          height: 20,
+                          width: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            valueColor: AlwaysStoppedAnimation<Color>(Color(0xFF0D9488)),
+                          ),
+                        )
+                      : const Text(
+                          '🔐',
+                          style: TextStyle(fontSize: 20),
+                        ),
+                  label: Text(
+                    _isLoading ? 'CONNECTING...' : 'SIGN IN WITH GOOGLE',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 1,
+                      fontSize: 14,
+                      color: Color(0xFF0F172A),
+                    ),
+                  ),
+                ),
+              ),
+
+              const SizedBox(height: 20),
+
               // Register Link
               Center(
                 child: RichText(
@@ -256,7 +383,10 @@ class _LoginScreenState extends State<LoginScreen> {
                           color: Color(0xFF0D9488),
                           fontWeight: FontWeight.bold,
                         ),
-                        recognizer: null, // Will be handled by parent widget if needed
+                        recognizer: TapGestureRecognizer()
+                          ..onTap = () {
+                            Navigator.pushReplacementNamed(context, '/role-selection');
+                          },
                       ),
                     ],
                   ),

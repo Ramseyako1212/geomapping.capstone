@@ -1,5 +1,3 @@
-'use client';
-
 import { Bell, Shield, Palette, Globe, Database, LogOut, ChevronRight, User } from "lucide-react";
 
 interface SettingItem {
@@ -74,7 +72,7 @@ export default function SettingsPage() {
       <div className="space-y-2">
         {settings.map((setting, index) => (
           <button
-            key={index}
+            key={index} 
             className="w-full bg-white rounded-2xl p-4 border border-gray-200 active:scale-[0.98] transition-transform flex items-center gap-4"
           >
             <div className={`w-12 h-12 ${setting.color} rounded-xl flex items-center justify-center flex-shrink-0`}>

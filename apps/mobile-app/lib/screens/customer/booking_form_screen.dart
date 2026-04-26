@@ -1,184 +1,300 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import '../../services/booking_service.dart';
 
 class BookingFormScreen extends StatefulWidget {
+  final String shopId;
   final String shopName;
-  const BookingFormScreen({super.key, required this.shopName});
+  final List<Map<String, dynamic>> services;
+
+  const BookingFormScreen({
+    super.key,
+    required this.shopId,
+    required this.shopName,
+    required this.services,
+  });
 
   @override
   State<BookingFormScreen> createState() => _BookingFormScreenState();
 }
 
 class _BookingFormScreenState extends State<BookingFormScreen> {
-  DateTime _selectedDate = DateTime.now();
+  DateTime _selectedDate = DateTime.now().add(const Duration(days: 1));
   TimeOfDay _selectedTime = const TimeOfDay(hour: 9, minute: 0);
-  String _selectedService = 'Standard Wash';
+  Map<String, dynamic>? _selectedService;
+  final _vehicleTypeController = TextEditingController();
+  final _plateController = TextEditingController();
+  bool _isLoading = false;
+  bool _isFetchingServices = false;
+  List<Map<String, dynamic>> _localServices = [];
+  final BookingService _bookingService = BookingService();
 
-  final List<String> _services = [
-    'Standard Wash',
-    'Premium Detail',
-    'Interior Vacuum',
-    'Engine Wash',
-    'Wax & Polish'
-  ];
+  @override
+  void initState() {
+    super.initState();
+    if (widget.services.isNotEmpty) {
+      _localServices = widget.services;
+      _selectedService = _localServices.first;
+    } else {
+      _fetchServices();
+    }
+  }
+
+  Future<void> _fetchServices() async {
+    setState(() => _isFetchingServices = true);
+    final res = await _bookingService.getShopServices(widget.shopId);
+    if (!mounted) return;
+    setState(() {
+      _isFetchingServices = false;
+      if (res['status'] == 'success') {
+        _localServices = List<Map<String, dynamic>>.from(res['services']);
+        if (_localServices.isNotEmpty) _selectedService = _localServices.first;
+      }
+    });
+  }
+
+
+  @override
+  void dispose() {
+    _vehicleTypeController.dispose();
+    _plateController.dispose();
+    super.dispose();
+  }
+
+  DateTime get _scheduled => DateTime(
+        _selectedDate.year, _selectedDate.month, _selectedDate.day,
+        _selectedTime.hour, _selectedTime.minute);
+
+  String _fmtDate(DateTime d) {
+    const m = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return '${m[d.month]} ${d.day}, ${d.year}';
+  }
+
+  Future<void> _pickDate() async {
+    final d = await showDatePicker(
+      context: context,
+      initialDate: _selectedDate,
+      firstDate: DateTime.now().add(const Duration(hours: 1)),
+      lastDate: DateTime.now().add(const Duration(days: 30)),
+      builder: (c, child) => Theme(
+        data: Theme.of(c).copyWith(colorScheme: const ColorScheme.light(primary: Color(0xFF0D9488))),
+        child: child!,
+      ),
+    );
+    if (d != null) setState(() => _selectedDate = d);
+  }
+
+  Future<void> _pickTime() async {
+    final t = await showTimePicker(
+      context: context,
+      initialTime: _selectedTime,
+      builder: (c, child) => Theme(
+        data: Theme.of(c).copyWith(colorScheme: const ColorScheme.light(primary: Color(0xFF0D9488))),
+        child: child!,
+      ),
+    );
+    if (t != null) setState(() => _selectedTime = t);
+  }
+
+  Future<void> _confirm() async {
+    if (_selectedService == null) { _err('Please select a service'); return; }
+    if (_scheduled.isBefore(DateTime.now())) { _err('Please select a future time'); return; }
+    setState(() => _isLoading = true);
+    final res = await _bookingService.createBooking(
+      shopId: widget.shopId,
+      serviceId: _selectedService!['service_id'].toString(),
+      scheduledDatetime: _scheduled,
+      vehicleType: _vehicleTypeController.text.trim(),
+      plateNumber: _plateController.text.trim(),
+    );
+    if (!mounted) return;
+    setState(() => _isLoading = false);
+    if (res['status'] == 'success') {
+      _showSuccess();
+    } else {
+      _err(res['message'] ?? 'Failed to create booking');
+    }
+  }
+
+  void _err(String msg) => ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(content: Text(msg), backgroundColor: const Color(0xFFEF4444),
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))));
+
+  void _showSuccess() {
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: const BoxDecoration(color: Color(0xFFDDF4E6), shape: BoxShape.circle),
+            child: const Icon(LucideIcons.checkCircle2, color: Color(0xFF0D9488), size: 40),
+          ),
+          const SizedBox(height: 16),
+          const Text('Booking Submitted!',
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: Color(0xFF0F172A))),
+          const SizedBox(height: 8),
+          Text(
+            'Your appointment for ${_selectedService!['service_name']} at ${widget.shopName} is pending confirmation.',
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+          ),
+        ]),
+        actionsAlignment: MainAxisAlignment.center,
+        actions: [
+          ElevatedButton(
+            onPressed: () { Navigator.pop(context); Navigator.pop(context); },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF0D9488), foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 12),
+            ),
+            child: const Text('Done', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
-        title: Text('Book at ${widget.shopName}'),
-        backgroundColor: Colors.white,
-        foregroundColor: const Color(0xFF0F172A),
-        elevation: 0,
+        title: Text('Book at ${widget.shopName}',
+            style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 18, color: Color(0xFF0F172A))),
+        backgroundColor: Colors.white, foregroundColor: const Color(0xFF0F172A), elevation: 0,
+        bottom: const PreferredSize(preferredSize: Size.fromHeight(1),
+            child: Divider(height: 1, color: Color(0xFFE2E8F0))),
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Select Service',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: const Color(0xFFE2E8F0)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          // Service
+          _label('Select Service'),
+          const SizedBox(height: 12),
+          if (_isFetchingServices)
+            const Center(child: CircularProgressIndicator(color: Color(0xFF0D9488)))
+          else if (_localServices.isEmpty)
+            _card(child: const Center(child: Text('No services available', style: TextStyle(color: Color(0xFF94A3B8)))))
+          else
+            _card(child: DropdownButtonHideUnderline(
+              child: DropdownButton<Map<String, dynamic>>(
+                value: _selectedService, isExpanded: true,
+                items: _localServices.map((s) => DropdownMenuItem(
+                  value: s,
+                  child: Row(children: [
+                    Expanded(child: Text(s['service_name'] ?? '', style: const TextStyle(fontWeight: FontWeight.w600))),
+                    Text('₱${s['price']}', style: const TextStyle(color: Color(0xFF0D9488), fontWeight: FontWeight.bold, fontSize: 13)),
+                  ]),
+                )).toList(),
+                onChanged: (v) => setState(() => _selectedService = v),
               ),
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<String>(
-                  value: _selectedService,
-                  isExpanded: true,
-                  items: _services.map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
-                  onChanged: (val) => setState(() => _selectedService = val!),
-                ),
-              ),
-            ),
-            const SizedBox(height: 24),
-            const Text(
-              'Select Date & Time',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: _buildPickerCard(
-                    icon: LucideIcons.calendar,
-                    label: '${_selectedDate.month}/${_selectedDate.day}/${_selectedDate.year}',
-                    onTap: () async {
-                      final date = await showDatePicker(
-                        context: context,
-                        initialDate: _selectedDate,
-                        firstDate: DateTime.now(),
-                        lastDate: DateTime.now().add(const Duration(days: 7)),
-                      );
-                      if (date != null) setState(() => _selectedDate = date);
-                    },
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: _buildPickerCard(
-                    icon: LucideIcons.clock,
-                    label: _selectedTime.format(context),
-                    onTap: () async {
-                      final time = await showTimePicker(
-                        context: context,
-                        initialTime: _selectedTime,
-                      );
-                      if (time != null) setState(() => _selectedTime = time);
-                    },
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 32),
-            const Text(
-              'Important Notes',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 8),
-            _buildNoteItem('Arrive 5 minutes before your schedule.'),
-            _buildNoteItem('No-show after 5 mins results in auto-removal.'),
-            _buildNoteItem('Distance monitoring helps optimize the queue.'),
-            const SizedBox(height: 48),
-            SizedBox(
-              width: double.infinity,
-              height: 56,
-              child: ElevatedButton(
-                onPressed: () => _confirmBooking(context),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF0D9488),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                  elevation: 0,
-                ),
-                child: const Text(
-                  'Confirm Appointment',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+            )),
 
-  Widget _buildPickerCard({required IconData icon, required String label, required VoidCallback onTap}) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: const Color(0xFFE2E8F0)),
-        ),
-        child: Column(
-          children: [
-            Icon(icon, color: const Color(0xFF0D9488)),
-            const SizedBox(height: 8),
-            Text(label, style: const TextStyle(fontWeight: FontWeight.bold)),
-          ],
-        ),
-      ),
-    );
-  }
 
-  Widget _buildNoteItem(String text) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Row(
-        children: [
-          const Icon(LucideIcons.checkCircle, size: 16, color: Color(0xFF0D9488)),
-          const SizedBox(width: 8),
-          Expanded(child: Text(text, style: const TextStyle(color: Color(0xFF64748B), fontSize: 13))),
-        ],
-      ),
-    );
-  }
+          const SizedBox(height: 24),
+          // Date & Time
+          _label('Date & Time'),
+          const SizedBox(height: 12),
+          Row(children: [
+            Expanded(child: _picker(icon: LucideIcons.calendar, label: _fmtDate(_selectedDate), sub: 'Date', onTap: _pickDate)),
+            const SizedBox(width: 12),
+            Expanded(child: _picker(icon: LucideIcons.clock, label: _selectedTime.format(context), sub: 'Time', onTap: _pickTime)),
+          ]),
 
-  void _confirmBooking(BuildContext context) {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Booking Success!'),
-        content: Text('Your appointment for $_selectedService is confirmed.'),
-        actions: [
-          TextButton(
-            onPressed: () {
-              Navigator.pop(context); // Dialog
-              Navigator.pop(context); // Booking Form
-            },
-            child: const Text('OK'),
+          const SizedBox(height: 24),
+          // Vehicle Info
+          _label('Vehicle Info (Optional)'),
+          const SizedBox(height: 12),
+          Row(children: [
+            Expanded(child: _field(ctrl: _vehicleTypeController, hint: 'e.g. Sedan', label: 'Vehicle Type', icon: LucideIcons.car)),
+            const SizedBox(width: 12),
+            Expanded(child: _field(ctrl: _plateController, hint: 'e.g. ABC 123', label: 'Plate No.', icon: LucideIcons.hash)),
+          ]),
+
+          const SizedBox(height: 24),
+          // Notes box
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF0FDF9), borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0xFF99F6E4)),
+            ),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Important Notes', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 10),
+              ...[
+                'Arrive 5 minutes before your schedule.',
+                'The shop must confirm before booking is final.',
+                'You can cancel anytime from the Timeline screen.',
+              ].map((t) => Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const Padding(padding: EdgeInsets.only(top: 2), child: Icon(LucideIcons.checkCircle, size: 14, color: Color(0xFF0D9488))),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(t, style: const TextStyle(color: Color(0xFF64748B), fontSize: 12))),
+                ]),
+              )),
+            ]),
           ),
-        ],
+
+          const SizedBox(height: 32),
+          SizedBox(
+            width: double.infinity, height: 56,
+            child: ElevatedButton(
+              onPressed: _isLoading || _selectedService == null ? null : _confirm,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF0D9488),
+                disabledBackgroundColor: const Color(0xFF94A3B8),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)), elevation: 0,
+              ),
+              child: _isLoading
+                ? const SizedBox(width: 24, height: 24,
+                    child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5))
+                : const Text('Confirm Appointment',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white)),
+            ),
+          ),
+          const SizedBox(height: 24),
+        ]),
       ),
     );
   }
+
+  Widget _label(String t) => Text(t, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w900, letterSpacing: 0.5, color: Color(0xFF0F172A)));
+  Widget _card({required Widget child}) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFE2E8F0))),
+    child: child,
+  );
+  Widget _picker({required IconData icon, required String label, required String sub, required VoidCallback onTap}) =>
+    GestureDetector(onTap: onTap, child: Container(
+      padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFE2E8F0))),
+      child: Column(children: [
+        Icon(icon, color: const Color(0xFF0D9488), size: 20),
+        const SizedBox(height: 6),
+        Text(label, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+        Text(sub, style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8))),
+      ]),
+    ));
+  Widget _field({required TextEditingController ctrl, required String hint, required String label, required IconData icon}) =>
+    TextField(
+      controller: ctrl,
+      style: const TextStyle(color: Color(0xFF0F172A)),
+      decoration: InputDecoration(
+        labelText: label, hintText: hint,
+        labelStyle: const TextStyle(color: Color(0xFF64748B)),
+        hintStyle: const TextStyle(color: Color(0xFF94A3B8)),
+        prefixIcon: Icon(icon, size: 18, color: const Color(0xFF94A3B8)),
+        filled: true, fillColor: Colors.white,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
+        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
+        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: Color(0xFF0D9488), width: 2)),
+      ),
+    );
 }

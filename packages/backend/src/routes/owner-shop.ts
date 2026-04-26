@@ -1,0 +1,736 @@
+import { Router, Request, Response } from 'express';
+import supabase from '../config/supabase';
+import { authMiddleware, roleMiddleware } from '../middleware/auth';
+import { createNotification } from './notifications';
+
+
+const router = Router();
+
+// ── Helper: resolve the owner's shop and its business chain ──
+async function getOwnerShopData(user_id: string) {
+  const { data: ownerProfile } = await supabase
+    .from('owner_profile')
+    .select('owner_id, full_name, contact_number')
+    .eq('user_id', user_id)
+    .maybeSingle();
+
+  if (!ownerProfile) return null;
+
+  const { data: business } = await supabase
+    .from('approved_business_records')
+    .select('business_id')
+    .eq('owner_id', ownerProfile.owner_id)
+    .order('approval_date', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (!business) return null;
+
+  const { data: shop } = await supabase
+    .from('shop_profiles')
+    .select('*')
+    .eq('business_id', business.business_id)
+    .maybeSingle();
+
+  if (!shop) return null;
+
+  return { ownerProfile, business, shop };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  SHOP PROFILE
+// ═══════════════════════════════════════════════════════════════════════════
+
+// ───────────────────────────────────────────────────────────────────────────
+// GET /api/owner/shop  — get the owner's complete shop profile
+// ───────────────────────────────────────────────────────────────────────────
+router.get(
+  '/',
+  authMiddleware,
+  roleMiddleware(['owner']),
+  async (req: Request, res: Response) => {
+    try {
+      const ctx = await getOwnerShopData(req.user!.user_id);
+      if (!ctx) return res.status(404).json({ error: 'No approved shop found' });
+
+      // Also fetch operating hours
+      const { data: hours, error: hoursErr } = await supabase
+        .from('operating_hours')
+        .select('*')
+        .eq('shop_id', ctx.shop.shop_id)
+        .order('day_of_week', { ascending: true });
+
+      if (hoursErr) throw hoursErr;
+
+      // Fetch services
+      const { data: services, error: servicesErr } = await supabase
+        .from('services')
+        .select('*')
+        .eq('shop_id', ctx.shop.shop_id)
+        .order('service_name', { ascending: true });
+
+      if (servicesErr) throw servicesErr;
+
+      res.json({
+        owner: ctx.ownerProfile,
+        shop: ctx.shop,
+        operating_hours: hours ?? [],
+        services: services ?? [],
+      });
+    } catch (error: any) {
+      console.error('Get shop profile error:', error);
+      res.status(500).json({ error: error.message || 'Failed to fetch shop profile' });
+    }
+  }
+);
+
+// ───────────────────────────────────────────────────────────────────────────
+// PUT /api/owner/shop  — update shop profile details
+// ───────────────────────────────────────────────────────────────────────────
+router.put(
+  '/',
+  authMiddleware,
+  roleMiddleware(['owner']),
+  async (req: Request, res: Response) => {
+    try {
+      const ctx = await getOwnerShopData(req.user!.user_id);
+      if (!ctx) return res.status(404).json({ error: 'No approved shop found' });
+
+      const {
+        shop_name,
+        shop_description,
+        shop_address,
+        latitude,
+        longitude,
+        contact_number,
+        queue_capacity,
+        rules_description,
+      } = req.body;
+
+      const updates: any = { updated_at: new Date().toISOString() };
+
+      if (shop_name !== undefined) updates.shop_name = shop_name.trim();
+      if (shop_description !== undefined) updates.shop_description = shop_description?.trim() || null;
+      if (shop_address !== undefined) updates.shop_address = shop_address.trim();
+      if (latitude !== undefined) updates.latitude = Number(latitude);
+      if (longitude !== undefined) updates.longitude = Number(longitude);
+      if (contact_number !== undefined) updates.contact_number = contact_number.trim();
+      if (queue_capacity !== undefined) updates.queue_capacity = queue_capacity === null ? null : Number(queue_capacity);
+      if (rules_description !== undefined) updates.rules_description = rules_description?.trim() || null;
+
+      const { data, error } = await supabase
+        .from('shop_profiles')
+        .update(updates)
+        .eq('shop_id', ctx.shop.shop_id)
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      res.json({ success: true, shop: data });
+    } catch (error: any) {
+      console.error('Update shop profile error:', error);
+      res.status(500).json({ error: error.message || 'Failed to update shop profile' });
+    }
+  }
+);
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  OPERATING HOURS
+// ═══════════════════════════════════════════════════════════════════════════
+
+// ───────────────────────────────────────────────────────────────────────────
+// GET /api/owner/shop/hours  — get operating hours
+// ───────────────────────────────────────────────────────────────────────────
+router.get(
+  '/hours',
+  authMiddleware,
+  roleMiddleware(['owner']),
+  async (req: Request, res: Response) => {
+    try {
+      const ctx = await getOwnerShopData(req.user!.user_id);
+      if (!ctx) return res.status(404).json({ error: 'No approved shop found' });
+
+      const { data, error } = await supabase
+        .from('operating_hours')
+        .select('*')
+        .eq('shop_id', ctx.shop.shop_id)
+        .order('day_of_week', { ascending: true });
+
+      if (error) throw error;
+
+      res.json({ shop_id: ctx.shop.shop_id, operating_hours: data ?? [] });
+    } catch (error: any) {
+      console.error('Get operating hours error:', error);
+      res.status(500).json({ error: error.message || 'Failed to fetch operating hours' });
+    }
+  }
+);
+
+// ───────────────────────────────────────────────────────────────────────────
+// PUT /api/owner/shop/hours  — set / replace all operating hours (bulk)
+// Expects: { hours: [{ day_of_week, opening_time, closing_time, is_closed }, ...] }
+// ───────────────────────────────────────────────────────────────────────────
+router.put(
+  '/hours',
+  authMiddleware,
+  roleMiddleware(['owner']),
+  async (req: Request, res: Response) => {
+    try {
+      const ctx = await getOwnerShopData(req.user!.user_id);
+      if (!ctx) return res.status(404).json({ error: 'No approved shop found' });
+
+      const { hours } = req.body;
+
+      if (!Array.isArray(hours)) {
+        return res.status(400).json({ error: 'hours must be an array' });
+      }
+
+      // Validate each entry
+      for (const h of hours) {
+        if (h.day_of_week === undefined || h.day_of_week < 0 || h.day_of_week > 6) {
+          return res.status(400).json({ error: 'Each entry needs day_of_week (0-6)' });
+        }
+        if (!h.is_closed && (!h.opening_time || !h.closing_time)) {
+          return res.status(400).json({
+            error: `Day ${h.day_of_week}: opening_time and closing_time required when not closed`,
+          });
+        }
+      }
+
+      // Delete existing hours, then re-insert
+      await supabase.from('operating_hours').delete().eq('shop_id', ctx.shop.shop_id);
+
+      const rows = hours.map((h: any) => ({
+        shop_id: ctx.shop.shop_id,
+        day_of_week: h.day_of_week,
+        opening_time: h.opening_time || '00:00',
+        closing_time: h.closing_time || '00:00',
+        is_closed: Boolean(h.is_closed),
+      }));
+
+      const { data, error } = await supabase
+        .from('operating_hours')
+        .insert(rows)
+        .select();
+
+      if (error) throw error;
+
+      res.json({ success: true, operating_hours: data });
+    } catch (error: any) {
+      console.error('Set operating hours error:', error);
+      res.status(500).json({ error: error.message || 'Failed to set operating hours' });
+    }
+  }
+);
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  SERVICES (owned by shop)
+// ═══════════════════════════════════════════════════════════════════════════
+
+// ───────────────────────────────────────────────────────────────────────────
+// GET /api/owner/shop/services  — list services
+// ───────────────────────────────────────────────────────────────────────────
+router.get(
+  '/services',
+  authMiddleware,
+  roleMiddleware(['owner']),
+  async (req: Request, res: Response) => {
+    try {
+      const ctx = await getOwnerShopData(req.user!.user_id);
+      if (!ctx) return res.status(404).json({ error: 'No approved shop found' });
+
+      const { data, error } = await supabase
+        .from('services')
+        .select('*')
+        .eq('shop_id', ctx.shop.shop_id)
+        .order('service_name', { ascending: true });
+
+      if (error) throw error;
+
+      res.json({ shop_id: ctx.shop.shop_id, services: data ?? [] });
+    } catch (error: any) {
+      console.error('Get services error:', error);
+      res.status(500).json({ error: error.message || 'Failed to fetch services' });
+    }
+  }
+);
+
+// ───────────────────────────────────────────────────────────────────────────
+// POST /api/owner/shop/services  — add a new service
+// ───────────────────────────────────────────────────────────────────────────
+router.post(
+  '/services',
+  authMiddleware,
+  roleMiddleware(['owner']),
+  async (req: Request, res: Response) => {
+    try {
+      const ctx = await getOwnerShopData(req.user!.user_id);
+      if (!ctx) return res.status(404).json({ error: 'No approved shop found' });
+
+      const { service_name, service_description, price, estimated_duration_minutes } = req.body;
+
+      if (!service_name || price === undefined) {
+        return res.status(400).json({ error: 'service_name and price are required' });
+      }
+
+      const { data, error } = await supabase
+        .from('services')
+        .insert({
+          shop_id: ctx.shop.shop_id,
+          service_name: service_name.trim(),
+          service_description: service_description?.trim() || null,
+          price: Number(price),
+          estimated_duration_minutes: estimated_duration_minutes ? Number(estimated_duration_minutes) : null,
+          is_active: true,
+        })
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      res.status(201).json({ success: true, service: data });
+    } catch (error: any) {
+      console.error('Create service error:', error);
+      res.status(500).json({ error: error.message || 'Failed to create service' });
+    }
+  }
+);
+
+// ───────────────────────────────────────────────────────────────────────────
+// PUT /api/owner/shop/services/:service_id  — update a service
+// ───────────────────────────────────────────────────────────────────────────
+router.put(
+  '/services/:service_id',
+  authMiddleware,
+  roleMiddleware(['owner']),
+  async (req: Request, res: Response) => {
+    try {
+      const ctx = await getOwnerShopData(req.user!.user_id);
+      if (!ctx) return res.status(404).json({ error: 'No approved shop found' });
+
+      const { service_id } = req.params;
+      const { service_name, service_description, price, estimated_duration_minutes, is_active } = req.body;
+
+      const updates: any = {};
+      if (service_name !== undefined) updates.service_name = service_name.trim();
+      if (service_description !== undefined) updates.service_description = service_description?.trim() || null;
+      if (price !== undefined) updates.price = Number(price);
+      if (estimated_duration_minutes !== undefined) updates.estimated_duration_minutes = estimated_duration_minutes ? Number(estimated_duration_minutes) : null;
+      if (is_active !== undefined) updates.is_active = Boolean(is_active);
+
+      if (Object.keys(updates).length === 0) {
+        return res.status(400).json({ error: 'No fields to update' });
+      }
+
+      const { data, error } = await supabase
+        .from('services')
+        .update(updates)
+        .eq('service_id', service_id)
+        .eq('shop_id', ctx.shop.shop_id)
+        .select()
+        .single();
+
+      if (error) throw error;
+      if (!data) return res.status(404).json({ error: 'Service not found' });
+
+      res.json({ success: true, service: data });
+    } catch (error: any) {
+      console.error('Update service error:', error);
+      res.status(500).json({ error: error.message || 'Failed to update service' });
+    }
+  }
+);
+
+// ───────────────────────────────────────────────────────────────────────────
+// DELETE /api/owner/shop/services/:service_id  — delete a service
+// ───────────────────────────────────────────────────────────────────────────
+router.delete(
+  '/services/:service_id',
+  authMiddleware,
+  roleMiddleware(['owner']),
+  async (req: Request, res: Response) => {
+    try {
+      const ctx = await getOwnerShopData(req.user!.user_id);
+      if (!ctx) return res.status(404).json({ error: 'No approved shop found' });
+
+      const { service_id } = req.params;
+
+      // Check for active queue entries using this service
+      const { count: activeQueueCount } = await supabase
+        .from('appointments')
+        .select('appointment_id', { count: 'exact', head: true })
+        .eq('service_id', service_id)
+        .eq('shop_id', ctx.shop.shop_id)
+        .in('status', ['booked', 'confirmed', 'in_progress']);
+
+      if (activeQueueCount && activeQueueCount > 0) {
+        return res.status(409).json({
+          error: 'Cannot delete service with active appointments. Deactivate instead.',
+        });
+      }
+
+      // Soft delete — mark inactive instead of hard delete (service_records reference services)
+      const { data, error } = await supabase
+        .from('services')
+        .update({ is_active: false })
+        .eq('service_id', service_id)
+        .eq('shop_id', ctx.shop.shop_id)
+        .select()
+        .single();
+
+      if (error) throw error;
+      if (!data) return res.status(404).json({ error: 'Service not found' });
+
+      res.json({ success: true, message: 'Service deactivated', service: data });
+    } catch (error: any) {
+      console.error('Delete service error:', error);
+      res.status(500).json({ error: error.message || 'Failed to delete service' });
+    }
+  }
+);
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  SHOP SETTINGS (reward points configuration)
+// ═══════════════════════════════════════════════════════════════════════════
+
+// ───────────────────────────────────────────────────────────────────────────
+// GET /api/owner/shop/settings  — get shop settings (reward config, capacity, rules)
+// ───────────────────────────────────────────────────────────────────────────
+router.get(
+  '/settings',
+  authMiddleware,
+  roleMiddleware(['owner']),
+  async (req: Request, res: Response) => {
+    try {
+      const ctx = await getOwnerShopData(req.user!.user_id);
+      if (!ctx) return res.status(404).json({ error: 'No approved shop found' });
+
+      const settings = {
+        shop_id: ctx.shop.shop_id,
+        shop_name: ctx.shop.shop_name,
+        queue_capacity: ctx.shop.queue_capacity,
+        rules_description: ctx.shop.rules_description,
+        grants_reward_points: ctx.shop.grants_reward_points,
+        accepts_point_redemption: ctx.shop.accepts_point_redemption,
+        points_per_service: ctx.shop.points_per_service,
+        min_points_for_redemption: ctx.shop.min_points_for_redemption,
+      };
+
+      res.json({ settings });
+    } catch (error: any) {
+      console.error('Get settings error:', error);
+      res.status(500).json({ error: error.message || 'Failed to fetch settings' });
+    }
+  }
+);
+
+// ───────────────────────────────────────────────────────────────────────────
+// PUT /api/owner/shop/settings  — update shop settings
+// ───────────────────────────────────────────────────────────────────────────
+router.put(
+  '/settings',
+  authMiddleware,
+  roleMiddleware(['owner']),
+  async (req: Request, res: Response) => {
+    try {
+      const ctx = await getOwnerShopData(req.user!.user_id);
+      if (!ctx) return res.status(404).json({ error: 'No approved shop found' });
+
+      const {
+        queue_capacity,
+        rules_description,
+        grants_reward_points,
+        accepts_point_redemption,
+        points_per_service,
+        min_points_for_redemption,
+      } = req.body;
+
+      const updates: any = { updated_at: new Date().toISOString() };
+
+      if (queue_capacity !== undefined) {
+        updates.queue_capacity = queue_capacity === null ? null : Number(queue_capacity);
+      }
+      if (rules_description !== undefined) {
+        updates.rules_description = rules_description?.trim() || null;
+      }
+      if (grants_reward_points !== undefined) {
+        updates.grants_reward_points = Boolean(grants_reward_points);
+      }
+      if (accepts_point_redemption !== undefined) {
+        updates.accepts_point_redemption = Boolean(accepts_point_redemption);
+      }
+      if (points_per_service !== undefined) {
+        const pts = Number(points_per_service);
+        if (pts < 0) return res.status(400).json({ error: 'points_per_service cannot be negative' });
+        updates.points_per_service = pts;
+      }
+      if (min_points_for_redemption !== undefined) {
+        const minPts = Number(min_points_for_redemption);
+        if (minPts < 0) return res.status(400).json({ error: 'min_points_for_redemption cannot be negative' });
+        updates.min_points_for_redemption = minPts;
+      }
+
+      const { data, error } = await supabase
+        .from('shop_profiles')
+        .update(updates)
+        .eq('shop_id', ctx.shop.shop_id)
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      res.json({ success: true, settings: data });
+    } catch (error: any) {
+      console.error('Update settings error:', error);
+      res.status(500).json({ error: error.message || 'Failed to update settings' });
+    }
+  }
+);
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  ANNOUNCEMENTS (shop-level)
+// ═══════════════════════════════════════════════════════════════════════════
+
+// ───────────────────────────────────────────────────────────────────────────
+// GET /api/owner/shop/announcements  — get shop announcements
+// ───────────────────────────────────────────────────────────────────────────
+router.get(
+  '/announcements',
+  authMiddleware,
+  roleMiddleware(['owner']),
+  async (req: Request, res: Response) => {
+    try {
+      const ctx = await getOwnerShopData(req.user!.user_id);
+      if (!ctx) return res.status(404).json({ error: 'No approved shop found' });
+
+      const { data, error } = await supabase
+        .from('announcements')
+        .select('*')
+        .eq('shop_id', ctx.shop.shop_id)
+        .order('publish_date', { ascending: false });
+
+      if (error) throw error;
+
+      res.json({ shop_id: ctx.shop.shop_id, announcements: data ?? [] });
+    } catch (error: any) {
+      console.error('Get announcements error:', error);
+      res.status(500).json({ error: error.message || 'Failed to fetch announcements' });
+    }
+  }
+);
+
+// ───────────────────────────────────────────────────────────────────────────
+// POST /api/owner/shop/announcements  — create an announcement
+// ───────────────────────────────────────────────────────────────────────────
+router.post(
+  '/announcements',
+  authMiddleware,
+  roleMiddleware(['owner']),
+  async (req: Request, res: Response) => {
+    try {
+      const ctx = await getOwnerShopData(req.user!.user_id);
+      if (!ctx) return res.status(404).json({ error: 'No approved shop found' });
+
+      const { title, body, visibility, expiry_date } = req.body;
+
+      if (!title || !body) {
+        return res.status(400).json({ error: 'title and body are required' });
+      }
+
+      const validVisibility = ['public', 'registered_customers_only', 'staff_only'];
+      if (visibility && !validVisibility.includes(visibility)) {
+        return res.status(400).json({ error: `visibility must be one of: ${validVisibility.join(', ')}` });
+      }
+
+      const { data, error } = await supabase
+        .from('announcements')
+        .insert({
+          author_id: req.user!.user_id,
+          author_type: 'owner',
+          shop_id: ctx.shop.shop_id,
+          title: title.trim(),
+          body: body.trim(),
+          visibility: visibility || 'public',
+          expiry_date: expiry_date || null,
+          is_active: true,
+        })
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      // ── Notify Customers ──
+      if (visibility === 'public' || visibility === 'registered_customers_only') {
+        // Fetch all customers who have booked at this shop
+        const { data: customers } = await supabase
+          .from('appointments')
+          .select('customer_profile(user_id)')
+          .eq('shop_id', ctx.shop.shop_id);
+
+        if (customers) {
+          const userIds = [...new Set(customers.map((c: any) => c.customer_profile?.user_id).filter(Boolean))];
+          for (const uid of userIds) {
+            createNotification(uid as string, `Announcement from ${ctx.shop.shop_name}`, title, 'announcement');
+          }
+        }
+      }
+
+      res.status(201).json({ success: true, announcement: data });
+
+    } catch (error: any) {
+      console.error('Create announcement error:', error);
+      res.status(500).json({ error: error.message || 'Failed to create announcement' });
+    }
+  }
+);
+
+// ───────────────────────────────────────────────────────────────────────────
+// PUT /api/owner/shop/announcements/:announcement_id  — update an announcement
+// ───────────────────────────────────────────────────────────────────────────
+router.put(
+  '/announcements/:announcement_id',
+  authMiddleware,
+  roleMiddleware(['owner']),
+  async (req: Request, res: Response) => {
+    try {
+      const ctx = await getOwnerShopData(req.user!.user_id);
+      if (!ctx) return res.status(404).json({ error: 'No approved shop found' });
+
+      const { announcement_id } = req.params;
+      const { title, body, visibility, expiry_date, is_active } = req.body;
+
+      const updates: any = {};
+      if (title !== undefined) updates.title = title.trim();
+      if (body !== undefined) updates.body = body.trim();
+      if (visibility !== undefined) updates.visibility = visibility;
+      if (expiry_date !== undefined) updates.expiry_date = expiry_date;
+      if (is_active !== undefined) updates.is_active = Boolean(is_active);
+
+      if (Object.keys(updates).length === 0) {
+        return res.status(400).json({ error: 'No fields to update' });
+      }
+
+      const { data, error } = await supabase
+        .from('announcements')
+        .update(updates)
+        .eq('announcement_id', announcement_id)
+        .eq('shop_id', ctx.shop.shop_id)
+        .select()
+        .single();
+
+      if (error) throw error;
+      if (!data) return res.status(404).json({ error: 'Announcement not found' });
+
+      res.json({ success: true, announcement: data });
+    } catch (error: any) {
+      console.error('Update announcement error:', error);
+      res.status(500).json({ error: error.message || 'Failed to update announcement' });
+    }
+  }
+);
+
+// ───────────────────────────────────────────────────────────────────────────
+// DELETE /api/owner/shop/announcements/:announcement_id
+// ───────────────────────────────────────────────────────────────────────────
+router.delete(
+  '/announcements/:announcement_id',
+  authMiddleware,
+  roleMiddleware(['owner']),
+  async (req: Request, res: Response) => {
+    try {
+      const ctx = await getOwnerShopData(req.user!.user_id);
+      if (!ctx) return res.status(404).json({ error: 'No approved shop found' });
+
+      const { announcement_id } = req.params;
+
+      const { error } = await supabase
+        .from('announcements')
+        .delete()
+        .eq('announcement_id', announcement_id)
+        .eq('shop_id', ctx.shop.shop_id);
+
+      if (error) throw error;
+
+      res.json({ success: true, message: 'Announcement deleted' });
+    } catch (error: any) {
+      console.error('Delete announcement error:', error);
+      res.status(500).json({ error: error.message || 'Failed to delete announcement' });
+    }
+  }
+);
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  DASHBOARD STATISTICS
+// ═══════════════════════════════════════════════════════════════════════════
+
+// ───────────────────────────────────────────────────────────────────────────
+// GET /api/owner/shop/dashboard-stats
+// ───────────────────────────────────────────────────────────────────────────
+router.get(
+  '/dashboard-stats',
+  authMiddleware,
+  roleMiddleware(['owner']),
+  async (req: Request, res: Response) => {
+    try {
+      const ctx = await getOwnerShopData(req.user!.user_id);
+      if (!ctx) return res.status(404).json({ error: 'No approved shop found' });
+
+      const shop_id = ctx.shop.shop_id;
+
+      // 1. Employee Productivity Summary
+      const { data: topStaff } = await supabase
+        .from('employees')
+        .select('employee_id, full_name, position, productivity_score')
+        .eq('shop_id', shop_id)
+        .eq('is_active', true)
+        .order('productivity_score', { ascending: false })
+        .limit(5);
+
+      // 2. Points Activity Tracking (Last 30 days)
+      const thirtyDaysAgo = new Date();
+      thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+
+      const { data: pointStats } = await supabase
+        .from('point_transactions')
+        .select('transaction_type, point_amount')
+        .eq('shop_id', shop_id)
+        .gte('transaction_date', thirtyDaysAgo.toISOString());
+
+      const pointsGranted = (pointStats ?? [])
+        .filter(t => t.transaction_type === 'earned')
+        .reduce((sum, t) => sum + t.point_amount, 0);
+      
+      const pointsRedeemed = (pointStats ?? [])
+        .filter(t => t.transaction_type === 'redeemed')
+        .reduce((sum, t) => sum + t.point_amount, 0);
+
+      // 3. Revenue Summary (Last 30 days)
+      const { data: records } = await supabase
+        .from('service_records')
+        .select('service_id, services(price)')
+        .eq('shop_id', shop_id)
+        .eq('final_status', 'completed')
+        .gte('service_end_time', thirtyDaysAgo.toISOString());
+
+      const totalRevenue = (records ?? [])
+        .reduce((sum, r) => sum + Number((r.services as any)?.price || 0), 0);
+
+      res.json({
+        productivity_summary: topStaff ?? [],
+        points_tracking: {
+          granted_30d: pointsGranted,
+          redeemed_30d: pointsRedeemed,
+        },
+        revenue_30d: totalRevenue,
+        period: 'Last 30 Days'
+      });
+    } catch (error: any) {
+      console.error('Get dashboard stats error:', error);
+      res.status(500).json({ error: error.message || 'Failed to fetch dashboard stats' });
+    }
+  }
+);
+
+export default router;
+

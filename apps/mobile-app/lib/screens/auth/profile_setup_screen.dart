@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
-import '../services/auth_service.dart';
+import '../../services/auth_service.dart';
 
 class ProfileSetupScreen extends StatefulWidget {
   const ProfileSetupScreen({super.key});
@@ -36,15 +36,16 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
 
     // Get user data from navigation arguments
     final args = ModalRoute.of(context)?.settings.arguments as Map<String, dynamic>?;
-    final userId = args?['user']['id'] ?? '';
+    final userId = args?['user']?['user_id'] ?? args?['user']?['id'] ?? '';
     final token = args?['token'] ?? '';
     final role = args?['role'] ?? 'customer';
 
-    final result = await _authService.createCustomerProfile(
+    final result = await _authService.createProfile(
       userId: userId,
       fullName: _fullNameController.text.trim(),
       phone: _phoneController.text.trim(),
       token: token,
+      role: role,
     );
 
     if (!mounted) return;

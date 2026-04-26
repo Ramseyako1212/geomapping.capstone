@@ -80,7 +80,7 @@ export default function ApprovalSuccessPage() {
 
         {/* CTA Button */}
         <button
-          onClick={() => router.push('/dashboard')}
+          onClick={() => router.push('/owner-dashboard')}
           className="w-full bg-white text-green-600 py-5 rounded-2xl font-bold text-lg shadow-2xl active:scale-95 transition-transform flex items-center justify-center gap-3"
         >
           Go to Dashboard

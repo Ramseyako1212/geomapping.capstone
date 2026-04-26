@@ -1,0 +1,374 @@
+import { Router, Request, Response } from 'express';
+import supabase from '../config/supabase';
+import { authMiddleware, roleMiddleware } from '../middleware/auth';
+
+const router = Router();
+
+// ── Helper: resolve the shop_id that belongs to the authenticated owner ──
+async function getOwnerShopId(user_id: string): Promise<string | null> {
+  const { data: ownerProfile } = await supabase
+    .from('owner_profile')
+    .select('owner_id')
+    .eq('user_id', user_id)
+    .maybeSingle();
+
+  if (!ownerProfile) return null;
+
+  const { data: business } = await supabase
+    .from('approved_business_records')
+    .select('business_id')
+    .eq('owner_id', ownerProfile.owner_id)
+    .order('approval_date', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (!business) return null;
+
+  const { data: shop } = await supabase
+    .from('shop_profiles')
+    .select('shop_id')
+    .eq('business_id', business.business_id)
+    .maybeSingle();
+
+  return shop?.shop_id ?? null;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// GET /api/owner/staff  — list all employees for the owner's shop
+// ═══════════════════════════════════════════════════════════════════════════
+router.get(
+  '/',
+  authMiddleware,
+  roleMiddleware(['owner']),
+  async (req: Request, res: Response) => {
+    try {
+      const shop_id = await getOwnerShopId(req.user!.user_id);
+      if (!shop_id) return res.status(404).json({ error: 'No approved shop found' });
+
+      const activeOnly = req.query.active_only === 'true';
+
+      let query = supabase
+        .from('employees')
+        .select('*')
+        .eq('shop_id', shop_id)
+        .order('date_hired', { ascending: true });
+
+      if (activeOnly) {
+        query = query.eq('is_active', true);
+      }
+
+      const { data, error } = await query;
+      if (error) throw error;
+
+      res.json({ shop_id, employees: data });
+    } catch (error: any) {
+      console.error('Get staff error:', error);
+      res.status(500).json({ error: error.message || 'Failed to fetch staff' });
+    }
+  }
+);
+
+// ═══════════════════════════════════════════════════════════════════════════
+// GET /api/owner/staff/:employee_id  — get a single employee
+// ═══════════════════════════════════════════════════════════════════════════
+router.get(
+  '/:employee_id',
+  authMiddleware,
+  roleMiddleware(['owner']),
+  async (req: Request, res: Response) => {
+    try {
+      const shop_id = await getOwnerShopId(req.user!.user_id);
+      if (!shop_id) return res.status(404).json({ error: 'No approved shop found' });
+
+      const { employee_id } = req.params;
+
+      const { data, error } = await supabase
+        .from('employees')
+        .select('*')
+        .eq('employee_id', employee_id)
+        .eq('shop_id', shop_id)
+        .maybeSingle();
+
+      if (error) throw error;
+      if (!data) return res.status(404).json({ error: 'Employee not found' });
+
+      // Get their service record count
+      const { count: totalServices } = await supabase
+        .from('service_records')
+        .select('service_record_id', { count: 'exact', head: true })
+        .eq('employee_id', employee_id)
+        .eq('shop_id', shop_id);
+
+      res.json({ employee: data, total_services: totalServices ?? 0 });
+    } catch (error: any) {
+      console.error('Get single staff error:', error);
+      res.status(500).json({ error: error.message || 'Failed to fetch employee' });
+    }
+  }
+);
+
+// ═══════════════════════════════════════════════════════════════════════════
+// POST /api/owner/staff  — add a new employee
+// ═══════════════════════════════════════════════════════════════════════════
+router.post(
+  '/',
+  authMiddleware,
+  roleMiddleware(['owner']),
+  async (req: Request, res: Response) => {
+    try {
+      const shop_id = await getOwnerShopId(req.user!.user_id);
+      if (!shop_id) return res.status(404).json({ error: 'No approved shop found' });
+
+      const { full_name, contact_number, position, date_hired, assigned_task } = req.body;
+
+      if (!full_name) {
+        return res.status(400).json({ error: 'full_name is required' });
+      }
+
+      const { data, error } = await supabase
+        .from('employees')
+        .insert({
+          shop_id,
+          full_name: full_name.trim(),
+          contact_number: contact_number?.trim() || null,
+          position: position?.trim() || null,
+          date_hired: date_hired || new Date().toISOString().split('T')[0],
+          assigned_task: assigned_task?.trim() || null,
+          productivity_score: 0.0,
+          is_active: true,
+        })
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      res.status(201).json({ success: true, employee: data });
+    } catch (error: any) {
+      console.error('Create staff error:', error);
+      res.status(500).json({ error: error.message || 'Failed to create employee' });
+    }
+  }
+);
+
+// ═══════════════════════════════════════════════════════════════════════════
+// PUT /api/owner/staff/:employee_id  — update employee details
+// ═══════════════════════════════════════════════════════════════════════════
+router.put(
+  '/:employee_id',
+  authMiddleware,
+  roleMiddleware(['owner']),
+  async (req: Request, res: Response) => {
+    try {
+      const shop_id = await getOwnerShopId(req.user!.user_id);
+      if (!shop_id) return res.status(404).json({ error: 'No approved shop found' });
+
+      const { employee_id } = req.params;
+      const { full_name, contact_number, position, assigned_task, is_active, productivity_score } = req.body;
+
+      // Verify ownership
+      const { data: existing, error: fetchErr } = await supabase
+        .from('employees')
+        .select('employee_id')
+        .eq('employee_id', employee_id)
+        .eq('shop_id', shop_id)
+        .maybeSingle();
+
+      if (fetchErr) throw fetchErr;
+      if (!existing) return res.status(404).json({ error: 'Employee not found' });
+
+      const updates: any = {};
+      if (full_name !== undefined) updates.full_name = full_name.trim();
+      if (contact_number !== undefined) updates.contact_number = contact_number?.trim() || null;
+      if (position !== undefined) updates.position = position?.trim() || null;
+      if (assigned_task !== undefined) updates.assigned_task = assigned_task?.trim() || null;
+      if (is_active !== undefined) updates.is_active = Boolean(is_active);
+      if (productivity_score !== undefined) updates.productivity_score = Number(productivity_score);
+
+      if (Object.keys(updates).length === 0) {
+        return res.status(400).json({ error: 'No fields to update' });
+      }
+
+      const { data, error } = await supabase
+        .from('employees')
+        .update(updates)
+        .eq('employee_id', employee_id)
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      res.json({ success: true, employee: data });
+    } catch (error: any) {
+      console.error('Update staff error:', error);
+      res.status(500).json({ error: error.message || 'Failed to update employee' });
+    }
+  }
+);
+
+// ═══════════════════════════════════════════════════════════════════════════
+// PATCH /api/owner/staff/:employee_id/deactivate  — soft-delete (deactivate)
+// ═══════════════════════════════════════════════════════════════════════════
+router.patch(
+  '/:employee_id/deactivate',
+  authMiddleware,
+  roleMiddleware(['owner']),
+  async (req: Request, res: Response) => {
+    try {
+      const shop_id = await getOwnerShopId(req.user!.user_id);
+      if (!shop_id) return res.status(404).json({ error: 'No approved shop found' });
+
+      const { employee_id } = req.params;
+
+      const { data, error } = await supabase
+        .from('employees')
+        .update({ is_active: false })
+        .eq('employee_id', employee_id)
+        .eq('shop_id', shop_id)
+        .select()
+        .single();
+
+      if (error) throw error;
+      if (!data) return res.status(404).json({ error: 'Employee not found' });
+
+      res.json({ success: true, employee: data });
+    } catch (error: any) {
+      console.error('Deactivate staff error:', error);
+      res.status(500).json({ error: error.message || 'Failed to deactivate employee' });
+    }
+  }
+);
+
+// ═══════════════════════════════════════════════════════════════════════════
+// PATCH /api/owner/staff/:employee_id/activate  — reactivate employee
+// ═══════════════════════════════════════════════════════════════════════════
+router.patch(
+  '/:employee_id/activate',
+  authMiddleware,
+  roleMiddleware(['owner']),
+  async (req: Request, res: Response) => {
+    try {
+      const shop_id = await getOwnerShopId(req.user!.user_id);
+      if (!shop_id) return res.status(404).json({ error: 'No approved shop found' });
+
+      const { employee_id } = req.params;
+
+      const { data, error } = await supabase
+        .from('employees')
+        .update({ is_active: true })
+        .eq('employee_id', employee_id)
+        .eq('shop_id', shop_id)
+        .select()
+        .single();
+
+      if (error) throw error;
+      if (!data) return res.status(404).json({ error: 'Employee not found' });
+
+      res.json({ success: true, employee: data });
+    } catch (error: any) {
+      console.error('Activate staff error:', error);
+      res.status(500).json({ error: error.message || 'Failed to activate employee' });
+    }
+  }
+);
+
+// ═══════════════════════════════════════════════════════════════════════════
+// DELETE /api/owner/staff/:employee_id  — hard-delete an employee
+// ═══════════════════════════════════════════════════════════════════════════
+router.delete(
+  '/:employee_id',
+  authMiddleware,
+  roleMiddleware(['owner']),
+  async (req: Request, res: Response) => {
+    try {
+      const shop_id = await getOwnerShopId(req.user!.user_id);
+      if (!shop_id) return res.status(404).json({ error: 'No approved shop found' });
+
+      const { employee_id } = req.params;
+
+      // Check for existing service records to prevent orphaning
+      const { count: recordCount } = await supabase
+        .from('service_records')
+        .select('service_record_id', { count: 'exact', head: true })
+        .eq('employee_id', employee_id);
+
+      if (recordCount && recordCount > 0) {
+        return res.status(409).json({
+          error: 'Cannot delete employee with existing service records. Deactivate instead.',
+          suggestion: 'Use PATCH /:employee_id/deactivate',
+        });
+      }
+
+      const { error } = await supabase
+        .from('employees')
+        .delete()
+        .eq('employee_id', employee_id)
+        .eq('shop_id', shop_id);
+
+      if (error) throw error;
+
+      res.json({ success: true, message: 'Employee deleted' });
+    } catch (error: any) {
+      console.error('Delete staff error:', error);
+      res.status(500).json({ error: error.message || 'Failed to delete employee' });
+    }
+  }
+);
+
+/**
+ * Re-calculates and updates the productivity_score for an employee
+ * Based on:
+ * 1. Efficiency: (Sum of Estimated Minutes) / (Sum of Actual Minutes)
+ * 2. Volume: Total services completed
+ */
+export async function updateEmployeeProductivity(employee_id: string): Promise<void> {
+  try {
+    // 1. Fetch all completed service records for this employee
+    const { data: records, error } = await supabase
+      .from('service_records')
+      .select(`
+        service_start_time,
+        service_end_time,
+        services ( estimated_duration_minutes )
+      `)
+      .eq('employee_id', employee_id)
+      .eq('final_status', 'completed');
+
+    if (error) throw error;
+    if (!records || records.length === 0) return;
+
+    let totalEstimatedMinutes = 0;
+    let totalActualMinutes = 0;
+
+    for (const record of records) {
+      const estimated = (record.services as any)?.estimated_duration_minutes || 30;
+      const start = new Date(record.service_start_time);
+      const end = new Date(record.service_end_time);
+      const actual = Math.max(1, (end.getTime() - start.getTime()) / 60000); // min 1 minute
+
+      totalEstimatedMinutes += estimated;
+      totalActualMinutes += actual;
+    }
+
+    // Efficiency Factor (0.0 to 2.0)
+    const efficiency = Math.min(2.0, totalEstimatedMinutes / totalActualMinutes);
+    
+    // Volume Factor (Logarithmic growth)
+    const volume = Math.log10(records.length + 1);
+
+    // Productivity Score (0.00 to 9.99)
+    // Formula: (Efficiency * 4) + (Volume * 2)
+    const score = Math.min(9.99, (efficiency * 4) + (volume * 2));
+
+    await supabase
+      .from('employees')
+      .update({ productivity_score: Number(score.toFixed(2)) })
+      .eq('employee_id', employee_id);
+
+    console.log(`📈 Updated productivity for employee ${employee_id}: ${score.toFixed(2)}`);
+  } catch (error) {
+    console.error('Update productivity error:', error);
+  }
+}
+
+export default router;
+

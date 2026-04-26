@@ -1,8 +1,8 @@
 "use client";
 
-import React from "react";
+import React, { useEffect } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { 
   Grid2x2, 
   MapPin, 
@@ -17,8 +17,9 @@ import {
   Droplets, 
   Coins, 
   Megaphone,
-  ChevronRight
+  Loader2
 } from "lucide-react";
+import { useAuth } from "@/contexts/AuthContext";
 
 const NAV_ITEMS = [
   { href: "/dashboard", label: "Overview", icon: Grid2x2 },
@@ -37,6 +38,14 @@ export default function DashboardLayout({
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
+  const router = useRouter();
+  const { user, isAuthenticated, isLoading, logout } = useAuth();
+
+  useEffect(() => {
+    if (!isLoading && !isAuthenticated) {
+      router.push("/");
+    }
+  }, [isLoading, isAuthenticated, router]);
 
   const isActive = (path: string) => {
     if (path === "/dashboard") {
@@ -45,30 +54,45 @@ export default function DashboardLayout({
     return pathname.startsWith(path);
   };
 
+  const handleLogout = (e: React.MouseEvent) => {
+    e.preventDefault();
+    logout();
+    router.push("/");
+  };
+
+  if (isLoading) {
+    return (
+      <div className="flex h-screen w-screen items-center justify-center bg-[#0F172A]">
+        <Loader2 className="w-12 h-12 animate-spin text-teal-500" />
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) return null;
+
   return (
-    <div className="flex h-screen bg-gray-50">
-      {/* Sidebar */}
-      <div className="w-80 bg-white border-r border-gray-200 flex flex-col">
-        {/* Logo */}
-        <div className="p-6 border-b border-gray-200">
-          <div className="flex items-center gap-3">
-            <div className="w-12 h-12 bg-blue-600 rounded-xl flex items-center justify-center">
-              <Zap className="w-7 h-7 text-white fill-white" />
+    <div className="flex h-screen overflow-hidden text-white selection:bg-teal-500/30">
+      {/* Sidebar - Glassmorphism Navigation */}
+      <aside className="w-80 glass-nav flex flex-col z-20">
+        {/* Brand Identity */}
+        <div className="p-8 mb-4">
+          <div className="flex items-center gap-4 group">
+            <div className="w-14 h-14 bg-white rounded-2xl flex items-center justify-center shadow-2xl shadow-teal-500/20 group-hover:scale-105 transition-transform">
+              <Zap className="w-8 h-8 text-[#0D9488] fill-[#0D9488]" />
             </div>
             <div>
-              <div className="font-bold text-xl tracking-tight text-slate-900">WASHQUEUE</div>
-              <div className="text-xs text-gray-500 tracking-wide">NEGROS HUB</div>
+              <div className="font-black text-2xl tracking-tighter italic">WASHQUEUE</div>
+              <div className="text-[10px] text-teal-400 font-black tracking-[0.2em] uppercase opacity-80">Precision Fleet</div>
             </div>
           </div>
         </div>
 
-        {/* Command Nexus */}
-        <div className="px-6 py-4">
-          <div className="text-xs text-gray-300 tracking-widest font-semibold uppercase">Command Nexus</div>
+        {/* Navigation Nexus */}
+        <div className="px-8 mb-4">
+          <div className="text-[10px] text-white/30 tracking-[0.3em] font-black uppercase">Command Nexus</div>
         </div>
 
-        {/* Navigation */}
-        <nav className="flex-1 px-4 space-y-1 overflow-y-auto">
+        <nav className="flex-1 px-4 space-y-2 overflow-y-auto scrollbar-hide">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = isActive(item.href);
@@ -77,78 +101,82 @@ export default function DashboardLayout({
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex items-center gap-3 px-4 py-3 rounded-xl transition-all group ${
+                className={`flex items-center gap-4 px-5 py-4 rounded-[20px] transition-all duration-300 group ${
                   active
-                    ? "bg-blue-50 text-blue-600"
-                    : "text-gray-600 hover:bg-gray-50"
+                    ? "bg-white/10 text-white shadow-inner"
+                    : "text-white/50 hover:text-white hover:bg-white/5"
                 }`}
               >
-                <div className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors ${
-                  active ? "bg-blue-600" : "bg-transparent group-hover:bg-gray-100"
+                <div className={`w-10 h-10 rounded-xl flex items-center justify-center transition-all ${
+                  active ? "bg-teal-500 shadow-lg shadow-teal-500/40" : "bg-white/5 group-hover:bg-white/10"
                 }`}>
-                  <Icon className={`w-5 h-5 ${active ? "text-white" : "text-gray-500"}`} />
+                  <Icon className={`w-5 h-5 ${active ? "text-white" : "text-white/70"}`} />
                 </div>
                 <div className="flex-1">
-                  <div className="font-semibold text-sm">{item.label}</div>
+                  <div className="font-bold text-sm tracking-tight">{item.label}</div>
                   {item.sublabel && (
-                    <div className="text-[10px] text-blue-500 font-bold tracking-wide uppercase">
+                    <div className="text-[9px] text-teal-400 font-black tracking-widest uppercase mt-0.5">
                       {item.sublabel}
                     </div>
                   )}
                 </div>
-                {active && <div className="w-1.5 h-1.5 bg-blue-600 rounded-full" />}
+                {active && <div className="w-1 h-6 bg-teal-500 rounded-full" />}
               </Link>
             );
           })}
         </nav>
 
-        {/* Sign Out */}
-        <div className="p-4 border-t border-gray-100">
-          <Link href="/" className="flex items-center gap-3 px-4 py-3 text-gray-500 hover:bg-gray-50 rounded-xl transition-all w-full">
-            <LogOut className="w-5 h-5" />
-            <span className="font-semibold text-sm">Sign Out</span>
-          </Link>
-        </div>
-      </div>
-
-      {/* Main Content */}
-      <div className="flex-1 flex flex-col overflow-hidden">
-        {/* Header */}
-        <header className="bg-white border-b border-gray-200 px-8 py-4">
-          <div className="flex items-center justify-between">
-            {/* Search */}
-            <div className="flex-1 max-w-md">
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
-                <input
-                  type="text"
-                  placeholder="Search global network..."
-                  className="w-full pl-10 pr-4 py-2 bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
-                />
-              </div>
+        {/* User Intelligence Section */}
+        <div className="p-6 mt-auto border-t border-white/5 bg-black/20">
+          <button 
+            onClick={handleLogout}
+            className="flex items-center gap-4 px-5 py-4 text-white/40 hover:text-red-400 hover:bg-red-500/10 rounded-2xl transition-all w-full text-left group"
+          >
+            <div className="w-10 h-10 rounded-xl bg-white/5 flex items-center justify-center group-hover:bg-red-500/20 group-hover:text-red-400 transition-colors">
+              <LogOut className="w-5 h-5" />
             </div>
+            <span className="font-bold text-sm tracking-widest uppercase">Terminate</span>
+          </button>
+        </div>
+      </aside>
 
-            {/* User Actions */}
-            <div className="flex items-center gap-4">
-              <button className="relative p-2 hover:bg-gray-50 rounded-lg transition-colors">
-                <Bell className="w-5 h-5 text-gray-600" />
-                <div className="absolute top-2.5 right-2.5 w-2 h-2 bg-red-500 rounded-full border-2 border-white" />
-              </button>
-              <div className="flex items-center gap-3 pl-4 border-l border-gray-200">
-                <div className="text-right">
-                  <div className="font-semibold text-sm text-slate-900">Demo Administrator</div>
-                  <div className="text-[10px] text-gray-500 font-bold tracking-widest uppercase">Super Admin</div>
+      {/* Main Execution Area */}
+      <div className="flex-1 flex flex-col overflow-hidden">
+        {/* High-Level Header */}
+        <header className="px-10 py-6 flex items-center justify-between border-b border-white/5 bg-black/10 backdrop-blur-md z-10">
+          <div className="flex-1 max-w-xl">
+            <div className="relative group">
+              <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-white/30 group-focus-within:text-teal-400 transition-colors" />
+              <input
+                type="text"
+                placeholder="Synchronize search across network..."
+                className="w-full pl-12 pr-6 py-3 bg-white/5 border border-white/5 rounded-2xl focus:outline-none focus:ring-2 focus:ring-teal-500/50 focus:bg-white/10 text-sm transition-all placeholder:text-white/20"
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center gap-6">
+            <button className="relative w-12 h-12 bg-white/5 rounded-2xl flex items-center justify-center hover:bg-white/10 transition-colors group">
+              <Bell className="w-5 h-5 text-white/40 group-hover:text-white" />
+              <div className="absolute top-3 right-3 w-2 h-2 bg-teal-500 rounded-full shadow-lg shadow-teal-500/50" />
+            </button>
+            
+            <div className="flex items-center gap-4 pl-6 border-l border-white/5">
+              <div className="text-right">
+                <div className="font-black text-sm tracking-tight">{user?.full_name}</div>
+                <div className="text-[9px] text-teal-400 font-black tracking-[0.2em] uppercase opacity-60">
+                  {user?.role} NODE
                 </div>
-                <div className="w-10 h-10 bg-blue-600 rounded-full flex items-center justify-center shadow-sm">
-                  <User className="w-5 h-5 text-white" />
-                </div>
+              </div>
+              <div className="w-12 h-12 bg-white rounded-2xl flex items-center justify-center shadow-xl shadow-teal-500/20 text-[#0D9488] font-black text-lg">
+                {user?.avatar || user?.full_name?.[0]}
               </div>
             </div>
           </div>
         </header>
 
-        {/* Page Content */}
-        <main className="flex-1 overflow-auto bg-[#F8FAFC]">
+        {/* Dynamic Canvas */}
+        <main className="flex-1 overflow-auto bg-transparent animate-in">
           {children}
         </main>
       </div>
