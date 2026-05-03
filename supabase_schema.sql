@@ -40,7 +40,8 @@ CREATE TABLE customer_profile (
     current_latitude NUMERIC(10, 8),
     current_longitude NUMERIC(11, 8),
     location_updated_at TIMESTAMP WITH TIME ZONE,
-    date_registered TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+    date_registered TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    CONSTRAINT chk_customer_contact CHECK (contact_number IS NULL OR contact_number ~ '^\+639\d{9}$')
 );
 CREATE INDEX idx_customer_profile_user_id ON customer_profile(user_id);
 
@@ -53,7 +54,8 @@ CREATE TABLE owner_profile (
     government_id_type TEXT,
     government_id_number TEXT,
     registration_status TEXT NOT NULL DEFAULT 'pending' CHECK (registration_status IN ('pending', 'approved', 'rejected', 'suspended')),
-    date_registered TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+    date_registered TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    CONSTRAINT chk_owner_contact CHECK (contact_number IS NULL OR contact_number ~ '^\+639\d{9}$')
 );
 CREATE INDEX idx_owner_profile_user_id ON owner_profile(user_id);
 CREATE INDEX idx_owner_profile_registration_status ON owner_profile(registration_status);
@@ -64,7 +66,8 @@ CREATE TABLE admin_profile (
     user_id UUID UNIQUE NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
     full_name TEXT NOT NULL,
     contact_number TEXT,
-    date_assigned TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+    date_assigned TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    CONSTRAINT chk_admin_contact CHECK (contact_number IS NULL OR contact_number ~ '^\+639\d{9}$')
 );
 CREATE INDEX idx_admin_profile_user_id ON admin_profile(user_id);
 
@@ -82,9 +85,13 @@ CREATE TABLE pending_shop_registrations (
     longitude NUMERIC(11, 8) NOT NULL,
     contact_number TEXT NOT NULL,
     business_permit_url TEXT,
+    personal_id_type TEXT,
+    personal_id_front_url TEXT,
+    personal_id_back_url TEXT,
     submission_date TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
     status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'under_review', 'approved', 'rejected')),
-    review_notes TEXT
+    review_notes TEXT,
+    CONSTRAINT chk_pending_shop_contact CHECK (contact_number ~ '^\+639\d{9}$')
 );
 CREATE INDEX idx_pending_shop_owner_id ON pending_shop_registrations(owner_id);
 CREATE INDEX idx_pending_shop_status ON pending_shop_registrations(status);
@@ -115,10 +122,13 @@ CREATE TABLE shop_profiles (
     rules_description TEXT,
     grants_reward_points BOOLEAN DEFAULT TRUE,
     accepts_point_redemption BOOLEAN DEFAULT TRUE,
-    points_per_service INTEGER DEFAULT 10,
     min_points_for_redemption INTEGER DEFAULT 100,
+    reward_type TEXT DEFAULT 'points' CHECK (reward_type IN ('points', 'percent')),
+    reward_value NUMERIC DEFAULT 10,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    CONSTRAINT chk_shop_contact CHECK (contact_number ~ '^\+639\d{9}$'),
+    CONSTRAINT chk_queue_capacity CHECK (queue_capacity IS NULL OR queue_capacity > 0)
 );
 CREATE INDEX idx_shop_profiles_business_id ON shop_profiles(business_id);
 CREATE INDEX idx_shop_profiles_coordinates ON shop_profiles(latitude, longitude);
@@ -131,7 +141,8 @@ CREATE TABLE services (
     service_description TEXT,
     price NUMERIC(10, 2) NOT NULL,
     estimated_duration_minutes INTEGER,
-    is_active BOOLEAN DEFAULT TRUE
+    is_active BOOLEAN DEFAULT TRUE,
+    CONSTRAINT chk_service_price CHECK (price >= 0)
 );
 CREATE INDEX idx_services_shop_id ON services(shop_id);
 
@@ -200,7 +211,8 @@ CREATE TABLE walk_ins (
     vehicle_type TEXT,
     entry_datetime TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
     status TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'in_progress', 'completed', 'no_show')),
-    notes TEXT
+    notes TEXT,
+    CONSTRAINT chk_walkin_contact CHECK (customer_contact IS NULL OR customer_contact ~ '^\+639\d{9}$')
 );
 CREATE INDEX idx_walk_ins_owner_id ON walk_ins(owner_id);
 CREATE INDEX idx_walk_ins_shop_id ON walk_ins(shop_id);
@@ -218,6 +230,7 @@ CREATE TABLE queue (
     joined_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
     grace_period_ends_at TIMESTAMP WITH TIME ZONE,
     left_queue_at TIMESTAMP WITH TIME ZONE,
+    employee_id UUID REFERENCES employees(employee_id) ON DELETE SET NULL,
     CONSTRAINT exactly_one_reference CHECK (
         (appointment_id IS NOT NULL AND walkin_id IS NULL)
         OR (appointment_id IS NULL AND walkin_id IS NOT NULL)
@@ -227,6 +240,7 @@ CREATE INDEX idx_queue_shop_id ON queue(shop_id);
 CREATE INDEX idx_queue_appointment_id ON queue(appointment_id);
 CREATE INDEX idx_queue_walkin_id ON queue(walkin_id);
 CREATE INDEX idx_queue_position ON queue(shop_id, queue_position);
+CREATE INDEX idx_queue_employee_id ON queue(employee_id);
 
 -- 14. Employees (Shop staff)
 CREATE TABLE employees (
@@ -238,7 +252,8 @@ CREATE TABLE employees (
     date_hired DATE NOT NULL,
     assigned_task TEXT,
     productivity_score NUMERIC(3, 2) DEFAULT 0.00,
-    is_active BOOLEAN DEFAULT TRUE
+    is_active BOOLEAN DEFAULT TRUE,
+    CONSTRAINT chk_employee_contact CHECK (contact_number IS NULL OR contact_number ~ '^\+639\d{9}$')
 );
 CREATE INDEX idx_employees_shop_id ON employees(shop_id);
 
@@ -254,7 +269,11 @@ CREATE TABLE service_records (
     service_start_time TIMESTAMP WITH TIME ZONE NOT NULL,
     service_end_time TIMESTAMP WITH TIME ZONE NOT NULL,
     final_status TEXT NOT NULL DEFAULT 'completed' CHECK (final_status IN ('completed', 'cancelled', 'incomplete')),
-    points_granted INTEGER DEFAULT 0
+    points_granted INTEGER DEFAULT 0,
+    original_price NUMERIC(10, 2),
+    points_redeemed INTEGER DEFAULT 0,
+    discount_amount NUMERIC(10, 2) DEFAULT 0.00,
+    final_amount_paid NUMERIC(10, 2)
 );
 CREATE INDEX idx_service_records_queue_id ON service_records(queue_id);
 CREATE INDEX idx_service_records_shop_id ON service_records(shop_id);

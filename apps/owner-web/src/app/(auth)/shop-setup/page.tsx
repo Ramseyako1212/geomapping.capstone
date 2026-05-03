@@ -1,10 +1,12 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/app/contexts/AuthContext';
-import { Store, Phone, Mail, Clock, CheckCircle, AlertCircle, ArrowRight, ArrowLeft } from 'lucide-react';
+import { Store, Phone, Mail, Clock, CheckCircle, AlertCircle, ArrowRight, ArrowLeft, Upload, FileText, Image as ImageIcon, FileCheck, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { supabase } from '@/lib/supabase';
+import { PhoneInput } from '@/app/components/ui/phone-input';
 
 interface ShopDetails {
   name: string;
@@ -14,24 +16,12 @@ interface ShopDetails {
   zip: string;
   phone: string;
   email: string;
-  mondayFriday: string;
-  saturday: string;
-  sunday: string;
-  services: string[];
   latitude: string;
   longitude: string;
+  businessPermit: File | null;
+  idFront: File | null;
+  idBack: File | null;
 }
-
-const availableServices = [
-  'Basic Wash',
-  'Premium Wash',
-  'Deluxe Wash',
-  'Interior Detail',
-  'Exterior Detail',
-  'Full Detail',
-  'Waxing',
-  'Tire Shine'
-];
 
 export default function ShopSetupPage() {
   const router = useRouter();
@@ -46,14 +36,18 @@ export default function ShopSetupPage() {
     zip: '',
     phone: '',
     email: '',
-    mondayFriday: '7:00 AM - 7:00 PM',
-    saturday: '8:00 AM - 8:00 PM',
-    sunday: '9:00 AM - 6:00 PM',
-    services: ['Basic Wash', 'Premium Wash'],
     latitude: '',
     longitude: '',
+    businessPermit: null,
+    idFront: null,
+    idBack: null,
   });
   const [errors, setErrors] = useState<Partial<Record<keyof ShopDetails, string>>>({});
+  
+  const permitInputRef = useRef<HTMLInputElement>(null);
+  const idFrontInputRef = useRef<HTMLInputElement>(null);
+  const idBackInputRef = useRef<HTMLInputElement>(null);
+
   const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
 
   const validateStep = (currentStep: number) => {
@@ -72,11 +66,13 @@ export default function ShopSetupPage() {
       else if (Number(details.longitude) < -180 || Number(details.longitude) > 180) newErrors.longitude = 'Longitude must be between -180 and 180';
     } else if (currentStep === 2) {
       if (!details.phone.trim()) newErrors.phone = 'Phone number is required';
-      else if (details.phone.replace(/\D/g, '').length < 10) newErrors.phone = 'Phone number must be at least 10 digits';
+      else if (!/^\+639\d{9}$/.test(details.phone)) newErrors.phone = 'Phone number must be in +639XXXXXXXXX format';
       if (!details.email.trim()) newErrors.email = 'Email is required';
       else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(details.email)) newErrors.email = 'Invalid email';
     } else if (currentStep === 3) {
-      if (details.services.length === 0) newErrors.services = 'Select at least one service';
+      if (!details.businessPermit) newErrors.businessPermit = 'Business Permit is required';
+      if (!details.idFront) newErrors.idFront = 'ID Front is required';
+      if (!details.idBack) newErrors.idBack = 'ID Back is required';
     }
 
     setErrors(newErrors);
@@ -87,6 +83,29 @@ export default function ShopSetupPage() {
     if (validateStep(step)) {
       setStep(step + 1);
     }
+  };
+
+  const uploadFileToSupabase = async (file: File, folder: string, userId: string): Promise<string> => {
+    const fileExt = file.name.split('.').pop();
+    const fileName = `${folder}/${userId}_${Date.now()}.${fileExt}`;
+
+    const { data, error } = await supabase.storage
+      .from('documents') // Note: assuming 'documents' bucket exists
+      .upload(fileName, file, {
+        cacheControl: '3600',
+        upsert: false
+      });
+
+    if (error) {
+      console.error('Upload error:', error);
+      throw new Error(`Failed to upload ${folder}. Please try again.`);
+    }
+
+    const { data: publicData } = supabase.storage
+      .from('documents')
+      .getPublicUrl(fileName);
+
+    return publicData.publicUrl;
   };
 
   const handleSubmit = async () => {
@@ -100,6 +119,27 @@ export default function ShopSetupPage() {
     setIsSubmitting(true);
 
     try {
+      // 1. Upload files
+      let permitUrl = null;
+      let idFrontUrl = null;
+      let idBackUrl = null;
+
+      toast.loading('Uploading documents...', { id: 'upload' });
+
+      if (details.businessPermit) {
+        permitUrl = await uploadFileToSupabase(details.businessPermit, 'business_permits', user.user_id);
+      }
+      if (details.idFront) {
+        idFrontUrl = await uploadFileToSupabase(details.idFront, 'personal_ids', user.user_id + '_front');
+      }
+      if (details.idBack) {
+        idBackUrl = await uploadFileToSupabase(details.idBack, 'personal_ids', user.user_id + '_back');
+      }
+
+      toast.success('Documents uploaded successfully!', { id: 'upload' });
+      toast.loading('Submitting registration...', { id: 'submit' });
+
+      // 2. Submit shop registration
       const response = await fetch(`${API_URL}/owners/shop-registration`, {
         method: 'POST',
         headers: {
@@ -112,7 +152,10 @@ export default function ShopSetupPage() {
           latitude: Number(details.latitude),
           longitude: Number(details.longitude),
           contact_number: details.phone.trim(),
-          business_permit_url: null,
+          business_permit_url: permitUrl,
+          personal_id_type: 'Standard ID', // Or we could add a field for this
+          personal_id_front_url: idFrontUrl,
+          personal_id_back_url: idBackUrl,
         }),
       });
 
@@ -121,22 +164,101 @@ export default function ShopSetupPage() {
         throw new Error(result.error || result.message || 'Failed to submit shop registration');
       }
 
-      toast.success('Shop details submitted for admin approval.');
+      toast.success('Shop details submitted for admin approval.', { id: 'submit' });
       router.push('/pending-approval');
     } catch (error: any) {
-      toast.error(error.message || 'Failed to submit shop details');
+      toast.error(error.message || 'Failed to submit shop details', { id: 'upload' });
+      toast.dismiss('submit');
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const toggleService = (service: string) => {
-    setDetails(prev => ({
-      ...prev,
-      services: prev.services.includes(service)
-        ? prev.services.filter(s => s !== service)
-        : [...prev.services, service]
-    }));
+  const handleFileChange = (field: 'businessPermit' | 'idFront' | 'idBack', e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    // Validate file type (png, jpg, jpeg)
+    const validTypes = ['image/png', 'image/jpeg', 'image/jpg'];
+    if (!validTypes.includes(file.type)) {
+      setErrors(prev => ({ ...prev, [field]: 'Only PNG, JPG, or JPEG images are allowed' }));
+      return;
+    }
+
+    // Validate file size (e.g. max 5MB)
+    if (file.size > 5 * 1024 * 1024) {
+      setErrors(prev => ({ ...prev, [field]: 'File size must be less than 5MB' }));
+      return;
+    }
+
+    setErrors(prev => {
+      const newErrors = { ...prev };
+      delete newErrors[field];
+      return newErrors;
+    });
+
+    setDetails(prev => ({ ...prev, [field]: file }));
+  };
+
+  const removeFile = (field: 'businessPermit' | 'idFront' | 'idBack') => {
+    setDetails(prev => ({ ...prev, [field]: null }));
+    if (field === 'businessPermit' && permitInputRef.current) permitInputRef.current.value = '';
+    if (field === 'idFront' && idFrontInputRef.current) idFrontInputRef.current.value = '';
+    if (field === 'idBack' && idBackInputRef.current) idBackInputRef.current.value = '';
+  };
+
+  const renderFileUploader = (field: 'businessPermit' | 'idFront' | 'idBack', title: string, subtitle: string, icon: React.ReactNode, ref: React.RefObject<HTMLInputElement | null>) => {
+    const file = details[field];
+    const hasError = !!errors[field];
+
+    return (
+      <div className="bg-white rounded-xl p-4 border-2 border-gray-200">
+        <label className="block text-sm font-semibold text-gray-700 mb-2">
+          {title} <span className="text-red-500">*</span>
+        </label>
+        <p className="text-xs text-gray-500 mb-3">{subtitle}</p>
+
+        {file ? (
+          <div className="flex items-center justify-between p-3 bg-teal-50 border border-teal-200 rounded-lg">
+            <div className="flex items-center gap-3 overflow-hidden">
+              <FileCheck size={20} className="text-teal-600 flex-shrink-0" />
+              <span className="text-sm font-medium text-teal-800 truncate">{file.name}</span>
+            </div>
+            <button 
+              onClick={() => removeFile(field)}
+              className="text-xs font-bold text-red-500 hover:text-red-700 ml-2"
+            >
+              Remove
+            </button>
+          </div>
+        ) : (
+          <div 
+            onClick={() => ref.current?.click()}
+            className={`flex flex-col items-center justify-center p-6 border-2 border-dashed rounded-lg cursor-pointer hover:bg-gray-50 transition-colors ${hasError ? 'border-red-300 bg-red-50' : 'border-gray-300 bg-white'}`}
+          >
+            <div className="w-10 h-10 bg-gray-100 rounded-full flex items-center justify-center mb-2 text-gray-500">
+              {icon}
+            </div>
+            <span className="text-sm font-medium text-gray-700">Click to upload</span>
+            <span className="text-xs text-gray-400 mt-1">PNG, JPG, or JPEG (Max 5MB)</span>
+          </div>
+        )}
+        <input 
+          type="file" 
+          accept=".jpg,.jpeg,.png,image/jpeg,image/png" 
+          className="hidden" 
+          ref={ref}
+          onChange={(e) => handleFileChange(field, e)}
+        />
+        
+        {hasError && (
+          <div className="flex items-center gap-1.5 mt-2 text-red-600">
+            <AlertCircle size={14} />
+            <span className="text-xs">{errors[field]}</span>
+          </div>
+        )}
+      </div>
+    );
   };
 
   return (
@@ -153,11 +275,11 @@ export default function ShopSetupPage() {
             </button>
           )}
           <div className="flex-1 text-center">
-            <div className="text-xs font-semibold text-gray-500">Step {step} of 4</div>
+            <div className="text-xs font-semibold text-gray-500">Step {step} of 3</div>
             <div className="w-full bg-gray-200 h-1.5 rounded-full mt-2">
               <div
                 className="bg-teal-500 h-1.5 rounded-full transition-all duration-300"
-                style={{ width: `${(step / 4) * 100}%` }}
+                style={{ width: `${(step / 3) * 100}%` }}
               />
             </div>
           </div>
@@ -188,9 +310,8 @@ export default function ShopSetupPage() {
                   value={details.name}
                   onChange={(e) => setDetails({ ...details, name: e.target.value })}
                   placeholder="Premium Car Wash"
-                  className={`w-full px-4 py-3 border-2 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 ${
-                    errors.name ? 'border-red-300' : 'border-gray-200'
-                  }`}
+                  className={`w-full px-4 py-3 border-2 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 ${errors.name ? 'border-red-300' : 'border-gray-200'
+                    }`}
                 />
                 {errors.name && (
                   <div className="flex items-center gap-1.5 mt-2 text-red-600">
@@ -209,9 +330,8 @@ export default function ShopSetupPage() {
                   value={details.address}
                   onChange={(e) => setDetails({ ...details, address: e.target.value })}
                   placeholder="123 Main Street"
-                  className={`w-full px-4 py-3 border-2 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 ${
-                    errors.address ? 'border-red-300' : 'border-gray-200'
-                  }`}
+                  className={`w-full px-4 py-3 border-2 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 ${errors.address ? 'border-red-300' : 'border-gray-200'
+                    }`}
                 />
                 {errors.address && (
                   <div className="flex items-center gap-1.5 mt-2 text-red-600">
@@ -231,9 +351,8 @@ export default function ShopSetupPage() {
                     value={details.city}
                     onChange={(e) => setDetails({ ...details, city: e.target.value })}
                     placeholder="Los Angeles"
-                    className={`w-full px-4 py-3 border-2 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 ${
-                      errors.city ? 'border-red-300' : 'border-gray-200'
-                    }`}
+                    className={`w-full px-4 py-3 border-2 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 ${errors.city ? 'border-red-300' : 'border-gray-200'
+                      }`}
                   />
                   {errors.city && (
                     <div className="flex items-center gap-1.5 mt-2 text-red-600">
@@ -252,9 +371,8 @@ export default function ShopSetupPage() {
                     onChange={(e) => setDetails({ ...details, state: e.target.value })}
                     placeholder="CA"
                     maxLength={2}
-                    className={`w-full px-4 py-3 border-2 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 ${
-                      errors.state ? 'border-red-300' : 'border-gray-200'
-                    }`}
+                    className={`w-full px-4 py-3 border-2 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 ${errors.state ? 'border-red-300' : 'border-gray-200'
+                      }`}
                   />
                   {errors.state && (
                     <div className="flex items-center gap-1.5 mt-2 text-red-600">
@@ -275,9 +393,8 @@ export default function ShopSetupPage() {
                   onChange={(e) => setDetails({ ...details, zip: e.target.value })}
                   placeholder="90210"
                   maxLength={5}
-                  className={`w-full px-4 py-3 border-2 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 ${
-                    errors.zip ? 'border-red-300' : 'border-gray-200'
-                  }`}
+                  className={`w-full px-4 py-3 border-2 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 ${errors.zip ? 'border-red-300' : 'border-gray-200'
+                    }`}
                 />
                 {errors.zip && (
                   <div className="flex items-center gap-1.5 mt-2 text-red-600">
@@ -298,9 +415,8 @@ export default function ShopSetupPage() {
                     value={details.latitude}
                     onChange={(e) => setDetails({ ...details, latitude: e.target.value })}
                     placeholder="10.3157"
-                    className={`w-full px-4 py-3 border-2 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 ${
-                      errors.latitude ? 'border-red-300' : 'border-gray-200'
-                    }`}
+                    className={`w-full px-4 py-3 border-2 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 ${errors.latitude ? 'border-red-300' : 'border-gray-200'
+                      }`}
                   />
                   {errors.latitude && (
                     <div className="flex items-center gap-1.5 mt-2 text-red-600">
@@ -319,9 +435,8 @@ export default function ShopSetupPage() {
                     value={details.longitude}
                     onChange={(e) => setDetails({ ...details, longitude: e.target.value })}
                     placeholder="123.8854"
-                    className={`w-full px-4 py-3 border-2 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 ${
-                      errors.longitude ? 'border-red-300' : 'border-gray-200'
-                    }`}
+                    className={`w-full px-4 py-3 border-2 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 ${errors.longitude ? 'border-red-300' : 'border-gray-200'
+                      }`}
                   />
                   {errors.longitude && (
                     <div className="flex items-center gap-1.5 mt-2 text-red-600">
@@ -349,14 +464,11 @@ export default function ShopSetupPage() {
                 <label className="block text-sm font-semibold text-gray-700 mb-2">
                   Phone Number <span className="text-red-500">*</span>
                 </label>
-                <input
-                  type="tel"
+                <PhoneInput
                   value={details.phone}
                   onChange={(e) => setDetails({ ...details, phone: e.target.value })}
-                  placeholder="555-123-4567"
-                  className={`w-full px-4 py-3 border-2 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 ${
-                    errors.phone ? 'border-red-300' : 'border-gray-200'
-                  }`}
+                  className={`w-full px-4 py-3 border-2 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 ${errors.phone ? 'border-red-300' : 'border-gray-200'
+                    }`}
                 />
                 {errors.phone && (
                   <div className="flex items-center gap-1.5 mt-2 text-red-600">
@@ -375,9 +487,8 @@ export default function ShopSetupPage() {
                   value={details.email}
                   onChange={(e) => setDetails({ ...details, email: e.target.value })}
                   placeholder="contact@premiumcarwash.com"
-                  className={`w-full px-4 py-3 border-2 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 ${
-                    errors.email ? 'border-red-300' : 'border-gray-200'
-                  }`}
+                  className={`w-full px-4 py-3 border-2 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 ${errors.email ? 'border-red-300' : 'border-gray-200'
+                    }`}
                 />
                 {errors.email && (
                   <div className="flex items-center gap-1.5 mt-2 text-red-600">
@@ -389,105 +500,50 @@ export default function ShopSetupPage() {
             </div>
           )}
 
-          {/* Step 3: Operating Hours */}
+          {/* Step 3: Documents Upload */}
           {step === 3 && (
             <div className="space-y-6">
               <div className="text-center">
                 <div className="w-16 h-16 bg-teal-500 rounded-2xl flex items-center justify-center mx-auto mb-4">
-                  <Clock size={32} className="text-white" />
+                  <FileText size={32} className="text-white" />
                 </div>
-                <h2 className="text-2xl font-bold text-gray-900 mb-2">Operating Hours</h2>
-                <p className="text-sm text-gray-600">When are you open for business?</p>
+                <h2 className="text-2xl font-bold text-gray-900 mb-2">Verification Documents</h2>
+                <p className="text-sm text-gray-600">Upload documents for admin approval</p>
               </div>
 
               <div className="space-y-4">
-                <div className="bg-white rounded-xl p-4 border-2 border-gray-200">
-                  <label className="block text-sm font-semibold text-gray-700 mb-2">
-                    Monday - Friday
-                  </label>
-                  <input
-                    type="text"
-                    value={details.mondayFriday}
-                    onChange={(e) => setDetails({ ...details, mondayFriday: e.target.value })}
-                    className="w-full px-4 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500"
-                  />
-                </div>
+                {renderFileUploader(
+                  'businessPermit',
+                  'Business Permit',
+                  'A clear photo of your official business permit.',
+                  <FileText size={20} />,
+                  permitInputRef
+                )}
 
-                <div className="bg-white rounded-xl p-4 border-2 border-gray-200">
-                  <label className="block text-sm font-semibold text-gray-700 mb-2">
-                    Saturday
-                  </label>
-                  <input
-                    type="text"
-                    value={details.saturday}
-                    onChange={(e) => setDetails({ ...details, saturday: e.target.value })}
-                    className="w-full px-4 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500"
-                  />
-                </div>
+                {renderFileUploader(
+                  'idFront',
+                  'Personal ID (Front)',
+                  'A clear photo of the front of your government ID.',
+                  <ImageIcon size={20} />,
+                  idFrontInputRef
+                )}
 
-                <div className="bg-white rounded-xl p-4 border-2 border-gray-200">
-                  <label className="block text-sm font-semibold text-gray-700 mb-2">
-                    Sunday
-                  </label>
-                  <input
-                    type="text"
-                    value={details.sunday}
-                    onChange={(e) => setDetails({ ...details, sunday: e.target.value })}
-                    className="w-full px-4 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500"
-                  />
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Step 4: Services */}
-          {step === 4 && (
-            <div className="space-y-6">
-              <div className="text-center">
-                <div className="w-16 h-16 bg-teal-500 rounded-2xl flex items-center justify-center mx-auto mb-4">
-                  <CheckCircle size={32} className="text-white" />
-                </div>
-                <h2 className="text-2xl font-bold text-gray-900 mb-2">Services Offered</h2>
-                <p className="text-sm text-gray-600">Select all services you provide</p>
+                {renderFileUploader(
+                  'idBack',
+                  'Personal ID (Back)',
+                  'A clear photo of the back of your government ID.',
+                  <ImageIcon size={20} />,
+                  idBackInputRef
+                )}
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                {availableServices.map(service => (
-                  <button
-                    key={service}
-                    onClick={() => toggleService(service)}
-                    className={`p-4 rounded-xl border-2 transition-all active:scale-95 text-left ${
-                      details.services.includes(service)
-                        ? 'border-teal-500 bg-teal-50'
-                        : 'border-gray-200 bg-white'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2 mb-1">
-                      {details.services.includes(service) ? (
-                        <CheckCircle size={16} className="text-teal-600" />
-                      ) : (
-                        <div className="w-4 h-4 border-2 border-gray-300 rounded-full" />
-                      )}
-                      <span className="text-sm font-bold text-gray-900">{service}</span>
-                    </div>
-                  </button>
-                ))}
-              </div>
-
-              {errors.services && (
-                <div className="flex items-center gap-1.5 text-red-600">
-                  <AlertCircle size={14} />
-                  <span className="text-xs">{errors.services}</span>
-                </div>
-              )}
-
-              <div className="bg-blue-50 border border-blue-200 rounded-xl p-4">
+              <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 mt-6">
                 <div className="flex items-start gap-3">
                   <AlertCircle size={20} className="text-blue-600 flex-shrink-0 mt-0.5" />
                   <div className="flex-1">
                     <div className="text-sm font-semibold text-blue-900 mb-1">Admin Review Required</div>
                     <div className="text-xs text-blue-700">
-                      Your shop details will be reviewed by our team. This usually takes 1-2 business days.
+                      Your shop details and documents will be reviewed by our team. This usually takes 1-2 business days.
                     </div>
                   </div>
                 </div>
@@ -500,7 +556,7 @@ export default function ShopSetupPage() {
       {/* Footer Button */}
       <div className="bg-white border-t border-gray-200 p-4">
         <div className="max-w-sm mx-auto">
-          {step < 4 ? (
+          {step < 3 ? (
             <button
               onClick={handleNext}
               className="w-full bg-teal-500 text-white py-4 rounded-2xl font-bold flex items-center justify-center gap-2 active:scale-95 transition-transform"
@@ -516,8 +572,8 @@ export default function ShopSetupPage() {
             >
               {isSubmitting ? (
                 <>
-                  <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                  Submitting...
+                  <Loader2 size={20} className="animate-spin" />
+                  Uploading & Submitting...
                 </>
               ) : (
                 <>

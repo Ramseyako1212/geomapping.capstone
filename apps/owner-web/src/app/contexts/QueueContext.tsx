@@ -1,168 +1,356 @@
 'use client';
 
-import { createContext, useContext, useState, ReactNode } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
+import { useAuth } from './AuthContext';
+import supabase from '@/lib/supabase';
 
+const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
+
+// ── The canonical QueueItem shape used by the UI ──────────────────────────
 export interface QueueItem {
-  id: string;
-  customer: string;
-  vehicle: string;
-  service: string;
-  time: string;
-  status: 'waiting' | 'on-site' | 'in-progress' | 'completed' | 'no-show';
+  // IDs
+  queue_id: string;          // real DB queue_id
+  id: string;                // alias for queue_id (UI compat)
+  appointment_id?: string | null;
+  walkin_id?: string | null;
+
+  // Display
+  customer: string;          // full_name or customer_name
+  vehicle: string;           // plate_number + vehicle_type
+  service: string;           // service_name
+  time: string;              // joined_at formatted
+  phone: string;
   location: string;
   distance: string;
-  phone: string;
+
+  // Status — using backend vocab
+  queue_status: 'waiting' | 'called' | 'in_service' | 'served' | 'abandoned';
+  // Mapped to UI vocab for the existing UI components
+  status: 'waiting' | 'in-progress' | 'on-site' | 'completed' | 'no-show';
+
+  queue_position: number;
   waitDuration: number;
   isPriority?: boolean;
-  isVIP?: boolean;
   isWalkIn?: boolean;
   assignedWorker?: string;
-  arrivedAt?: Date;
-  serviceStartedAt?: Date;
-  serviceCompletedAt?: Date;
-  noShowReason?: string;
-  pointsAwarded?: number;
+  serviceDurationMinutes?: number;
 }
 
 interface QueueContextType {
   queue: QueueItem[];
-  addWalkIn: (customer: Omit<QueueItem, 'id' | 'waitDuration' | 'status'>) => void;
-  updateStatus: (id: string, status: QueueItem['status']) => void;
+  isLoading: boolean;
+  error: string | null;
+  shopId: string | null;
+
+  refreshQueue: () => Promise<void>;
+
+  // Actions (call API, then refresh)
+  updateStatus: (queue_id: string, newQueueStatus: QueueItem['queue_status'], employee_id?: string) => Promise<void>;
+  reorderQueue: (fromIndex: number, toIndex: number) => Promise<void>;
+
+  // Local-only helpers (non-persisted, UI feel)
+  togglePriority: (id: string) => void;
+  assignWorker: (id: string, workerName: string) => void;
+
+  // Legacy aliases so existing components don't break
+  addWalkIn: (customer: any) => void;
   markArrived: (id: string) => void;
   markNoShow: (id: string, reason: string) => void;
-  assignWorker: (id: string, workerName: string) => void;
   startService: (id: string) => void;
   completeService: (id: string, pointsAwarded?: number) => void;
-  reorderQueue: (fromIndex: number, toIndex: number) => void;
-  togglePriority: (id: string) => void;
   toggleVIP: (id: string) => void;
+}
+
+// ── Map backend queue_status → UI status ─────────────────────────────────
+function mapQueueStatus(qs: string): QueueItem['status'] {
+  switch (qs) {
+    case 'waiting': return 'waiting';
+    case 'called':  return 'on-site';
+    case 'in_service': return 'in-progress';
+    case 'served':  return 'completed';
+    case 'abandoned': return 'no-show';
+    default: return 'waiting';
+  }
+}
+
+// ── Map UI status → backend queue_status ─────────────────────────────────
+function mapUiStatus(us: string): QueueItem['queue_status'] {
+  switch (us) {
+    case 'waiting':     return 'waiting';
+    case 'on-site':     return 'called';
+    case 'in-progress': return 'in_service';
+    case 'completed':   return 'served';
+    case 'no-show':     return 'abandoned';
+    default: return 'waiting';
+  }
+}
+
+// ── Format a raw backend queue entry → QueueItem ─────────────────────────
+function formatEntry(raw: any): QueueItem {
+  const appt = raw.appointments;
+  const walkin = raw.walk_ins;
+
+  const isWalkIn = !!raw.walkin_id;
+
+  // Customer name
+  let customer = 'Unknown';
+  if (appt?.customer_profile?.full_name) customer = appt.customer_profile.full_name;
+  else if (walkin?.customer_name) customer = walkin.customer_name;
+
+  // Phone
+  let phone = '';
+  if (appt?.customer_profile?.contact_number) phone = appt.customer_profile.contact_number;
+  else if (walkin?.customer_contact) phone = walkin.customer_contact;
+
+  // Vehicle
+  const plate = appt?.plate_number || walkin?.plate_number || '';
+  const vtype = appt?.vehicle_type || walkin?.vehicle_type || '';
+  const vehicle = [plate, vtype].filter(Boolean).join(' — ') || 'N/A';
+
+  // Service
+  const service = appt?.services?.service_name || walkin?.services?.service_name || '—';
+  const serviceDurationMinutes = appt?.services?.estimated_duration_minutes
+    ?? walkin?.services?.estimated_duration_minutes
+    ?? 60;
+
+  // Time — joined_at
+  const joined = raw.joined_at ? new Date(raw.joined_at) : new Date();
+  const timeStr = joined.toLocaleTimeString('en-PH', { hour: '2-digit', minute: '2-digit' });
+
+  // Wait duration in minutes
+  const waitDuration = Math.round((Date.now() - joined.getTime()) / 60000);
+
+  const qs = raw.queue_status as QueueItem['queue_status'];
+
+  return {
+    queue_id: raw.queue_id,
+    id: raw.queue_id,
+    appointment_id: raw.appointment_id ?? null,
+    walkin_id: raw.walkin_id ?? null,
+    customer,
+    vehicle,
+    service,
+    time: timeStr,
+    phone,
+    location: '',
+    distance: '',
+    queue_status: qs,
+    status: mapQueueStatus(qs),
+    queue_position: raw.queue_position ?? 999,
+    waitDuration: Math.max(0, waitDuration),
+    isWalkIn,
+    serviceDurationMinutes,
+  };
 }
 
 const QueueContext = createContext<QueueContextType | undefined>(undefined);
 
-const initialQueue: QueueItem[] = [
-  { id: '1', customer: 'John Doe', vehicle: 'Toyota Camry', service: 'Premium Wash', time: '10:30 AM', status: 'in-progress', location: '123 Main St', distance: '2.5 miles', phone: '555-1234', waitDuration: 25, assignedWorker: 'David Chen' },
-  { id: '2', customer: 'Jane Smith', vehicle: 'Honda Civic', service: 'Basic Wash', time: '11:00 AM', status: 'waiting', location: '456 Elm St', distance: '1.2 miles', phone: '555-5678', waitDuration: 15, isPriority: true },
-  { id: '3', customer: 'Mike Johnson', vehicle: 'Ford F-150', service: 'Deluxe Wash', time: '11:30 AM', status: 'waiting', location: '789 Oak St', distance: '3.8 miles', phone: '555-9012', waitDuration: 10 },
-];
-
 export function QueueProvider({ children }: { children: ReactNode }) {
-  const [queue, setQueue] = useState<QueueItem[]>(initialQueue);
+  const { token, user } = useAuth();
+  const [queue, setQueue] = useState<QueueItem[]>([]);
+  const [shopId, setShopId] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const addWalkIn = (customer: Omit<QueueItem, 'id' | 'waitDuration' | 'status'>) => {
-    const newItem: QueueItem = {
-      ...customer,
-      id: Date.now().toString(),
-      status: 'waiting',
-      waitDuration: 0,
-      isWalkIn: true
+  // ── Fetch queue from API ──────────────────────────────────────────────
+  const refreshQueue = useCallback(async () => {
+    if (!token) return;
+    setIsLoading(true);
+    setError(null);
+    try {
+      const res = await fetch(`${API_URL}/owner/queue`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.error || 'Failed to fetch queue');
+      }
+      const data = await res.json();
+      setShopId(data.shop_id ?? null);
+      const formatted: QueueItem[] = (data.queue ?? []).map(formatEntry);
+      // Sort by position
+      formatted.sort((a, b) => a.queue_position - b.queue_position);
+      setQueue(formatted);
+    } catch (e: any) {
+      setError(e.message);
+      console.error('[QueueContext] fetch error:', e);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [token]);
+
+  // ── Initial load + poll fallback every 5s ────────────────────────────
+  useEffect(() => {
+    if (!token || user?.role !== 'owner') return;
+    refreshQueue();
+    const interval = setInterval(refreshQueue, 5000);
+    return () => clearInterval(interval);
+  }, [token, user?.role, refreshQueue]);
+
+  // ── Supabase Realtime subscription ───────────────────────────────────
+  useEffect(() => {
+    if (!shopId) return;
+
+    const channel = supabase
+      .channel(`queue:shop:${shopId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'queue',
+          filter: `shop_id=eq.${shopId}`,
+        },
+        (payload) => {
+          console.log('[QueueContext] Realtime event:', payload.eventType);
+          // Re-fetch on any DB change to get the full joined data
+          refreshQueue();
+        }
+      )
+      .subscribe((status) => {
+        console.log('[QueueContext] Realtime subscription status:', status);
+      });
+
+    return () => {
+      supabase.removeChannel(channel);
     };
-    setQueue(prev => [...prev, newItem]);
-  };
+  }, [shopId, refreshQueue]);
 
-  const updateStatus = (id: string, status: QueueItem['status']) => {
-    setQueue(prev =>
-      prev.map(item => item.id === id ? { ...item, status } : item)
-    );
-  };
+  // ── Update queue entry status (calls API) ────────────────────────────
+  const updateStatus = useCallback(async (
+    queue_id: string,
+    newQueueStatus: QueueItem['queue_status'],
+    employee_id?: string
+  ) => {
+    if (!token) return;
+    try {
+      const res = await fetch(`${API_URL}/owner/queue/${queue_id}/status`, {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ queue_status: newQueueStatus, employee_id }),
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.error || 'Failed to update status');
+      }
+      // Optimistic local update
+      setQueue(prev =>
+        prev.map(item =>
+          item.queue_id === queue_id
+            ? { ...item, queue_status: newQueueStatus, status: mapQueueStatus(newQueueStatus) }
+            : item
+        )
+      );
+      // Realtime will trigger a refresh; also force one in case realtime is slow
+      setTimeout(refreshQueue, 1000);
+    } catch (e: any) {
+      setError(e.message);
+      console.error('[QueueContext] updateStatus error:', e);
+      throw e;
+    }
+  }, [token, refreshQueue]);
 
-  const markArrived = (id: string) => {
+  // ── Reorder queue (calls API) ─────────────────────────────────────────
+  const reorderQueue = useCallback(async (fromIndex: number, toIndex: number) => {
+    if (!token) return;
+    const item = queue[fromIndex];
+    if (!item) return;
+
+    const newPosition = (queue[toIndex]?.queue_position) ?? toIndex + 1;
+
+    try {
+      const res = await fetch(`${API_URL}/owner/queue/${item.queue_id}/reorder`, {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ new_position: newPosition }),
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.error || 'Failed to reorder');
+      }
+      // Optimistic local reorder
+      setQueue(prev => {
+        const next = [...prev];
+        const [moved] = next.splice(fromIndex, 1);
+        next.splice(toIndex, 0, moved);
+        return next;
+      });
+      setTimeout(refreshQueue, 1000);
+    } catch (e: any) {
+      setError(e.message);
+      console.error('[QueueContext] reorderQueue error:', e);
+    }
+  }, [token, queue, refreshQueue]);
+
+  // ── Local-only helpers ────────────────────────────────────────────────
+  const togglePriority = useCallback((id: string) => {
     setQueue(prev =>
-      prev.map(item => 
-        item.id === id 
-          ? { ...item, status: 'on-site', arrivedAt: new Date() } 
-          : item
+      prev.map(item =>
+        item.id === id ? { ...item, isPriority: !item.isPriority } : item
       )
     );
-  };
+  }, []);
 
-  const markNoShow = (id: string, reason: string) => {
+  const assignWorker = useCallback((id: string, workerName: string) => {
     setQueue(prev =>
-      prev.map(item => 
-        item.id === id 
-          ? { ...item, status: 'no-show', noShowReason: reason } 
-          : item
+      prev.map(item =>
+        item.id === id ? { ...item, assignedWorker: workerName } : item
       )
     );
-  };
+  }, []);
 
-  const assignWorker = (id: string, workerName: string) => {
+  // ── Legacy stubs so operations/page.tsx doesn't need changes ─────────
+  const addWalkIn = useCallback((_customer: any) => {
+    refreshQueue();
+  }, [refreshQueue]);
+
+  const markArrived = useCallback((id: string) => {
+    updateStatus(id, 'called');
+  }, [updateStatus]);
+
+  const markNoShow = useCallback((id: string, _reason: string) => {
+    updateStatus(id, 'abandoned');
+  }, [updateStatus]);
+
+  const startService = useCallback((id: string) => {
+    updateStatus(id, 'in_service');
+  }, [updateStatus]);
+
+  const completeService = useCallback((id: string, _pointsAwarded?: number) => {
+    updateStatus(id, 'served');
+  }, [updateStatus]);
+
+  const toggleVIP = useCallback((id: string) => {
     setQueue(prev =>
-      prev.map(item => 
-        item.id === id 
-          ? { ...item, assignedWorker: workerName } 
-          : item
+      prev.map(item =>
+        item.id === id ? { ...item, isPriority: !item.isPriority } : item
       )
     );
-  };
-
-  const startService = (id: string) => {
-    setQueue(prev =>
-      prev.map(item => 
-        item.id === id 
-          ? { ...item, status: 'in-progress', serviceStartedAt: new Date() } 
-          : item
-      )
-    );
-  };
-
-  const completeService = (id: string, pointsAwarded?: number) => {
-    setQueue(prev =>
-      prev.map(item => 
-        item.id === id 
-          ? { 
-              ...item, 
-              status: 'completed', 
-              serviceCompletedAt: new Date(),
-              pointsAwarded 
-            } 
-          : item
-      )
-    );
-  };
-
-  const reorderQueue = (fromIndex: number, toIndex: number) => {
-    setQueue(prev => {
-      const newQueue = [...prev];
-      const [moved] = newQueue.splice(fromIndex, 1);
-      newQueue.splice(toIndex, 0, moved);
-      return newQueue;
-    });
-  };
-
-  const togglePriority = (id: string) => {
-    setQueue(prev =>
-      prev.map(item => 
-        item.id === id 
-          ? { ...item, isPriority: !item.isPriority } 
-          : item
-      )
-    );
-  };
-
-  const toggleVIP = (id: string) => {
-    setQueue(prev =>
-      prev.map(item => 
-        item.id === id 
-          ? { ...item, isVIP: !item.isVIP } 
-          : item
-      )
-    );
-  };
+  }, []);
 
   return (
     <QueueContext.Provider value={{
       queue,
-      addWalkIn,
+      isLoading,
+      error,
+      shopId,
+      refreshQueue,
       updateStatus,
-      markArrived,
-      markNoShow,
-      assignWorker,
-      startService,
-      completeService,
       reorderQueue,
       togglePriority,
-      toggleVIP
+      assignWorker,
+      addWalkIn,
+      markArrived,
+      markNoShow,
+      startService,
+      completeService,
+      toggleVIP,
     }}>
       {children}
     </QueueContext.Provider>

@@ -20,13 +20,15 @@ class BookingFormScreen extends StatefulWidget {
 
 class _BookingFormScreenState extends State<BookingFormScreen> {
   DateTime _selectedDate = DateTime.now().add(const Duration(days: 1));
-  TimeOfDay _selectedTime = const TimeOfDay(hour: 9, minute: 0);
+  TimeOfDay? _selectedTime; 
   Map<String, dynamic>? _selectedService;
   final _vehicleTypeController = TextEditingController();
   final _plateController = TextEditingController();
   bool _isLoading = false;
   bool _isFetchingServices = false;
+  bool _isFetchingSlots = false;
   List<Map<String, dynamic>> _localServices = [];
+  List<dynamic> _availableSlots = [];
   final BookingService _bookingService = BookingService();
 
   @override
@@ -38,6 +40,24 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
     } else {
       _fetchServices();
     }
+    _fetchSlots();
+  }
+
+  Future<void> _fetchSlots() async {
+    setState(() {
+      _isFetchingSlots = true;
+      _selectedTime = null; // Reset selection when date changes
+    });
+    
+    final res = await _bookingService.getAvailability(widget.shopId, _selectedDate);
+    
+    if (!mounted) return;
+    setState(() {
+      _isFetchingSlots = false;
+      if (res['status'] == 'success') {
+        _availableSlots = res['slots'];
+      }
+    });
   }
 
   Future<void> _fetchServices() async {
@@ -61,10 +81,6 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
     super.dispose();
   }
 
-  DateTime get _scheduled => DateTime(
-        _selectedDate.year, _selectedDate.month, _selectedDate.day,
-        _selectedTime.hour, _selectedTime.minute);
-
   String _fmtDate(DateTime d) {
     const m = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     return '${m[d.month]} ${d.day}, ${d.year}';
@@ -81,29 +97,28 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
         child: child!,
       ),
     );
-    if (d != null) setState(() => _selectedDate = d);
+    if (d != null) {
+      setState(() => _selectedDate = d);
+      _fetchSlots();
+    }
   }
 
-  Future<void> _pickTime() async {
-    final t = await showTimePicker(
-      context: context,
-      initialTime: _selectedTime,
-      builder: (c, child) => Theme(
-        data: Theme.of(c).copyWith(colorScheme: const ColorScheme.light(primary: Color(0xFF0D9488))),
-        child: child!,
-      ),
-    );
-    if (t != null) setState(() => _selectedTime = t);
+  DateTime? get _scheduled {
+    if (_selectedTime == null) return null;
+    return DateTime(
+        _selectedDate.year, _selectedDate.month, _selectedDate.day,
+        _selectedTime!.hour, _selectedTime!.minute);
   }
 
   Future<void> _confirm() async {
     if (_selectedService == null) { _err('Please select a service'); return; }
-    if (_scheduled.isBefore(DateTime.now())) { _err('Please select a future time'); return; }
+    if (_scheduled == null) { _err('Please select a time slot'); return; }
+    if (_scheduled!.isBefore(DateTime.now())) { _err('Please select a future time'); return; }
     setState(() => _isLoading = true);
     final res = await _bookingService.createBooking(
       shopId: widget.shopId,
       serviceId: _selectedService!['service_id'].toString(),
-      scheduledDatetime: _scheduled,
+      scheduledDatetime: _scheduled!,
       vehicleType: _vehicleTypeController.text.trim(),
       plateNumber: _plateController.text.trim(),
     );
@@ -198,13 +213,24 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
 
           const SizedBox(height: 24),
           // Date & Time
-          _label('Date & Time'),
+          _label('Select Date'),
           const SizedBox(height: 12),
-          Row(children: [
-            Expanded(child: _picker(icon: LucideIcons.calendar, label: _fmtDate(_selectedDate), sub: 'Date', onTap: _pickDate)),
-            const SizedBox(width: 12),
-            Expanded(child: _picker(icon: LucideIcons.clock, label: _selectedTime.format(context), sub: 'Time', onTap: _pickTime)),
-          ]),
+          _picker(icon: LucideIcons.calendar, label: _fmtDate(_selectedDate), sub: 'Tap to change date', onTap: _pickDate),
+
+          const SizedBox(height: 24),
+          _label('Available Slots'),
+          const SizedBox(height: 4),
+          const Text('Choose a time that works for you', style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8))),
+          const SizedBox(height: 16),
+          if (_isFetchingSlots)
+            const Center(child: Padding(
+              padding: EdgeInsets.all(20.0),
+              child: CircularProgressIndicator(color: Color(0xFF0D9488)),
+            ))
+          else if (_availableSlots.isEmpty)
+            _card(child: const Center(child: Text('No slots available for this day', style: TextStyle(color: Color(0xFF94A3B8)))))
+          else
+            _buildSlotGrid(),
 
           const SizedBox(height: 24),
           // Vehicle Info
@@ -297,4 +323,101 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
         focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: Color(0xFF0D9488), width: 2)),
       ),
     );
+
+  Widget _buildSlotGrid() {
+    return GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 3,
+        childAspectRatio: 2.2,
+        crossAxisSpacing: 10,
+        mainAxisSpacing: 10,
+      ),
+      itemCount: _availableSlots.length,
+      itemBuilder: (ctx, idx) {
+        final slot = _availableSlots[idx];
+        final timeStr = slot['time'];
+        final isAvailable = slot['isAvailable'] == true;
+        final currentBookings = slot['currentBookings'] ?? 0;
+        final capacity = slot['capacity'] ?? 1;
+        
+        final parts = timeStr.split(':');
+        final slotTime = TimeOfDay(hour: int.parse(parts[0]), minute: int.parse(parts[1]));
+        final isSelected = _selectedTime?.hour == slotTime.hour && _selectedTime?.minute == slotTime.minute;
+
+        return GestureDetector(
+          onTap: isAvailable ? () {
+            setState(() => _selectedTime = slotTime);
+          } : null,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Container(
+                decoration: BoxDecoration(
+                  color: isSelected 
+                      ? const Color(0xFF0D9488) 
+                      : (isAvailable ? Colors.white : const Color(0xFFF1F5F9)),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: isSelected 
+                        ? const Color(0xFF0D9488) 
+                        : (isAvailable ? const Color(0xFFE2E8F0) : const Color(0xFFCBD5E1)),
+                  ),
+                ),
+                child: Center(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        timeStr,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                          color: isSelected 
+                              ? Colors.white 
+                              : (isAvailable ? const Color(0xFF1E293B) : const Color(0xFF94A3B8)),
+                          decoration: isAvailable ? null : TextDecoration.lineThrough,
+                        ),
+                      ),
+                      if (!isAvailable)
+                        const Text(
+                          'TAKEN',
+                          style: TextStyle(
+                            fontSize: 8,
+                            fontWeight: FontWeight.w900,
+                            color: Color(0xFFEF4444),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              if (isAvailable && currentBookings > 0)
+                Positioned(
+                  right: -4,
+                  top: -4,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF59E0B), // Amber for partially taken
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: Colors.white, width: 1),
+                    ),
+                    child: Text(
+                      '$currentBookings/$capacity',
+                      style: const TextStyle(
+                        fontSize: 8,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
 }

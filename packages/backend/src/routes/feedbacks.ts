@@ -86,6 +86,8 @@ router.post('/', authMiddleware, async (req: Request, res: Response) => {
           detected_themes: analysis.detected_themes,
           complaint_categories: analysis.complaint_categories,
           compliment_categories: analysis.compliment_categories,
+          complaint_themes: analysis.complaint_themes,
+          compliment_themes: analysis.compliment_themes,
           sentiment_score: analysis.sentiment_score,
           sentiment_category: analysis.sentiment_category,
         });
@@ -111,55 +113,111 @@ router.get('/insights', authMiddleware, roleMiddleware(['owner']), async (req: R
     // Fetch analysis results
     const { data: results, error } = await supabase
       .from('analysis_results')
-      .select('sentiment_category, detected_themes, complaint_categories, compliment_categories')
+      .select('sentiment_category, detected_themes, complaint_themes, compliment_themes')
       .eq('shop_id', shop_id);
 
     if (error) throw error;
 
-    // Aggregate sentiment
+    // 2. Fetch Latest Raw Feedbacks
+    const { data: latestFeedbacks } = await supabase
+      .from('feedbacks')
+      .select('feedback_id, emoji_rating, review_text, submitted_at')
+      .eq('shop_id', shop_id)
+      .order('submitted_at', { ascending: false })
+      .limit(20);
+
+    // Aggregate sentiment and themes
     const sentimentCounts: Record<string, number> = {
       very_positive: 0, positive: 0, neutral: 0, negative: 0, very_negative: 0
     };
     const themeCounts: Record<string, number> = {};
-    const topComplaints: Record<string, number> = {};
-    const topCompliments: Record<string, number> = {};
+    const complaintThemes: Record<string, number> = {};
+    const complimentThemes: Record<string, number> = {};
 
     results.forEach(r => {
       sentimentCounts[r.sentiment_category]++;
       
-      // Themes
+      // Overall Themes
       if (r.detected_themes) {
         Object.entries(r.detected_themes).forEach(([theme, count]) => {
           themeCounts[theme] = (themeCounts[theme] || 0) + (count as number);
         });
       }
 
-      // Complaints
-      if (r.complaint_categories) {
-        r.complaint_categories.forEach((c: string) => {
-          topComplaints[c] = (topComplaints[c] || 0) + 1;
+      // Complaint Themes (Areas to Improve)
+      if (r.complaint_themes) {
+        Object.entries(r.complaint_themes).forEach(([theme, count]) => {
+          complaintThemes[theme] = (complaintThemes[theme] || 0) + (count as number);
         });
       }
 
-      // Compliments
-      if (r.compliment_categories) {
-        r.compliment_categories.forEach((c: string) => {
-          topCompliments[c] = (topCompliments[c] || 0) + 1;
+      // Compliment Themes (Strengths)
+      if (r.compliment_themes) {
+        Object.entries(r.compliment_themes).forEach(([theme, count]) => {
+          complimentThemes[theme] = (complimentThemes[theme] || 0) + (count as number);
         });
+      }
+    });
+
+    // 4. Aggregate Emoji Ratings (The 5 emojis)
+    const { data: allFeedbacks } = await supabase
+      .from('feedbacks')
+      .select('emoji_rating')
+      .eq('shop_id', shop_id);
+
+    const emojiSummary: Record<string, number> = {
+      'Very Poor': 0, 'Poor': 0, 'Neutral': 0, 'Good': 0, 'Excellent': 0
+    };
+
+    (allFeedbacks || []).forEach(f => {
+      if (f.emoji_rating && emojiSummary.hasOwnProperty(f.emoji_rating)) {
+        emojiSummary[f.emoji_rating]++;
       }
     });
 
     res.json({
       shop_id,
       sentiment_summary: sentimentCounts,
+      emoji_summary: emojiSummary,
       theme_summary: themeCounts,
-      top_complaints: topComplaints,
-      top_compliments: topCompliments,
-      total_analyzed: results.length
+      complaint_themes: complaintThemes,
+      compliment_themes: complimentThemes,
+      latest_reviews: latestFeedbacks || [],
+      total_analyzed: results.length,
+      total_feedbacks: (allFeedbacks || []).length
     });
+
   } catch (error: any) {
     console.error('Get insights error:', error);
     res.status(500).json({ error: error.message || 'Failed to fetch insights' });
+  }
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// CUSTOMER: Get All Reviews for a Shop
+// ═══════════════════════════════════════════════════════════════════════════
+router.get('/shop/:shop_id', async (req: Request, res: Response) => {
+  try {
+    const { shop_id } = req.params;
+    const { data, error } = await supabase
+      .from('feedbacks')
+      .select(`
+        feedback_id,
+        emoji_rating,
+        review_text,
+        submitted_at,
+        customer_profile (
+          user_id
+        )
+      `)
+      .eq('shop_id', shop_id)
+      .order('submitted_at', { ascending: false });
+
+    if (error) throw error;
+
+    res.json({ success: true, reviews: data });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
   }
 });
 

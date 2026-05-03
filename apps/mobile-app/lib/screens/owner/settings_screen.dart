@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../services/owner_dashboard_service.dart';
 import '../../services/auth_service.dart';
+import 'operating_hours_screen.dart';
+
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -19,28 +21,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   // Controllers
   late TextEditingController _capacityCtrl;
+  late TextEditingController _washingBaysCtrl;
   late TextEditingController _rulesCtrl;
-  late TextEditingController _pointsPerServiceCtrl;
-  late TextEditingController _minRedemptionCtrl;
-  bool _grantsRewards = true;
-  bool _acceptsRedemption = true;
 
   @override
   void initState() {
     super.initState();
     _capacityCtrl = TextEditingController();
+    _washingBaysCtrl = TextEditingController();
     _rulesCtrl = TextEditingController();
-    _pointsPerServiceCtrl = TextEditingController();
-    _minRedemptionCtrl = TextEditingController();
     _loadSettings();
   }
 
   @override
   void dispose() {
     _capacityCtrl.dispose();
+    _washingBaysCtrl.dispose();
     _rulesCtrl.dispose();
-    _pointsPerServiceCtrl.dispose();
-    _minRedemptionCtrl.dispose();
     super.dispose();
   }
 
@@ -53,11 +50,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (result['status'] == 'success') {
         _settings = ((result['data'] as Map)['settings'] ?? {}) as Map<String, dynamic>;
         _capacityCtrl.text = (_settings['queue_capacity'] ?? '').toString();
+        _washingBaysCtrl.text = (_settings['washing_bays'] ?? 1).toString();
         _rulesCtrl.text = _settings['rules_description'] ?? '';
-        _grantsRewards = _settings['grants_reward_points'] ?? true;
-        _acceptsRedemption = _settings['accepts_point_redemption'] ?? true;
-        _pointsPerServiceCtrl.text = (_settings['points_per_service'] ?? 10).toString();
-        _minRedemptionCtrl.text = (_settings['min_points_for_redemption'] ?? 100).toString();
       }
     });
   }
@@ -66,11 +60,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() => _isSaving = true);
     final result = await _service.updateSettings({
       'queue_capacity': int.tryParse(_capacityCtrl.text.trim()),
+      'washing_bays': int.tryParse(_washingBaysCtrl.text.trim()) ?? 1,
       'rules_description': _rulesCtrl.text.trim(),
-      'grants_reward_points': _grantsRewards,
-      'accepts_point_redemption': _acceptsRedemption,
-      'points_per_service': int.tryParse(_pointsPerServiceCtrl.text.trim()) ?? 10,
-      'min_points_for_redemption': int.tryParse(_minRedemptionCtrl.text.trim()) ?? 100,
     });
     if (!mounted) return;
     setState(() => _isSaving = false);
@@ -106,7 +97,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
     await _authService.signOut();
     await _authService.clearSession();
     if (!mounted) return;
-    Navigator.pushNamedAndRemoveUntil(context, '/login', (route) => false);
+    
+    // Safely defer navigation to prevent '_dependents.isEmpty' assertion error
+    Future.microtask(() {
+      if (mounted) {
+        Navigator.of(context, rootNavigator: true)
+            .pushNamedAndRemoveUntil('/welcome', (route) => false);
+      }
+    });
   }
 
   InputDecoration _inputDecor(String label, {IconData? icon}) => InputDecoration(
@@ -134,59 +132,58 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   title: 'Queue Settings',
                   icon: LucideIcons.users,
                   children: [
-                    TextField(
-                      controller: _capacityCtrl,
-                      decoration: _inputDecor('Max Queue Capacity', icon: LucideIcons.hash),
-                      keyboardType: TextInputType.number,
-                    ),
+                    Row(children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _capacityCtrl,
+                          decoration: _inputDecor('Max Queue Capacity', icon: LucideIcons.hash),
+                          keyboardType: TextInputType.number,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: TextField(
+                          controller: _washingBaysCtrl,
+                          decoration: _inputDecor('Washing Bays', icon: LucideIcons.car),
+                          keyboardType: TextInputType.number,
+                        ),
+                      ),
+                    ]),
+                    const SizedBox(height: 12),
                     const SizedBox(height: 12),
                     TextField(
                       controller: _rulesCtrl,
                       decoration: _inputDecor('Queue Rules / Description', icon: LucideIcons.fileText),
                       maxLines: 3,
                     ),
+                    const Divider(height: 32),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0D9488).withOpacity(0.1),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Icon(LucideIcons.clock, size: 20, color: Color(0xFF0D9488)),
+                      ),
+                      title: const Text('Operational Hours', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+                      subtitle: const Text('Set when your shop is open for business', style: TextStyle(fontSize: 12)),
+                      trailing: const Icon(LucideIcons.chevronRight, size: 18),
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (context) => const OperatingHoursScreen()),
+                        );
+                      },
+                    ),
                   ],
                 ),
+
 
                 const SizedBox(height: 16),
 
-                // Reward Points
-                _sectionCard(
-                  title: 'Reward Points',
-                  icon: LucideIcons.sparkles,
-                  children: [
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Grant reward points', style: TextStyle(fontSize: 14)),
-                      subtitle: const Text('Customers earn points per service', style: TextStyle(fontSize: 12)),
-                      value: _grantsRewards,
-                      activeColor: const Color(0xFF0D9488),
-                      onChanged: (v) => setState(() => _grantsRewards = v),
-                    ),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Accept point redemption', style: TextStyle(fontSize: 14)),
-                      subtitle: const Text('Customers can redeem points here', style: TextStyle(fontSize: 12)),
-                      value: _acceptsRedemption,
-                      activeColor: const Color(0xFF0D9488),
-                      onChanged: (v) => setState(() => _acceptsRedemption = v),
-                    ),
-                    const SizedBox(height: 8),
-                    Row(children: [
-                      Expanded(child: TextField(
-                        controller: _pointsPerServiceCtrl,
-                        decoration: _inputDecor('Points/Service'),
-                        keyboardType: TextInputType.number,
-                      )),
-                      const SizedBox(width: 12),
-                      Expanded(child: TextField(
-                        controller: _minRedemptionCtrl,
-                        decoration: _inputDecor('Min Redeem'),
-                        keyboardType: TextInputType.number,
-                      )),
-                    ]),
-                  ],
-                ),
+                const SizedBox(height: 16),
 
                 const SizedBox(height: 24),
 

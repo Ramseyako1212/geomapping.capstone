@@ -33,7 +33,7 @@ class RewardsService {
       final response = await http.get(
         Uri.parse(BackendConfig.getApiUrl(path: '/rewards/my')),
         headers: headers,
-      );
+      ).timeout(const Duration(seconds: 10));
       final body = jsonDecode(response.body) as Map<String, dynamic>;
       if (response.statusCode == 200) {
         return {
@@ -60,7 +60,7 @@ class RewardsService {
         Uri.parse(BackendConfig.getApiUrl(path: '/rewards/redeem')),
         headers: headers,
         body: jsonEncode({'shop_id': shopId, 'points_to_redeem': pointsToRedeem}),
-      );
+      ).timeout(const Duration(seconds: 10));
       final body = jsonDecode(response.body) as Map<String, dynamic>;
       if (response.statusCode == 200) {
         return {
@@ -89,7 +89,7 @@ class RewardsService {
       final response = await http.get(
         Uri.parse(BackendConfig.getApiUrl(path: '/rewards/shop')),
         headers: headers,
-      );
+      ).timeout(const Duration(seconds: 10));
       final body = jsonDecode(response.body) as Map<String, dynamic>;
       if (response.statusCode == 200) {
         return {
@@ -100,6 +100,27 @@ class RewardsService {
         };
       }
       return {'status': 'error', 'message': body['error'] ?? 'Failed to fetch shop rewards'};
+    } catch (e) {
+      return {'status': 'error', 'message': 'Connection error: $e'};
+    }
+  }
+
+  /// Get service history (receipts) for the customer.
+  Future<Map<String, dynamic>> getServiceHistory() async {
+    try {
+      final headers = await _authHeaders();
+      final response = await http.get(
+        Uri.parse(BackendConfig.getApiUrl(path: '/customers/history')),
+        headers: headers,
+      ).timeout(const Duration(seconds: 10));
+      final body = jsonDecode(response.body) as Map<String, dynamic>;
+      if (response.statusCode == 200) {
+        return {
+          'status': 'success',
+          'history': body['history'] as List<dynamic>? ?? [],
+        };
+      }
+      return {'status': 'error', 'message': body['error'] ?? 'Failed to fetch history'};
     } catch (e) {
       return {'status': 'error', 'message': 'Connection error: $e'};
     }

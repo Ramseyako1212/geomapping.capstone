@@ -15,11 +15,10 @@ export class QueueWorker {
    * Start the background worker
    */
   start() {
-    console.log('🚀 Queue Enforcement Worker started');
-    this.intervalId = setInterval(() => this.checkLateAppointments(), this.CHECK_INTERVAL);
-    
+    console.log('🚀 Queue Automation Worker started');
+    this.intervalId = setInterval(() => this.runChecks(), this.CHECK_INTERVAL);
     // Run once immediately on start
-    this.checkLateAppointments();
+    this.runChecks();
   }
 
   /**
@@ -34,14 +33,88 @@ export class QueueWorker {
   }
 
   /**
-   * Scans for appointments that are more than 5 minutes late
+   * Runs all automated checks every minute
+   */
+  private async runChecks() {
+    await this.checkUpcomingAppointments(); // Auto-add to queue at scheduled time
+    await this.checkLateAppointments();    // Auto-no-show if missed
+  }
+
+  /**
+   * Auto-adds confirmed appointments to the queue when their scheduled time arrives.
+   * Window: from 15 minutes before to 30 minutes after scheduled time.
+   */
+  private async checkUpcomingAppointments() {
+    try {
+      const now = new Date();
+      const windowStart = new Date(now.getTime() - 15 * 60 * 1000).toISOString(); // 15 min before
+      const windowEnd   = new Date(now.getTime() + 15 * 60 * 1000).toISOString(); // 15 min after
+
+      // Find confirmed appointments within the time window
+      const { data: due, error } = await supabase
+        .from('appointments')
+        .select('appointment_id, shop_id, customer_profile ( user_id )')
+        .eq('status', 'confirmed')
+        .gte('scheduled_datetime', windowStart)
+        .lte('scheduled_datetime', windowEnd);
+
+      if (error) throw error;
+      if (!due || due.length === 0) return;
+
+      for (const appt of due) {
+        // Skip if already in queue
+        const { data: existing } = await supabase
+          .from('queue')
+          .select('queue_id')
+          .eq('appointment_id', appt.appointment_id)
+          .in('queue_status', ['waiting', 'called', 'in_service'])
+          .maybeSingle();
+
+        if (existing) continue; // Already queued
+
+        // Get next position
+        const { data: lastPos } = await supabase
+          .from('queue')
+          .select('queue_position')
+          .eq('shop_id', appt.shop_id)
+          .in('queue_status', ['waiting', 'called', 'in_service'])
+          .order('queue_position', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        const nextPosition = (lastPos?.queue_position ?? 0) + 1;
+
+        await supabase.from('queue').insert({
+          shop_id: appt.shop_id,
+          appointment_id: appt.appointment_id,
+          queue_position: nextPosition,
+          entry_type: 'appointment',
+          queue_status: 'waiting',
+        });
+
+        // Notify customer they are now in queue
+        const userId = (appt.customer_profile as any)?.user_id;
+        if (userId) {
+          await createNotification(
+            userId,
+            'You are in the queue! 🚗',
+            'Your appointment is starting soon! You have been automatically added to the service queue.',
+            'queue'
+          );
+        }
+
+        console.log(`[QueueWorker] ✅ Auto-queued appointment ${appt.appointment_id} at position ${nextPosition}`);
+      }
+    } catch (error) {
+      console.error('[QueueWorker] Error auto-queuing appointments:', error);
+    }
+  }
+
+  /**
+   * Scans for appointments that are more than 30 minutes past their time with no queue entry
    */
   private async checkLateAppointments() {
-    if (this.isProcessing) {
-      console.log('[QueueWorker] Previous run still active, skipping...');
-      return;
-    }
-
+    if (this.isProcessing) return;
     this.isProcessing = true;
     try {
       const now = new Date();

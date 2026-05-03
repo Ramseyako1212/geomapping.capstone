@@ -40,8 +40,12 @@ export function authMiddleware(req: Request, res: Response, next: NextFunction) 
     };
 
     next();
-  } catch (error) {
-    return res.status(401).json({ error: 'Unauthorized' });
+  } catch (error: any) {
+    console.error('[Auth Middleware] Authentication error:', error.message || error);
+    return res.status(401).json({ 
+      error: 'Unauthorized', 
+      message: process.env.NODE_ENV === 'development' ? error.message : undefined 
+    });
   }
 }
 

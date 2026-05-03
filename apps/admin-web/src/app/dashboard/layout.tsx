@@ -17,7 +17,9 @@ import {
   Droplets, 
   Coins, 
   Megaphone,
-  Loader2
+  Loader2,
+  LayoutGrid,
+  ShieldAlert
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 
@@ -27,9 +29,9 @@ const NAV_ITEMS = [
   { href: "/dashboard/announcements", label: "Announcements", icon: Megaphone },
   { href: "/dashboard/approvals", label: "Approvals", icon: Users },
   { href: "/dashboard/users", label: "Platform Users", icon: UserCog },
-  { href: "/dashboard/peestation", label: "Pee Station", icon: Droplets },
-  { href: "/dashboard/pesovendo", label: "Peso Vendo", icon: Coins },
+  { href: "/dashboard/infrastructure", label: "Infrastructure Hub", icon: LayoutGrid, sublabel: "AUXILIARY NODES" },
   { href: "/dashboard/settings", label: "Settings", icon: SettingsIcon },
+  { href: "/dashboard/settings/maintenance", label: "Maintenance", icon: ShieldAlert, sublabel: "SYSTEM LOCKDOWN" },
 ];
 
 export default function DashboardLayout({

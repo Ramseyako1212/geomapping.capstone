@@ -39,7 +39,9 @@ export default function RegisterPage() {
     const errors: string[] = [];
     if (pwd.length < 8) errors.push('Min 8 characters');
     if (!/[A-Z]/.test(pwd)) errors.push('1 uppercase letter');
+    if (!/[a-z]/.test(pwd)) errors.push('1 lowercase letter');
     if (!/[0-9]/.test(pwd)) errors.push('1 number');
+    if (!/[@$!%*?&]/.test(pwd)) errors.push('1 special character');
 
     setPasswordStrength({
       valid: errors.length === 0,

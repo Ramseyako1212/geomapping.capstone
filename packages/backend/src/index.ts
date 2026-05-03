@@ -20,20 +20,23 @@ import notificationsRouter from './routes/notifications';
 import feedbacksRouter from './routes/feedbacks';
 import { errorHandler } from './middleware/auth';
 import { queueWorker } from './services/queue-worker';
-
-
-
+import { preloadLexicons } from './utils/csv-loader';
+import { Bonjour } from 'bonjour-service';
+import { maintenanceMiddleware } from './middleware/maintenance';
 
 const app = express();
 const PORT = process.env.PORT || 3001;
 
 // Middleware
 app.use(cors({
-  origin: process.env.FRONTEND_URL || 'http://localhost:3000',
+  origin: true, // Allow all origins (needed for mobile app on local network)
   credentials: true,
 }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+
+// Apply maintenance check globally
+app.use(maintenanceMiddleware);
 
 // Routes
 app.use('/api/auth', authRouter);
@@ -71,12 +74,67 @@ app.get('/health', (req, res) => {
 app.use(errorHandler);
 
 // Start server
-app.listen(Number(PORT), '0.0.0.0', () => {
+const server = app.listen(Number(PORT), '0.0.0.0', () => {
   console.log(`🚀 Server is running on http://0.0.0.0:${PORT}`);
   console.log(`📝 API available at http://0.0.0.0:${PORT}/api/auth`);
   
   // Initialize background workers
   queueWorker.start();
+
+  // Preload CSV lexicons into memory for fast rule-based analysis
+  preloadLexicons();
+
+  // Start mDNS broadcasting for mobile app discovery
+  try {
+    const bonjour = new Bonjour();
+    bonjour.publish({
+      name: 'Capstone-API-Server',
+      type: 'http',
+      protocol: 'tcp',
+      port: Number(PORT),
+      txt: { path: '/api' }
+    });
+    console.log(`📡 mDNS service "Capstone-API-Server._http._tcp" is broadcasting on port ${PORT}`);
+  } catch (err) {
+    console.error('❌ Failed to start mDNS broadcasting:', err);
+  }
 });
+
+// ── Port-conflict guard ───────────────────────────────────────────────────────
+// Catches EADDRINUSE so the process exits with a helpful message instead of
+// crashing silently and leaving a "zombie" listener on the port.
+server.on('error', (err: NodeJS.ErrnoException) => {
+  if (err.code === 'EADDRINUSE') {
+    console.error(`\n❌  Port ${PORT} is already in use.`);
+    console.error(`   Run the following command to free it, then restart:`);
+    console.error(`   npx kill-port ${PORT}\n`);
+  } else {
+    console.error('❌  Server error:', err);
+  }
+  process.exit(1);
+});
+
+// ── Unhandled promise rejections ──────────────────────────────────────────────
+process.on('unhandledRejection', (reason) => {
+  console.error('❌  Unhandled Promise Rejection:', reason);
+});
+
+// Graceful shutdown handlers
+const shutdown = () => {
+  console.log('🛑 Received kill signal, shutting down gracefully...');
+  server.close(() => {
+    console.log('✅ Closed out remaining connections.');
+    process.exit(0);
+  });
+
+  // Force close after 10s
+  setTimeout(() => {
+    console.error('❌ Could not close connections in time, forcefully shutting down');
+    process.exit(1);
+  }, 10000);
+};
+
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
 
 export default app;

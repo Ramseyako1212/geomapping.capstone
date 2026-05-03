@@ -10,7 +10,8 @@ import {
   User, 
   Bell,
   ChevronRight,
-  Car
+  Car,
+  Sparkles
 } from "lucide-react";
 import { useAuth } from "@/app/contexts/AuthContext";
 

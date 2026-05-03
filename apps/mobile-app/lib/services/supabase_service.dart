@@ -1,4 +1,5 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:http/http.dart' as http;
 import '../config/backend_config.dart';
 
 /// Supabase Service Singleton
@@ -37,31 +38,56 @@ class SupabaseService {
   }
 
   /// Test backend connectivity
-  /// Makes a simple test request to verify backend is reachable
+  /// Makes a simple test request to verify both Supabase and Custom API are reachable
   Future<Map<String, dynamic>> testBackendConnection() async {
+    Map<String, dynamic> result = {
+      'supabase': 'pending',
+      'api_server': 'pending',
+      'status': 'error',
+      'message': '',
+    };
+
+    // 1. Test Supabase
     try {
-      // Try to fetch current user (lightweight test)
       final user = getCurrentUser();
-      if (user != null) {
-        return {
-          'status': 'connected',
-          'message': 'Backend connected. Current user: ${user.email}',
-          'userId': user.id,
-        };
+      result['supabase'] = 'connected';
+      result['userId'] = user?.id;
+    } catch (e) {
+      result['supabase'] = 'error: $e';
+    }
+
+    // 2. Test Custom API Server
+    try {
+      final response = await Stream.fromFuture(
+        Stream.fromFuture(
+          Future(() async {
+            final client = http.Client();
+            final res = await client.get(Uri.parse(BackendConfig.getApiUrl(path: '/health'))).timeout(const Duration(seconds: 5));
+            client.close();
+            return res;
+          })
+        ).first
+      ).first;
+      
+      if (response.statusCode == 200) {
+        result['api_server'] = 'connected';
       } else {
-        return {
-          'status': 'connected',
-          'message': 'Backend connected. No user logged in.',
-          'userId': null,
-        };
+        result['api_server'] = 'error: HTTP ${response.statusCode}';
       }
     } catch (e) {
-      return {
-        'status': 'error',
-        'message': 'Backend connection failed: $e',
-        'error': e.toString(),
-      };
+      result['api_server'] = 'error: $e';
     }
+
+    // Determine final status
+    if (result['api_server'] == 'connected') {
+      result['status'] = 'connected';
+      result['message'] = 'Success! Phone can reach your computer\'s API server.';
+    } else {
+      result['status'] = 'error';
+      result['message'] = 'Failed to reach API server. Check Firewall and IP.';
+    }
+
+    return result;
   }
 
   /// Login with email and password

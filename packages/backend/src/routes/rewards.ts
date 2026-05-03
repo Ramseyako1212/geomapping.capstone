@@ -4,14 +4,32 @@ import { authMiddleware, roleMiddleware } from '../middleware/auth';
 
 const router = Router();
 
-// ── Helper: get customer_id from user_id ──────────────────────────────────
+// ── Helper: get customer_id from user_id (Auto-Repair) ─────────────────────
 async function getCustomerId(user_id: string): Promise<string | null> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('customer_profile')
     .select('customer_id')
     .eq('user_id', user_id)
     .maybeSingle();
-  return data?.customer_id ?? null;
+
+  if (data?.customer_id) return data.customer_id;
+
+  // Auto-Repair: Create missing profile
+  const { data: user } = await supabase.from('users').select('email').eq('user_id', user_id).single();
+  const email = user?.email || 'user';
+  
+  const { data: newProfile, error: insertError } = await supabase
+    .from('customer_profile')
+    .insert([{ user_id, full_name: email.split('@')[0] }])
+    .select('customer_id')
+    .single();
+
+  if (insertError) {
+    console.error('Auto-repair customer_profile failed:', insertError);
+    return null;
+  }
+  
+  return newProfile?.customer_id ?? null;
 }
 
 // ── Helper: get owner's shop_id ───────────────────────────────────────────
@@ -310,6 +328,66 @@ router.get(
     } catch (error: any) {
       console.error('Get shop rewards error:', error);
       res.status(500).json({ error: error.message || 'Failed to fetch shop rewards' });
+    }
+  }
+);
+
+// ───────────────────────────────────────────────────────────────────────────
+// GET /api/rewards/customer/:customer_id
+// Owner views a specific customer's reward balance.
+// ───────────────────────────────────────────────────────────────────────────
+router.get(
+  '/customer/:customer_id',
+  authMiddleware,
+  roleMiddleware(['owner']),
+  async (req: Request, res: Response) => {
+    try {
+      const { customer_id } = req.params;
+
+      const { data: rewards, error } = await supabase
+        .from('rewards')
+        .select('*')
+        .eq('customer_id', customer_id)
+        .maybeSingle();
+
+      if (error) throw error;
+
+      res.json({ rewards: rewards ?? { current_balance: 0, total_points_earned: 0 } });
+    } catch (error: any) {
+      console.error('Get customer rewards error:', error);
+      res.status(500).json({ error: error.message || 'Failed to fetch customer rewards' });
+    }
+  }
+);
+
+// ───────────────────────────────────────────────────────────────────────────
+// GET /api/rewards/customers
+// Owner views all customers and their current stamp/point balances.
+// ───────────────────────────────────────────────────────────────────────────
+router.get(
+  '/customers',
+  authMiddleware,
+  roleMiddleware(['owner']),
+  async (req: Request, res: Response) => {
+    try {
+      const { data, error } = await supabase
+        .from('rewards')
+        .select(`
+          current_balance,
+          total_points_earned,
+          customer_profile (
+            customer_id,
+            full_name
+          )
+        `)
+        .order('current_balance', { ascending: false });
+
+      if (error) throw error;
+
+      res.json({ customers: data || [] });
+    } catch (error: any) {
+      console.error('List loyalty customers error:', error);
+      res.status(500).json({ error: error.message || 'Failed to list customers' });
     }
   }
 );

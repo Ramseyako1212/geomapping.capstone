@@ -1,0 +1,496 @@
+word,category
+wash,Service Quality
+clean,Service Quality
+linis,Service Quality
+malinis,Service Quality
+matinlo,Service Quality
+limpyo,Service Quality
+shiny,Service Quality
+spotless,Service Quality
+pristine,Service Quality
+immaculate,Service Quality
+flawless,Service Quality
+dirty,Service Quality
+marumi,Service Quality
+madumi,Service Quality
+higko,Service Quality
+mahigko,Service Quality
+baho,Service Quality
+mabaho,Service Quality
+dust,Service Quality
+stain,Service Quality
+stained,Service Quality
+scratch,Service Quality
+scratched,Service Quality
+gasgas,Service Quality
+soap,Service Quality
+sabon,Service Quality
+vacuum,Service Quality
+rinse,Service Quality
+wax,Service Quality
+polish,Service Quality
+shine,Service Quality
+nami,Service Quality
+nami gid,Service Quality
+dili linis,Service Quality
+dili maayo,Service Quality
+dili matinlo,Service Quality
+dili nami,Service Quality
+interior,Service Quality
+exterior,Service Quality
+tire,Service Quality
+gulong,Service Quality
+maayos,Service Quality
+palpak,Service Quality
+thorough,Service Quality
+rough,Service Quality
+magaspang,Service Quality
+makinis,Service Quality
+makalat,Service Quality
+mabango,Service Quality
+guba,Service Quality
+lamurag,Service Quality
+detail,Service Quality
+detailing,Service Quality
+foam,Service Quality
+bula,Service Quality
+degrease,Service Quality
+undercoat,Service Quality
+windshield,Service Quality
+mirror,Service Quality
+salamin,Service Quality
+floor mat,Service Quality
+upholstery,Service Quality
+dashboard,Service Quality
+excellent,Service Quality
+outstanding,Service Quality
+amazing,Service Quality
+superb,Service Quality
+perfect,Service Quality
+good,Service Quality
+great,Service Quality
+nice,Service Quality
+best,Service Quality
+worst,Service Quality
+terrible,Service Quality
+horrible,Service Quality
+awful,Service Quality
+poor,Service Quality
+quality,Service Quality
+kalidad,Service Quality
+magandang kalidad,Service Quality
+mataas ang kalidad,Service Quality
+nindot,Service Quality
+matahum,Service Quality
+gwapa,Service Quality
+matinlo gid,Service Quality
+limpyo gid,Service Quality
+husay,Service Quality
+husay gid,Service Quality
+dili husay,Service Quality
+napakalinis,Service Quality
+sobrang linis,Service Quality
+pinaka matinlo,Service Quality
+grabe ka matinlo,Service Quality
+grabe ka higko,Service Quality
+pinaka mahigko,Service Quality
+napakaganda,Service Quality
+sobrang ganda,Service Quality
+maganda,Service Quality
+pangit,Service Quality
+sobrang pangit,Service Quality
+napakagaling,Service Quality
+magaling,Service Quality
+mahusay,Service Quality
+napakahusay,Service Quality
+fast,Service Speed
+slow,Service Speed
+quick,Service Speed
+wait,Service Speed
+waiting,Service Speed
+delay,Service Speed
+delayed,Service Speed
+late,Service Speed
+minutes,Service Speed
+hours,Service Speed
+dasig,Service Speed
+bagal,Service Speed
+paspas,Service Speed
+kadugay,Service Speed
+dugay,Service Speed
+mabilis,Service Speed
+matagal,Service Speed
+madasig,Service Speed
+dalagan,Service Speed
+efficient,Service Speed
+mahinay,Service Speed
+on time,Service Speed
+abala,Service Speed
+prompt,Service Speed
+early,Service Speed
+maabtik,Service Speed
+sobrang tagal,Service Speed
+grabe ka dugay,Service Speed
+sobrang bilis,Service Speed
+kabudlay,Service Speed
+responsive,Service Speed
+mabagal,Service Speed
+makupad,Service Speed
+madasig gid,Service Speed
+paspas gid,Service Speed
+paspas sang serbisyo,Service Speed
+paspas sang serbisyo gid,Service Speed
+mabilis pa,Service Speed
+matagal pumila,Service Speed
+matagal ang service,Service Speed
+matagal mag antay,Service Speed
+madugay mag serve,Service Speed
+sobrang bilis,Service Speed
+pinaka mabilis,Service Speed
+pinakamabagal,Service Speed
+grabe ang tagal,Service Speed
+napakabilis,Service Speed
+staff,Staff Behavior
+owner,Staff Behavior
+employee,Staff Behavior
+worker,Staff Behavior
+kuya,Staff Behavior
+ate,Staff Behavior
+manong,Staff Behavior
+manang,Staff Behavior
+boss,Staff Behavior
+sir,Staff Behavior
+maam,Staff Behavior
+friendly,Staff Behavior
+rude,Staff Behavior
+polite,Staff Behavior
+professional,Staff Behavior
+unprofessional,Staff Behavior
+attitude,Staff Behavior
+behavior,Staff Behavior
+helpful,Staff Behavior
+bastos,Staff Behavior
+suplado,Staff Behavior
+suplada,Staff Behavior
+masungit,Staff Behavior
+mapinakumbabahon,Staff Behavior
+matinabangon,Staff Behavior
+tamad,Staff Behavior
+tapulan,Staff Behavior
+mabuot,Staff Behavior
+magalang,Staff Behavior
+mabait,Staff Behavior
+masipag,Staff Behavior
+maasikaso,Staff Behavior
+maalaga,Staff Behavior
+matulungin,Staff Behavior
+maayo nga tawo,Staff Behavior
+skilled,Staff Behavior
+careful,Staff Behavior
+maingat,Staff Behavior
+masinop,Staff Behavior
+careless,Staff Behavior
+kamang,Staff Behavior
+courteous,Staff Behavior
+attentive,Staff Behavior
+marunong,Staff Behavior
+pabaya,Staff Behavior
+lazy,Staff Behavior
+unfriendly,Staff Behavior
+impatient,Staff Behavior
+matinahuron,Staff Behavior
+mainit buot,Staff Behavior
+gentle,Staff Behavior
+mapagserbisyo,Staff Behavior
+maalang alang,Staff Behavior
+maisog,Staff Behavior
+matapobre,Staff Behavior
+maarte,Staff Behavior
+makusog,Staff Behavior
+mabuti,Staff Behavior
+matapat,Staff Behavior
+maaasahan,Staff Behavior
+mapagkumbaba,Staff Behavior
+masayahin,Staff Behavior
+makapal,Staff Behavior
+mapagbigay,Staff Behavior
+mahugod,Staff Behavior
+maambong,Staff Behavior
+malambing,Staff Behavior
+matulungin,Staff Behavior
+kabalo gid mag trabaho,Staff Behavior
+kabalo gid mag serbisyo,Staff Behavior
+maaram mag serbisyo,Staff Behavior
+marunong gumawa,Staff Behavior
+napakabait,Staff Behavior
+sobrang bait,Staff Behavior
+pinaka mabait,Staff Behavior
+mayabang,Staff Behavior
+madaya,Staff Behavior
+antipatiko,Staff Behavior
+maldito,Staff Behavior
+maldita,Staff Behavior
+malupit,Staff Behavior
+mapanlamang,Staff Behavior
+masama ang ugali,Staff Behavior
+walang galang,Staff Behavior
+walang modo,Staff Behavior
+walang pakialam,Staff Behavior
+magaspang magsalita,Staff Behavior
+mainit ulo,Staff Behavior
+magahod,Staff Behavior
+magahod ang tawo,Staff Behavior
+tapulan ang staff,Staff Behavior
+mabuot gid ang tawo,Staff Behavior
+dili mabuot ang tawo,Staff Behavior
+matamad,Staff Behavior
+grabe ka suplado,Staff Behavior
+grabe ka suplado ang tawo,Staff Behavior
+dili maayo ang staff,Staff Behavior
+price,Payment
+payment,Payment
+expensive,Payment
+cheap,Payment
+affordable,Payment
+cost,Payment
+overpriced,Payment
+worth,Payment
+discount,Payment
+bayad,Payment
+presyo,Payment
+mahal,Payment
+mura,Payment
+sulit,Payment
+grabe kamahal,Payment
+di sulit,Payment
+kwenta,Payment
+gcash,Payment
+cash,Payment
+receipt,Payment
+resibo,Payment
+barato,Payment
+gasto,Payment
+grabe ka gasto,Payment
+libre,Payment
+promo,Payment
+tipid,Payment
+kuripot,Payment
+napakamahal,Payment
+magkano,Payment
+singil,Payment
+sukli,Payment
+halaga,Payment
+bili,Payment
+sayang pera,Payment
+sayang sang kwarta,Payment
+di worth it,Payment
+dili worth it,Payment
+worth every peso,Payment
+sulit sa bayad,Payment
+sulit sa presyo,Payment
+sulit gid sa bayad,Payment
+sulit gid sa presyo,Payment
+tama ang presyo,Payment
+tama ang bayad,Payment
+ayos ang presyo,Payment
+barato gid,Payment
+barato sang presyo,Payment
+mayad ang presyo,Payment
+mayad sang presyo gid,Payment
+masyadong mahal,Payment
+pinakamahal,Payment
+pinakamahal dito,Payment
+sobrang aksaya,Payment
+aksaya,Payment
+ripoff,Payment
+scam,Payment
+waste,Payment
+walang kwenta,Payment
+wala kwenta,Payment
+grabe ang mahal,Payment
+dili maayo ang presyo,Payment
+manami ang presyo,Payment
+machine,Facility
+equipment,Facility
+water,Facility
+tubig,Facility
+bay,Facility
+hose,Facility
+pressure,Facility
+self-service,Facility
+parking,Facility
+waiting area,Facility
+lounge,Facility
+aircon,Facility
+malamig,Facility
+mainit,Facility
+comfort room,Facility
+cr,Facility
+buak,Facility
+broken,Facility
+damaged,Facility
+lugar,Facility
+malaki,Facility
+masikip,Facility
+maingay,Facility
+noisy,Facility
+comfortable,Facility
+komportable,Facility
+kalmado,Facility
+upuan,Facility
+silya,Facility
+maliwanag,Facility
+maaliwalas,Facility
+shade,Facility
+silong,Facility
+atop,Facility
+bubong,Facility
+covered,Facility
+wifi,Facility
+fan,Facility
+electric fan,Facility
+bentilador,Facility
+tv,Facility
+bench,Facility
+banko,Facility
+spacious,Facility
+crowded,Facility
+messy,Facility
+smelly,Facility
+wet,Facility
+madilim,Facility
+mainit sa loob,Facility
+mainit sa sulod,Facility
+madilim sa loob,Facility
+masikip ang parking,Facility
+walang upuan,Facility
+walang aircon,Facility
+walang tubig,Facility
+wala aircon,Facility
+wala upuan,Facility
+maingay sa loob,Facility
+maingay gid,Facility
+masikip gid,Facility
+kalmado gid,Facility
+kalmado gid ang lugar,Facility
+malinong sang lugar,Facility
+matinlo ang lugar,Facility
+matinlo ka lugar,Facility
+dili matinlo ang lugar,Facility
+mahigko ang lugar,Facility
+dili matinlo ang cr,Facility
+dili nami ang lugar,Facility
+guba ang makina,Facility
+buak ang hose,Facility
+kulang sang tubig,Facility
+dili maayo ang tubig,Facility
+maganda dito,Facility
+malinis dito,Facility
+masabad gid ang lugar,Facility
+pinaka matinlo sang lugar,Facility
+pinaka mahigko ang lugar,Facility
+booking,Booking & Queue
+queue,Booking & Queue
+appointment,Booking & Queue
+schedule,Booking & Queue
+reserve,Booking & Queue
+slot,Booking & Queue
+online,Booking & Queue
+app,Booking & Queue
+pila,Booking & Queue
+lista,Booking & Queue
+turn,Booking & Queue
+number,Booking & Queue
+confirm,Booking & Queue
+cancel,Booking & Queue
+available,Booking & Queue
+full,Booking & Queue
+notification,Booking & Queue
+text,Booking & Queue
+sms,Booking & Queue
+walk-in,Booking & Queue
+walk in,Booking & Queue
+walkin,Booking & Queue
+reschedule,Booking & Queue
+rebook,Booking & Queue
+waiting list,Booking & Queue
+recommend,Customer Experience
+satisfied,Customer Experience
+happy,Customer Experience
+love,Customer Experience
+disappointed,Customer Experience
+unhappy,Customer Experience
+nagustuhan,Customer Experience
+nasiyahan,Customer Experience
+natuwa,Customer Experience
+natutuwa,Customer Experience
+nalipay,Customer Experience
+nalipay gid,Customer Experience
+masaya,Customer Experience
+masaya kami,Customer Experience
+masaya ako,Customer Experience
+nagustuhan ko,Customer Experience
+nagustuhan namin,Customer Experience
+kontento,Customer Experience
+nabigo,Customer Experience
+nabigo ako,Customer Experience
+nadismaya,Customer Experience
+nadisappoint,Customer Experience
+nalungkot,Customer Experience
+nainis,Customer Experience
+nabwisit,Customer Experience
+nafrustrate,Customer Experience
+sayang,Customer Experience
+sayang lang,Customer Experience
+badtrip,Customer Experience
+bad trip,Customer Experience
+babalik kami,Customer Experience
+balik kami,Customer Experience
+sarap bumalik,Customer Experience
+balik gid kami,Customer Experience
+magbalik gid kami,Customer Experience
+never again,Customer Experience
+hindi na babalik,Customer Experience
+di na balik,Customer Experience
+dili na magbalik,Customer Experience
+dili gid na balik,Customer Experience
+dili gid na recommend,Customer Experience
+highly recommended,Customer Experience
+highly recommend,Customer Experience
+recommend ko gid,Customer Experience
+irecommend ko,Customer Experience
+try niyo,Customer Experience
+puntahan niyo,Customer Experience
+wag na kayo pumunta,Customer Experience
+wag na dito,Customer Experience
+wag niyo puntahan,Customer Experience
+nagabasol,Customer Experience
+nagahinulsol,Customer Experience
+nasubuan,Customer Experience
+reklamo,Customer Experience
+nagrereklamo,Customer Experience
+nag complain,Customer Experience
+walang reklamo,Customer Experience
+wala reklamo,Customer Experience
+no complaints,Customer Experience
+no complaint,Customer Experience
+five stars,Customer Experience
+five star,Customer Experience
+five star gid,Customer Experience
+the best,Customer Experience
+the best gid,Customer Experience
+the best talaga,Customer Experience
+top notch,Customer Experience
+top tier,Customer Experience
+world class,Customer Experience
+panalo,Customer Experience
+panalo gid,Customer Experience
+sobrang panalo,Customer Experience
+goods,Customer Experience
+goods naman,Customer Experience
+goods gid,Customer Experience
+pasado,Customer Experience
+fail,Customer Experience
+bagsak,Customer Experience
+dili pasado,Customer Experience
+dili goods,Customer Experience

@@ -1,35 +1,78 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/app/contexts/AuthContext';
-import { Clock, CheckCircle, XCircle, Mail, Phone, RefreshCw } from 'lucide-react';
+import { Clock, CheckCircle, XCircle, Mail, Phone, RefreshCw, AlertCircle } from 'lucide-react';
 import { toast } from 'sonner';
 
 export default function PendingApprovalPage() {
   const router = useRouter();
-  const { user, logout } = useAuth();
-  const [isSimulating, setIsSimulating] = useState(false);
+  const { user, token, logout } = useAuth();
+  const [isChecking, setIsChecking] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  // Simulate approval/rejection for demo purposes
-  const simulateApproval = async (approved: boolean) => {
-    setIsSimulating(true);
-    await new Promise(resolve => setTimeout(resolve, 2000));
+  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
 
-    if (approved) {
-      toast.success('Your shop has been approved!');
-      router.push('/approval-success');
-    } else {
-      toast.error('Your registration was not approved');
-      router.push('/approval-rejected');
-    }
+  useEffect(() => {
+    let timeoutId: NodeJS.Timeout;
 
-    setIsSimulating(false);
-  };
+    const checkStatus = async () => {
+      if (!token) return;
+      
+      try {
+        setIsChecking(true);
+        const response = await fetch(`${API_URL}/owners/shop-registration`, {
+          headers: {
+            'Authorization': `Bearer ${token}`
+          }
+        });
+
+        if (!response.ok) {
+          throw new Error('Failed to fetch status');
+        }
+
+        const data = await response.json();
+        
+        // Ensure pending_shop_registrations is an array and check the first item's status
+        const registrations = data.pending_shop_registrations || [];
+        const status = registrations.length > 0 ? registrations[0].status : null;
+
+        if (status === 'approved') {
+          toast.success('Your shop has been approved!');
+          router.push('/approval-success');
+        } else if (status === 'rejected') {
+          toast.error('Your registration was not approved');
+          router.push('/approval-rejected');
+        } else {
+          // Still pending, check again in 30 seconds
+          timeoutId = setTimeout(checkStatus, 30000);
+        }
+      } catch (err: any) {
+        console.error('Status check error:', err);
+        setError('Unable to reach server to check status');
+        // Retry anyway after a longer delay
+        timeoutId = setTimeout(checkStatus, 60000);
+      } finally {
+        setIsChecking(false);
+      }
+    };
+
+    checkStatus();
+
+    return () => {
+      if (timeoutId) clearTimeout(timeoutId);
+    };
+  }, [token, router, API_URL]);
 
   const handleLogout = () => {
     logout();
     router.push('/');
+  };
+
+  const handleManualRefresh = () => {
+    // Just trigger a page reload which will restart the effect immediately
+    window.location.reload();
   };
 
   return (
@@ -39,9 +82,11 @@ export default function PendingApprovalPage() {
         <div className="text-center mb-6">
           <div className="w-20 h-20 bg-amber-100 rounded-full flex items-center justify-center mx-auto mb-4 relative">
             <Clock size={40} className="text-amber-600" />
-            <div className="absolute -bottom-1 -right-1 w-6 h-6 bg-amber-500 rounded-full flex items-center justify-center">
-              <RefreshCw size={14} className="text-white animate-spin" />
-            </div>
+            {isChecking && (
+              <div className="absolute -bottom-1 -right-1 w-6 h-6 bg-amber-500 rounded-full flex items-center justify-center">
+                <RefreshCw size={14} className="text-white animate-spin" />
+              </div>
+            )}
           </div>
           <h1 className="text-2xl font-bold text-gray-900 mb-2">Pending Review</h1>
           <p className="text-sm text-gray-600">
@@ -49,14 +94,31 @@ export default function PendingApprovalPage() {
           </p>
         </div>
 
+        {error && (
+          <div className="bg-red-50 border border-red-200 rounded-xl p-4 mb-4 flex items-start gap-3">
+            <AlertCircle size={20} className="text-red-600 flex-shrink-0 mt-0.5" />
+            <div className="flex-1">
+              <div className="text-sm font-semibold text-red-900">Connection Error</div>
+              <div className="text-xs text-red-700">{error}</div>
+            </div>
+          </div>
+        )}
+
         {/* Status Card */}
         <div className="bg-white rounded-2xl border border-gray-200 p-6 mb-4">
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-2">
-              <div className="w-2 h-2 bg-amber-500 rounded-full animate-pulse" />
-              <span className="text-sm font-bold text-gray-900">Under Review</span>
+              <div className={`w-2 h-2 rounded-full ${isChecking ? 'bg-amber-500 animate-pulse' : 'bg-gray-400'}`} />
+              <span className="text-sm font-bold text-gray-900">
+                {isChecking ? 'Checking status...' : 'Under Review'}
+              </span>
             </div>
-            <span className="text-xs text-gray-500">Submitted today</span>
+            <button 
+              onClick={handleManualRefresh}
+              className="text-xs text-teal-600 font-semibold hover:text-teal-800"
+            >
+              Refresh
+            </button>
           </div>
 
           <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 mb-4">
@@ -145,29 +207,6 @@ export default function PendingApprovalPage() {
                 <div className="text-sm font-semibold text-gray-900">(555) 123-4567</div>
               </div>
             </a>
-          </div>
-        </div>
-
-        {/* Demo Simulation Buttons */}
-        <div className="bg-gray-100 rounded-2xl p-4 mb-4">
-          <div className="text-xs font-bold text-gray-500 uppercase mb-3 text-center">Demo Actions</div>
-          <div className="space-y-2">
-            <button
-              onClick={() => simulateApproval(true)}
-              disabled={isSimulating}
-              className="w-full bg-green-500 text-white py-3 rounded-xl font-bold flex items-center justify-center gap-2 active:scale-95 transition-transform disabled:opacity-50"
-            >
-              <CheckCircle size={18} />
-              Simulate Approval
-            </button>
-            <button
-              onClick={() => simulateApproval(false)}
-              disabled={isSimulating}
-              className="w-full bg-red-500 text-white py-3 rounded-xl font-bold flex items-center justify-center gap-2 active:scale-95 transition-transform disabled:opacity-50"
-            >
-              <XCircle size={18} />
-              Simulate Rejection
-            </button>
           </div>
         </div>
 

@@ -7,16 +7,22 @@ import 'screens/auth/profile_setup_screen.dart';
 import 'screens/auth/connection_test_screen.dart';
 import 'screens/customer/customer_main_navigator.dart';
 import 'screens/customer/customer_feedback_screen.dart';
-import 'screens/owner/employee_management_screen.dart';
+import 'screens/owner/staff_management_screen.dart';
 import 'screens/owner/shop_registration_screen.dart';
 import 'screens/owner/pending_approval_screen.dart';
 import 'screens/owner/bookings_management_screen.dart';
 import 'owner_dashboard_screen.dart';
 import 'services/supabase_service.dart';
+import 'config/backend_config.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await SupabaseService.initialize();
+  
+  // Start backend discovery in the background
+  // We don't 'await' it here to avoid blocking app startup
+  BackendConfig.discoverBackend();
+  
   runApp(const MyApp());
 }
 
@@ -93,7 +99,7 @@ class MyApp extends StatelessWidget {
         '/owner-pending-approval': (context) => const PendingApprovalScreen(),
         '/owner-bookings': (context) => const BookingsManagementScreen(),
         '/user-dashboard': (context) => const CustomerMainNavigator(),
-        '/employee-management': (context) => const EmployeeManagementScreen(),
+        '/employee-management': (context) => const StaffManagementScreen(),
         '/feedback': (context) => const CustomerFeedbackScreen(),
       },
     );

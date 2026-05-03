@@ -1,16 +1,20 @@
 'use client';
 
-import { createContext, useContext, useState, ReactNode } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
+import { useAuth } from './AuthContext';
 
+const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
+
+// ── Staff shape aligned with the backend `employees` table ───────────────
 export interface Staff {
-  id: string;
-  name: string;
-  role: string;
+  id: string;             // employee_id
+  name: string;           // full_name
+  role: string;           // position
   email: string;
   phone: string;
-  avatar: string;
+  avatar: string;         // initials computed from full_name
   status: 'available' | 'busy' | 'offline' | 'break';
-  tasksCompleted: number;
+  tasksCompleted: number; // productivity_score proxy
   tasksAssigned: number;
   efficiency: number;
   shiftStart: string;
@@ -18,61 +22,119 @@ export interface Staff {
   rating: number;
   currentTask?: string;
   photoUrl?: string;
+  // raw backend fields
+  is_active: boolean;
+  productivity_score: number;
+  assigned_task: string | null;
 }
 
 interface StaffContextType {
   staff: Staff[];
-  addStaff: (member: Omit<Staff, 'id' | 'tasksCompleted' | 'tasksAssigned' | 'efficiency' | 'rating'>) => void;
+  isLoading: boolean;
+  error: string | null;
+  refreshStaff: () => Promise<void>;
+  addStaff: (member: Omit<Staff, 'id' | 'tasksCompleted' | 'tasksAssigned' | 'efficiency' | 'rating' | 'assigned_task'>) => void;
   updateStaff: (id: string, updates: Partial<Staff>) => void;
   deleteStaff: (id: string) => void;
   getAvailableStaff: () => Staff[];
 }
 
+// ── Map a raw backend employee → Staff ───────────────────────────────────
+function formatEmployee(emp: any): Staff {
+  const initials = (emp.full_name || 'NA')
+    .split(' ')
+    .map((n: string) => n[0] ?? '')
+    .join('')
+    .toUpperCase()
+    .slice(0, 2);
+
+  return {
+    id: emp.employee_id,
+    name: emp.full_name,
+    role: emp.position || 'Staff',
+    email: '',
+    phone: emp.contact_number || '',
+    avatar: initials,
+    status: emp.assigned_task ? 'busy' : (emp.is_active ? 'available' : 'offline'),
+    tasksCompleted: 0,
+    tasksAssigned: 0,
+    efficiency: Math.round((emp.productivity_score ?? 0) * 10),
+    shiftStart: '8:00 AM',
+    shiftEnd: '5:00 PM',
+    rating: Math.min(5, (emp.productivity_score ?? 0) / 2),
+    is_active: emp.is_active,
+    productivity_score: emp.productivity_score ?? 0,
+    assigned_task: emp.assigned_task ?? null,
+  };
+}
+
 const StaffContext = createContext<StaffContextType | undefined>(undefined);
 
-const initialStaff: Staff[] = [
-  { id: '1', name: 'Michael Chen', role: 'Wash Specialist', email: 'michael@carwash.com', phone: '555-0101', avatar: 'MC', status: 'available', tasksCompleted: 12, tasksAssigned: 15, efficiency: 95, shiftStart: '8:00 AM', shiftEnd: '4:00 PM', rating: 4.9 },
-  { id: '2', name: 'Sarah Johnson', role: 'Detailing Expert', email: 'sarah@carwash.com', phone: '555-0102', avatar: 'SJ', status: 'available', tasksCompleted: 8, tasksAssigned: 10, efficiency: 88, shiftStart: '9:00 AM', shiftEnd: '5:00 PM', rating: 4.8 },
-  { id: '3', name: 'David Martinez', role: 'Wash Specialist', email: 'david@carwash.com', phone: '555-0103', avatar: 'DM', status: 'break', tasksCompleted: 10, tasksAssigned: 12, efficiency: 92, shiftStart: '8:00 AM', shiftEnd: '4:00 PM', rating: 4.7 },
-  { id: '4', name: 'Emily Brown', role: 'Quality Inspector', email: 'emily@carwash.com', phone: '555-0104', avatar: 'EB', status: 'available', tasksCompleted: 15, tasksAssigned: 16, efficiency: 98, shiftStart: '7:00 AM', shiftEnd: '3:00 PM', rating: 5.0 },
-];
-
 export function StaffProvider({ children }: { children: ReactNode }) {
-  const [staff, setStaff] = useState<Staff[]>(initialStaff);
+  const { token, user } = useAuth();
+  const [staff, setStaff] = useState<Staff[]>([]);
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const addStaff = (member: Omit<Staff, 'id' | 'tasksCompleted' | 'tasksAssigned' | 'efficiency' | 'rating'>) => {
-    const newMember: Staff = {
-      ...member,
-      id: Date.now().toString(),
-      tasksCompleted: 0,
-      tasksAssigned: 0,
-      efficiency: 0,
-      rating: 0
-    };
-    setStaff(prev => [...prev, newMember]);
-  };
+  // ── Fetch staff from API ──────────────────────────────────────────────
+  const refreshStaff = useCallback(async () => {
+    if (!token) return;
+    setIsLoading(true);
+    setError(null);
+    try {
+      const res = await fetch(`${API_URL}/owner/staff?active_only=true`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.error || 'Failed to fetch staff');
+      }
+      const data = await res.json();
+      setStaff((data.employees ?? []).map(formatEmployee));
+    } catch (e: any) {
+      setError(e.message);
+      console.error('[StaffContext] fetch error:', e);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [token]);
 
-  const updateStaff = (id: string, updates: Partial<Staff>) => {
+  // ── Initial load ──────────────────────────────────────────────────────
+  useEffect(() => {
+    if (!token || user?.role !== 'owner') return;
+    refreshStaff();
+  }, [token, user?.role, refreshStaff]);
+
+  // ── Local helpers ─────────────────────────────────────────────────────
+  const addStaff = useCallback((_member: any) => {
+    // After creating via the add-staff page, just refresh
+    refreshStaff();
+  }, [refreshStaff]);
+
+  const updateStaff = useCallback((id: string, updates: Partial<Staff>) => {
     setStaff(prev =>
       prev.map(member => member.id === id ? { ...member, ...updates } : member)
     );
-  };
+  }, []);
 
-  const deleteStaff = (id: string) => {
+  const deleteStaff = useCallback((id: string) => {
     setStaff(prev => prev.filter(member => member.id !== id));
-  };
+  }, []);
 
-  const getAvailableStaff = () => {
+  const getAvailableStaff = useCallback(() => {
     return staff.filter(member => member.status === 'available');
-  };
+  }, [staff]);
 
   return (
     <StaffContext.Provider value={{
       staff,
+      isLoading,
+      error,
+      refreshStaff,
       addStaff,
       updateStaff,
       deleteStaff,
-      getAvailableStaff
+      getAvailableStaff,
     }}>
       {children}
     </StaffContext.Provider>

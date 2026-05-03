@@ -9,6 +9,7 @@ import 'screens/owner/shop_profile_screen.dart';
 import 'screens/owner/settings_screen.dart';
 import 'screens/owner/bookings_management_screen.dart';
 import 'screens/owner/feedback_insights_screen.dart';
+import 'screens/owner/loyalty_records_screen.dart';
 import 'screens/common/notification_screen.dart';
 
 import 'services/notification_service.dart';
@@ -44,7 +45,11 @@ class _OwnerDashboardScreenState extends State<OwnerDashboardScreen> {
       if (code == 401 || code == 403) {
         await _authService.clearSession();
         if (!mounted) return;
-        Navigator.pushNamedAndRemoveUntil(context, '/login', (route) => false);
+        Future.microtask(() {
+          if (mounted) {
+            Navigator.of(context, rootNavigator: true).pushNamedAndRemoveUntil('/welcome', (route) => false);
+          }
+        });
         return;
       }
       // If status check fails, keep owner inside dashboard to avoid dead-end.
@@ -145,6 +150,7 @@ class _OwnerDashboardHome extends StatefulWidget {
 class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
   String _userName = 'Owner';
   Map<String, dynamic> _stats = {};
+  Map<String, dynamic> _queueStats = {};
   int _unreadNotifications = 0;
   bool _isLoadingStats = true;
   final OwnerDashboardService _dashboardService = OwnerDashboardService();
@@ -161,6 +167,7 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
     await Future.wait([
       _loadUserName(),
       _fetchStats(),
+      _fetchQueueStats(),
       _fetchNotificationCount(),
     ]);
     if (mounted) setState(() => _isLoadingStats = false);
@@ -171,6 +178,15 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
     if (mounted && result['status'] == 'success') {
       setState(() {
         _stats = result['data'];
+      });
+    }
+  }
+
+  Future<void> _fetchQueueStats() async {
+    final result = await _dashboardService.getQueueStats();
+    if (mounted && result['status'] == 'success') {
+      setState(() {
+        _queueStats = result['data'];
       });
     }
   }
@@ -343,13 +359,12 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
                 mainAxisSpacing: 12,
                 childAspectRatio: 1.3,
                 children: [
-                  const StatCard(
+                  StatCard(
                     title: 'Active Queue',
-                    value: '8', // Still hardcoded for now, could fetch from queue stats
+                    value: '${(_queueStats['active']?['total'] ?? 0)}',
                     subtitle: 'customers waiting',
                     icon: LucideIcons.users,
                     color: Colors.blue,
-                    trend: '+2%',
                   ),
                   StatCard(
                     title: '30d Revenue',
@@ -562,12 +577,12 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
                   onTap: () => widget.onNavigate(4),
                 ),
                 _QuickActionButton(
-                  label: 'Insights',
-                  icon: LucideIcons.brain,
+                  label: 'Loyalty',
+                  icon: LucideIcons.sparkles,
                   color: const Color(0xFFF59E0B),
                   onTap: () => Navigator.push(
                     context,
-                    MaterialPageRoute(builder: (_) => const FeedbackInsightsScreen()),
+                    MaterialPageRoute(builder: (_) => const LoyaltyRecordsScreen()),
                   ),
                 ),
                 _QuickActionButton(

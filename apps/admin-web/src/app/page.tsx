@@ -20,14 +20,10 @@ export default function AdminLoginPage() {
     setIsLoggingIn(true);
 
     try {
-      const success = await login(email, password);
-      if (success) {
-        router.push("/dashboard");
-      } else {
-        setError("Invalid administrative credentials.");
-      }
-    } catch (err) {
-      setError("Secure link establishment failed.");
+      await login(email, password);
+      router.push("/dashboard");
+    } catch (err: any) {
+      setError(err.message || "Secure link establishment failed.");
     } finally {
       setIsLoggingIn(false);
     }

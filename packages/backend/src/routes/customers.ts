@@ -69,4 +69,83 @@ router.post('/profile', authMiddleware, async (req: Request, res: Response) => {
   }
 });
 
+/**
+ * GET /api/customers/history
+ * Fetch service history for the authenticated customer
+ */
+router.get('/history', authMiddleware, async (req: Request, res: Response) => {
+  try {
+    const user_id = req.user?.user_id;
+
+    const { data: profile } = await supabase
+      .from('customer_profile')
+      .select('customer_id')
+      .eq('user_id', user_id)
+      .single();
+
+    if (!profile) {
+      return res.status(404).json({ error: 'Profile not found' });
+    }
+
+    const { data: history, error } = await supabase
+      .from('service_records')
+      .select(`
+        *,
+        shop_profiles ( shop_name ),
+        services ( service_name )
+      `)
+      .eq('customer_id', profile.customer_id)
+      .order('service_end_time', { ascending: false });
+
+    if (error) throw error;
+
+    res.json({ history });
+  } catch (error: any) {
+    console.error('Fetch history error:', error);
+    res.status(500).json({ error: error.message || 'Failed to fetch history' });
+  }
+});
+
+/**
+ * POST /api/customers/saved-shops/:shop_id
+ * Toggle saving a shop
+ */
+router.post('/saved-shops/:shop_id', authMiddleware, async (req: Request, res: Response) => {
+  try {
+    const user_id = req.user?.user_id;
+    const { shop_id } = req.params;
+
+    if (!user_id || !shop_id) return res.status(400).json({ error: 'Missing data' });
+
+    // Check if already saved
+    const { data: existing } = await supabase
+      .from('saved_shops')
+      .select('*')
+      .eq('user_id', user_id)
+      .eq('shop_id', shop_id)
+      .maybeSingle();
+
+    if (existing) {
+      // Remove it (unsave)
+      await supabase
+        .from('saved_shops')
+        .delete()
+        .eq('user_id', user_id)
+        .eq('shop_id', shop_id);
+      
+      return res.json({ success: true, saved: false });
+    } else {
+      // Add it (save)
+      await supabase
+        .from('saved_shops')
+        .insert({ user_id, shop_id });
+      
+      return res.json({ success: true, saved: true });
+    }
+  } catch (error: any) {
+    console.error('Toggle save shop error:', error);
+    res.status(500).json({ error: error.message || 'Failed to toggle save shop' });
+  }
+});
+
 export default router;

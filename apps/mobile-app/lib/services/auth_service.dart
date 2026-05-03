@@ -84,6 +84,29 @@ class AuthService {
     }
   }
 
+  /// Check system maintenance status
+  Future<Map<String, dynamic>> checkMaintenanceStatus() async {
+    try {
+      final response = await http.get(
+        Uri.parse(BackendConfig.getApiUrl(path: '/auth/status')),
+      ).timeout(const Duration(seconds: 3));
+
+      if (response.statusCode == 503) {
+        final data = jsonDecode(response.body);
+        if (data['maintenance'] == true) {
+          return {
+            'isMaintenance': true,
+            'message': data['message'] ?? 'System is under maintenance',
+          };
+        }
+      }
+      return {'isMaintenance': false};
+    } catch (e) {
+      print('Maintenance check failed: $e');
+      return {'isMaintenance': false};
+    }
+  }
+
   /// Register with email and password
   Future<Map<String, dynamic>> registerWithPassword({
     required String email,
@@ -99,7 +122,7 @@ class AuthService {
           'password': password,
           'role': role,
         }),
-      );
+      ).timeout(const Duration(seconds: 15));
 
       if (response.statusCode == 201 || response.statusCode == 200) {
         final data = jsonDecode(response.body);
@@ -143,7 +166,7 @@ class AuthService {
           'email': email,
           'password': password,
         }),
-      );
+      ).timeout(const Duration(seconds: 15));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
@@ -199,7 +222,7 @@ class AuthService {
           'phone': phone,
           'contact_number': phone,
         }),
-      );
+      ).timeout(const Duration(seconds: 15));
       print('createProfile response status: ${response.statusCode}');
       print('createProfile response body: ${response.body}');
 

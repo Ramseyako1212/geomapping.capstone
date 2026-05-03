@@ -10,6 +10,8 @@ const auth_2 = require("../middleware/auth");
 const rateLimit_1 = require("../middleware/rateLimit");
 const google_auth_library_1 = require("google-auth-library");
 const email_1 = require("../config/email");
+const validation_1 = require("../middleware/validation");
+const schemas_1 = require("../validators/schemas");
 const router = (0, express_1.Router)();
 // Initialize Google OAuth Client
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '795576483722-g733gnnvaoi0lad56u2bb4vgco7ag4n4.apps.googleusercontent.com';
@@ -115,28 +117,36 @@ router.post('/google-login', rateLimit_1.rateLimitGoogleLogin, async (req, res) 
                 return res.status(400).json({ error: 'Email already registered with different account' });
             }
             // Existing Google account should log in, not re-register with a new role.
-            // Only backfill missing google_id for legacy accounts.
+            // Only backfill missing google_id for accounts that previously used email/password.
+            // This follows International OAuth2 standards for "Seamless Account Linking."
             if (!existingUser.google_id && existingUser.email === email) {
-                console.log('Updating existing user with Google ID');
-                const updateData = {};
-                if (!existingUser.google_id)
-                    updateData.google_id = google_id;
+                console.log('Linking existing email account to Google ID');
                 await supabase_1.default
                     .from('users')
-                    .update(updateData)
+                    .update({ google_id: google_id })
                     .eq('user_id', existingUser.user_id);
             }
-            // Keep the original saved role for existing accounts.
-            const finalRole = existingUser.role;
-            // Ensure profile exists for the current role
+            // Allow switching roles on login if requested
+            let finalRole = existingUser.role;
+            if (role && role !== finalRole) {
+                console.log(`Switching user ${existingUser.user_id} role from ${finalRole} to ${role}`);
+                finalRole = role;
+                await supabase_1.default
+                    .from('users')
+                    .update({ role: finalRole })
+                    .eq('user_id', existingUser.user_id);
+            }
+            // Ensure profile exists for the current role and check if setup is needed
+            let needsProfileSetup = false;
             try {
                 if (finalRole === 'customer') {
                     const { data: profile } = await supabase_1.default
                         .from('customer_profile')
-                        .select('user_id')
+                        .select('user_id, contact_number')
                         .eq('user_id', existingUser.user_id)
                         .maybeSingle();
                     if (!profile) {
+                        needsProfileSetup = true;
                         await supabase_1.default.from('customer_profile').insert({
                             user_id: existingUser.user_id,
                             full_name: full_name || existingUser.email.split('@')[0],
@@ -146,10 +156,11 @@ router.post('/google-login', rateLimit_1.rateLimitGoogleLogin, async (req, res) 
                 else if (finalRole === 'owner') {
                     const { data: profile } = await supabase_1.default
                         .from('owner_profile')
-                        .select('user_id')
+                        .select('user_id, contact_number')
                         .eq('user_id', existingUser.user_id)
                         .maybeSingle();
                     if (!profile) {
+                        needsProfileSetup = true;
                         await supabase_1.default.from('owner_profile').insert({
                             user_id: existingUser.user_id,
                             full_name: full_name || existingUser.email.split('@')[0],
@@ -190,7 +201,7 @@ router.post('/google-login', rateLimit_1.rateLimitGoogleLogin, async (req, res) 
                     email: existingUser.email,
                     role: finalRole,
                 },
-                isNewUser: false,
+                isNewUser: needsProfileSetup,
             });
         }
         // Create new user
@@ -281,13 +292,9 @@ router.post('/google-login', rateLimit_1.rateLimitGoogleLogin, async (req, res) 
  * Register with email and password
  * Body: { email, password, full_name }
  */
-router.post('/email-register', rateLimit_1.rateLimitRegister, async (req, res) => {
+router.post('/email-register', rateLimit_1.rateLimitRegister, (0, validation_1.validateRequest)(schemas_1.RegisterEmailSchema), async (req, res) => {
     try {
         const { email, password, full_name } = req.body;
-        // Validate inputs
-        if (!email || !password || !full_name) {
-            return res.status(400).json({ error: 'Email, password, and name required' });
-        }
         const emailLower = email.toLowerCase().trim();
         // Validate email format
         if (!(0, auth_1.validateEmail)(emailLower)) {
@@ -385,12 +392,9 @@ router.post('/email-register', rateLimit_1.rateLimitRegister, async (req, res) =
  * Login with email and password
  * Body: { email, password }
  */
-router.post('/email-login', rateLimit_1.rateLimitLogin, async (req, res) => {
+router.post('/email-login', rateLimit_1.rateLimitLogin, (0, validation_1.validateRequest)(schemas_1.LoginEmailSchema), async (req, res) => {
     try {
         const { email, password } = req.body;
-        if (!email || !password) {
-            return res.status(400).json({ error: 'Email and password required' });
-        }
         const emailLower = email.toLowerCase().trim();
         // Find user by email
         const { data: user, error: selectError } = await supabase_1.default
@@ -1473,6 +1477,100 @@ router.post('/deactivate-account', auth_2.authMiddleware, async (req, res) => {
     catch (error) {
         console.error('Account deactivation error:', error);
         res.status(500).json({ error: 'Failed to deactivate account' });
+    }
+});
+/**
+ * GET /api/auth/profile
+ * Fetch user profile. Auto-creates a basic profile if one doesn't exist.
+ */
+router.get('/profile', auth_2.authMiddleware, async (req, res) => {
+    try {
+        const { user_id, email, role } = req.user;
+        let profile = null;
+        if (role === 'customer') {
+            const { data, error } = await supabase_1.default.from('customer_profile').select('*').eq('user_id', user_id).maybeSingle();
+            if (error && error.code !== 'PGRST116')
+                throw error;
+            profile = data;
+            if (!profile) {
+                const { data: newProfile, error: insertError } = await supabase_1.default
+                    .from('customer_profile')
+                    .insert([{ user_id, full_name: email.split('@')[0] }])
+                    .select()
+                    .single();
+                if (insertError)
+                    throw insertError;
+                profile = newProfile;
+            }
+        }
+        else if (role === 'owner') {
+            const { data, error } = await supabase_1.default.from('owner_profile').select('*').eq('user_id', user_id).maybeSingle();
+            if (error && error.code !== 'PGRST116')
+                throw error;
+            profile = data;
+            if (!profile) {
+                const { data: newProfile, error: insertError } = await supabase_1.default
+                    .from('owner_profile')
+                    .insert([{ user_id, full_name: email.split('@')[0], registration_status: 'pending' }])
+                    .select()
+                    .single();
+                if (insertError)
+                    throw insertError;
+                profile = newProfile;
+            }
+        }
+        res.json({ success: true, profile });
+    }
+    catch (error) {
+        console.error('Profile fetch error:', error);
+        res.status(500).json({ error: error.message || 'Failed to fetch profile' });
+    }
+});
+/**
+ * PUT /api/auth/profile
+ * Update user profile after registration (name + phone).
+ * Called by ProfileSetupScreen in the Flutter mobile app.
+ * Requires: Authorization: Bearer <token>
+ * Body: { full_name?, phone?, contact_number? }
+ */
+router.put('/profile', auth_2.authMiddleware, async (req, res) => {
+    try {
+        const { user_id, role } = req.user;
+        const { full_name, phone, contact_number } = req.body;
+        // Accept either 'phone' or 'contact_number' (Flutter sends both for compatibility)
+        const contactVal = contact_number || phone || null;
+        if (!full_name && !contactVal) {
+            return res.status(400).json({ error: 'At least full_name or contact_number is required' });
+        }
+        const updates = {};
+        if (full_name)
+            updates.full_name = String(full_name).trim();
+        if (contactVal)
+            updates.contact_number = String(contactVal).trim();
+        if (role === 'customer') {
+            const { error } = await supabase_1.default
+                .from('customer_profile')
+                .update(updates)
+                .eq('user_id', user_id);
+            if (error)
+                throw error;
+        }
+        else if (role === 'owner') {
+            const { error } = await supabase_1.default
+                .from('owner_profile')
+                .update(updates)
+                .eq('user_id', user_id);
+            if (error)
+                throw error;
+        }
+        else {
+            return res.status(403).json({ error: 'Profile update not supported for this role' });
+        }
+        res.json({ success: true, message: 'Profile updated successfully', profile: updates });
+    }
+    catch (error) {
+        console.error('Profile update error:', error);
+        res.status(500).json({ error: error.message || 'Profile update failed' });
     }
 });
 exports.default = router;

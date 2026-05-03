@@ -7,7 +7,8 @@ export default function WelcomePage() {
   const router = useRouter();
 
   return (
-    <div className="min-h-full bg-gradient-to-br from-teal-500 via-teal-600 to-blue-600 flex flex-col items-center justify-between p-6 text-white">
+    <div className="min-h-screen bg-gradient-to-br from-teal-500 via-teal-600 to-blue-600 flex flex-col items-center justify-center p-6 text-white overflow-hidden">
+      <div className="w-full max-w-md flex flex-col items-center">
       {/* Logo & Branding */}
       <div className="flex-1 flex flex-col items-center justify-center text-center">
         <div className="w-24 h-24 bg-white rounded-3xl flex items-center justify-center mb-6 shadow-2xl">
@@ -68,6 +69,7 @@ export default function WelcomePage() {
       {/* Footer */}
       <div className="mt-6 text-xs opacity-60">
         Version 2.4.1 • Terms & Privacy
+      </div>
       </div>
     </div>
   );

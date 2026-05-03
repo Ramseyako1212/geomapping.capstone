@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useAuth } from '@/app/contexts/AuthContext';
 import { User, Phone, Loader2, AlertCircle, ArrowLeft, Upload } from 'lucide-react';
 import { toast } from 'sonner';
+import { PhoneInput } from '@/app/components/ui/phone-input';
 
 export default function SetupProfilePage() {
   const router = useRouter();
@@ -168,13 +169,11 @@ export default function SetupProfilePage() {
                 Contact Number *
               </label>
               <div className="relative">
-                <Phone size={20} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                <input
-                  type="tel"
+                <Phone size={20} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 z-10" />
+                <PhoneInput
                   value={contactNumber}
                   onChange={(e) => setContactNumber(e.target.value)}
-                  placeholder="+63 912 345 6789"
-                  className="w-full pl-11 pr-4 py-3 border-2 border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-transparent"
+                  className="w-full pl-11 pr-4 py-6 border-2 border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-transparent text-base"
                   disabled={isLoading}
                 />
               </div>

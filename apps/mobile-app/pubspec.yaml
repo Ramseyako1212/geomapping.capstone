@@ -20,6 +20,10 @@ dependencies:
   http: ^1.1.0
   google_sign_in: ^6.2.1
   shared_preferences: ^2.5.5
+  flutter_compass: ^0.8.1
+  nsd: ^5.0.1
+  image_picker: ^1.2.2
+  google_fonts: ^8.1.0
 flutter:
   uses-material-design: true
 

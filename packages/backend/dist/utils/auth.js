@@ -17,8 +17,15 @@ exports.generateResetToken = generateResetToken;
 exports.verifyResetToken = verifyResetToken;
 const bcrypt_1 = __importDefault(require("bcrypt"));
 const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
-const JWT_SECRET = process.env.JWT_SECRET || 'your-secret-key-change-in-production';
-const REFRESH_SECRET = process.env.REFRESH_SECRET || 'your-refresh-secret-change-in-production';
+const _raw_jwt = process.env.JWT_SECRET;
+const _raw_refresh = process.env.REFRESH_SECRET;
+if (!_raw_jwt || !_raw_refresh) {
+    if (process.env.NODE_ENV === 'production') {
+        throw new Error('FATAL: JWT_SECRET or REFRESH_SECRET not set in environment!');
+    }
+}
+const JWT_SECRET = _raw_jwt || 'dev-only-insecure-secret';
+const REFRESH_SECRET = _raw_refresh || 'dev-only-insecure-refresh';
 const JWT_EXPIRY = '7d';
 const REFRESH_EXPIRY = '30d';
 /**

@@ -9,13 +9,16 @@ interface RateLimitStore {
 
 /**
  * Simple in-memory rate limiter
- * For production, use Redis instead of memory
+ * For production, use Redis instead of memory to sync across nodes
  */
 class RateLimiter {
   private store: RateLimitStore = {};
   private cleanupInterval: NodeJS.Timeout;
 
   constructor() {
+    if (process.env.NODE_ENV === 'production') {
+      console.warn('WARNING: RateLimiter is using in-memory storage. In a clustered/serverless production environment, rate limits will not be synchronized across instances. Consider using Redis.');
+    }
     // Cleanup expired entries every minute
     this.cleanupInterval = setInterval(() => {
       this.cleanup();
@@ -122,26 +125,7 @@ function getClientIp(req: Request): string {
  * 5 attempts per 15 minutes per IP
  */
 export function rateLimitLogin(req: Request, res: Response, next: NextFunction) {
-  const ip = getClientIp(req);
-  const maxAttempts = 5;
-  const windowMs = 15 * 60 * 1000; // 15 minutes
-
-  if (loginLimiter.isRateLimited(ip, maxAttempts, windowMs)) {
-    const resetTime = loginLimiter.getResetTime(ip);
-    const retryAfter = resetTime ? Math.ceil((resetTime - Date.now()) / 1000) : 900;
-
-    return res.status(429).json({
-      error: `Too many login attempts. Please try again in ${retryAfter} seconds.`,
-      retryAfter,
-    });
-  }
-
-  // Add rate limit info to response
-  res.set({
-    'X-RateLimit-Limit': String(maxAttempts),
-    'X-RateLimit-Remaining': String(loginLimiter.getRemaining(ip, maxAttempts)),
-  });
-
+  // Rate limiting disabled per user request
   next();
 }
 

@@ -41,6 +41,7 @@ async function cleanupExpiredQueueEntries(shop_id: string): Promise<void> {
   try {
     const now = new Date().toISOString();
     
+    // 1. CLEANUP CALLED ENTRIES (GRACE PERIOD)
     // Find called entries that have passed their grace period
     const { data: expiredEntries } = await supabase
       .from('queue')
@@ -49,36 +50,77 @@ async function cleanupExpiredQueueEntries(shop_id: string): Promise<void> {
       .eq('queue_status', 'called')
       .lt('grace_period_ends_at', now);
 
-    if (!expiredEntries || expiredEntries.length === 0) return;
+    if (expiredEntries && expiredEntries.length > 0) {
+      const expiredIds = expiredEntries.map(e => e.queue_id);
 
-    const expiredIds = expiredEntries.map(e => e.queue_id);
+      // Mark queue entries as abandoned
+      await supabase
+        .from('queue')
+        .update({ queue_status: 'abandoned', left_queue_at: now })
+        .in('queue_id', expiredIds);
 
-    // 1. Mark queue entries as abandoned
-    await supabase
-      .from('queue')
-      .update({ 
-        queue_status: 'abandoned',
-        left_queue_at: now
-      })
-      .in('queue_id', expiredIds);
-
-    // 2. Mark linked records as no_show
-    for (const entry of expiredEntries) {
-      if (entry.appointment_id) {
-        await supabase
-          .from('appointments')
-          .update({ status: 'no_show', updated_at: now })
-          .eq('appointment_id', entry.appointment_id);
+      // Mark linked records as no_show
+      for (const entry of expiredEntries) {
+        if (entry.appointment_id) {
+          await supabase.from('appointments').update({ status: 'no_show', updated_at: now }).eq('appointment_id', entry.appointment_id);
+        }
+        if (entry.walkin_id) {
+          await supabase.from('walk_ins').update({ status: 'no_show' }).eq('walkin_id', entry.walkin_id);
+        }
       }
-      if (entry.walkin_id) {
-        await supabase
-          .from('walk_ins')
-          .update({ status: 'no_show' })
-          .eq('walkin_id', entry.walkin_id);
-      }
+      console.log(`🧹 Cleaned up ${expiredIds.length} expired "called" entries for shop ${shop_id}`);
     }
 
-    console.log(`🧹 Cleaned up ${expiredIds.length} expired queue entries for shop ${shop_id}`);
+    // 2. AUTO-CANCEL GHOST APPOINTMENTS
+    // Find upcoming appointments that are past their start time + 15 mins grace and NEVER CHECKED IN
+    // Note: This logic assumes if they aren't in the 'queue' table, they haven't checked in.
+    const fifteenMinsAgo = new Date(Date.now() - 15 * 60 * 1000).toISOString();
+    
+    // Get appointments that should have started but haven't checked in
+    const { data: ghosts } = await supabase
+      .from('appointments')
+      .select('appointment_id')
+      .eq('shop_id', shop_id)
+      .eq('status', 'booked') // 'confirmed' means they are coming but 'booked' is the default
+      .lt('scheduled_datetime', fifteenMinsAgo);
+
+    if (ghosts && ghosts.length > 0) {
+      for (const ghost of ghosts) {
+        // Check if they are in the queue. If not, they are ghosts.
+        const { data: inQueue } = await supabase
+          .from('queue')
+          .select('queue_id')
+          .eq('appointment_id', ghost.appointment_id)
+          .maybeSingle();
+
+        if (!inQueue) {
+          // Get the user_id for notification
+          const { data: userLink } = await supabase
+            .from('appointments')
+            .select('customer_profile(user_id)')
+            .eq('appointment_id', ghost.appointment_id)
+            .single();
+          
+          const targetUserId = (userLink?.customer_profile as any)?.user_id;
+
+          await supabase
+            .from('appointments')
+            .update({ status: 'no_show', updated_at: now })
+            .eq('appointment_id', ghost.appointment_id);
+          
+          if (targetUserId) {
+            await createNotification(
+              targetUserId,
+              'Appointment Cancelled',
+              'Your appointment was marked as a no-show because you did not arrive on time.',
+              'appointment'
+            );
+          }
+        }
+      }
+      console.log(`👻 Ghosted ${ghosts.length} appointments for shop ${shop_id}`);
+    }
+
   } catch (error) {
     console.error('Cleanup error:', error);
   }
@@ -114,10 +156,7 @@ router.get(
             service_id,
             customer_profile (
               full_name,
-              contact_number,
-              current_latitude,
-              current_longitude,
-              location_updated_at
+              contact_number
             ),
             services ( service_name, price, estimated_duration_minutes )
           ),
@@ -143,6 +182,11 @@ router.get(
 
       const { data, error } = await query;
       if (error) throw error;
+
+      console.log('--- GET /api/owner/queue RESPONSE ---');
+      console.log('shop_id:', shop_id);
+      console.log('queue length:', data?.length);
+      console.log('---------------------------------------');
 
       res.json({ shop_id, queue: data });
     } catch (error: any) {
@@ -247,16 +291,17 @@ router.post(
         vehicle_type,
         service_id,
         notes,
+        force = false, // Owner can override a warning conflict
       } = req.body;
 
       if (!customer_name || !service_id) {
         return res.status(400).json({ error: 'customer_name and service_id are required' });
       }
 
-      // Verify the service belongs to this shop
+      // ── Step 1: Fetch the selected service's duration ──
       const { data: service, error: serviceErr } = await supabase
         .from('services')
-        .select('service_id')
+        .select('service_id, service_name, price, estimated_duration_minutes')
         .eq('service_id', service_id)
         .eq('shop_id', shop_id)
         .eq('is_active', true)
@@ -265,7 +310,103 @@ router.post(
       if (serviceErr) throw serviceErr;
       if (!service) return res.status(404).json({ error: 'Service not found or inactive' });
 
-      // Get owner_id
+      const serviceDuration = service.estimated_duration_minutes ?? 60;
+
+      // ── Step 2: Fetch shop's washing bays (concurrency limit) ──
+      const { data: shopProfile } = await supabase
+        .from('shop_profiles')
+        .select('queue_capacity, washing_bays')
+        .eq('shop_id', shop_id)
+        .maybeSingle();
+
+      const washingBays = shopProfile?.washing_bays ?? 1;
+
+      // ── Step 3: Calculate the walk-in's impact window ──
+      const now = new Date();
+      const walkinEnd = new Date(now.getTime() + serviceDuration * 60000);
+
+      // ── Step 4: Count active bays (currently in-service) ──
+      const { data: inServiceQueue } = await supabase
+        .from('queue')
+        .select(`
+          queue_id,
+          appointments ( scheduled_datetime, services ( estimated_duration_minutes ) ),
+          walk_ins ( services ( estimated_duration_minutes ) )
+        `)
+        .eq('shop_id', shop_id)
+        .eq('queue_status', 'in_service');
+
+      let baysOccupied = 0;
+      for (const entry of (inServiceQueue ?? [])) {
+        const duration = (entry as any).appointments?.services?.estimated_duration_minutes
+          ?? (entry as any).walk_ins?.services?.estimated_duration_minutes
+          ?? 60;
+        // Assume in-service started at most `duration` minutes ago — conservative overlap
+        baysOccupied++;
+      }
+
+      // ── Step 5: Check upcoming confirmed appointments that overlap our window ──
+      const { data: conflictingAppts } = await supabase
+        .from('appointments')
+        .select('appointment_id, scheduled_datetime, services ( service_name, estimated_duration_minutes )')
+        .eq('shop_id', shop_id)
+        .in('status', ['confirmed', 'booked'])
+        .gte('scheduled_datetime', now.toISOString())
+        .lte('scheduled_datetime', walkinEnd.toISOString())
+        .order('scheduled_datetime', { ascending: true });
+
+      const upcomingDuringWindow = conflictingAppts ?? [];
+
+      // ── Step 6: Determine if adding this walk-in exceeds capacity ──
+      const projectedOccupancy = baysOccupied + 1; // +1 for this walk-in
+      const hasConflict = projectedOccupancy > washingBays || upcomingDuringWindow.length > 0;
+
+      // Format the conflict warning message
+      let conflictWarning: string | null = null;
+      if (hasConflict && !force) {
+        if (upcomingDuringWindow.length > 0) {
+          const first = upcomingDuringWindow[0];
+          const apptTime = new Date(first.scheduled_datetime);
+          const hh = apptTime.getHours().toString().padStart(2, '0');
+          const mm = apptTime.getMinutes().toString().padStart(2, '0');
+          const ampm = apptTime.getHours() >= 12 ? 'PM' : 'AM';
+          const h12 = apptTime.getHours() % 12 || 12;
+          conflictWarning = `This walk-in (${serviceDuration} mins) overlaps with a confirmed appointment at ${h12}:${mm} ${ampm}. The appointment may be delayed.`;
+        } else {
+          conflictWarning = `All ${washingBays} washing bay(s) are currently occupied. Adding this walk-in may cause delays.`;
+        }
+
+        // Return warning WITHOUT creating the walk-in — let the owner confirm
+        return res.status(409).json({
+          conflict: true,
+          conflict_warning: conflictWarning,
+          bays_in_use: baysOccupied,
+          washing_bays: washingBays,
+          conflicting_appointments: upcomingDuringWindow.map((a: any) => ({
+            appointment_id: a.appointment_id,
+            scheduled_datetime: a.scheduled_datetime,
+            service_name: a.services?.service_name,
+          })),
+        });
+      }
+
+      // ── Step 7: Check total queue capacity ──
+      const { data: lastInQueue } = await supabase
+        .from('queue')
+        .select('queue_position')
+        .eq('shop_id', shop_id)
+        .in('queue_status', ['waiting', 'called', 'in_service'])
+        .order('queue_position', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      const nextPosition = (lastInQueue?.queue_position ?? 0) + 1;
+
+      if (shopProfile?.queue_capacity && nextPosition > shopProfile.queue_capacity) {
+        return res.status(409).json({ error: 'Queue is full' });
+      }
+
+      // ── Step 8: Get owner_id ──
       const { data: ownerProfile } = await supabase
         .from('owner_profile')
         .select('owner_id')
@@ -274,7 +415,7 @@ router.post(
 
       if (!ownerProfile) return res.status(404).json({ error: 'Owner profile not found' });
 
-      // 1) Create the walk-in record
+      // ── Step 9: Create the walk-in record ──
       const { data: walkin, error: walkinErr } = await supabase
         .from('walk_ins')
         .insert({
@@ -293,32 +434,7 @@ router.post(
 
       if (walkinErr) throw walkinErr;
 
-      // 2) Determine next queue position
-      const { data: lastInQueue } = await supabase
-        .from('queue')
-        .select('queue_position')
-        .eq('shop_id', shop_id)
-        .in('queue_status', ['waiting', 'called', 'in_service'])
-        .order('queue_position', { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-      const nextPosition = (lastInQueue?.queue_position ?? 0) + 1;
-
-      // Check queue capacity
-      const { data: shopProfile } = await supabase
-        .from('shop_profiles')
-        .select('queue_capacity')
-        .eq('shop_id', shop_id)
-        .maybeSingle();
-
-      if (shopProfile?.queue_capacity && nextPosition > shopProfile.queue_capacity) {
-        // Roll-back the walk-in
-        await supabase.from('walk_ins').delete().eq('walkin_id', walkin.walkin_id);
-        return res.status(409).json({ error: 'Queue is full' });
-      }
-
-      // 3) Add to queue
+      // ── Step 10: Add to queue ──
       const { data: queueEntry, error: queueErr } = await supabase
         .from('queue')
         .insert({
@@ -337,6 +453,10 @@ router.post(
         success: true,
         walkin,
         queue_entry: queueEntry,
+        queue_position: nextPosition,
+        conflict_warning: force && hasConflict
+          ? 'Walk-in added despite conflict. Monitor appointment delays.'
+          : null,
       });
     } catch (error: any) {
       console.error('Create walk-in error:', error);
@@ -344,6 +464,7 @@ router.post(
     }
   }
 );
+
 
 // ═══════════════════════════════════════════════════════════════════════════
 // PATCH /api/owner/queue/:queue_id/status  — update queue entry status
@@ -362,7 +483,7 @@ router.patch(
       if (!shop_id) return res.status(404).json({ error: 'No approved shop found' });
 
       const { queue_id } = req.params;
-      const { queue_status, employee_id } = req.body;
+      const { queue_status, employee_id, points_to_redeem } = req.body;
 
       if (!queue_status) {
         return res.status(400).json({ error: 'queue_status is required' });
@@ -386,9 +507,9 @@ router.patch(
 
       // Validate transitions
       const allowedTransitions: Record<string, string[]> = {
-        waiting: ['called'],
-        called: ['in_service', 'abandoned'],
-        in_service: ['served', 'abandoned'],
+        waiting: ['called', 'in_service', 'abandoned'],
+        called: ['waiting', 'in_service', 'abandoned'],
+        in_service: ['called', 'served', 'abandoned'],
       };
 
       const allowed = allowedTransitions[entry.queue_status];
@@ -399,6 +520,7 @@ router.patch(
       }
 
       const updates: any = { queue_status };
+
       if (queue_status === 'served' || queue_status === 'abandoned') {
         updates.left_queue_at = new Date().toISOString();
       }
@@ -465,9 +587,45 @@ router.patch(
               'queue'
             );
           }
+
+          // ── Notify the NEXT person in line (Almost Next) ──
+          const { data: nextEntry } = await supabase
+            .from('queue')
+            .select('customer_id, appointment_id, queue_position, customer_profile(user_id)')
+            .eq('shop_id', shop_id)
+            .eq('queue_status', 'waiting')
+            .order('queue_position', { ascending: true })
+            .limit(1)
+            .maybeSingle();
+
+          if (nextEntry) {
+            let nextUserId = (nextEntry as any).customer_profile?.user_id;
+            if (!nextUserId && nextEntry.appointment_id) {
+               // Try to get from appointment if not joined
+               const { data: appt } = await supabase.from('appointments').select('customer_profile(user_id)').eq('appointment_id', nextEntry.appointment_id).single();
+               nextUserId = (appt?.customer_profile as any)?.user_id;
+            }
+
+            if (nextUserId) {
+              createNotification(
+                nextUserId,
+                'You\'re Almost Next! ⏳',
+                'Only 1 person ahead of you. Please stay close to the shop!',
+                'queue'
+              );
+            }
+          }
         }
       }
 
+
+      if (queue_status === 'in_service' && employee_id) {
+        // Mark employee as busy with this task
+        await supabase
+          .from('employees')
+          .update({ assigned_task: queue_id })
+          .eq('employee_id', employee_id);
+      }
 
       // If served, create a service record and grant reward points
       if (queue_status === 'served') {
@@ -493,9 +651,72 @@ router.patch(
           // Walk-ins have no customer_id — no points
         }
 
+        // ── Resolve Pricing and Rewards ─────────────────────────────────
+        let pointsAmount = 0;
+        let originalPrice = 0;
+        let discountAmount = 0;
+        let pointsRedeemed = Number(points_to_redeem) || 0;
+
+        if (resolvedServiceId) {
+          const { data: serviceData } = await supabase
+            .from('services')
+            .select('price')
+            .eq('service_id', resolvedServiceId)
+            .single();
+          originalPrice = Number(serviceData?.price) || 0;
+
+          const { data: shopSettings } = await supabase
+            .from('shop_profiles')
+            .select('grants_reward_points, reward_type, reward_value, accepts_point_redemption')
+            .eq('shop_id', shop_id)
+            .maybeSingle();
+
+          if (shopSettings?.grants_reward_points) {
+            // Milestone System: 1 point per visit
+            pointsAmount = 1;
+          }
+
+          // ── Milestone Redemption (10 points = Free Basic Wash) ──
+          if (shopSettings?.accepts_point_redemption && resolvedCustomerId) {
+            const { data: rewards } = await supabase
+              .from('rewards')
+              .select('current_balance')
+              .eq('customer_id', resolvedCustomerId)
+              .maybeSingle();
+            
+            const balance = Number(rewards?.current_balance) || 0;
+            
+            if (balance >= 10) {
+              // Fetch the price of the 'Basic Wash' service to use as the discount amount
+              const { data: basicService } = await supabase
+                .from('services')
+                .select('price')
+                .eq('shop_id', shop_id)
+                .ilike('service_name', '%Basic%')
+                .limit(1)
+                .maybeSingle();
+              
+              // If no 'Basic' service found, default to a reasonable baseline or the current service price
+              const basicPrice = Number(basicService?.price) || 150; 
+              
+              pointsRedeemed = 10;
+              discountAmount = Math.min(originalPrice, basicPrice); 
+            }
+          }
+        }
+
+        // Final price after milestone discount
+        const finalPricePaid = Math.max(0, originalPrice - discountAmount);
+
         // ── Create service record ─────────────────────────────────────────
         let serviceRecordId: string | null = null;
-        if (resolvedServiceId && employee_id) {
+        let actualEmployeeId = employee_id;
+        if (!actualEmployeeId) {
+           const { data: emp } = await supabase.from('employees').select('employee_id').eq('assigned_task', queue_id).maybeSingle();
+           actualEmployeeId = emp?.employee_id;
+        }
+
+        if (resolvedServiceId && actualEmployeeId) {
           const { data: svcRecord } = await supabase
             .from('service_records')
             .insert({
@@ -504,66 +725,58 @@ router.patch(
               customer_id: resolvedCustomerId,
               walkin_id: entry.walkin_id || null,
               service_id: resolvedServiceId,
-              employee_id,
+              employee_id: actualEmployeeId,
               service_start_time: entry.joined_at,
               service_end_time: new Date().toISOString(),
               final_status: 'completed',
-              points_granted: 0, // updated below if points are awarded
+              points_granted: pointsAmount,
+              original_price: originalPrice,
+              points_redeemed: pointsRedeemed,
+              discount_amount: discountAmount,
+              final_amount_paid: finalPricePaid,
             })
             .select('service_record_id')
             .single();
           serviceRecordId = svcRecord?.service_record_id ?? null;
         }
 
-        // ── Grant reward points (registered customers only) ───────────────
+        // ── Manage Reward Points Balance ──────────────────────────────────
         if (resolvedCustomerId) {
-          // Check if shop grants points
-          const { data: shopSettings } = await supabase
-            .from('shop_profiles')
-            .select('grants_reward_points, points_per_service')
-            .eq('shop_id', shop_id)
+          const { data: existingRewards } = await supabase
+            .from('rewards')
+            .select('reward_id, current_balance, total_points_earned, total_points_redeemed')
+            .eq('customer_id', resolvedCustomerId)
             .maybeSingle();
 
-          const grantsPoints = shopSettings?.grants_reward_points ?? false;
-          const pointsAmount = shopSettings?.points_per_service ?? 0;
+          let rewardId: string;
 
-          if (grantsPoints && pointsAmount > 0) {
-            // Upsert rewards row (create if first time for this customer)
-            const { data: existingRewards } = await supabase
+          if (existingRewards) {
+            rewardId = existingRewards.reward_id;
+            await supabase
               .from('rewards')
-              .select('reward_id, current_balance, total_points_earned')
-              .eq('customer_id', resolvedCustomerId)
-              .maybeSingle();
+              .update({
+                current_balance: Math.max(0, (existingRewards.current_balance ?? 0) - pointsRedeemed + pointsAmount),
+                total_points_earned: (existingRewards.total_points_earned ?? 0) + pointsAmount,
+                total_points_redeemed: (existingRewards.total_points_redeemed ?? 0) + pointsRedeemed,
+                last_updated: new Date().toISOString(),
+              })
+              .eq('reward_id', rewardId);
+          } else {
+            const { data: newRewards } = await supabase
+              .from('rewards')
+              .insert({
+                customer_id: resolvedCustomerId,
+                total_points_earned: pointsAmount,
+                total_points_redeemed: pointsRedeemed,
+                current_balance: Math.max(0, pointsAmount - pointsRedeemed),
+              })
+              .select('reward_id')
+              .single();
+            rewardId = newRewards!.reward_id;
+          }
 
-            let rewardId: string;
-
-            if (existingRewards) {
-              rewardId = existingRewards.reward_id;
-              // Update balance
-              await supabase
-                .from('rewards')
-                .update({
-                  current_balance: (existingRewards.current_balance ?? 0) + pointsAmount,
-                  total_points_earned: (existingRewards.total_points_earned ?? 0) + pointsAmount,
-                  last_updated: new Date().toISOString(),
-                })
-                .eq('reward_id', rewardId);
-            } else {
-              // First ever points for this customer
-              const { data: newRewards } = await supabase
-                .from('rewards')
-                .insert({
-                  customer_id: resolvedCustomerId,
-                  total_points_earned: pointsAmount,
-                  total_points_redeemed: 0,
-                  current_balance: pointsAmount,
-                })
-                .select('reward_id')
-                .single();
-              rewardId = newRewards!.reward_id;
-            }
-
-            // Record the transaction
+          // Record Earning Transaction
+          if (pointsAmount > 0) {
             await supabase.from('point_transactions').insert({
               reward_id: rewardId,
               customer_id: resolvedCustomerId,
@@ -573,23 +786,82 @@ router.patch(
               point_amount: pointsAmount,
               notes: `Points earned for completed service`,
             });
-
-            // Update the service record's points_granted field
-            if (serviceRecordId) {
-              await supabase
-                .from('service_records')
-                .update({ points_granted: pointsAmount })
-                .eq('service_record_id', serviceRecordId);
-            }
-
-            console.log(`✅ Granted ${pointsAmount} points to customer ${resolvedCustomerId} at shop ${shop_id}`);
           }
+
+          // Record Redemption Transaction
+          if (pointsRedeemed > 0) {
+            await supabase.from('point_transactions').insert({
+              reward_id: rewardId,
+              customer_id: resolvedCustomerId,
+              shop_id,
+              service_record_id: serviceRecordId,
+              transaction_type: 'redeemed',
+              point_amount: pointsRedeemed,
+              notes: `Points redeemed as discount`,
+            });
+          }
+          console.log(`✅ Processed rewards for customer ${resolvedCustomerId}: +${pointsAmount}, -${pointsRedeemed}`);
         }
 
         // ── Update Employee Productivity ──────────────────────────────────
         if (employee_id) {
           updateEmployeeProductivity(employee_id);
         }
+
+        // ── Customer Notifications ────────────────────────────────────────
+        if (queue_status === 'served' && resolvedCustomerId) {
+          // Notify customer about completion and stamp progress
+          const { data: profile } = await supabase
+            .from('customer_profile')
+            .select('user_id')
+            .eq('customer_id', resolvedCustomerId)
+            .maybeSingle();
+
+          if (profile?.user_id) {
+            const { data: rewards } = await supabase
+              .from('rewards')
+              .select('current_balance')
+              .eq('customer_id', resolvedCustomerId)
+              .maybeSingle();
+            
+            const balance = rewards?.current_balance || 0;
+            
+            await createNotification(
+              profile.user_id,
+              'Service Completed! 🧼',
+              `Your vehicle is ready! You earned 1 stamp today. You now have ${balance}/10 stamps.`,
+              'loyalty'
+            );
+
+            if (balance >= 10) {
+              await createNotification(
+                profile.user_id,
+                'Milestone Reached! 🎁',
+                'Congratulations! You have reached 10 stamps. Your next Basic Wash is FREE!',
+                'loyalty'
+              );
+            }
+          }
+        } else if (queue_status === 'abandoned') {
+           // Notify if it was an appointment
+           const customerUserId = (entry as any).appointment?.customer_profile?.user_id;
+           if (customerUserId) {
+             await createNotification(
+               customerUserId,
+               'Queue Update',
+               'Your queue entry was marked as abandoned. Please contact the shop if this was a mistake.',
+               'queue'
+             );
+           }
+        }
+      }
+
+      if (queue_status === 'served' || queue_status === 'abandoned') {
+        // Free up the employee who was working on this task
+        await supabase
+          .from('employees')
+          .update({ assigned_task: null })
+          .eq('assigned_task', queue_id);
       }
 
       res.json({ success: true, queue_entry: updated });
@@ -780,6 +1052,72 @@ router.get(
     } catch (error: any) {
       console.error('Queue stats error:', error);
       res.status(500).json({ error: error.message || 'Failed to fetch queue stats' });
+    }
+  }
+);
+
+// ═══════════════════════════════════════════════════════════════════════════
+// GET /api/owner/queue/:queue_id/location-data
+// Returns the shop lat/lng + customer_id so the owner web can open a
+// live-location map modal for any queue entry.
+// ═══════════════════════════════════════════════════════════════════════════
+router.get(
+  '/:queue_id/location-data',
+  authMiddleware,
+  roleMiddleware(['owner']),
+  async (req: Request, res: Response) => {
+    try {
+      const shop_id = await getOwnerShopId(req.user!.user_id);
+      if (!shop_id) return res.status(404).json({ error: 'No approved shop found' });
+
+      const { queue_id } = req.params;
+
+      // Get the queue entry
+      const { data: entry, error: entryErr } = await supabase
+        .from('queue')
+        .select(`
+          queue_id, appointment_id, walkin_id, entry_type,
+          appointments ( customer_id, customer_profile ( full_name ) ),
+          walk_ins ( customer_name )
+        `)
+        .eq('queue_id', queue_id)
+        .eq('shop_id', shop_id)
+        .maybeSingle();
+
+      if (entryErr) throw entryErr;
+      if (!entry) return res.status(404).json({ error: 'Queue entry not found' });
+
+      // Get shop lat/lng
+      const { data: shop, error: shopErr } = await supabase
+        .from('shop_profiles')
+        .select('shop_name, shop_address, latitude, longitude')
+        .eq('shop_id', shop_id)
+        .single();
+
+      if (shopErr) throw shopErr;
+
+      const appt = (entry as any).appointments;
+      const walkin = (entry as any).walk_ins;
+
+      const customer_id = appt?.customer_id ?? null;
+      const customer_name = appt?.customer_profile?.full_name ?? walkin?.customer_name ?? 'Unknown';
+
+      res.json({
+        queue_id,
+        shop_id,
+        customer_id,
+        customer_name,
+        is_walkin: !!entry.walkin_id,
+        shop: {
+          name: shop.shop_name,
+          address: shop.shop_address,
+          latitude: shop.latitude,
+          longitude: shop.longitude,
+        },
+      });
+    } catch (error: any) {
+      console.error('Location data error:', error);
+      res.status(500).json({ error: error.message || 'Failed to fetch location data' });
     }
   }
 );

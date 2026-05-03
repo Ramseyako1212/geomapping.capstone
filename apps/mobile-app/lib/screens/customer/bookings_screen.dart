@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../services/booking_service.dart';
+import 'customer_feedback_screen.dart';
 
 class BookingsScreen extends StatefulWidget {
   const BookingsScreen({super.key});
@@ -40,18 +41,73 @@ class _BookingsScreenState extends State<BookingsScreen> {
   Future<void> _cancelBooking(String appointmentId) async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (_) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text('Cancel Booking', style: TextStyle(fontWeight: FontWeight.bold)),
-        content: const Text('Are you sure you want to cancel this appointment?'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('No')),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFEF4444), foregroundColor: Colors.white),
-            child: const Text('Cancel Booking'),
+      builder: (_) => Dialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+        child: Padding(
+          padding: const EdgeInsets.all(28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // Icon
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFEEEE),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(LucideIcons.calendarOff, color: Color(0xFFEF4444), size: 32),
+              ),
+              const SizedBox(height: 20),
+              // Title
+              const Text(
+                'Cancel Booking',
+                style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w900,
+                  color: Color(0xFF0F172A),
+                ),
+              ),
+              const SizedBox(height: 8),
+              // Body
+              const Text(
+                'Are you sure you want to cancel this appointment?',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Color(0xFF64748B), fontSize: 14, height: 1.5),
+              ),
+              const SizedBox(height: 28),
+              // Buttons
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: () => Navigator.pop(_, true),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFEF4444),
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size(double.infinity, 52),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                    elevation: 0,
+                  ),
+                  child: const Text('Yes, Cancel', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
+                ),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton(
+                  onPressed: () => Navigator.pop(_, false),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF0D9488),
+                    side: const BorderSide(color: Color(0xFF0D9488)),
+                    minimumSize: const Size(double.infinity, 52),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                  ),
+                  child: const Text('Keep Booking', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
     if (confirmed != true || !mounted) return;
@@ -71,11 +127,33 @@ class _BookingsScreenState extends State<BookingsScreen> {
   }
 
   // ── Helpers ──────────────────────────────────────────────────────────────
+  
+  String _shopName(dynamic appt) {
+    final sp = appt['shop_profiles'];
+    if (sp is List && sp.isNotEmpty) return sp[0]['shop_name'] ?? 'Shop';
+    if (sp is Map) return sp['shop_name'] ?? 'Shop';
+    return 'Shop';
+  }
 
-  String _shopName(dynamic appt) => (appt['shop_profiles'] ?? {})['shop_name'] ?? 'Shop';
-  String _serviceName(dynamic appt) => (appt['services'] ?? {})['service_name'] ?? 'Service';
+  String? _shopId(dynamic appt) {
+    final sp = appt['shop_profiles'];
+    if (sp is List && sp.isNotEmpty) return sp[0]['shop_id']?.toString();
+    if (sp is Map) return sp['shop_id']?.toString();
+    return appt['shop_id']?.toString();
+  }
+
+  String _serviceName(dynamic appt) {
+    final svc = appt['services'];
+    if (svc is List && svc.isNotEmpty) return svc[0]['service_name'] ?? 'Service';
+    if (svc is Map) return svc['service_name'] ?? 'Service';
+    return 'Service';
+  }
+
   String _price(dynamic appt) {
-    final p = (appt['services'] ?? {})['price'];
+    final svc = appt['services'];
+    dynamic p;
+    if (svc is List && svc.isNotEmpty) p = svc[0]['price'];
+    else if (svc is Map) p = svc['price'];
     return p != null ? '₱$p' : '';
   }
 
@@ -207,6 +285,14 @@ class _BookingsScreenState extends State<BookingsScreen> {
     final canCancel = ['booked', 'confirmed'].contains(appt['status']);
     final plate = appt['plate_number'];
     final vehicle = appt['vehicle_type'];
+    
+    final queueData = appt['queue'];
+    Map<String, dynamic>? currentQueue;
+    if (queueData is List && queueData.isNotEmpty) {
+      currentQueue = queueData.first as Map<String, dynamic>;
+    } else if (queueData is Map) {
+      currentQueue = queueData as Map<String, dynamic>;
+    }
 
     return Container(
       padding: const EdgeInsets.all(24),
@@ -247,6 +333,39 @@ class _BookingsScreenState extends State<BookingsScreen> {
                 style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
           ]),
         ],
+        if (currentQueue != null && currentQueue['queue_position'] != null) ...[
+          const SizedBox(height: 16),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF0FDF4),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFFBBF7D0)),
+            ),
+            child: Row(
+              children: [
+                const Icon(LucideIcons.users, size: 16, color: Color(0xFF16A34A)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'You are #${currentQueue['queue_position']} in line',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w900,
+                      color: Color(0xFF16A34A),
+                    ),
+                  ),
+                ),
+                if (currentQueue['queue_status'] == 'called')
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(color: const Color(0xFF16A34A), borderRadius: BorderRadius.circular(8)),
+                    child: const Text('YOUR TURN!', style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
+                  ),
+              ],
+            ),
+          ),
+        ],
         if (canCancel) ...[
           const SizedBox(height: 16),
           SizedBox(width: double.infinity,
@@ -268,6 +387,14 @@ class _BookingsScreenState extends State<BookingsScreen> {
 
   Widget _buildHistoryCard(dynamic appt) {
     final style = _statusStyle(appt['status'] ?? '');
+    
+    // Backend provides these flat fields for completed appointments
+    final serviceRecordId = appt['service_record_id']?.toString();
+    final hasReview = appt['has_feedback'] == true;
+    final shopId = _shopId(appt);
+    final isCompleted = appt['status'] == 'completed';
+    final canReview = isCompleted && serviceRecordId != null && !hasReview;
+
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(24),
@@ -299,6 +426,55 @@ class _BookingsScreenState extends State<BookingsScreen> {
           Text(_fmtDatetime(appt['scheduled_datetime']?.toString()),
               style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.bold)),
         ]),
+        // ── Leave Review / Review Submitted ──────────────────────
+        if (isCompleted) ...[
+          const SizedBox(height: 16),
+          if (hasReview)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF0FDF4),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFBBF7D0)),
+              ),
+              child: const Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(LucideIcons.checkCircle2, size: 16, color: Color(0xFF16A34A)),
+                  SizedBox(width: 8),
+                  Text('Review Submitted', style: TextStyle(color: Color(0xFF16A34A), fontWeight: FontWeight.bold, fontSize: 13)),
+                ],
+              ),
+            )
+          else if (canReview)
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                onPressed: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => CustomerFeedbackScreen(
+                        serviceRecordId: serviceRecordId,
+                        shopId: shopId,
+                      ),
+                    ),
+                  );
+                  _loadBookings(); // Refresh to show "Review Submitted"
+                },
+                icon: const Icon(LucideIcons.star, size: 16),
+                label: const Text('Leave a Review'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF0D9488),
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  elevation: 0,
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                ),
+              ),
+            ),
+        ],
       ]),
     );
   }

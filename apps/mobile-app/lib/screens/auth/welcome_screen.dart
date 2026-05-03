@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../services/auth_service.dart';
 import 'package:geolocator/geolocator.dart';
+import './maintenance_screen.dart';
 
 class WelcomeScreen extends StatefulWidget {
   const WelcomeScreen({super.key});
@@ -12,6 +13,7 @@ class WelcomeScreen extends StatefulWidget {
 
 class _WelcomeScreenState extends State<WelcomeScreen> {
   bool _isChecking = true;
+  String _statusMessage = "Synchronizing Nodes...";
 
   @override
   void initState() {
@@ -20,31 +22,86 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
   }
 
   Future<void> _initializeApp() async {
-    setState(() => _isChecking = true);
-    final hasLocation = await _checkLocation();
-    if (!hasLocation) return;
-    await _checkExistingSession();
+    try {
+      if (!mounted) return;
+      setState(() {
+        _isChecking = true;
+        _statusMessage = "Securing Location...";
+      });
+
+      final hasLocation = await _checkLocation();
+      if (!hasLocation) {
+        if (mounted) {
+          setState(() => _isChecking = false);
+        }
+        return;
+      }
+
+      if (!mounted) return;
+
+      // Check maintenance status
+      setState(() => _statusMessage = "Verifying System State...");
+      final maintenance = await AuthService().checkMaintenanceStatus();
+
+      if (!mounted) return;
+
+      if (maintenance['isMaintenance'] == true) {
+        await Navigator.of(context).pushReplacement(
+          MaterialPageRoute(
+            builder: (_) => MaintenanceScreen(message: maintenance['message']),
+          ),
+        );
+        return;
+      }
+
+      if (!mounted) return;
+
+      // Check existing session
+      setState(() => _statusMessage = "Establishing Session...");
+      await _checkExistingSession();
+    } catch (e) {
+      debugPrint('Initialization failed: $e');
+      if (mounted) {
+        setState(() {
+          _isChecking = false;
+        });
+      }
+    }
   }
 
   Future<bool> _checkLocation() async {
-    bool enabled = await Geolocator.isLocationServiceEnabled();
-    if (!enabled) {
-      _showLocError('GPS Disabled', 'Please turn on your GPS/Location to use the app.');
-      return false;
-    }
-    LocationPermission perm = await Geolocator.checkPermission();
-    if (perm == LocationPermission.denied) {
-      perm = await Geolocator.requestPermission();
-      if (perm == LocationPermission.denied) {
-        _showLocError('Permission Denied', 'We need location access to find car wash shops near you.');
+    try {
+      bool enabled = await Geolocator.isLocationServiceEnabled();
+      if (!enabled) {
+        if (mounted) {
+          _showLocError('GPS Disabled', 'Please turn on your GPS/Location to use the app.');
+        }
         return false;
       }
-    }
-    if (perm == LocationPermission.deniedForever) {
-      _showLocError('Permission Locked', 'Please enable location in your phone settings to continue.', openSettings: true);
+
+      LocationPermission perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+        if (perm == LocationPermission.denied) {
+          if (mounted) {
+            _showLocError('Permission Denied', 'We need location access to find car wash shops near you.');
+          }
+          return false;
+        }
+      }
+
+      if (perm == LocationPermission.deniedForever) {
+        if (mounted) {
+          _showLocError('Permission Locked', 'Please enable location in your phone settings to continue.', openSettings: true);
+        }
+        return false;
+      }
+
+      return true;
+    } catch (e) {
+      debugPrint('Location check error: $e');
       return false;
     }
-    return true;
   }
 
   void _showLocError(String title, String msg, {bool openSettings = false}) {
@@ -58,13 +115,17 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
         actions: [
           TextButton(
             onPressed: () async {
+              if (!mounted) return;
               Navigator.pop(ctx);
               if (openSettings) {
                 await Geolocator.openAppSettings();
               } else if (title.contains('GPS')) {
                 await Geolocator.openLocationSettings();
               }
-              _initializeApp();
+              // Restart initialization after user returns
+              if (mounted) {
+                _initializeApp();
+              }
             },
             child: const Text('RETRY / SETTINGS', style: TextStyle(color: Color(0xFF0D9488), fontWeight: FontWeight.bold)),
           ),
@@ -74,16 +135,36 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
   }
 
   Future<void> _checkExistingSession() async {
-    final token = await AuthService().getAuthToken();
-    if (token != null && token.isNotEmpty) {
-      final role = await AuthService().getUserRole();
+    try {
+      final token = await AuthService().getAuthToken();
+
       if (!mounted) return;
-      if (role == 'owner') {
-        Navigator.pushReplacementNamed(context, '/owner-dashboard');
+
+      if (token != null && token.isNotEmpty) {
+        final role = await AuthService().getUserRole();
+
+        if (!mounted) return;
+
+        debugPrint('[Auth] Session found with role: $role');
+
+        switch (role) {
+          case 'owner':
+            await Navigator.of(context).pushReplacementNamed('/owner-dashboard');
+            break;
+          case 'customer':
+          default:
+            await Navigator.of(context).pushReplacementNamed('/user-dashboard');
+        }
       } else {
-        Navigator.pushReplacementNamed(context, '/user-dashboard');
+        debugPrint('[Auth] No existing session found');
+        if (mounted) {
+          setState(() {
+            _isChecking = false;
+          });
+        }
       }
-    } else {
+    } catch (e) {
+      debugPrint('Session check error: $e');
       if (mounted) {
         setState(() {
           _isChecking = false;
@@ -95,10 +176,25 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
   @override
   Widget build(BuildContext context) {
     if (_isChecking) {
-      return const Scaffold(
-        backgroundColor: Color(0xFF0D9488),
+      return Scaffold(
+        backgroundColor: const Color(0xFF0D9488),
         body: Center(
-          child: CircularProgressIndicator(color: Colors.white),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const CircularProgressIndicator(color: Colors.white),
+              const SizedBox(height: 24),
+              Text(
+                _statusMessage,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 2,
+                ),
+              ),
+            ],
+          ),
         ),
       );
     }

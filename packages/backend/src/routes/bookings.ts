@@ -1,7 +1,10 @@
 import { Router, Request, Response } from 'express';
 import supabase from '../config/supabase';
 import { authMiddleware, roleMiddleware } from '../middleware/auth';
+import { validateRequest } from '../middleware/validation';
+import { BookingSchema } from '../validators/schemas';
 import { createNotification } from './notifications';
+import { getAvailableSlots } from '../utils/booking-discovery';
 
 const router = Router();
 
@@ -16,14 +19,32 @@ async function getUserFromCustomer(customer_id: string): Promise<string | null> 
 }
 
 
-// ── Helper: get customer_id from user_id ──────────────────────────────────
+// ── Helper: get customer_id from user_id (Auto-Repair) ─────────────────────
 async function getCustomerId(user_id: string): Promise<string | null> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('customer_profile')
     .select('customer_id')
     .eq('user_id', user_id)
     .maybeSingle();
-  return data?.customer_id ?? null;
+
+  if (data?.customer_id) return data.customer_id;
+
+  // Auto-Repair: Create missing profile
+  const { data: user } = await supabase.from('users').select('email').eq('user_id', user_id).single();
+  const email = user?.email || 'user';
+  
+  const { data: newProfile, error: insertError } = await supabase
+    .from('customer_profile')
+    .insert([{ user_id, full_name: email.split('@')[0] }])
+    .select('customer_id')
+    .single();
+
+  if (insertError) {
+    console.error('Auto-repair customer_profile failed:', insertError);
+    return null;
+  }
+  
+  return newProfile?.customer_id ?? null;
 }
 
 // ── Helper: get owner's shop_id from user_id ──────────────────────────────
@@ -52,6 +73,62 @@ async function getOwnerShopId(user_id: string): Promise<string | null> {
   return shop?.shop_id ?? null;
 }
 
+// ── Helper: refund points if appointment was paid with points ─────────────
+async function refundPoints(appointment_id: string): Promise<void> {
+  try {
+    // 1. Fetch appointment details
+    const { data: appt, error: fetchErr } = await supabase
+      .from('appointments')
+      .select('customer_id, shop_id, payment_method, points_spent, status')
+      .eq('appointment_id', appointment_id)
+      .single();
+
+    if (fetchErr || !appt) {
+      console.warn(`[Refund] Could not find appointment ${appointment_id} for refund`);
+      return;
+    }
+
+    // 2. Only refund if points were spent
+    if (appt.payment_method === 'points' && (appt.points_spent ?? 0) > 0) {
+      console.log(`[Refund] Processing ${appt.points_spent} points refund for appt ${appointment_id}`);
+      
+      // 3. Get reward record
+      const { data: rewards } = await supabase
+        .from('rewards')
+        .select('reward_id, current_balance')
+        .eq('customer_id', appt.customer_id)
+        .maybeSingle();
+
+      if (rewards) {
+        // 4. Update balance
+        const { error: updateErr } = await supabase
+          .from('rewards')
+          .update({
+            current_balance: (rewards.current_balance ?? 0) + appt.points_spent!,
+            last_updated: new Date().toISOString()
+          })
+          .eq('reward_id', rewards.reward_id);
+
+        if (updateErr) throw updateErr;
+
+        // 5. Record transaction
+        await supabase.from('point_transactions').insert({
+          reward_id: rewards.reward_id,
+          customer_id: appt.customer_id,
+          shop_id: appt.shop_id,
+          transaction_type: 'adjusted',
+          point_amount: appt.points_spent!,
+          notes: `Refund for cancelled appointment ${appointment_id}`
+        });
+        
+        console.log(`[Refund] Successfully refunded ${appt.points_spent} points to customer ${appt.customer_id}`);
+      }
+    }
+  } catch (err) {
+    console.error('[Refund] Failed to process refund:', err);
+  }
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 //  CUSTOMER ROUTES
 // ═══════════════════════════════════════════════════════════════════════════
@@ -65,6 +142,7 @@ router.post(
   '/',
   authMiddleware,
   roleMiddleware(['customer']),
+  validateRequest(BookingSchema),
   async (req: Request, res: Response) => {
     try {
       const customer_id = await getCustomerId(req.user!.user_id);
@@ -72,7 +150,7 @@ router.post(
         return res.status(404).json({ error: 'Customer profile not found' });
       }
 
-      const { shop_id, service_id, scheduled_datetime, vehicle_type, plate_number, notes } = req.body;
+      const { shop_id, service_id, scheduled_datetime, vehicle_type, plate_number, notes, payment_method } = req.body;
 
       if (!shop_id || !service_id || !scheduled_datetime) {
         return res.status(400).json({ error: 'shop_id, service_id, and scheduled_datetime are required' });
@@ -136,26 +214,50 @@ router.post(
         }
       }
 
-      // 2. Check Capacity (Parallel appointments at the same time)
-      // For simplicity, we check if the number of active bookings in the same hour exceeds capacity
-      const hourStart = new Date(scheduledDate);
-      hourStart.setMinutes(0, 0, 0);
-      const hourEnd = new Date(hourStart);
-      hourEnd.setHours(hourEnd.getHours() + 1);
 
-      const { count: concurrentBookings } = await supabase
-        .from('appointments')
-        .select('appointment_id', { count: 'exact', head: true })
+      // 2. Check Capacity — Dynamic Interval Overlap using washing_bays
+      // Fetch shop's washing_bays (how many cars can be worked on simultaneously)
+      const { data: shopFull } = await supabase
+        .from('shop_profiles')
+        .select('queue_capacity, washing_bays')
         .eq('shop_id', shop_id)
-        .gte('scheduled_datetime', hourStart.toISOString())
-        .lt('scheduled_datetime', hourEnd.toISOString())
+        .maybeSingle();
+
+      const washingBays = shopFull?.washing_bays ?? 1;
+      const serviceDuration = service.estimated_duration_minutes ?? 60;
+      const newStart = scheduledDate;
+      const newEnd = new Date(newStart.getTime() + serviceDuration * 60000);
+
+      // Fetch all active overlapping appointments for this shop
+      const { data: existingAppts } = await supabase
+        .from('appointments')
+        .select('scheduled_datetime, services(estimated_duration_minutes)')
+        .eq('shop_id', shop_id)
+        .gte('scheduled_datetime', new Date(newStart.getTime() - 24 * 3600000).toISOString()) // within today
+        .lte('scheduled_datetime', newEnd.toISOString())
         .in('status', ['booked', 'confirmed', 'in_progress']);
 
-      if (concurrentBookings && concurrentBookings >= (shop.queue_capacity || 5)) {
-        return res.status(409).json({ error: 'This time slot is fully booked' });
+      // Count how many existing bookings overlap with the new booking's time window
+      let overlappingCount = 0;
+      for (const appt of (existingAppts ?? [])) {
+        const apptStart = new Date(appt.scheduled_datetime);
+        const apptDuration = (appt.services as any)?.estimated_duration_minutes ?? 60;
+        const apptEnd = new Date(apptStart.getTime() + apptDuration * 60000);
+        // Overlap condition: apptStart < newEnd AND apptEnd > newStart
+        if (apptStart < newEnd && apptEnd > newStart) {
+          overlappingCount++;
+        }
       }
 
-      // 3. Check for duplicate booking (same customer, same shop, same time slot)
+      if (overlappingCount >= washingBays) {
+        return res.status(409).json({ 
+          error: `All ${washingBays} washing bay(s) are occupied during this time. Please choose a different slot.` 
+        });
+      }
+
+
+      // 3. Check for duplicate booking (same customer, ANY shop, overlapping time window)
+      //    This prevents a customer from having two bookings at the same time across different shops.
       const slotStart = new Date(scheduledDate.getTime() - 30 * 60000).toISOString();
       const slotEnd = new Date(scheduledDate.getTime() + 30 * 60000).toISOString();
 
@@ -163,15 +265,60 @@ router.post(
         .from('appointments')
         .select('appointment_id', { count: 'exact', head: true })
         .eq('customer_id', customer_id)
-        .eq('shop_id', shop_id)
+        // NOTE: No shop_id filter — checks globally across all shops
         .gte('scheduled_datetime', slotStart)
         .lte('scheduled_datetime', slotEnd)
         .in('status', ['booked', 'confirmed', 'in_progress']);
 
       if (conflictCount && conflictCount > 0) {
-        return res.status(409).json({ error: 'You already have a booking at this shop near that time' });
+        return res.status(409).json({ error: 'You already have a booking during this time slot. Please choose a different time.' });
       }
 
+      // 4. Handle "Pay with Points" logic
+      let pointsToRedeem = 0;
+      if (payment_method === 'points') {
+        const conversionRate = 10; // ₱10 = 1 pt
+        pointsToRedeem = Math.floor(Number(service.price) / conversionRate);
+
+        if (pointsToRedeem <= 0) {
+          return res.status(400).json({ error: 'This service is too cheap to pay with points' });
+        }
+
+        // Check customer balance
+        const { data: rewards, error: rewardsErr } = await supabase
+          .from('rewards')
+          .select('reward_id, current_balance, total_points_redeemed')
+          .eq('customer_id', customer_id)
+          .maybeSingle();
+
+        if (rewardsErr || !rewards || (rewards.current_balance ?? 0) < pointsToRedeem) {
+          return res.status(400).json({ 
+            error: `Insufficient points. Needed: ${pointsToRedeem}, Have: ${rewards?.current_balance ?? 0}` 
+          });
+        }
+
+        // Deduct points
+        const { error: deductErr } = await supabase
+          .from('rewards')
+          .update({ 
+            current_balance: rewards.current_balance - pointsToRedeem,
+            total_points_redeemed: (rewards.total_points_redeemed ?? 0) + pointsToRedeem,
+            last_updated: new Date().toISOString()
+          })
+          .eq('reward_id', rewards.reward_id);
+
+        if (deductErr) throw deductErr;
+
+        // Record transaction
+        await supabase.from('point_transactions').insert({
+          reward_id: rewards.reward_id,
+          customer_id,
+          shop_id,
+          transaction_type: 'redeemed',
+          point_amount: pointsToRedeem,
+          notes: `Paid for ${service.service_name} with points`
+        });
+      }
 
       // Create appointment
       const { data: appointment, error } = await supabase
@@ -185,6 +332,8 @@ router.post(
           plate_number: plate_number?.trim() || null,
           notes: notes?.trim() || null,
           status: 'booked',
+          payment_method: payment_method || 'cash',
+          points_spent: pointsToRedeem
         })
         .select(`
           appointment_id,
@@ -194,6 +343,8 @@ router.post(
           plate_number,
           notes,
           created_at,
+          payment_method,
+          points_spent,
           shop_profiles ( shop_id, shop_name, shop_address, contact_number ),
           services ( service_id, service_name, price, estimated_duration_minutes )
         `)
@@ -201,7 +352,7 @@ router.post(
 
       if (error) throw error;
 
-      res.status(201).json({ success: true, appointment });
+      res.status(201).json({ success: true, appointment, points_redeemed: pointsToRedeem });
     } catch (error: any) {
       console.error('Create booking error:', error);
       res.status(500).json({ error: error.message || 'Failed to create booking' });
@@ -254,11 +405,49 @@ router.get(
       const { data, error } = await query;
       if (error) throw error;
 
-      // Separate active vs history for convenience
-      const active = (data ?? []).filter(a => ['booked', 'confirmed', 'in_progress'].includes(a.status));
-      const history = (data ?? []).filter(a => ['completed', 'cancelled', 'no_show'].includes(a.status));
+      const appointments: any[] = data ?? [];
 
-      res.json({ appointments: data ?? [], active, history });
+      // ── Enrich completed appointments with service_record + feedback info ──
+      for (const appt of appointments) {
+        if (appt.status === 'completed') {
+          // Get queue_id for this appointment
+          const queueData = appt.queue;
+          let queueId: string | null = null;
+          if (Array.isArray(queueData) && queueData.length > 0) {
+            queueId = queueData[0].queue_id;
+          } else if (queueData && typeof queueData === 'object' && !Array.isArray(queueData)) {
+            queueId = (queueData as any).queue_id;
+          }
+
+          if (queueId) {
+            // Find service_record linked to this queue entry
+            const { data: svcRec } = await supabase
+              .from('service_records')
+              .select('service_record_id')
+              .eq('queue_id', queueId)
+              .maybeSingle();
+
+            if (svcRec) {
+              appt.service_record_id = svcRec.service_record_id;
+
+              // Check if feedback exists for this service record
+              const { data: fb } = await supabase
+                .from('feedbacks')
+                .select('feedback_id')
+                .eq('service_record_id', svcRec.service_record_id)
+                .maybeSingle();
+
+              appt.has_feedback = !!fb;
+            }
+          }
+        }
+      }
+
+      // Separate active vs history for convenience
+      const active = appointments.filter(a => ['booked', 'confirmed', 'in_progress'].includes(a.status));
+      const history = appointments.filter(a => ['completed', 'cancelled', 'no_show'].includes(a.status));
+
+      res.json({ appointments, active, history });
     } catch (error: any) {
       console.error('Get my bookings error:', error);
       res.status(500).json({ error: error.message || 'Failed to fetch bookings' });
@@ -308,10 +497,55 @@ router.delete(
 
       if (error) throw error;
 
+      // Handle Point Refund
+      if (existing.status !== 'cancelled') {
+        await refundPoints(appointment_id);
+      }
+
       res.json({ success: true, message: 'Booking cancelled', appointment: data });
     } catch (error: any) {
       console.error('Cancel booking error:', error);
       res.status(500).json({ error: error.message || 'Failed to cancel booking' });
+    }
+  }
+);
+
+// ───────────────────────────────────────────────────────────────────────────
+// GET /api/bookings/availability/:shop_id
+// Fetch available slots for a specific date
+// Query params: ?date=YYYY-MM-DD
+// ───────────────────────────────────────────────────────────────────────────
+router.get(
+  '/availability/:shop_id',
+  authMiddleware,
+  async (req: Request, res: Response) => {
+    try {
+      const { shop_id } = req.params;
+      const dateStr = req.query.date as string;
+      const serviceId = req.query.service_id as string;
+
+      if (!dateStr || typeof shop_id !== 'string') {
+        return res.status(400).json({ error: 'date query parameter and valid shop_id are required' });
+      }
+
+      // Fetch service duration if serviceId is provided
+      let estimatedDuration = 60;
+      if (serviceId) {
+        const { data: service } = await supabase
+          .from('services')
+          .select('estimated_duration_minutes')
+          .eq('service_id', serviceId)
+          .single();
+        if (service) {
+          estimatedDuration = service.estimated_duration_minutes;
+        }
+      }
+
+      const slots = await getAvailableSlots(supabase, (shop_id as string), dateStr, 60, estimatedDuration);
+      res.json({ shop_id, date: dateStr, slots });
+    } catch (error: any) {
+      console.error('Fetch availability error:', error);
+      res.status(500).json({ error: 'Failed to fetch availability' });
     }
   }
 );
@@ -355,10 +589,7 @@ router.get(
             customer_id,
             full_name,
             contact_number,
-            profile_image_url,
-            current_latitude,
-            current_longitude,
-            location_updated_at
+            profile_image_url
           ),
           services ( service_id, service_name, price, estimated_duration_minutes )
         `)
@@ -485,6 +716,50 @@ router.patch(
 
       if (error) throw error;
 
+      // ── Handle Point Refund ──
+      if (status === 'cancelled' && existing.status !== 'cancelled') {
+        await refundPoints(appointment_id);
+      }
+
+      // ── Auto-add to Queue when Confirmed ──────────────────────────────────
+      if (status === 'confirmed') {
+        try {
+          // Check not already in queue
+          const { data: existingQ } = await supabase
+            .from('queue')
+            .select('queue_id')
+            .eq('appointment_id', appointment_id)
+            .in('queue_status', ['waiting', 'called', 'in_service'])
+            .maybeSingle();
+
+          if (!existingQ) {
+            // Get next position
+            const { data: lastPos } = await supabase
+              .from('queue')
+              .select('queue_position')
+              .eq('shop_id', shop_id)
+              .in('queue_status', ['waiting', 'called', 'in_service'])
+              .order('queue_position', { ascending: false })
+              .limit(1)
+              .maybeSingle();
+
+            const nextPosition = (lastPos?.queue_position ?? 0) + 1;
+
+            await supabase.from('queue').insert({
+              shop_id,
+              appointment_id,
+              queue_position: nextPosition,
+              entry_type: 'appointment',
+              queue_status: 'waiting',
+            });
+
+            console.log(`✅ Auto-added appointment ${appointment_id} to queue at position ${nextPosition}`);
+          }
+        } catch (qErr) {
+          console.error('Auto-queue insert error (non-fatal):', qErr);
+        }
+      }
+
       // ── Send Notification ──
       const customerUserId = (data.customer_profile as any)?.user_id;
       if (customerUserId) {
@@ -494,7 +769,7 @@ router.patch(
 
         if (status === 'confirmed') {
           title = 'Booking Confirmed! ✅';
-          body = `Your appointment at ${shopName} has been confirmed. See you there!`;
+          body = `Your appointment at ${shopName} has been confirmed. You are now in the queue!`;
         } else if (status === 'cancelled') {
           title = 'Booking Cancelled ❌';
           body = `Your appointment at ${shopName} has been cancelled.`;

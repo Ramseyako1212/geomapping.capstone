@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import supabase from '../config/supabase';
 import { authMiddleware, roleMiddleware } from '../middleware/auth';
+import { SystemSettingsService } from '../services/system-settings';
 
 const router = Router();
 
@@ -138,6 +139,10 @@ router.get('/approvals', authMiddleware, roleMiddleware(['admin']), async (req: 
           latitude: pending.latitude,
           longitude: pending.longitude,
           business_permit_url: pending.business_permit_url,
+          personal_id_type: pending.personal_id_type,
+          personal_id_front_url: pending.personal_id_front_url,
+          personal_id_back_url: pending.personal_id_back_url,
+          shop_photo_url: pending.shop_photo_url,
         },
       };
     });
@@ -160,8 +165,14 @@ router.get('/approvals', authMiddleware, roleMiddleware(['admin']), async (req: 
       approvals,
     });
   } catch (error: any) {
-    console.error('Admin approvals fetch error:', error);
-    res.status(500).json({ error: error.message || 'Failed to fetch approvals' });
+    console.error('===== ADMIN APPROVALS CRASH =====');
+    console.error('Error name:', error.name);
+    console.error('Error message:', error.message);
+    console.error('Error details:', error.details || 'No details');
+    console.error('Error code:', error.code || 'No code');
+    console.error('Full stack:', error.stack);
+    console.error('=================================');
+    res.status(500).json({ error: error.message || 'Failed to fetch approvals', details: error.details });
   }
 });
 
@@ -255,6 +266,7 @@ router.post('/approvals/:pendingId/approve', authMiddleware, roleMiddleware(['ad
       accepts_point_redemption: accepts_point_redemption ?? true,
       points_per_service: points_per_service ?? 10,
       min_points_for_redemption: min_points_for_redemption ?? 100,
+      shop_photo_url: pendingRegistration.shop_photo_url || null,
       updated_at: new Date().toISOString(),
     };
 
@@ -442,6 +454,310 @@ router.get('/dashboard-stats', authMiddleware, roleMiddleware(['admin']), async 
   } catch (error: any) {
     console.error('Admin dashboard stats error:', error);
     res.status(500).json({ error: error.message || 'Failed to fetch dashboard stats' });
+  }
+});
+
+/**
+ * GET /api/admin/infrastructure
+ * Returns all add-on map layers for management
+ */
+router.get('/infrastructure', authMiddleware, roleMiddleware(['admin']), async (_req: Request, res: Response) => {
+  try {
+    const { data, error } = await supabase
+      .from('add_on_map_layers')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    if (error) throw error;
+
+    res.json({
+      success: true,
+      data: data || [],
+    });
+  } catch (error: any) {
+    console.error('Admin infrastructure fetch error:', error);
+    res.status(500).json({ error: error.message || 'Failed to fetch infrastructure data' });
+  }
+});
+
+/**
+ * POST /api/admin/infrastructure
+ * Create a new infrastructure node
+ */
+router.post('/infrastructure', authMiddleware, roleMiddleware(['admin']), async (req: Request, res: Response) => {
+  try {
+    console.log('[Admin] Infrastructure creation request received:', req.body);
+    const { name, layer_type, address, latitude, longitude, notes, is_active, admin_user_id } = req.body;
+
+    console.log('[Admin] Resolving admin_id for user:', admin_user_id || 'Fallback Search');
+    const adminId = await getAdminId(admin_user_id);
+    console.log('[Admin] Resolved admin_id:', adminId);
+
+    const { data, error } = await supabase
+      .from('add_on_map_layers')
+      .insert([
+        {
+          admin_id: adminId,
+          name,
+          layer_type,
+          address,
+          latitude,
+          longitude,
+          notes,
+          is_active: is_active ?? true,
+        },
+      ])
+      .select()
+      .single();
+
+    if (error) {
+      console.error('[Admin] Database insert error:', error);
+      throw error;
+    }
+
+    console.log('[Admin] Infrastructure node created successfully:', data.layer_id);
+    res.json({
+      success: true,
+      message: 'Infrastructure node created successfully',
+      data,
+    });
+  } catch (error: any) {
+    console.error('Admin infrastructure create error:', error);
+    res.status(500).json({ error: error.message || 'Failed to create infrastructure node' });
+  }
+});
+
+/**
+ * PATCH /api/admin/infrastructure/:id
+ * Update an existing infrastructure node
+ */
+router.patch('/infrastructure/:id', authMiddleware, roleMiddleware(['admin']), async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const { name, layer_type, address, latitude, longitude, notes, is_active } = req.body;
+
+    const { data, error } = await supabase
+      .from('add_on_map_layers')
+      .update({
+        name,
+        layer_type,
+        address,
+        latitude,
+        longitude,
+        notes,
+        is_active,
+        created_at: new Date().toISOString(), // Optional: track update
+      })
+      .eq('layer_id', id)
+      .select()
+      .single();
+
+    if (error) throw error;
+
+    res.json({
+      success: true,
+      message: 'Infrastructure node updated successfully',
+      data,
+    });
+  } catch (error: any) {
+    console.error('Admin infrastructure update error:', error);
+    res.status(500).json({ error: error.message || 'Failed to update infrastructure node' });
+  }
+});
+
+/**
+ * DELETE /api/admin/infrastructure/:id
+ * Remove an infrastructure node
+ */
+router.delete('/infrastructure/:id', authMiddleware, roleMiddleware(['admin']), async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+
+    const { error } = await supabase
+      .from('add_on_map_layers')
+      .delete()
+      .eq('layer_id', id);
+
+    if (error) throw error;
+
+    res.json({
+      success: true,
+      message: 'Infrastructure node deleted successfully',
+    });
+  } catch (error: any) {
+    console.error('Admin infrastructure delete error:', error);
+    res.status(500).json({ error: error.message || 'Failed to delete infrastructure node' });
+  }
+});
+
+/**
+ * GET /api/admin/users
+ * Fetch all platform users and merge their profile details
+ */
+router.get('/users', authMiddleware, roleMiddleware(['admin']), async (req: Request, res: Response) => {
+  try {
+    const { data: users, error: usersError } = await supabase
+      .from('users')
+      .select('user_id, email, role, is_active, created_at, is_email_verified')
+      .order('created_at', { ascending: false });
+
+    if (usersError) throw usersError;
+
+    // Fetch profiles in parallel
+    const [customerRes, ownerRes, adminRes] = await Promise.all([
+      supabase.from('customer_profile').select('user_id, full_name, contact_number'),
+      supabase.from('owner_profile').select('user_id, full_name, contact_number'),
+      supabase.from('admin_profile').select('user_id, full_name, contact_number')
+    ]);
+
+    const profileMap = new Map();
+
+    [...(customerRes.data || []), ...(ownerRes.data || []), ...(adminRes.data || [])].forEach(p => {
+      profileMap.set(p.user_id, p);
+    });
+
+    const enrichedUsers = users.map(u => ({
+      ...u,
+      full_name: profileMap.get(u.user_id)?.full_name || 'Unknown User',
+      contact_number: profileMap.get(u.user_id)?.contact_number || null,
+    }));
+
+    res.json({ success: true, data: enrichedUsers });
+  } catch (error: any) {
+    console.error('Admin fetch users error:', error);
+    res.status(500).json({ error: error.message || 'Failed to fetch users' });
+  }
+});
+
+/**
+ * PATCH /api/admin/users/:id/status
+ * Toggle active status for a user
+ */
+router.patch('/users/:id/status', authMiddleware, roleMiddleware(['admin']), async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const { is_active } = req.body;
+
+    if (typeof is_active !== 'boolean') {
+      return res.status(400).json({ error: 'is_active must be a boolean' });
+    }
+
+    const { data, error } = await supabase
+      .from('users')
+      .update({ is_active })
+      .eq('user_id', id)
+      .select('user_id, is_active')
+      .single();
+
+    if (error) throw error;
+
+    res.json({ success: true, data });
+  } catch (error: any) {
+    console.error('Admin update user status error:', error);
+    res.status(500).json({ error: error.message || 'Failed to update user status' });
+  }
+});
+
+/**
+ * POST /api/admin/announcements/broadcast
+ * Send a global announcement to targeted users
+ */
+router.post('/announcements/broadcast', authMiddleware, roleMiddleware(['admin']), async (req: Request, res: Response) => {
+  try {
+    const { title, body, target_audience } = req.body;
+
+    if (!title || !body || !target_audience) {
+      return res.status(400).json({ error: 'Title, body, and target_audience are required' });
+    }
+
+    // Determine role filter
+    let roleFilter: string[] = [];
+    if (target_audience === 'all') {
+      roleFilter = ['customer', 'owner', 'admin'];
+    } else if (target_audience === 'customers') {
+      roleFilter = ['customer'];
+    } else if (target_audience === 'owners') {
+      roleFilter = ['owner'];
+    } else {
+      return res.status(400).json({ error: 'Invalid target_audience' });
+    }
+
+    // Fetch targeted users
+    const { data: users, error: usersError } = await supabase
+      .from('users')
+      .select('user_id')
+      .in('role', roleFilter)
+      .eq('is_active', true); // Only send to active users
+
+    if (usersError) throw usersError;
+    if (!users || users.length === 0) {
+      return res.json({ success: true, message: 'No users found matching the target audience.', count: 0 });
+    }
+
+    // Construct notification payloads
+    const notifications = users.map(u => ({
+      user_id: u.user_id,
+      title,
+      body,
+      type: 'announcement'
+    }));
+
+    // Bulk insert
+    const { error: insertError } = await supabase
+      .from('notifications')
+      .insert(notifications);
+
+    if (insertError) throw insertError;
+
+    res.json({
+      success: true,
+      message: `Broadcast successfully sent to ${notifications.length} users.`,
+      count: notifications.length
+    });
+  } catch (error: any) {
+    console.error('Admin broadcast error:', error);
+    res.status(500).json({ error: error.message || 'Failed to send broadcast' });
+  }
+});
+
+/**
+ * GET /api/admin/maintenance
+ * Fetch current maintenance status
+ */
+router.get('/maintenance', authMiddleware, roleMiddleware(['admin']), async (_req: Request, res: Response) => {
+  try {
+    const status = await SystemSettingsService.getMaintenanceStatus();
+    res.json({ success: true, status });
+  } catch (error: any) {
+    res.status(500).json({ error: 'Failed to fetch maintenance status' });
+  }
+});
+
+/**
+ * POST /api/admin/maintenance
+ * Update maintenance status
+ */
+router.post('/maintenance', authMiddleware, roleMiddleware(['admin']), async (req: Request, res: Response) => {
+  try {
+    const { enabled, message } = req.body;
+    console.log(`🛡️ [Maintenance] Attempting update: enabled=${enabled}, message="${message}"`);
+    
+    if (typeof enabled !== 'boolean') {
+      return res.status(400).json({ error: 'Invalid payload: enabled status missing' });
+    }
+
+    const success = await SystemSettingsService.updateMaintenanceStatus({ enabled, message: message || '' });
+    
+    if (success) {
+      console.log('✅ [Maintenance] Status successfully committed to database');
+      res.json({ success: true, message: 'Maintenance status updated' });
+    } else {
+      console.error('❌ [Maintenance] Service failed to update database');
+      res.status(500).json({ error: 'Failed to update maintenance status' });
+    }
+  } catch (error: any) {
+    console.error('❌ [Maintenance] POST Error:', error);
+    res.status(500).json({ error: 'Operation failed' });
   }
 });
 

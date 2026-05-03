@@ -150,6 +150,8 @@ export interface Appointments {
     service_id: string;
     scheduled_datetime: string;
     status: AppointmentStatus;
+    payment_method: string | null;
+    points_spent: number | null;
     created_at: string;
     updated_at: string;
 }

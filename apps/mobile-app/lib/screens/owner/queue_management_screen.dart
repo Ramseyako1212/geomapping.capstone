@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:geolocator/geolocator.dart';
 import '../../services/owner_dashboard_service.dart';
+import 'customer_location_map_screen.dart';
 
 class QueueManagementScreen extends StatefulWidget {
   const QueueManagementScreen({super.key});
@@ -96,10 +97,38 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
   }
 
   Future<void> _advanceStatus(Map<String, dynamic> entry) async {
-    final next = _nextStatus(entry['queue_status']);
-    if (next.isEmpty) return;
+    final status = entry['queue_status'] ?? 'waiting';
+    final target = _nextStatus(status);
+    if (target.isNotEmpty) {
+      await _updateStatus(entry, target);
+    }
+  }
 
-    final result = await _service.updateQueueStatus(entry['queue_id'], next);
+  Future<void> _updateStatus(Map<String, dynamic> entry, String targetStatus) async {
+    if (targetStatus.isEmpty) return;
+
+    String? employeeId;
+
+    // Staff Assignment Logic: Mandatory for starting (in_service) or completing (served)
+    if (targetStatus == 'in_service' || targetStatus == 'served') {
+      final selected = await _showStaffSelectionDialog();
+      if (selected == null) return; // Owner cancelled selection
+      employeeId = selected['employee_id'];
+    }
+
+    int? pointsToRedeem;
+    if (targetStatus == 'served') {
+      final redemption = await _showCompletionSummaryDialog(entry);
+      if (redemption == null) return; // User cancelled the summary dialog
+      pointsToRedeem = redemption['points_to_redeem'];
+    }
+
+    final result = await _service.updateQueueStatus(
+      entry['queue_id'], 
+      targetStatus, 
+      employeeId: employeeId,
+      // pointsToRedeem is now handled automatically by the backend
+    );
     if (result['status'] == 'success') {
       _loadData();
     } else {
@@ -108,6 +137,56 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
         SnackBar(content: Text(result['message'] ?? 'Failed'), backgroundColor: Colors.red),
       );
     }
+  }
+
+  Future<Map<String, dynamic>?> _showStaffSelectionDialog() async {
+    final staffRes = await _service.getStaff(activeOnly: true);
+    if (!mounted) return null;
+
+    if (staffRes['status'] != 'success') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not load staff list')),
+      );
+      return null;
+    }
+
+    final List<dynamic> staffList = staffRes['data']['employees'] ?? [];
+    if (staffList.isEmpty) {
+      if (!mounted) return null;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No active staff members found. Please add staff first.')),
+      );
+      return null;
+    }
+
+    return showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Assign Staff'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: ListView.builder(
+            shrinkWrap: true,
+            itemCount: staffList.length,
+            itemBuilder: (context, index) {
+              final s = staffList[index];
+              return ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: Color(0xFF0D9488),
+                  child: Icon(LucideIcons.user, color: Colors.white, size: 20),
+                ),
+                title: Text(s['full_name'] ?? 'Unknown'),
+                subtitle: Text(s['position'] ?? 'Staff'),
+                onTap: () => Navigator.pop(ctx, s),
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+        ],
+      ),
+    );
   }
 
   Future<void> _removeEntry(String queueId) async {
@@ -207,20 +286,98 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                         );
                         return;
                       }
-                      final result = await _service.addWalkin({
+
+                      final payload = {
                         'customer_name': nameCtrl.text.trim(),
                         'customer_contact': contactCtrl.text.trim(),
                         'service_id': selectedServiceId,
                         'plate_number': plateCtrl.text.trim(),
                         'vehicle_type': vehicleCtrl.text.trim(),
                         'notes': notesCtrl.text.trim(),
-                      });
+                      };
+
+                      final result = await _service.addWalkin(payload);
+
                       if (!mounted) return;
+
+                      // ── Conflict detected: ask owner if they want to proceed anyway ──
+                      if (result['status'] == 'conflict') {
+                        final conflictMsg = result['message'] ?? 'Scheduling conflict detected.';
+                        final proceed = await showDialog<bool>(
+                          context: context,
+                          builder: (dCtx) => AlertDialog(
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                            title: Row(children: [
+                              Container(
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFFF3CD),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: const Icon(Icons.warning_amber_rounded, color: Color(0xFFF59E0B), size: 24),
+                              ),
+                              const SizedBox(width: 12),
+                              const Text('Scheduling Conflict', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                            ]),
+                            content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Text(conflictMsg, style: const TextStyle(fontSize: 13, color: Color(0xFF475569))),
+                              const SizedBox(height: 12),
+                              Container(
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFF1F5F9),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: const Text(
+                                  '⚠️ Proceeding may delay a confirmed customer appointment.',
+                                  style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                                ),
+                              ),
+                            ]),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(dCtx, false),
+                                child: const Text('Cancel', style: TextStyle(color: Color(0xFF64748B))),
+                              ),
+                              ElevatedButton(
+                                onPressed: () => Navigator.pop(dCtx, true),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFFF59E0B),
+                                  foregroundColor: Colors.white,
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                  elevation: 0,
+                                ),
+                                child: const Text('Proceed Anyway', style: TextStyle(fontWeight: FontWeight.bold)),
+                              ),
+                            ],
+                          ),
+                        );
+
+                        if (proceed != true || !mounted) return;
+
+                        // Owner confirmed — force-add the walk-in
+                        final forceResult = await _service.addWalkinForce(payload);
+                        if (!mounted) return;
+                        Navigator.pop(ctx);
+                        if (forceResult['status'] == 'success') {
+                          _loadData();
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Walk-in added (conflict override) ⚠️'), backgroundColor: Color(0xFFF59E0B)),
+                          );
+                        } else {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text(forceResult['message'] ?? 'Failed'), backgroundColor: Colors.red),
+                          );
+                        }
+                        return;
+                      }
+
+                      // ── Success ──
                       Navigator.pop(ctx);
                       if (result['status'] == 'success') {
                         _loadData();
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Walk-in added to queue!'), backgroundColor: Color(0xFF10B981)),
+                          const SnackBar(content: Text('Walk-in added to queue! ✓'), backgroundColor: Color(0xFF10B981)),
                         );
                       } else {
                         ScaffoldMessenger.of(context).showSnackBar(
@@ -231,6 +388,7 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                     child: const Text('Add to Queue', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
                   ),
                 ),
+
               ],
             ),
           ),
@@ -570,33 +728,120 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                       ),
                       const SizedBox(height: 4),
                       Text(subInfo, style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8))),
-                      const SizedBox(height: 16),
+                      
+                      // Show assigned worker if in_service
+                      if (status == 'in_service' && entry['employees'] != null) ...[
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF1F5F9),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: const Color(0xFFE2E8F0)),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(LucideIcons.user, size: 12, color: Color(0xFF0D9488)),
+                              const SizedBox(width: 6),
+                              Text(
+                                'Worker: ${entry['employees']['full_name']}',
+                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0D9488)),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      
+                      if (!isWalkin) ...[
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            icon: const Icon(LucideIcons.navigation, size: 14),
+                            label: const Text('TRACK LIVE LOCATION', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+                            onPressed: () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (context) => CustomerLocationMapScreen(
+                                    queueId: entry['queue_id'],
+                                    customerName: name,
+                                  ),
+                                ),
+                              );
+                            },
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFF8B5CF6),
+                              side: const BorderSide(color: Color(0xFF8B5CF6)),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                              padding: const EdgeInsets.symmetric(vertical: 8),
+                            ),
+                          ),
+                        ),
+                      ],
+                      
                       Row(
                         children: [
-                          if (action.isNotEmpty)
-                            Expanded(
-                              child: ElevatedButton(
-                                onPressed: () => _advanceStatus(entry),
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: color,
-                                  foregroundColor: Colors.white,
-                                  elevation: 0,
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                  padding: const EdgeInsets.symmetric(vertical: 12),
-                                ),
-                                child: Text(action.toUpperCase(), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, letterSpacing: 0.5)),
+                          Expanded(
+                            child: Theme(
+                              data: Theme.of(context).copyWith(
+                                cardColor: Colors.white,
                               ),
-                            ),
-                          if (action.isNotEmpty) const SizedBox(width: 12),
-                          Material(
-                            color: const Color(0xFFF8FAFC),
-                            borderRadius: BorderRadius.circular(12),
-                            child: InkWell(
-                              onTap: () => _removeEntry(entry['queue_id']),
-                              borderRadius: BorderRadius.circular(12),
-                              child: Container(
-                                padding: const EdgeInsets.all(12),
-                                child: const Icon(LucideIcons.trash2, size: 18, color: Color(0xFF94A3B8)),
+                              child: PopupMenuButton<String>(
+                                onSelected: (val) {
+                                  if (val == 'remove') {
+                                    _removeEntry(entry['queue_id']);
+                                  } else {
+                                    _updateStatus(entry, val);
+                                  }
+                                },
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                itemBuilder: (context) => [
+                                  if (status == 'waiting') ...[
+                                    const PopupMenuItem(value: 'called', child: _ActionItem(LucideIcons.megaphone, 'Call Customer')),
+                                    const PopupMenuItem(value: 'in_service', child: _ActionItem(LucideIcons.wrench, 'Start Service')),
+                                  ],
+                                  if (status == 'called') ...[
+                                    const PopupMenuItem(value: 'in_service', child: _ActionItem(LucideIcons.wrench, 'Start Service')),
+                                    const PopupMenuItem(value: 'called', child: _ActionItem(LucideIcons.megaphone, 'Re-Call Customer')),
+                                    const PopupMenuItem(value: 'waiting', child: _ActionItem(LucideIcons.clock, 'Back to Waiting')),
+                                  ],
+                                  if (status == 'in_service') ...[
+                                    const PopupMenuItem(value: 'served', child: _ActionItem(LucideIcons.checkCircle, 'Complete Service')),
+                                    const PopupMenuItem(value: 'called', child: _ActionItem(LucideIcons.megaphone, 'Back to Called')),
+                                  ],
+                                  const PopupMenuDivider(),
+                                  const PopupMenuItem(
+                                    value: 'abandoned', 
+                                    child: _ActionItem(LucideIcons.userX, 'Mark as No-Show', color: Colors.orange),
+                                  ),
+                                  const PopupMenuItem(
+                                    value: 'remove', 
+                                    child: _ActionItem(LucideIcons.trash2, 'Remove from Queue', color: Colors.red),
+                                  ),
+                                ],
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+                                  decoration: BoxDecoration(
+                                    color: color,
+                                    borderRadius: BorderRadius.circular(12),
+                                    boxShadow: [
+                                      BoxShadow(color: color.withOpacity(0.2), blurRadius: 8, offset: const Offset(0, 4)),
+                                    ],
+                                  ),
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Text(
+                                        status == 'waiting' ? 'TAKE ACTION' : 'UPDATE STATUS',
+                                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 11, letterSpacing: 1),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      const Icon(LucideIcons.chevronDown, color: Colors.white, size: 14),
+                                    ],
+                                  ),
+                                ),
                               ),
                             ),
                           ),
@@ -645,6 +890,126 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
           const Text('Approaching', style: TextStyle(color: Color(0xFF3B82F6), fontSize: 8, fontWeight: FontWeight.bold)),
         ],
       ),
+    );
+  }
+
+  Future<Map<String, dynamic>?> _showCompletionSummaryDialog(Map<String, dynamic> entry) async {
+    final appt = entry['appointments'];
+    final walkin = entry['walk_ins'];
+    final service = appt?['services'] ?? walkin?['services'];
+    final price = double.tryParse(service?['price']?.toString() ?? '0.0') ?? 0.0;
+    final customerId = appt?['customer_id'];
+    final customerName = appt?['customer_profile']?['full_name'] ?? walkin?['customer_name'] ?? 'Walk-in';
+
+    double discountAmount = 0.0;
+    bool isMilestone = false;
+    if (customerId != null) {
+      final rewardData = await _service.getCustomerRewards(customerId);
+      if (rewardData['status'] == 'success' && rewardData['data'] != null) {
+        final balance = rewardData['data']['rewards']['current_balance'] ?? 0;
+        if (balance >= 10) {
+          isMilestone = true;
+          // UI preview: Estimate discount as 150 (typical basic wash price) or full price if cheaper
+          discountAmount = (price > 150 ? 150 : price);
+        }
+      }
+    }
+
+    return showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (context) {
+        final finalPrice = price - discountAmount;
+
+        return AlertDialog(
+          title: const Text('Service Summary', style: TextStyle(fontWeight: FontWeight.bold)),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _summaryRow('Customer', customerName),
+                _summaryRow('Service', service?['service_name'] ?? 'Unknown'),
+                _summaryRow('Base Price', '₱${price.toStringAsFixed(2)}'),
+                if (isMilestone) ...[
+                  const SizedBox(height: 8),
+                  _summaryRow('Milestone Reward', '-₱${discountAmount.toStringAsFixed(2)}', color: Colors.teal.shade700),
+                ],
+                const Divider(height: 24),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.grey.shade100,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text('Total to Collect', style: TextStyle(fontWeight: FontWeight.bold)),
+                      Text('₱${finalPrice.toStringAsFixed(2)}', 
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: Color(0xFF0D9488))),
+                    ],
+                  ),
+                ),
+                if (isMilestone)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Text(
+                      'Points were automatically applied from the customer\'s balance.',
+                      style: TextStyle(fontSize: 11, color: Colors.grey.shade600, fontStyle: FontStyle.italic),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D9488)),
+              onPressed: () => Navigator.pop(context, {'confirmed': true}), 
+              child: const Text('Complete Service', style: TextStyle(color: Colors.white)),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _summaryRow(String label, String value, {Color? color}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(label, style: const TextStyle(color: Color(0xFF64748B), fontSize: 13)),
+          Text(value, style: TextStyle(fontWeight: FontWeight.w500, fontSize: 13, color: color)),
+        ],
+      ),
+    );
+  }
+}
+
+class _ActionItem extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color? color;
+
+  const _ActionItem(this.icon, this.label, {this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Icon(icon, size: 16, color: color ?? const Color(0xFF64748B)),
+        const SizedBox(width: 12),
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w500,
+            color: color ?? const Color(0xFF1E293B),
+          ),
+        ),
+      ],
     );
   }
 }

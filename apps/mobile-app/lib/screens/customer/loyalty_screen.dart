@@ -16,6 +16,7 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
 
   Map<String, dynamic> _rewards = {};
   List<dynamic> _transactions = [];
+  List<dynamic> _history = [];
   int _totalServices = 0;
 
   @override
@@ -27,12 +28,14 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
   Future<void> _load() async {
     setState(() { _isLoading = true; _error = null; });
     final res = await _rewardsService.getMyRewards();
+    final histRes = await _rewardsService.getServiceHistory();
     if (!mounted) return;
     if (res['status'] == 'success') {
       setState(() {
         _rewards = res['rewards'] as Map<String, dynamic>;
         _transactions = res['transactions'] as List<dynamic>;
         _totalServices = res['total_services'] as int? ?? 0;
+        _history = histRes['status'] == 'success' ? histRes['history'] as List<dynamic> : [];
         _isLoading = false;
       });
     } else {
@@ -40,9 +43,9 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
     }
   }
 
-  int get _balance => (_rewards['current_balance'] ?? 0) as int;
-  int get _totalEarned => (_rewards['total_points_earned'] ?? 0) as int;
-  int get _totalRedeemed => (_rewards['total_points_redeemed'] ?? 0) as int;
+  int get _balance => ((_rewards['current_balance'] ?? 0) as num).toInt();
+  int get _totalEarned => ((_rewards['total_points_earned'] ?? 0) as num).toInt();
+  int get _totalRedeemed => ((_rewards['total_points_redeemed'] ?? 0) as num).toInt();
 
   // Next tier threshold (every 500 pts = a tier milestone)
   int get _nextTier {
@@ -123,6 +126,20 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
                           padding: const EdgeInsets.only(bottom: 12),
                           child: _buildTransactionItem(tx),
                         )),
+
+                      const SizedBox(height: 32),
+
+                      // ── Service History (Receipts) ────────────────────
+                      const Text('RECENT RECEIPTS', style: TextStyle(
+                          fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 2.0, color: Color(0xFF94A3B8))),
+                      const SizedBox(height: 16),
+                      if (_history.isEmpty)
+                        const Center(child: Text('No service history yet.', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12)))
+                      else
+                        ..._history.map((record) => Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: _buildHistoryItem(record),
+                        )),
                     ]),
                   ),
                 ),
@@ -168,25 +185,6 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
             child: const Icon(LucideIcons.trophy, color: Color(0xFF2563EB), size: 32),
           ),
         ]),
-        const SizedBox(height: 24),
-        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-          Row(children: const [
-            Icon(LucideIcons.sparkles, size: 12, color: Color(0xFF0D9488)),
-            SizedBox(width: 8),
-            Text('NEXT TIER', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900,
-                color: Color(0xFF0D9488), letterSpacing: 0.5)),
-          ]),
-          Text('$_balance / $_nextTier', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: Color(0xFF0F172A))),
-        ]),
-        const SizedBox(height: 12),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(10),
-          child: LinearProgressIndicator(
-            value: progress, minHeight: 8,
-            backgroundColor: const Color(0xFFF1F5F9),
-            valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF0D9488)),
-          ),
-        ),
       ]),
     );
   }
@@ -213,7 +211,12 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
   Widget _buildTransactionItem(dynamic tx) {
     final isEarned = tx['transaction_type'] == 'earned';
     final pts = tx['point_amount'] ?? 0;
-    final shopName = (tx['shop_profiles'] ?? {})['shop_name'] ?? 'Shop';
+    
+    final sp = tx['shop_profiles'];
+    String shopName = 'Shop';
+    if (sp is List && sp.isNotEmpty) shopName = sp[0]['shop_name'] ?? 'Shop';
+    else if (sp is Map) shopName = sp['shop_name'] ?? 'Shop';
+
     final date = _fmtDate(tx['transaction_date']?.toString());
 
     return Container(
@@ -247,6 +250,54 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
           ),
           Text(date, style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8))),
         ]),
+      ]),
+    );
+  }
+
+  Widget _buildHistoryItem(dynamic record) {
+    final shopName = record['shop_profiles']?['shop_name'] ?? 'Shop';
+    final serviceName = record['services']?['service_name'] ?? 'Service';
+    final date = _fmtDate(record['service_end_time']?.toString());
+    final originalPrice = double.tryParse(record['original_price']?.toString() ?? '0.0') ?? 0.0;
+    final discount = double.tryParse(record['discount_amount']?.toString() ?? '0.0') ?? 0.0;
+    final finalPaid = double.tryParse(record['final_amount_paid']?.toString() ?? '0.0') ?? 0.0;
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: const Color(0xFFE2E8F0))),
+      child: Column(children: [
+        Row(children: [
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(12)),
+            child: const Icon(LucideIcons.fileText, color: Color(0xFF475569), size: 18),
+          ),
+          const SizedBox(width: 16),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(shopName, style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
+            Text(serviceName, style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8))),
+          ])),
+          Text(date, style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8))),
+        ]),
+        const Divider(height: 24),
+        _receiptRow('Subtotal', '₱${originalPrice.toStringAsFixed(2)}'),
+        if (discount > 0) _receiptRow('Discount', '-₱${discount.toStringAsFixed(2)}', isDiscount: true),
+        _receiptRow('Total Paid', '₱${finalPaid.toStringAsFixed(2)}', isBold: true),
+      ]),
+    );
+  }
+
+  Widget _receiptRow(String label, String value, {bool isDiscount = false, bool isBold = false}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+        Text(label, style: TextStyle(fontSize: 12, color: isDiscount ? const Color(0xFF0D9488) : const Color(0xFF64748B))),
+        Text(value, style: TextStyle(
+          fontSize: 12, 
+          fontWeight: isBold ? FontWeight.bold : FontWeight.normal,
+          color: isBold ? const Color(0xFF0F172A) : (isDiscount ? const Color(0xFF0D9488) : const Color(0xFF0F172A)),
+        )),
       ]),
     );
   }

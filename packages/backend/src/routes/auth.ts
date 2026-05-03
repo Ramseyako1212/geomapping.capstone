@@ -23,6 +23,8 @@ import {
 } from '../middleware/rateLimit';
 import { OAuth2Client } from 'google-auth-library';
 import { sendEmail, emailTemplates, emailConfig } from '../config/email';
+import { validateRequest } from '../middleware/validation';
+import { RegisterEmailSchema, LoginEmailSchema } from '../validators/schemas';
 
 const router = Router();
 
@@ -183,8 +185,6 @@ router.post('/google-login', rateLimitGoogleLogin, async (req: Request, res: Res
               user_id: existingUser.user_id,
               full_name: full_name || existingUser.email.split('@')[0],
             });
-          } else if (!profile.contact_number) {
-            needsProfileSetup = true;
           }
         } else if (finalRole === 'owner') {
           const { data: profile } = await supabase
@@ -200,8 +200,6 @@ router.post('/google-login', rateLimitGoogleLogin, async (req: Request, res: Res
               full_name: full_name || existingUser.email.split('@')[0],
               registration_status: 'pending',
             });
-          } else if (!profile.contact_number) {
-            needsProfileSetup = true;
           }
         }
       } catch (err) {
@@ -338,14 +336,9 @@ router.post('/google-login', rateLimitGoogleLogin, async (req: Request, res: Res
  * Register with email and password
  * Body: { email, password, full_name }
  */
-router.post('/email-register', rateLimitRegister, async (req: Request, res: Response) => {
+router.post('/email-register', rateLimitRegister, validateRequest(RegisterEmailSchema), async (req: Request, res: Response) => {
   try {
     const { email, password, full_name } = req.body;
-
-    // Validate inputs
-    if (!email || !password || !full_name) {
-      return res.status(400).json({ error: 'Email, password, and name required' });
-    }
 
     const emailLower = email.toLowerCase().trim();
 
@@ -461,13 +454,9 @@ router.post('/email-register', rateLimitRegister, async (req: Request, res: Resp
  * Login with email and password
  * Body: { email, password }
  */
-router.post('/email-login', rateLimitLogin, async (req: Request, res: Response) => {
+router.post('/email-login', rateLimitLogin, validateRequest(LoginEmailSchema), async (req: Request, res: Response) => {
   try {
     const { email, password } = req.body;
-
-    if (!email || !password) {
-      return res.status(400).json({ error: 'Email and password required' });
-    }
 
     const emailLower = email.toLowerCase().trim();
 
@@ -1710,6 +1699,52 @@ router.post('/deactivate-account', authMiddleware, async (req: Request, res: Res
   } catch (error: any) {
     console.error('Account deactivation error:', error);
     res.status(500).json({ error: 'Failed to deactivate account' });
+  }
+});
+
+/**
+ * GET /api/auth/profile
+ * Fetch user profile. Auto-creates a basic profile if one doesn't exist.
+ */
+router.get('/profile', authMiddleware, async (req: Request, res: Response) => {
+  try {
+    const { user_id, email, role } = req.user!;
+    let profile = null;
+
+    if (role === 'customer') {
+      const { data, error } = await supabase.from('customer_profile').select('*').eq('user_id', user_id).maybeSingle();
+      if (error && error.code !== 'PGRST116') throw error;
+      profile = data;
+
+      if (!profile) {
+        const { data: newProfile, error: insertError } = await supabase
+          .from('customer_profile')
+          .insert([{ user_id, full_name: email.split('@')[0] }])
+          .select()
+          .single();
+        if (insertError) throw insertError;
+        profile = newProfile;
+      }
+    } else if (role === 'owner') {
+      const { data, error } = await supabase.from('owner_profile').select('*').eq('user_id', user_id).maybeSingle();
+      if (error && error.code !== 'PGRST116') throw error;
+      profile = data;
+
+      if (!profile) {
+        const { data: newProfile, error: insertError } = await supabase
+          .from('owner_profile')
+          .insert([{ user_id, full_name: email.split('@')[0], registration_status: 'pending' }])
+          .select()
+          .single();
+        if (insertError) throw insertError;
+        profile = newProfile;
+      }
+    }
+
+    res.json({ success: true, profile });
+  } catch (error: any) {
+    console.error('Profile fetch error:', error);
+    res.status(500).json({ error: error.message || 'Failed to fetch profile' });
   }
 });
 

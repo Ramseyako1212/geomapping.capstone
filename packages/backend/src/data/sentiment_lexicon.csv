@@ -1,0 +1,1053 @@
+word,score
+excellent,2
+outstanding,2
+amazing,2
+superb,2
+perfect,2
+fantastic,2
+best,2
+love,2
+wonderful,2
+brilliant,2
+impressive,2
+exceptional,2
+flawless,2
+spotless,2
+pristine,2
+immaculate,2
+remarkable,2
+incredible,2
+magnificent,2
+good,1
+great,1
+nice,1
+clean,1
+fast,1
+quick,1
+friendly,1
+polite,1
+professional,1
+helpful,1
+recommend,1
+satisfied,1
+happy,1
+affordable,1
+worth,1
+efficient,1
+smooth,1
+comfortable,1
+reliable,1
+awesome,1
+decent,1
+solid,1
+fresh,1
+thorough,1
+careful,1
+skilled,1
+convenient,1
+prompt,1
+courteous,1
+attentive,1
+responsive,1
+pleasant,1
+neat,1
+tidy,1
+gentle,1
+spacious,1
+ok lang,0
+okay,0
+average,0
+fair,0
+so-so,0
+normal,0
+fine,0
+mediocre,0
+regular,0
+standard,0
+moderate,0
+acceptable,0
+bad,-1
+slow,-1
+dirty,-1
+rude,-1
+expensive,-1
+poor,-1
+waste,-1
+broken,-1
+delayed,-1
+late,-1
+unhappy,-1
+disappointed,-1
+overpriced,-1
+incomplete,-1
+careless,-1
+messy,-1
+rough,-1
+scratched,-1
+noisy,-1
+crowded,-1
+confusing,-1
+lazy,-1
+unfriendly,-1
+impatient,-1
+unprofessional,-1
+damaged,-1
+stained,-1
+smelly,-1
+wet,-1
+unreliable,-1
+terrible,-2
+worst,-2
+horrible,-2
+scam,-2
+never again,-2
+awful,-2
+unacceptable,-2
+disgusting,-2
+ripoff,-2
+useless,-2
+ruined,-2
+nightmare,-2
+dreadful,-2
+napakagaling,2
+napakahusay,2
+pinakamahusay,2
+sobrang ganda,2
+napakaganda,2
+napakabait,2
+napakalinis,2
+sobrang bilis,2
+napakabuti,2
+sobrang husay,2
+napakagaling naman,2
+sobrang linis,2
+napaka ayos,2
+sobrang sarap,2
+pinaka magaling,2
+napakabango,2
+napakalamig,2
+napakaginhawa,2
+sobrang galing,2
+napakaayos,2
+sobrang bait,2
+napakaliwanag,2
+napakasipag,2
+sobrang sulit,2
+napakaluwag,2
+pinaka malinis,2
+sobrang init,2
+napakadali,2
+pinaka mabilis,2
+napakaganda ng serbisyo,2
+sobrang galang,2
+napakatulungin,2
+napakamura,2
+pinaka mabait,2
+sobrang komportable,2
+napakagaan,2
+pinaka mahusay,2
+sobrang gandang trabaho,2
+napakaayos ng lahat,2
+sobrang satisfied,2
+pinaka sulit,2
+magaling,1
+maganda,1
+mabait,1
+mahusay,1
+mabilis,1
+malinis,1
+masipag,1
+maayos,1
+magalang,1
+maalaga,1
+maasikaso,1
+matulungin,1
+mura,1
+sulit,1
+masaya,1
+komportable,1
+malamig,1
+masinop,1
+maingat,1
+masarap,1
+mabango,1
+maliwanag,1
+mabuti,1
+makinis,1
+maaliwalas,1
+matibay,1
+marunong,1
+maginhawa,1
+masigla,1
+mapagkakatiwalaan,1
+makatao,1
+matalino,1
+matapat,1
+maaasahan,1
+mapagkumbaba,1
+matapang,1
+masayahin,1
+malusog,1
+masinsin,1
+malinaw,1
+malambot,1
+maluwag,1
+matino,1
+mapagbigay,1
+mapag aruga,1
+mapagmahal,1
+marespeto,1
+madali,1
+magandang loob,1
+mabisa,1
+masikap,1
+mapagpasensya,1
+mapagparaya,1
+mapagtiwalaan,1
+marangal,1
+mapagkalinga,1
+matiisin,1
+maunawain,1
+mapag alaga,1
+madiskarte,1
+matuloy,1
+makonsensya,1
+maingay sa ganda,1
+maingay sa linis,1
+maalam,1
+mapagtaguyod,1
+makatwiran,1
+maka diyos,1
+masunurin,1
+matiyaga,1
+matalim,1
+mapalad,1
+masigasig,1
+mapagpakumbaba,1
+mapag isa,1
+mahinahon,1
+mapitagan,1
+mabuting tao,1
+malaya,1
+marangya,1
+mapagbiro,1
+malikhain,1
+matalas,1
+matatag,1
+madamdamin,1
+maprinsipyo,1
+maalwan,1
+makabuluhan,1
+magaan,1
+makahulugan,1
+mapagpalaya,1
+magandang trabaho,1
+malago,1
+mapayapa,1
+makatotohanan,1
+magiliw,1
+makapangyarihan,1
+masagana,1
+makatuwiran,1
+makulay,1
+matamis,1
+magaan ang loob,1
+mapagpatawad,1
+masining,1
+maalalahanin,1
+magalang na tao,1
+mapamaraan,1
+magandang experience,1
+maagang dating,1
+maingat na trabaho,1
+mahabang pasensya,1
+sige lang,0
+pwede na,0
+ok naman,0
+sakto,0
+tama na,0
+katamtaman,0
+ganun lang,0
+puwede,0
+karaniwan,0
+pasensya na,0
+neutral,0
+bahala na,0
+wala lang,0
+siguro,0
+baka,0
+marahil,0
+di ko alam,0
+hindi sigurado,0
+basta,0
+ganyan talaga,0
+di naman,0
+medyo,0
+konti lang,0
+kaunti,0
+sakto naman,0
+parang ok,0
+tama lang,0
+pangkaraniwan,0
+tumatanggap,0
+mabuti naman,0
+pwede rin,0
+ayos lang,0
+sapat na,0
+pantay pantay,0
+di masama,0
+pangit,-1
+marumi,-1
+mabagal,-1
+bastos,-1
+mahal,-1
+palpak,-1
+tamad,-1
+suplado,-1
+suplada,-1
+hindi ok,-1
+kulang,-1
+matagal,-1
+mainit,-1
+masikip,-1
+maingay,-1
+gasgas,-1
+magaspang,-1
+mabaho,-1
+madumi,-1
+matigas,-1
+makalat,-1
+mahina,-1
+masungit,-1
+maarte,-1
+matapobre,-1
+pabaya,-1
+bulok,-1
+wasak,-1
+sira,-1
+mayabang,-1
+makulit,-1
+madaya,-1
+malikot,-1
+suwail,-1
+makupad,-1
+maligalig,-1
+malupit,-1
+maldito,-1
+maldita,-1
+masama,-1
+malandi,-1
+makasarili,-1
+maramot,-1
+mapaglaro,-1
+matinik,-1
+mapanira,-1
+mapanlamang,-1
+mapagsamantala,-1
+magaspang ang ugali,-1
+mahirap kausap,-1
+mainitin,-1
+mapusok,-1
+mapoot,-1
+malungkot,-1
+mainip,-1
+mapangahas,-1
+mabagot,-1
+mapagmalaki,-1
+mapagmataas,-1
+manhid,-1
+magulo,-1
+madilim,-1
+maliit,-1
+masyadong mahal,-1
+mababa ang kalidad,-1
+di maganda,-1
+di magaling,-1
+masama ang ugali,-1
+di malinis,-1
+di mabilis,-1
+di maayos,-1
+di masarap,-1
+walang galang,-1
+walang modo,-1
+walang pakialam,-1
+di komportable,-1
+panget ng serbisyo,-1
+parang wala lang,-1
+walang improvement,-1
+hindi nasiyahan,-1
+nabigo,-1
+kinulang,-1
+di natupad,-1
+palpak ang gawa,-1
+pangit ang linis,-1
+di marunong,-1
+di matulungin,-1
+tahimik lang,-1
+di pumapansin,-1
+bagito,-1
+masama ang loob,-1
+magaspang magsalita,-1
+matagal pumila,-1
+matagal ang service,-1
+matagal mag antay,-1
+maingay sa loob,-1
+walang aircon,-1
+walang tubig,-1
+mainit sa loob,-1
+madilim sa loob,-1
+masikip ang parking,-1
+walang upuan,-1
+walang kwenta,-2
+kadiri,-2
+napakamahal,-2
+hindi na babalik,-2
+nakakadiri,-2
+sobrang pangit,-2
+basura,-2
+pinakamabagal,-2
+nakakainis,-2
+nakakasuya,-2
+kasuklam suklam,-2
+pinakadumi,-2
+sobrang baho,-2
+nakakawalang gana,-2
+sobrang lala,-2
+pinaka pangit,-2
+pinakamahal,-2
+nakakapandiri,-2
+nakakabwisit,-2
+walang silbi,-2
+pinakasama,-2
+sobrang tagal,-2
+grabe ang pangit,-2
+grabe ang baho,-2
+grabe ang mahal,-2
+pinaka walang kwenta,-2
+pinaka bastos,-2
+sobrang walang galang,-2
+nakakasuka,-2
+pinaka palpak,-2
+sobrang pabaya,-2
+hindi na babalik dito,-2
+pinakamasama,-2
+sobrang disappointing,-2
+walang magandang masabi,-2
+nakakafrustrate,-2
+grabe ang kalat,-2
+sobrang pangit ng serbisyo,-2
+pinaka mabagal na service,-2
+nami gid,2
+tama gid,2
+nami man,2
+pinakamayad,2
+gwapa,2
+gwapa gid,2
+kalami,2
+matahum,2
+mayad ayad,2
+puwerte nami,2
+pinaka nami,2
+pinaka matinlo,2
+grabe ka nami,2
+tama gid ka mayad,2
+maayo gid,2
+matahum gid,2
+maambong gid,2
+maanyag gid,2
+puwerte ka nami,2
+tama gid nami,2
+pinaka maayo,2
+grabe ka matinlo,2
+nami gid man,2
+sobra ka nami,2
+pinaka husay,2
+puwerte mayad,2
+pinaka mabuot,2
+grabe ka maayo,2
+tama gid ka husay,2
+nami gid ang serbisyo,2
+pinaka matahum,2
+sobra ka matinlo,2
+puwerte ka maayo,2
+grabe ka barato,2
+pinaka dasig,2
+nami gid sang tanan,2
+pinaka madasig,2
+grabe ka husay,2
+puwerte nami ang limpyo,2
+tama gid ka matinlo,2
+nami,1
+maayo,1
+matinlo,1
+dasig,1
+paspas,1
+limpyo,1
+mabuot,1
+mahinay,1
+matinabangon,1
+mapinakumbabahon,1
+mahilig,1
+barato,1
+mayad,1
+madasig,1
+dalagan,1
+nindot,1
+husay,1
+kalmado,1
+malinaw,1
+mapagbigay,1
+matinahuron,1
+mainit buot,1
+malig on,1
+makusog,1
+maabtik,1
+maalam,1
+maalagad,1
+mapagserbisyo,1
+malulo,1
+matahom,1
+matinawon,1
+maathag,1
+mahugod,1
+maambong,1
+maanyag,1
+malambing,1
+bugnaw,1
+athag,1
+madasig gid,1
+mayad man,1
+masinadyahon,1
+malipayon,1
+mabinalahon,1
+mahinalongon,1
+mapainubuson,1
+mabakod,1
+mahamungayahon,1
+matutom,1
+mainampuon,1
+mahandomon,1
+maki tawo,1
+mapasalamaton,1
+mabungahon,1
+makatarunganon,1
+mapinaandamon,1
+mahadlukon,1
+masadyahon,1
+maluag,1
+manami,1
+manindot,1
+mapag on,1
+malapad,1
+matunog,1
+mahumok,1
+mabaskug,1
+madamo,1
+gamay,1
+dali,1
+dalahig,1
+dalagku,1
+mataas,1
+maputli,1
+mahumot,1
+tinagong,1
+hilway,1
+matawhay,1
+malinong,1
+mainabyanon,1
+maisganon,1
+madinalaganon,1
+masulhay,1
+madasigon,1
+maalagaron,1
+mahinalon,1
+mabuoton,1
+matinluhon,1
+masinadyaon,1
+mayad ang buot,1
+nami ang trabaho,1
+matinlo ang lugar,1
+paspas ang serbisyo,1
+mabuot ang tawo,1
+matinlo gid,1
+husay gid,1
+mayad sang tanan,1
+malinong gid,1
+manami ang presyo,1
+limpyo gid,1
+maayo ang buot,1
+maayo ang trabaho,1
+matinawon gid,1
+mainit buot gid,1
+makusog gid,1
+maabtik gid,1
+mahinay gid,1
+maalagad gid,1
+matinabangon gid,1
+nami ang limpyo,1
+nami sang serbisyo,1
+matinlo sang lugar,1
+paspas sang trabaho,1
+mayad ang presyo,1
+mabuot ang serbisyo,1
+nami man ang tanan,1
+husay sang serbisyo,1
+barato gid,1
+madasig sang serbisyo,1
+kalmado gid,1
+sige lang,0
+pwede na lang,0
+ok ra,0
+ok man,0
+sakto lang,0
+tama man,0
+pwede man,0
+kasarangan,0
+amo na lang,0
+wala lang,0
+basta,0
+ambot,0
+di ko kabalo,0
+amo na,0
+di man,0
+hambal lang,0
+bisan ano,0
+patas lang,0
+amo ina,0
+pareho lang,0
+di man gid,0
+di ko sure,0
+bisan pa,0
+medyo lang,0
+gamay lang,0
+amo man,0
+tampad lang,0
+amo gid na,0
+pareho man,0
+di ko mahambal,0
+dili maayo,-1
+dili nami,-1
+dili linis,-1
+higko,-1
+baho,-1
+bagal,-1
+buak,-1
+kadugay,-1
+dugay,-1
+suplado,-1
+tapulan,-1
+tamad,-1
+abala,-1
+di sulit,-1
+gasto,-1
+mahal,-1
+libog,-1
+kuripot,-1
+gasgas,-1
+dili husay,-1
+kamang,-1
+hubog,-1
+lamurag,-1
+guba,-1
+maluya,-1
+makahod,-1
+mabug at,-1
+masabad,-1
+maalang alang,-1
+maisog,-1
+malaka,-1
+mahigko,-1
+magahod,-1
+kabudlay,-1
+dili matinlo,-1
+mainit ulo,-1
+antipatiko,-1
+dunot,-1
+samad,-1
+matamad,-1
+matalaw,-1
+maisganon,-1
+makahuluy a,-1
+masinupakon,-1
+matinamayon,-1
+mahinubra,-1
+matapulanon,-1
+pabaya,-1
+mabug at gid,-1
+mapangahason,-1
+maluyahon,-1
+malibog,-1
+matapul,-1
+masubo,-1
+maluoy,-1
+masakit,-1
+magahud,-1
+maiksi,-1
+mahanap,-1
+mabudlay,-1
+mabudlay gid,-1
+dili malinong,-1
+dili makatarunganon,-1
+dili mapasalamaton,-1
+dili maalagad,-1
+dili mabuot,-1
+wala pasensya,-1
+malupit,-1
+malaut,-1
+malisod,-1
+matugnaw,-1
+mainit gid,-1
+dili komportable,-1
+masikip gid,-1
+dili matinawon,-1
+dili mainabyanon,-1
+magasto gid,-1
+dili mahinay,-1
+maingay gid,-1
+guba ang makina,-1
+buak ang hose,-1
+dili dasig,-1
+dili paspas,-1
+kulang sang tubig,-1
+kulang sang sabon,-1
+dili maayo ang limpyo,-1
+masabad ang serbisyo,-1
+dili maayo ang presyo,-1
+madugay mag serve,-1
+dili madasig,-1
+dili matinlo ang lugar,-1
+kulang sang staff,-1
+dili mabuot ang tawo,-1
+dili nami ang lugar,-1
+dili matinlo ang cr,-1
+masikip ang parking,-1
+wala aircon,-1
+mainit sa sulod,-1
+wala upuan,-1
+dili maayo ang tubig,-1
+dili matinlo ang sabon,-1
+magahod ang tawo,-1
+tapulan ang staff,-1
+mahigko ang lugar,-1
+dili limpyo ang sabon,-1
+wala pulos,-2
+grabe kamahal,-2
+peke,-2
+di na balik,-2
+kadiri,-2
+pinaka dili nami,-2
+grabe ka baho,-2
+grabe ka dugay,-2
+waay pulos,-2
+wala kwenta,-2
+grabe ka higko,-2
+pinaka malain,-2
+dili na magbalik,-2
+grabe ka gasto,-2
+grabe ka malain,-2
+pinaka mahigko,-2
+pinaka masabad,-2
+grabe ka tapulan,-2
+grabe ka suplado,-2
+pinaka magahod,-2
+grabe ka lamurag,-2
+grabe ka guba,-2
+pinaka mabudlay,-2
+grabe ka kamang,-2
+sobra ka malain,-2
+puwerte ka higko,-2
+dili gid na balik,-2
+pinaka wala pulos,-2
+grabe ka dili nami,-2
+puwerte ka malain,-2
+grabe ka abala,-2
+pinaka kadugay,-2
+sobra ka dugay,-2
+puwerte ka gasto,-2
+pinaka dili husay,-2
+grabe ka buak,-2
+grabe ka suplado ang tawo,-2
+pinaka mahigko ang lugar,-2
+grabe ka masabad ang serbisyo,-2
+natutuwa,1
+nagustuhan,1
+nasiyahan,1
+nalugod,1
+nagpapasalamat,1
+natuwa,1
+nag enjoy,1
+naaliw,1
+nakangiti,1
+masayang masaya,1
+kontento,1
+kuntento,1
+nag appreciate,1
+naka relate,1
+napanatag,1
+naka feel good,1
+goods,1
+solid naman,1
+panalo,1
+swak,1
+astig,1
+petmalu,1
+werpa,1
+sana all,1
+bet ko,1
+type ko,1
+go lang,1
+lodi,1
+sarap bumalik,1
+balik kami,1
+babalik kami,1
+try niyo,1
+puntahan niyo,1
+maganda dito,1
+malinis dito,1
+magaling dito,1
+okay naman siya,1
+goods naman,1
+ok na ok,1
+ayos na ayos,1
+mas maganda,1
+mas mabilis,1
+mas malinis,1
+mas mura,1
+galing naman,1
+buti naman,1
+salamat,1
+thank you,1
+maraming salamat,1
+naka appreciate,1
+masaya kami,1
+masaya ako,1
+nagustuhan ko,1
+nagustuhan namin,1
+pasado,1
+pasa,1
+pwedeng pwede,1
+tama ang presyo,1
+magandang kalidad,1
+mataas ang kalidad,1
+sobrang panalo,2
+sobrang astig,2
+grabe ang ganda,2
+the best talaga,2
+pinaka panalo,2
+sobrang goods,2
+five stars,2
+five star,2
+100 percent,2
+highly recommended,2
+highly recommend,2
+best ever,2
+top notch,2
+world class,2
+super duper,2
+100 out of 100,2
+dili ko gusto,-1
+di ko gusto,-1
+ayaw ko,-1
+nabigo,-1
+nabigo ako,-1
+nadismaya,-1
+nadisappoint,-1
+nalungkot,-1
+nainis,-1
+nabwisit,-1
+nafrustrate,-1
+di ko trip,-1
+badtrip,-1
+bad trip,-1
+sayang,-1
+sayang lang,-1
+sayang pera,-1
+aksaya,-1
+di worth it,-1
+di sulit,-1
+di recommend,-1
+pass muna,-1
+hindi pasado,-1
+di pasado,-1
+bagsak,-1
+fail,-1
+di kuntento,-1
+hindi satisfied,-1
+not satisfied,-1
+wag na kayo pumunta,-1
+wag na dito,-1
+wag niyo puntahan,-1
+di na namin gusto,-1
+nag complain,-1
+reklamo,-1
+nagrereklamo,-1
+nagalit,-1
+di ko trip dito,-1
+pangit dito,-1
+mahal dito,-1
+iiwan ko na,-1
+hindi maganda,-1
+hindi malinis,-1
+hindi mabilis,-1
+hindi mabait,-1
+hindi mura,-1
+di magalang,-1
+di matulungin,-1
+di maayos,-1
+di masarap,-1
+di mabango,-1
+sobrang fail,-2
+pinaka badtrip,-2
+sobrang sayang,-2
+grabe ang sama,-2
+di na talaga,-2
+ayaw na namin,-2
+pinakamahal dito,-2
+sobrang aksaya,-2
+grabe ang tagal,-2
+sobrang reklamo,-2
+napakasamang experience,-2
+pinaka worst,-2
+nabwisit na nabwisit,-2
+sobrang disappointing talaga,-2
+pinakamasamang serbisyo,-2
+napaka walang kwenta,-2
+lipay,1
+nalipay,1
+nalipay gid,1
+nagakadlaw,1
+nagakadlaw gid,1
+nanamian,1
+nagustuhan ko gid,1
+nagpasalamat,1
+salamat gid,1
+salamat sa serbisyo,1
+goods gid,1
+panalo gid,1
+swak gid,1
+mayad gid ang buot,1
+nami sang tanan gid,1
+matinlo gid sang tanan,1
+husay gid sang tanan,1
+mayad ka serbisyo,1
+mayad sang presyo gid,1
+nami ka trabaho,1
+husay ka trabaho,1
+matinlo ka lugar,1
+barato sang presyo,1
+paspas sang serbisyo gid,1
+mabuot gid ang tawo,1
+kalmado gid ang lugar,1
+malinong sang lugar,1
+hilway gid,1
+matawhay gid,1
+nami gid ang experience,1
+mayad gid ang experience,1
+maayo gid sang tanan,1
+grabe ka lipay,2
+puwerte ka lipay,2
+nalipay gid kami,2
+pinaka mayad gid,2
+sobra ka panalo,2
+grabe ka mayad,2
+puwerte ka matinlo gid,2
+pinaka nami gid sang tanan,2
+pinaka maayo sang serbisyo,2
+pinaka matinlo sang lugar,2
+grabe ka nami ang tanan,2
+dili ko gusto,-1
+wala ko nalipay,-1
+na disappoint ako,-1
+nagabasol,-1
+nasubuan,-1
+nagahinulsol,-1
+dili maayo ang experience,-1
+dili ko ma recommend,-1
+dili worth it,-1
+sayang sang kwarta,-1
+sayang gid,-1
+sayang sang oras,-1
+nagahinulsol gid,-1
+nagabasol gid,-1
+dili pasado,-1
+dili goods,-1
+di ko trip,-1
+dili panalo,-1
+masubo gid,-1
+kulang pa gid,-1
+dili pa gid maayo,-1
+dili pa husay,-1
+di pa matinlo,-1
+di pa nami,-1
+dili maayo ang parking,-1
+dili maayo ang presyo,-1
+dili maayo ang staff,-1
+dili maayo ang linis,-1
+masabad gid ang serbisyo,-1
+masabad gid ang trabaho,-1
+masabad gid ang lugar,-1
+grabe ka dili pasado,-2
+grabe ka sayang,-2
+puwerte ka masabad,-2
+grabe ka dili goods,-2
+sobra ka disappoint,-2
+pinaka masabad gid,-2
+dili gid na recommend,-2
+puwerte ka dili nami gid,-2
+grabe ka basol,-2
+sobra ka sayang gid,-2
+napaka effort,1
+effort naman,1
+pinag effortan,1
+may effort,1
+impressive naman,1
+impressive gid,1
+quality gid,1
+quality naman,1
+okay naman ang serbisyo,1
+ayos ang presyo,1
+tama ang bayad,1
+swabe,1
+swabe gid,1
+chill lang,1
+chill gid,1
+relax lang,1
+daghan salamat,1
+damo gid salamat,1
+damo salamat,1
+thank you gid,1
+balik gid kami,1
+magbalik gid kami,1
+recommend ko gid,1
+irecommend ko,1
+i recommend,1
+five star gid,2
+the best gid,2
+pinaka the best,2
+top tier,2
+walang kapantay,2
+walang katulad,2
+wala gid pareho,2
+wala sing pareho,2
+indi gid makapareho,2
+sobrang walang kapantay,2
+kabalo gid mag trabaho,1
+kabalo gid mag serbisyo,1
+kabalo mag limpyo,1
+maaram mag serbisyo,1
+marunong gumawa,1
+walang reklamo,1
+wala reklamo,1
+no complaints,1
+no complaint,1
+walang masabi,1
+walang masabi laban,1
+walang problema,1
+wala problema,1
+di maka reklamo,1
+di ka maka reklamo,1
+worth every peso,1
+sulit sa bayad,1
+sulit sa presyo,1
+sulit gid sa bayad,1
+sulit gid sa presyo,1

@@ -58,6 +58,15 @@ class OwnerDashboardService {
       if (response.statusCode >= 200 && response.statusCode < 300) {
         return {'status': 'success', 'data': data};
       }
+      // Pass through 409 conflict data so the UI can show a warning dialog
+      if (response.statusCode == 409) {
+        return {
+          'status': 'conflict',
+          'message': data['conflict_warning'] ?? data['error'] ?? 'Conflict detected',
+          'code': 409,
+          'data': data, // full payload: conflict_warning, conflicting_appointments, etc.
+        };
+      }
       return {
         'status': 'error',
         'message': data['error'] ?? data['message'] ?? 'Request failed',
@@ -81,18 +90,26 @@ class OwnerDashboardService {
   Future<Map<String, dynamic>> addWalkin(Map<String, dynamic> walkin) =>
       _request('POST', '/owner/queue/walkin', body: walkin);
 
+  /// Force add a walk-in even when the backend returned a conflict warning.
+  Future<Map<String, dynamic>> addWalkinForce(Map<String, dynamic> walkin) =>
+      _request('POST', '/owner/queue/walkin', body: {...walkin, 'force': true});
+
   Future<Map<String, dynamic>> checkInAppointment(String appointmentId) =>
       _request('POST', '/owner/queue/checkin', body: {'appointment_id': appointmentId});
 
 
-  Future<Map<String, dynamic>> updateQueueStatus(String queueId, String status, {String? employeeId}) =>
+  Future<Map<String, dynamic>> updateQueueStatus(String queueId, String status, {String? employeeId, int? pointsToRedeem}) =>
       _request('PATCH', '/owner/queue/$queueId/status', body: {
         'queue_status': status,
         if (employeeId != null) 'employee_id': employeeId,
+        if (pointsToRedeem != null) 'points_to_redeem': pointsToRedeem,
       });
 
   Future<Map<String, dynamic>> removeFromQueue(String queueId) =>
       _request('DELETE', '/owner/queue/$queueId');
+
+  Future<Map<String, dynamic>> getCustomerLocationData(String queueId) =>
+      _request('GET', '/owner/queue/$queueId/location-data');
 
   // ═══════════════════════════════════════════════════════════
   //  STAFF
@@ -187,5 +204,15 @@ class OwnerDashboardService {
 
   Future<Map<String, dynamic>> getDashboardStats() =>
       _request('GET', '/owner/shop/dashboard-stats');
+
+  // ═══════════════════════════════════════════════════════════
+  //  REWARDS
+  // ═══════════════════════════════════════════════════════════
+
+  Future<Map<String, dynamic>> getCustomerRewards(String customerId) =>
+      _request('GET', '/rewards/customer/$customerId');
+
+  Future<Map<String, dynamic>> getLoyaltyCustomers() =>
+      _request('GET', '/rewards/customers');
 }
 

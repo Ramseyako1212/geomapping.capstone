@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../services/auth_service.dart';
+import '../../utils/validators.dart';
 
 class ProfileSetupScreen extends StatefulWidget {
   const ProfileSetupScreen({super.key});
@@ -13,6 +14,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
   final _fullNameController = TextEditingController();
   final _phoneController = TextEditingController();
   final _authService = AuthService();
+  final _formKey = GlobalKey<FormState>();
   bool _isLoading = false;
   String? _errorMessage;
 
@@ -24,8 +26,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
   }
 
   Future<void> _handleProfileSetup() async {
-    if (_fullNameController.text.isEmpty || _phoneController.text.isEmpty) {
-      setState(() => _errorMessage = 'Please fill in all fields');
+    if (!_formKey.currentState!.validate()) {
       return;
     }
 
@@ -79,9 +80,11 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24.0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
+          child: Form(
+            key: _formKey,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
               const Text(
                 'Complete\nYour Profile',
                 style: TextStyle(
@@ -119,8 +122,9 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  TextField(
+                  TextFormField(
                     controller: _fullNameController,
+                    validator: AppValidators.validateName,
                     decoration: InputDecoration(
                       hintText: 'John Doe',
                       prefixIcon: const Icon(LucideIcons.user),
@@ -135,6 +139,10 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                       focusedBorder: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(16),
                         borderSide: const BorderSide(color: Color(0xFF0D9488), width: 2),
+                      ),
+                      errorBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        borderSide: const BorderSide(color: Colors.red, width: 2),
                       ),
                     ),
                   ),
@@ -156,11 +164,12 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  TextField(
+                  TextFormField(
                     controller: _phoneController,
                     keyboardType: TextInputType.phone,
+                    validator: AppValidators.validatePhone,
                     decoration: InputDecoration(
-                      hintText: '+63 912 345 6789',
+                      hintText: '+639XXXXXXXXX',
                       prefixIcon: const Icon(LucideIcons.phone),
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(16),
@@ -173,6 +182,10 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                       focusedBorder: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(16),
                         borderSide: const BorderSide(color: Color(0xFF0D9488), width: 2),
+                      ),
+                      errorBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        borderSide: const BorderSide(color: Colors.red, width: 2),
                       ),
                     ),
                   ),
@@ -245,6 +258,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
           ),
         ),
       ),
-    );
+    ),
+  );
   }
 }

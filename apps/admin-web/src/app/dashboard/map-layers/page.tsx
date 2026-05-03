@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useAuth } from "@/contexts/AuthContext";
 
 type PendingShop = {
   pending_id: string;
@@ -20,9 +21,10 @@ type ApprovedShop = {
   updated_at: string;
 };
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3002/api";
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api";
 
 export default function MapLayersPage() {
+  const { token } = useAuth();
   const [pending, setPending] = useState<PendingShop[]>([]);
   const [approved, setApproved] = useState<ApprovedShop[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -33,7 +35,12 @@ export default function MapLayersPage() {
       setLoading(true);
       setError(null);
       try {
-        const response = await fetch(`${API_URL}/admin/maps/shops`, { cache: "no-store" });
+        const response = await fetch(`${API_URL}/admin/maps/shops`, { 
+          cache: "no-store",
+          headers: {
+            'Authorization': `Bearer ${token}`
+          }
+        });
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Failed to fetch map data");
         setPending(data.pending || []);
@@ -45,8 +52,8 @@ export default function MapLayersPage() {
       }
     };
 
-    fetchMapData();
-  }, []);
+    if (token) fetchMapData();
+  }, [token]);
 
   return (
     <div className="space-y-6 p-8">

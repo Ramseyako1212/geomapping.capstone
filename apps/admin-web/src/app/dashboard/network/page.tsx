@@ -5,7 +5,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import "leaflet/dist/leaflet.css";
 import type * as LType from "leaflet";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3002/api";
+import { useAuth } from "@/contexts/AuthContext";
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api";
 
 const createIcon = (L: any, color: string, svg: string, label: string) =>
   new L.DivIcon({
@@ -24,6 +26,7 @@ const createIcon = (L: any, color: string, svg: string, label: string) =>
 
 const carSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/></svg>`;
 const dropletSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z"></path></svg>`;
+const coinsSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18.06"/><path d="M7 6h1v4"/><path d="m16.71 13.88.7.71-2.82 2.82"/></svg>`;
 
 type PendingShop = {
   pending_id: string;
@@ -46,7 +49,7 @@ type ApprovedShop = {
 
 type DisplayNode = {
   id: string;
-  type: "approved" | "pending";
+  type: "approved" | "pending" | "pee" | "vendo";
   name: string;
   area: string;
   latitude: number;
@@ -56,6 +59,7 @@ type DisplayNode = {
 const CENTER: [number, number] = [10.69, 122.95];
 
 export default function NetworkPage() {
+  const { token } = useAuth();
   const mapRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<any>(null);
   const markerLayerRef = useRef<any>(null);
@@ -63,6 +67,7 @@ export default function NetworkPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [pending, setPending] = useState<PendingShop[]>([]);
   const [approved, setApproved] = useState<ApprovedShop[]>([]);
+  const [layers, setLayers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -72,17 +77,21 @@ export default function NetworkPage() {
     const fetchMapData = async () => {
       try {
         setError(null);
-        const response = await fetch(`${API_URL}/admin/maps/shops`, { cache: "no-store" });
-        const data = await response.json();
+        const [shopRes, layerRes] = await Promise.all([
+          fetch(`${API_URL}/admin/maps/shops`, { headers: { 'Authorization': `Bearer ${token}` }}),
+          fetch(`${API_URL}/maps/layers`)
+        ]);
 
-        if (!response.ok) {
-          throw new Error(data.error || "Failed to fetch admin map records");
-        }
+        const shopData = await shopRes.json();
+        const layerData = await layerRes.json();
+
+        if (!shopRes.ok) throw new Error(shopData.error || "Failed to fetch map records");
 
         if (cancelled) return;
 
-        setPending(Array.isArray(data.pending) ? data.pending : []);
-        setApproved(Array.isArray(data.approved) ? data.approved : []);
+        setPending(Array.isArray(shopData.pending) ? shopData.pending : []);
+        setApproved(Array.isArray(shopData.approved) ? shopData.approved : []);
+        setLayers(Array.isArray(layerData.markers) ? layerData.markers : []);
       } catch (err) {
         if (cancelled) return;
         const msg = err instanceof Error ? err.message : "Failed to fetch admin map records";
@@ -92,14 +101,16 @@ export default function NetworkPage() {
       }
     };
 
-    fetchMapData();
-    const interval = setInterval(fetchMapData, 15000);
+    if (token) fetchMapData();
+    const interval = setInterval(() => {
+      if (token) fetchMapData();
+    }, 15000);
 
     return () => {
       cancelled = true;
       clearInterval(interval);
     };
-  }, []);
+  }, [token]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -154,7 +165,19 @@ export default function NetworkPage() {
         .bindPopup(`<strong>${node.shop_name}</strong><br/>${String(node.status || "pending").toUpperCase()}`)
         .addTo(markerLayerRef.current!);
     });
-  }, [approved, pending]);
+
+    layers.forEach((node) => {
+      const isPee = node.marker_type === 'public_restroom';
+      const color = isPee ? "#0891b2" : "#d97706";
+      const svg = isPee ? dropletSvg : coinsSvg;
+      const label = isPee ? "PEE" : "VENDO";
+      const icon = createIcon(L, color, svg, node.name);
+      
+      L.marker([node.latitude, node.longitude], { icon })
+        .bindPopup(`<strong>${node.name}</strong><br/>${label}`)
+        .addTo(markerLayerRef.current!);
+    });
+  }, [approved, pending, layers]);
 
   const allNodes = useMemo<DisplayNode[]>(() => {
     const rows: DisplayNode[] = [
@@ -171,6 +194,14 @@ export default function NetworkPage() {
         type: "pending" as const,
         name: n.shop_name,
         area: n.shop_address,
+        latitude: n.latitude,
+        longitude: n.longitude,
+      })),
+      ...layers.map((n) => ({
+        id: n.id,
+        type: (n.marker_type === 'public_restroom' ? "pee" : "vendo") as any,
+        name: n.name,
+        area: n.address || '',
         latitude: n.latitude,
         longitude: n.longitude,
       })),
@@ -221,10 +252,16 @@ export default function NetworkPage() {
                   <span className="text-[11px] font-bold text-gray-700">Pending Review ({pending.length})</span>
                 </div>
                 <div className="flex items-center gap-3">
-                  <div className="w-8 h-8 rounded-full bg-green-600 flex items-center justify-center shadow-md">
+                  <div className="w-8 h-8 rounded-full bg-cyan-600 flex items-center justify-center shadow-md">
+                    <Droplets className="w-4 h-4 text-white" />
+                  </div>
+                  <span className="text-[11px] font-bold text-gray-700">Pee Stations ({layers.filter(l => l.marker_type === 'public_restroom').length})</span>
+                </div>
+                <div className="flex items-center gap-3">
+                  <div className="w-8 h-8 rounded-full bg-amber-600 flex items-center justify-center shadow-md">
                     <Coins className="w-4 h-4 text-white" />
                   </div>
-                  <span className="text-[11px] font-bold text-gray-700">Other Layers (0)</span>
+                  <span className="text-[11px] font-bold text-gray-700">Peso Vendo ({layers.filter(l => l.marker_type === 'peso_vendo').length})</span>
                 </div>
               </div>
             </div>
@@ -264,21 +301,37 @@ export default function NetworkPage() {
               allNodes.map((node) => (
                 <div key={`${node.type}-${node.id}`} className="p-4 rounded-xl border border-gray-100 hover:border-blue-100 hover:bg-blue-50/30 transition-all group cursor-pointer">
                   <div className="flex items-start gap-4">
-                    <div className={`w-12 h-12 rounded-xl ${node.type === "approved" ? "bg-blue-600" : "bg-amber-500"} flex items-center justify-center shrink-0 shadow-lg shadow-blue-500/10`}>
-                      {node.type === "approved" ? <Zap className="w-6 h-6 text-white" /> : <Droplets className="w-6 h-6 text-white" />}
+                    <div className={`w-12 h-12 rounded-xl ${
+                      node.type === "approved" ? "bg-blue-600" : 
+                      node.type === "pending" ? "bg-amber-500" :
+                      node.type === "pee" ? "bg-cyan-600" : "bg-amber-600"
+                    } flex items-center justify-center shrink-0 shadow-lg shadow-blue-500/10`}>
+                      {node.type === "approved" ? <Zap className="w-6 h-6 text-white" /> : 
+                       node.type === "pee" ? <Droplets className="w-6 h-6 text-white" /> : 
+                       node.type === "vendo" ? <Coins className="w-6 h-6 text-white" /> :
+                       <Droplets className="w-6 h-6 text-white" />}
                     </div>
                     <div className="flex-1">
                       <div className="flex items-center justify-between mb-1">
                         <h4 className="font-bold text-gray-900 text-sm leading-none">{node.name}</h4>
                         <div className="flex items-center gap-1.5">
-                          <div className={`w-1.5 h-1.5 rounded-full ${node.type === "approved" ? "bg-green-500" : "bg-amber-500"}`} />
-                          <span className={`text-[10px] font-black uppercase ${node.type === "approved" ? "text-green-600" : "text-amber-600"}`}>
-                            {node.type === "approved" ? "Approved" : "Pending"}
+                          <div className={`w-1.5 h-1.5 rounded-full ${
+                            node.type === "approved" ? "bg-green-500" : 
+                            node.type === "pending" ? "bg-amber-500" : "bg-cyan-500"
+                          }`} />
+                          <span className={`text-[10px] font-black uppercase ${
+                            node.type === "approved" ? "text-green-600" : 
+                            node.type === "pending" ? "text-amber-600" : "text-cyan-600"
+                          }`}>
+                            {node.type === "approved" ? "Approved" : 
+                             node.type === "pending" ? "Pending" : 
+                             node.type === "pee" ? "Restroom" : "Vendo"}
                           </span>
                         </div>
                       </div>
                       <div className="text-[10px] font-bold text-blue-600 uppercase tracking-widest mb-1.5 leading-none">
-                        {node.type === "approved" ? "LIVE ON USER MAP" : "ADMIN REVIEW QUEUE"}
+                        {node.type === "approved" ? "LIVE ON USER MAP" : 
+                         node.type === "pending" ? "ADMIN REVIEW QUEUE" : "AUXILIARY INFRASTRUCTURE"}
                       </div>
                       <div className="flex items-center gap-1.5 text-gray-400">
                         <Navigation className="w-3 h-3" />

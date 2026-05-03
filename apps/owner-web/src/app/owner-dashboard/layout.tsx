@@ -11,6 +11,7 @@ import {
   Settings,
   Bell,
   AlertCircle,
+  Zap,
 } from 'lucide-react';
 import { useNotifications } from '@/app/contexts/NotificationContext';
 import { useAuth } from '@/app/contexts/AuthContext';
@@ -124,64 +125,67 @@ export default function DashboardLayout({
   }
 
   return (
-    <div className="h-screen bg-gray-50 flex flex-col">
-      {/* Mobile Header - Compact */}
-      <header className="bg-white border-b border-gray-200 flex-shrink-0">
-        <div className="flex items-center justify-between px-4 py-2.5">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 bg-teal-500 rounded-xl flex items-center justify-center">
-              <span className="text-white font-bold text-base">C</span>
+    <div className="h-screen bg-slate-950 text-slate-100 flex flex-col font-sans overflow-hidden">
+      {/* Mobile Header - Glassmorphic */}
+      <header className="bg-slate-900/50 backdrop-blur-md border-b border-white/5 flex-shrink-0 z-50">
+        <div className="flex items-center justify-between px-4 py-3">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 bg-gradient-to-tr from-teal-500 to-emerald-400 rounded-xl flex items-center justify-center shadow-lg shadow-teal-500/20">
+              <Zap size={20} className="text-white fill-white" />
             </div>
             <div>
-              <div className="text-xs font-bold leading-tight">CARWASH</div>
-              <div className="text-[10px] text-gray-500">Owner Dashboard</div>
+              <div className="text-sm font-black tracking-widest text-transparent bg-clip-text bg-gradient-to-r from-teal-400 to-emerald-300">NEXUS</div>
+              <div className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Owner Hub</div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-3">
             <Link
               href="/owner-dashboard/notifications"
-              className="p-2 hover:bg-gray-100 rounded-lg relative active:scale-95 transition-transform"
+              className="p-2.5 bg-white/5 hover:bg-white/10 border border-white/5 rounded-xl relative active:scale-95 transition-all"
             >
-              <Bell size={20} className="text-gray-600" />
+              <Bell size={18} className="text-slate-300" />
               {unreadCount > 0 && (
-                <span className="absolute top-1 right-1 min-w-[18px] h-[18px] bg-red-500 rounded-full flex items-center justify-center text-white text-[10px] font-bold px-1">
+                <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] bg-red-500 rounded-full flex items-center justify-center text-white text-[10px] font-bold shadow-lg shadow-red-500/30 ring-2 ring-slate-900">
                   {unreadCount}
                 </span>
               )}
             </Link>
-            <div className="w-9 h-9 bg-teal-500 rounded-full flex items-center justify-center">
-              <span className="text-white font-bold text-xs">{user?.avatar || 'IR'}</span>
+            <div className="w-10 h-10 bg-gradient-to-br from-slate-700 to-slate-800 border border-white/10 rounded-full flex items-center justify-center shadow-inner">
+              <span className="text-white font-bold text-xs tracking-wider">{user?.avatar || 'AI'}</span>
             </div>
           </div>
         </div>
       </header>
 
       {/* Main Content - Scrollable */}
-      <main className="flex-1 overflow-y-auto">
-        <div className="p-4 pb-20">
+      <main className="flex-1 overflow-y-auto bg-[radial-gradient(ellipse_at_top_right,_var(--tw-gradient-stops))] from-slate-900 via-slate-950 to-black">
+        <div className="p-4 pb-24">
           {children}
         </div>
       </main>
 
-      {/* Bottom Navigation - Fixed */}
-      <nav className="bg-white border-t border-gray-200 flex-shrink-0">
-        <div className="flex items-center justify-around px-2 py-2 pb-3">
+      {/* Bottom Navigation - Fixed Glassmorphic */}
+      <nav className="absolute bottom-0 w-full bg-slate-900/80 backdrop-blur-xl border-t border-white/10 pb-safe z-50">
+        <div className="flex items-center justify-around px-2 py-3">
           {navItems.map((item) => (
             <Link
               key={item.path}
               href={item.path}
-              className={`flex flex-col items-center gap-1 px-3 py-1.5 rounded-xl min-w-[60px] transition-all ${
+              className={`flex flex-col items-center gap-1.5 px-3 py-1.5 rounded-2xl min-w-[64px] transition-all duration-300 ${
                 isActive(item.path)
-                  ? 'text-teal-600'
-                  : 'text-gray-400'
+                  ? 'text-teal-400 scale-105'
+                  : 'text-slate-500 hover:text-slate-300'
               }`}
             >
-              <item.icon
-                size={24}
-                strokeWidth={isActive(item.path) ? 2.5 : 2}
-              />
-              <span className={`text-[10px] font-semibold ${isActive(item.path) ? 'text-teal-600' : 'text-gray-500'}`}>
+              <div className={`relative ${isActive(item.path) ? 'drop-shadow-[0_0_8px_rgba(45,212,191,0.5)]' : ''}`}>
+                <item.icon
+                  size={22}
+                  strokeWidth={isActive(item.path) ? 2.5 : 2}
+                  className={isActive(item.path) ? "text-teal-400" : ""}
+                />
+              </div>
+              <span className={`text-[9px] font-black tracking-wider uppercase ${isActive(item.path) ? 'text-teal-400' : 'text-slate-500'}`}>
                 {item.label}
               </span>
             </Link>
@@ -190,26 +194,26 @@ export default function DashboardLayout({
       </nav>
 
       {requiresShopSetup ? (
-        <div className="fixed inset-0 z-[200] bg-black/40 backdrop-blur-[1px] flex items-center justify-center p-4">
-          <div className="w-full max-w-sm bg-white rounded-2xl border border-gray-200 p-5 shadow-xl">
-            <div className="flex items-start gap-3 mb-3">
-              <div className="w-10 h-10 rounded-xl bg-amber-100 flex items-center justify-center">
-                <AlertCircle size={20} className="text-amber-600" />
+        <div className="fixed inset-0 z-[200] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-slate-900 rounded-3xl border border-white/10 p-6 shadow-2xl">
+            <div className="flex items-start gap-4 mb-6">
+              <div className="w-12 h-12 rounded-2xl bg-amber-500/20 border border-amber-500/30 flex items-center justify-center flex-shrink-0">
+                <AlertCircle size={24} className="text-amber-400" />
               </div>
               <div>
-                <h3 className="text-base font-bold text-gray-900">Shop Registration Required</h3>
-                <p className="text-xs text-gray-500 mt-1">
+                <h3 className="text-lg font-black text-white tracking-tight">Configuration Required</h3>
+                <p className="text-sm text-slate-400 mt-1 leading-relaxed">
                   {shopSetupReason === 'rejected'
                     ? 'Your previous submission was rejected. Please update your shop details and resubmit.'
-                    : 'Before using owner dashboard features, complete your shop registration first.'}
+                    : 'System requires initial parameter calibration. Complete shop setup to proceed.'}
                 </p>
               </div>
             </div>
             <button
               onClick={() => router.replace('/shop-setup')}
-              className="w-full bg-teal-600 text-white py-2.5 rounded-xl text-sm font-semibold hover:bg-teal-700 transition-colors"
+              className="w-full bg-gradient-to-r from-teal-500 to-emerald-400 text-white py-3.5 rounded-2xl text-sm font-black uppercase tracking-wider hover:from-teal-400 hover:to-emerald-300 active:scale-[0.98] transition-all shadow-lg shadow-teal-500/20"
             >
-              Continue to Shop Registration
+              Initialize Setup
             </button>
           </div>
         </div>

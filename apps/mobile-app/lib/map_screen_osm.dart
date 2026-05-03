@@ -10,6 +10,7 @@ import 'package:http/http.dart' as http;
 import 'config/backend_config.dart';
 import 'services/auth_service.dart';
 import 'dart:math' as math;
+import 'package:flutter_compass/flutter_compass.dart';
 
 
 class _BackendShopMarker {
@@ -22,6 +23,11 @@ class _BackendShopMarker {
   final String shopId;
   final int queueCount;
   final int queueCapacity;
+  final String? shopPhotoUrl;
+  final String avgRating;
+  final bool isOpen;
+  final DateTime createdAt;
+  final bool isSaved;
 
   const _BackendShopMarker({
     required this.shopName,
@@ -33,6 +39,11 @@ class _BackendShopMarker {
     this.shopId = '',
     this.queueCount = 0,
     this.queueCapacity = 0,
+    this.shopPhotoUrl,
+    this.avgRating = 'Good',
+    this.isOpen = true,
+    required this.createdAt,
+    this.isSaved = false,
   });
 
   double get queueLoad => queueCapacity > 0 ? queueCount / queueCapacity : 0.0;
@@ -47,6 +58,7 @@ class _BackendShopMarker {
 class _AddOnLayerMarker {
   final String name;
   final String type;
+  final String address;
   final double latitude;
   final double longitude;
   final String notes;
@@ -54,11 +66,29 @@ class _AddOnLayerMarker {
   const _AddOnLayerMarker({
     required this.name,
     required this.type,
+    required this.address,
     required this.latitude,
     required this.longitude,
     this.notes = '',
   });
+
+  IconData get iconData {
+    switch (type) {
+      case 'public_restroom': return LucideIcons.droplets;
+      case 'peso_vendo': return LucideIcons.monitor;
+      default: return LucideIcons.mapPin;
+    }
+  }
+
+  Color get color {
+    switch (type) {
+      case 'public_restroom': return Colors.blue;
+      case 'peso_vendo': return Colors.orange;
+      default: return Colors.grey;
+    }
+  }
 }
+
 
 class ExploreMapScreen extends StatefulWidget {
   const ExploreMapScreen({super.key});
@@ -78,15 +108,39 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
   String _distance = '';
   AnimationController? _navigationAnimationController;
   double _currentZoom = 14.0;
+  double _currentRotation = 0.0;
   Timer? _syncTimer;
   bool _isSyncing = false;
+  double _userHeading = 0.0;
+  StreamSubscription? _compassSubscription;
+  String _debugMessage = 'Initializing...';
+  String _apiUrl = '';
+  int _failCount = 0;
 
   @override
   void initState() {
     super.initState();
     _fetchMapData();
+    _setupCompass();
+    // Request location immediately on app startup
+    // This ensures location permission prompt appears right away
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _getCurrentLocation();
+      }
+    });
     _syncTimer = Timer.periodic(const Duration(seconds: 15), (_) {
       _fetchMapData();
+    });
+  }
+
+  void _setupCompass() {
+    _compassSubscription = FlutterCompass.events?.listen((event) {
+      if (event.heading != null && mounted) {
+        setState(() {
+          _userHeading = event.heading!;
+        });
+      }
     });
   }
 
@@ -94,42 +148,102 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
   void dispose() {
     _syncTimer?.cancel();
     _navigationAnimationController?.dispose();
+    _compassSubscription?.cancel();
     super.dispose();
   }
 
-  Future<void> _fetchMapData() async {
+  void _fetchMapData() {
     if (_isSyncing) return;
     _isSyncing = true;
+    _performMapSync();
+  }
+
+  Future<void> _performMapSync() async {
     try {
+      final shopsUrl = BackendConfig.getApiUrl(path: '/maps/shops');
+      final layersUrl = BackendConfig.getApiUrl(path: '/maps/layers');
+      
+      final token = await AuthService().getAuthToken();
+      final headers = {
+        'Content-Type': 'application/json',
+        if (token != null) 'Authorization': 'Bearer $token',
+      };
+
+      if (mounted) {
+        setState(() {
+          _apiUrl = shopsUrl;
+          _debugMessage = '🔄 Syncing: $shopsUrl';
+        });
+      }
+      debugPrint('[Map] 🔄 Syncing shops from $shopsUrl');
+
       // 1. Fetch Shops
       final shopResponse = await http.get(
-        Uri.parse(BackendConfig.getApiUrl(path: '/maps/shops')),
-        headers: {'Content-Type': 'application/json'},
-      );
-      
+        Uri.parse(shopsUrl),
+        headers: headers,
+      ).timeout(const Duration(seconds: 10));
+
+      debugPrint('[Map] Shops response: ${shopResponse.statusCode}');
+      if (mounted) setState(() => _debugMessage = '📡 API Status: ${shopResponse.statusCode}');
+
+      if (shopResponse.statusCode != 200) {
+        debugPrint('[Map] ❌ Shops fetch failed: ${shopResponse.body}');
+        if (mounted) {
+           setState(() => _debugMessage = '❌ HTTP ${shopResponse.statusCode}');
+           ScaffoldMessenger.of(context).showSnackBar(
+             SnackBar(content: Text('Map sync error: ${shopResponse.statusCode}'), backgroundColor: Colors.red),
+           );
+        }
+        _failCount++;
+      }
+
       // 2. Fetch Layers
       final layerResponse = await http.get(
-        Uri.parse(BackendConfig.getApiUrl(path: '/maps/layers')),
-        headers: {'Content-Type': 'application/json'},
-      );
+        Uri.parse(layersUrl),
+        headers: headers,
+      ).timeout(const Duration(seconds: 10));
+
+      debugPrint('[Map] Layers response: ${layerResponse.statusCode}');
 
       final List<_BackendShopMarker> shops = [];
       if (shopResponse.statusCode == 200) {
         final body = jsonDecode(shopResponse.body);
         final markers = (body['markers'] as List<dynamic>? ?? []);
+        
+        debugPrint('[Map] Received ${markers.length} raw markers from backend');
+
         for (final item in markers) {
-          if (item['latitude'] == null || item['longitude'] == null) continue;
+          if (item['latitude'] == null || item['longitude'] == null) {
+            debugPrint('[Map] ⚠️ Skipping shop with missing coordinates: ${item['shop_name']}');
+            continue;
+          }
+          final double lat = (item['latitude'] as num).toDouble();
+          final double lng = (item['longitude'] as num).toDouble();
+
           shops.add(_BackendShopMarker(
             shopName: item['shop_name']?.toString() ?? 'Carwash',
             shopAddress: item['shop_address']?.toString() ?? '',
-            latitude: (item['latitude'] as num).toDouble(),
-            longitude: (item['longitude'] as num).toDouble(),
+            latitude: lat,
+            longitude: lng,
             contactNumber: item['contact_number']?.toString() ?? 'N/A',
             ownerName: item['owner_name']?.toString() ?? 'Unknown',
             shopId: item['shop_id']?.toString() ?? '',
             queueCount: item['queue_count'] as int? ?? 0,
             queueCapacity: item['queue_capacity'] as int? ?? 0,
+            shopPhotoUrl: item['shop_photo_url']?.toString(),
+            avgRating: item['avg_rating']?.toString() ?? 'Good',
+            isOpen: item['is_open'] == true,
+            createdAt: DateTime.tryParse(item['created_at'] ?? '') ?? DateTime.now(),
+            isSaved: item['is_saved'] == true,
           ));
+        }
+
+        debugPrint('[Map] ✅ Processed ${shops.length} valid carwash markers');
+        if (mounted) {
+          setState(() {
+            _debugMessage = '✅ ${shops.length} shops loaded';
+            _showCarWash = true; // Ensure they are toggled on if data arrived
+          });
         }
       }
 
@@ -138,11 +252,16 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
         final body = jsonDecode(layerResponse.body);
         final markers = (body['markers'] as List<dynamic>? ?? []);
         for (final item in markers) {
+          if (item['latitude'] == null || item['longitude'] == null) continue;
+          final double lat = (item['latitude'] as num).toDouble();
+          final double lng = (item['longitude'] as num).toDouble();
+          if (lat.isNaN || lat.isInfinite || lng.isNaN || lng.isInfinite) continue;
           layers.add(_AddOnLayerMarker(
             name: item['name']?.toString() ?? '',
             type: item['marker_type']?.toString() ?? '',
-            latitude: (item['latitude'] as num).toDouble(),
-            longitude: (item['longitude'] as num).toDouble(),
+            address: item['address']?.toString() ?? '',
+            latitude: lat,
+            longitude: lng,
             notes: item['notes']?.toString() ?? '',
           ));
         }
@@ -154,12 +273,40 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
         _shopMarkers.addAll(shops);
         _layerMarkers.clear();
         _layerMarkers.addAll(layers);
+        _failCount = 0;
       });
     } catch (e) {
-      debugPrint('[Map] Sync error: $e');
+      _failCount++;
+      debugPrint('[Map] ❌ Sync error: $e');
+      if (mounted) {
+        setState(() => _debugMessage = '❌ Error: ${e.toString().split('\n').first}');
+      }
     } finally {
       _isSyncing = false;
     }
+  }
+
+
+  List<LatLng> _densifyRoutePoints(List<LatLng> points, {double maxSegmentLength = 5.0}) {
+    if (points.length < 2) return points;
+    final Distance distance = const Distance();
+    final List<LatLng> densified = [];
+
+    for (int i = 0; i < points.length - 1; i++) {
+      densified.add(points[i]);
+      final double distMeters = distance.as(LengthUnit.Meter, points[i], points[i + 1]);
+      if (distMeters > maxSegmentLength) {
+        final int numPointsToAdd = (distMeters / maxSegmentLength).floor();
+        for (int j = 1; j <= numPointsToAdd; j++) {
+          final fraction = j / (numPointsToAdd + 1);
+          final lat = points[i].latitude + (points[i + 1].latitude - points[i].latitude) * fraction;
+          final lng = points[i].longitude + (points[i + 1].longitude - points[i].longitude) * fraction;
+          densified.add(LatLng(lat, lng));
+        }
+      }
+    }
+    densified.add(points.last);
+    return densified;
   }
 
   Future<void> _fetchRoute(LatLng destination) async {
@@ -179,7 +326,8 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
         final double durationSeconds = data['routes'][0]['duration'].toDouble();
 
         setState(() {
-          _routePoints = coords.map((c) => LatLng(c[1].toDouble(), c[0].toDouble())).toList();
+          final rawPoints = coords.map((c) => LatLng(c[1].toDouble(), c[0].toDouble())).toList();
+          _routePoints = _densifyRoutePoints(rawPoints);
           _isNavigating = true;
           
           // Calculate ETA and Distance
@@ -206,14 +354,10 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
 
   void _startNavigationAnimation() {
     _navigationAnimationController?.dispose();
-    // This animation drives the "flowing dash" offset along the route line.
-    // 3 seconds per full cycle gives a smooth, soft flowing feel.
     _navigationAnimationController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 3),
-    )..addListener(() {
-        if (mounted) setState(() {});
-      })..repeat();
+    )..repeat();
   }
 
   /// Builds a list of short bright Polyline segments that "flow" along the route,
@@ -224,9 +368,25 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
     final progress = _navigationAnimationController!.value; // 0.0 → 1.0 repeating
     final total = _routePoints.length;
     
-    const int numDashes = 6;      // number of dashes on the line at once
-    const double dashLength = 0.06;  // fraction of route each dash covers
-    const double gap = 1.0 / numDashes; // spacing between dash starts
+    int numDashes = 6;      // number of dashes on the line at once
+    double dashLength = 0.06;  // fraction of route each dash covers
+    
+    // Scale dashes for short distances to prevent overlap and lag
+    if (_distance.endsWith('m')) {
+      final double dist = double.tryParse(_distance.replaceAll(' m', '')) ?? 1000;
+      if (dist < 200) {
+        numDashes = 1;
+        dashLength = 0.2;
+      } else if (dist < 500) {
+        numDashes = 2;
+        dashLength = 0.15;
+      } else if (dist < 1000) {
+        numDashes = 4;
+        dashLength = 0.1;
+      }
+    }
+
+    final double gap = 1.0 / numDashes; // spacing between dash starts
 
     final dashes = <Polyline>[];
 
@@ -261,20 +421,22 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
   Marker _buildShopMarker(_BackendShopMarker m) {
     final zoom = _currentZoom;
 
-    if (zoom < 12) {
-      // Tiny dot — not crowded at all
+    // Optimization: Skip rendering markers that are too far if we had clustering,
+    // but here we manually handle zoom levels for performance.
+    
+    if (zoom < 11.5) {
+      // Tiny dot - high performance
       return Marker(
         point: LatLng(m.latitude, m.longitude),
-        width: 14,
-        height: 14,
+        width: 12,
+        height: 12,
         child: GestureDetector(
           onTap: () => _showShopPreview(context, m),
           child: Container(
             decoration: BoxDecoration(
               color: m.loadColor,
               shape: BoxShape.circle,
-              border: Border.all(color: Colors.white, width: 2),
-              boxShadow: [BoxShadow(color: m.loadColor.withOpacity(0.4), blurRadius: 6)],
+              border: Border.all(color: Colors.white, width: 1.5),
             ),
           ),
         ),
@@ -303,22 +465,57 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
       // Full badge with label — only shown when zoomed in enough
       return Marker(
         point: LatLng(m.latitude, m.longitude),
-        width: 130,
-        height: 90,
+        width: 140,
+        height: 100,
         child: GestureDetector(
           onTap: () => _showShopPreview(context, m),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Container(
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  shape: BoxShape.circle,
-                  boxShadow: [BoxShadow(color: m.loadColor.withOpacity(0.4), blurRadius: 14, spreadRadius: 2)],
-                  border: Border.all(color: m.loadColor, width: 3),
-                ),
-                padding: const EdgeInsets.all(8),
-                child: Icon(LucideIcons.droplets, color: m.loadColor, size: 24),
+              Stack(
+                alignment: Alignment.topRight,
+                clipBehavior: Clip.none,
+                children: [
+                  Container(
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      shape: BoxShape.circle,
+                      boxShadow: [BoxShadow(color: m.loadColor.withOpacity(0.4), blurRadius: 14, spreadRadius: 2)],
+                      border: Border.all(color: m.loadColor, width: 3),
+                    ),
+                    padding: const EdgeInsets.all(8),
+                    child: Text(
+                      m.avgRating == 'Excellent' ? '🤩' : 
+                      m.avgRating == 'Good' ? '😊' : 
+                      m.avgRating == 'Fair' ? '😐' : 
+                      m.avgRating == 'Poor' ? '☹️' : '😡',
+                      style: const TextStyle(fontSize: 22),
+                    ),
+
+                  ),
+                  if (m.queueCapacity > 0)
+                    Positioned(
+                      right: -10,
+                      top: -5,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: m.loadColor,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: Colors.white, width: 1.5),
+                          boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.2), blurRadius: 4)],
+                        ),
+                        child: Text(
+                          '${m.queueCount}/${m.queueCapacity}',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
               ),
               const SizedBox(height: 4),
               Container(
@@ -342,27 +539,131 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
     }
   }
 
+  Marker _buildLayerMarker(_AddOnLayerMarker l) {
+    final zoom = _currentZoom;
+    final color = l.type == 'public_restroom' ? Colors.blue : Colors.indigo;
+
+    if (zoom < 12.5) {
+      // Small dot for layers when zoomed out
+      return Marker(
+        point: LatLng(l.latitude, l.longitude),
+        width: 10,
+        height: 10,
+        child: GestureDetector(
+          onTap: () => _showLayerPreview(context, l),
+          child: Container(
+            decoration: BoxDecoration(
+              color: color.withOpacity(0.8),
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.white, width: 1),
+            ),
+          ),
+        ),
+      );
+    } else if (zoom < 14.5) {
+      return Marker(
+        point: LatLng(l.latitude, l.longitude),
+        width: 44,
+        height: 44,
+        child: GestureDetector(
+          onTap: () => _showLayerPreview(context, l),
+          child: Container(
+            decoration: BoxDecoration(
+              color: Colors.white,
+              shape: BoxShape.circle,
+              border: Border.all(color: color, width: 2.5),
+              boxShadow: [BoxShadow(color: color.withOpacity(0.3), blurRadius: 10, spreadRadius: 1)],
+            ),
+            padding: const EdgeInsets.all(8),
+            child: Icon(l.iconData, color: color, size: 20),
+          ),
+        ),
+      );
+    } else {
+      return Marker(
+        point: LatLng(l.latitude, l.longitude),
+        width: 130,
+        height: 90,
+        child: GestureDetector(
+          onTap: () => _showLayerPreview(context, l),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  shape: BoxShape.circle,
+                  boxShadow: [BoxShadow(color: color.withOpacity(0.4), blurRadius: 14, spreadRadius: 2)],
+                  border: Border.all(color: color, width: 3),
+                ),
+                padding: const EdgeInsets.all(8),
+                child: Icon(l.iconData, color: color, size: 24),
+              ),
+              const SizedBox(height: 4),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                decoration: BoxDecoration(
+                  color: color,
+                  borderRadius: BorderRadius.circular(100),
+                  boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.15), blurRadius: 6, offset: const Offset(0, 3))],
+                ),
+                child: Text(
+                  l.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w900, letterSpacing: 0.3),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+  }
+
   void _fitRoute() {
     if (_routePoints.isEmpty) return;
     
     final bounds = LatLngBounds.fromPoints(_routePoints);
-    _mapController.fitCamera(
-      CameraFit.bounds(
-        bounds: bounds,
-        padding: const EdgeInsets.symmetric(vertical: 100, horizontal: 50),
-      ),
+    
+    final center = LatLng(
+      (bounds.north + bounds.south) / 2,
+      (bounds.east + bounds.west) / 2,
     );
+
+    final latDiff = (bounds.north - bounds.south).abs();
+    final lngDiff = (bounds.east - bounds.west).abs();
+    final maxDiff = latDiff > lngDiff ? latDiff : lngDiff;
+    
+    double destZoom = 14.0;
+    if (maxDiff > 0.5) {
+      destZoom = 10.0;
+    } else if (maxDiff > 0.1) {
+      destZoom = 11.5;
+    } else if (maxDiff > 0.05) {
+      destZoom = 13.0;
+    } else if (maxDiff > 0.02) {
+      destZoom = 14.0;
+    } else if (maxDiff > 0.005) {
+      destZoom = 15.0;
+    } else {
+      destZoom = 16.0;
+    }
+
+    // Use the smooth cinematic animation instead of snapping
+    _animatedMapMove(center, destZoom);
   }
 
   void _animatedMapMove(LatLng destLocation, double destZoom) {
-    // Create some animations, then use controller.drive() to extract their values
-    final latTween = Tween<double>(begin: _mapController.camera.center.latitude, end: destLocation.latitude);
-    final lngTween = Tween<double>(begin: _mapController.camera.center.longitude, end: destLocation.longitude);
-    final zoomTween = Tween<double>(begin: _mapController.camera.zoom, end: destZoom);
+    try {
+      // Create some animations, then use controller.drive() to extract their values
+      final latTween = Tween<double>(begin: _mapController.camera.center.latitude, end: destLocation.latitude);
+      final lngTween = Tween<double>(begin: _mapController.camera.center.longitude, end: destLocation.longitude);
+      final zoomTween = Tween<double>(begin: _mapController.camera.zoom, end: destZoom);
 
-    final controller = AnimationController(duration: const Duration(milliseconds: 1000), vsync: this);
+    final controller = AnimationController(duration: const Duration(milliseconds: 2000), vsync: this);
     // The animation determines 'how far' [0,1] along the hypothetical path we are.
-    final Animation<double> animation = CurvedAnimation(parent: controller, curve: Curves.fastOutSlowIn);
+    final Animation<double> animation = CurvedAnimation(parent: controller, curve: Curves.easeInOutCubic);
 
     controller.addListener(() {
       _mapController.move(
@@ -380,6 +681,9 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
     });
 
     controller.forward();
+    } catch (e) {
+      print('Could not animate map: $e');
+    }
   }
 
   Future<void> _getCurrentLocation() async {
@@ -421,6 +725,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
     try {
       final position = await Geolocator.getCurrentPosition(
         desiredAccuracy: LocationAccuracy.high,
+        timeLimit: const Duration(seconds: 5),
       );
       
       if (mounted) {
@@ -428,21 +733,21 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
           _currentLocation = LatLng(position.latitude, position.longitude);
           _showCarWash = true; // Ensure shops are visible
         });
-        
-        // Smooth cinematic zoom
-        _animatedMapMove(_currentLocation!, 15.5);
-        
+
+        // Auto-center on user if this is the first time we get location
+        _animatedMapMove(_currentLocation!, 15.0);
+
         // Update backend with current location
         _syncLocationToBackend(position.latitude, position.longitude);
-        
+
         // Trigger a fresh fetch to ensure data is current
         _fetchMapData();
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error getting location: $e')),
-        );
+        String msg = 'Error getting location: $e';
+        if (e is TimeoutException) msg = 'Location request timed out. Please check GPS signal.';
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
       }
     }
   }
@@ -454,22 +759,33 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
 
 
   bool _showCarWash = true;
-  bool _showPeeStations = false;
-  bool _showPisonet = false;
+  bool _showPeeStations = true;
+  bool _showPisonet = true;
+  String _activeFilter = 'All';
 
 
-  String _calculateDistance(_BackendShopMarker marker) {
-    if (_currentLocation == null) return 'Distance: --';
-    final dist = Geolocator.distanceBetween(
-      _currentLocation!.latitude,
-      _currentLocation!.longitude,
-      marker.latitude,
-      marker.longitude,
-    );
-    if (dist >= 1000) {
-      return '${(dist / 1000).toStringAsFixed(1)} KM';
+
+
+  String _calculateDistance() {
+    if (_currentLocation == null || _shopMarkers.isEmpty) return '-- KM';
+    
+    double minDistance = double.infinity;
+    for (var marker in _shopMarkers) {
+      final dist = Geolocator.distanceBetween(
+        _currentLocation!.latitude,
+        _currentLocation!.longitude,
+        marker.latitude,
+        marker.longitude,
+      );
+      if (dist < minDistance) {
+        minDistance = dist;
+      }
     }
-    return '${dist.toStringAsFixed(0)} meters';
+    
+    if (minDistance >= 1000) {
+      return '${(minDistance / 1000).toStringAsFixed(1)} KM';
+    }
+    return '${minDistance.toStringAsFixed(0)} m';
   }
 
   void _showShopPreview(BuildContext context, _BackendShopMarker marker) {
@@ -512,7 +828,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                           ClipRRect(
                             borderRadius: BorderRadius.circular(16),
                             child: Image.network(
-                              'https://images.unsplash.com/photo-1601362840469-51e4d8d58785?auto=format&fit=crop&q=80&w=400&h=200',
+                              marker.shopPhotoUrl ?? 'https://images.unsplash.com/photo-1601362840469-51e4d8d58785?auto=format&fit=crop&q=80&w=400&h=200',
                               height: 160,
                               width: double.infinity,
                               fit: BoxFit.cover,
@@ -545,44 +861,199 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                           const SizedBox(height: 8),
 
                           // Shop name
-                          Text(
-                            marker.shopName,
-                            style: const TextStyle(
-                              fontSize: 22,
-                              fontWeight: FontWeight.bold,
-                              color: Color(0xFF0F172A),
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-
-                          // Rating + Open status
                           Row(
                             children: [
-                              const Icon(LucideIcons.star, size: 14, color: Color(0xFFF59E0B)),
-                              const SizedBox(width: 4),
-                              const Text(
-                                '4.8 (120 reviews)',
-                                style: TextStyle(color: Color(0xFF64748B), fontSize: 13),
-                              ),
-                              const Spacer(),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                                decoration: BoxDecoration(
-                                  color: marker.loadColor.withOpacity(0.1),
-                                  borderRadius: BorderRadius.circular(20),
-                                ),
+                              Expanded(
                                 child: Text(
-                                  'Queue: ${marker.queueCount}/${marker.queueCapacity}',
-                                  style: TextStyle(
-                                    color: marker.loadColor,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
+                                  marker.shopName,
+                                  style: const TextStyle(
+                                    fontSize: 24,
+                                    fontWeight: FontWeight.bold,
+                                    color: Color(0xFF0F172A),
                                   ),
                                 ),
                               ),
+                              IconButton(
+                                icon: Icon(
+                                  marker.isSaved ? Icons.bookmark : Icons.bookmark_border,
+                                  color: marker.isSaved ? const Color(0xFF0D9488) : const Color(0xFF94A3B8),
+                                ),
+                                onPressed: () {
+                                  _toggleSaveShop(marker.shopId);
+                                  Navigator.pop(context); // Close sheet to refresh marker state
+                                },
+                              ),
                             ],
                           ),
-                          const SizedBox(height: 16),
+                          const SizedBox(height: 6),
+
+                          // Dynamic Rating + Reviews Section
+                          FutureBuilder<Map<String, dynamic>>(
+                            future: _fetchShopReviews(marker.shopId),
+                            builder: (context, snapshot) {
+                              if (snapshot.connectionState == ConnectionState.waiting) {
+                                return const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2));
+                              }
+                              
+                              final reviews = snapshot.data?['reviews'] as List? ?? [];
+                              final avgRating = _calculateAverageRating(reviews);
+                              
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Text(avgRating['emoji'] ?? '⭐', style: const TextStyle(fontSize: 18)),
+                                      const SizedBox(width: 6),
+                                      Expanded(
+                                        child: Text(
+                                          '${avgRating['label']} (${reviews.length} reviews)',
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(color: Color(0xFF64748B), fontSize: 13, fontWeight: FontWeight.bold),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                                        decoration: BoxDecoration(
+                                          color: marker.loadColor.withOpacity(0.1),
+                                          borderRadius: BorderRadius.circular(20),
+                                        ),
+                                        child: Text(
+                                          'Queue: ${marker.queueCount}/${marker.queueCapacity}',
+                                          style: TextStyle(
+                                            color: marker.loadColor,
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 16),
+                                  const Text('RATING DISTRIBUTION', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF94A3B8), letterSpacing: 1.2)),
+                                  const SizedBox(height: 12),
+                                  _buildRatingBar('🤩', 'Excellent', reviews.where((r) => r['emoji_rating'] == 'Excellent').length, reviews.length, const Color(0xFF0D9488)),
+                                  _buildRatingBar('😊', 'Good', reviews.where((r) => r['emoji_rating'] == 'Good').length, reviews.length, const Color(0xFF10B981)),
+                                  _buildRatingBar('😐', 'Fair', reviews.where((r) => r['emoji_rating'] == 'Fair').length, reviews.length, const Color(0xFFF59E0B)),
+                                  _buildRatingBar('☹️', 'Poor', reviews.where((r) => r['emoji_rating'] == 'Poor').length, reviews.length, const Color(0xFFF97316)),
+                                  _buildRatingBar('😡', 'Very Poor', reviews.where((r) => r['emoji_rating'] == 'Very Poor').length, reviews.length, const Color(0xFFEF4444)),
+                                  
+                                  if (reviews.isNotEmpty) ...[
+                                    const SizedBox(height: 20),
+                                    const Text('RECENT REVIEWS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF94A3B8), letterSpacing: 1.2)),
+                                    const SizedBox(height: 12),
+                                    ...reviews.take(5).map((r) => _buildReviewItem(r)),
+                                  ],
+                                ],
+                              );
+                            },
+                          ),
+                          const SizedBox(height: 24),
+
+                          // Services Section
+                          const Text('AVAILABLE SERVICES', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF94A3B8), letterSpacing: 1.2)),
+                          const SizedBox(height: 12),
+                          FutureBuilder<List<Map<String, dynamic>>>(
+                            future: _fetchShopServices(marker.shopId),
+                            builder: (context, snapshot) {
+                              if (snapshot.connectionState == ConnectionState.waiting) {
+                                return const Center(child: Padding(padding: EdgeInsets.all(8.0), child: CircularProgressIndicator(strokeWidth: 2)));
+                              }
+                              final services = snapshot.data ?? [];
+                              if (services.isEmpty) {
+                                return const Padding(
+                                  padding: EdgeInsets.symmetric(vertical: 8.0),
+                                  child: Text('No services listed yet.', style: TextStyle(color: Color(0xFF64748B), fontSize: 13, fontStyle: FontStyle.italic)),
+                                );
+                              }
+                              return Column(
+                                children: services.map((s) => Container(
+                                  margin: const EdgeInsets.only(bottom: 8),
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFF1F5F9),
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      const Icon(LucideIcons.checkCircle2, size: 16, color: Color(0xFF0D9488)),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Text(
+                                          s['service_name'] ?? 'Service',
+                                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1E293B)),
+                                        ),
+                                      ),
+                                      Text(
+                                        '₱${s['price']}',
+                                        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: Color(0xFF0D9488)),
+                                      ),
+                                    ],
+                                  ),
+                                )).toList(),
+                              );
+                            },
+                          ),
+                          const SizedBox(height: 24),
+
+                          // Operating Hours Section
+                          const Text('OPERATING HOURS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF94A3B8), letterSpacing: 1.2)),
+                          const SizedBox(height: 12),
+                          FutureBuilder<List<Map<String, dynamic>>>(
+                            future: _fetchShopHours(marker.shopId),
+                            builder: (context, snapshot) {
+                              if (snapshot.connectionState == ConnectionState.waiting) {
+                                return const Center(child: Padding(padding: EdgeInsets.all(8.0), child: CircularProgressIndicator(strokeWidth: 2)));
+                              }
+                              final hours = snapshot.data ?? [];
+                              if (hours.isEmpty) {
+                                return const Padding(
+                                  padding: EdgeInsets.symmetric(vertical: 8.0),
+                                  child: Text('Hours not set yet.', style: TextStyle(color: Color(0xFF64748B), fontSize: 13, fontStyle: FontStyle.italic)),
+                                );
+                              }
+                              
+                              final dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+                              
+                              return Container(
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFF1F5F9),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Column(
+                                  children: hours.map((h) {
+                                    final dayIdx = h['day_of_week'] ?? 0;
+                                    final dayName = dayIdx < dayNames.length ? dayNames[dayIdx] : 'Day';
+                                    final isOpen = h['is_open'] ?? false;
+                                    final openTime = h['open_time']?.toString().substring(0, 5) ?? '--:--';
+                                    final closeTime = h['close_time']?.toString().substring(0, 5) ?? '--:--';
+                                    
+                                    return Padding(
+                                      padding: const EdgeInsets.symmetric(vertical: 4),
+                                      child: Row(
+                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          Text(dayName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1E293B))),
+                                          Text(
+                                            isOpen ? '$openTime - $closeTime' : 'Closed',
+                                            style: TextStyle(
+                                              fontSize: 13, 
+                                              color: isOpen ? const Color(0xFF0D9488) : Colors.red.shade400,
+                                              fontWeight: isOpen ? FontWeight.bold : FontWeight.normal,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                  }).toList(),
+                                ),
+                              );
+                            },
+                          ),
+                          const SizedBox(height: 24),
+
 
                           // Details card
                           Container(
@@ -679,13 +1150,16 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                               elevation: 0,
                               minimumSize: const Size(double.infinity, 54),
                             ),
-                            child: const Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(LucideIcons.navigation, size: 18),
-                                SizedBox(width: 8),
-                                Text('Navigate', style: TextStyle(fontWeight: FontWeight.bold)),
-                              ],
+                            child: const FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(LucideIcons.navigation, size: 18),
+                                  SizedBox(width: 6),
+                                  Text('Navigate', style: TextStyle(fontWeight: FontWeight.bold)),
+                                ],
+                              ),
                             ),
                           ),
                         ),
@@ -736,228 +1210,656 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
     );
   }
 
+  void _showLayerPreview(BuildContext context, _AddOnLayerMarker layer) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (context) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: Container(
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(24),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withOpacity(0.12),
+                    blurRadius: 24,
+                    offset: const Offset(0, 8),
+                  ),
+                ],
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: (layer.type == 'public_restroom' ? Colors.blue : Colors.indigo).withOpacity(0.1),
+                                shape: BoxShape.circle,
+                              ),
+                              child: Icon(
+                                layer.type == 'public_restroom' ? LucideIcons.droplets : LucideIcons.monitor,
+                                color: layer.type == 'public_restroom' ? Colors.blue : Colors.indigo,
+                                size: 24,
+                              ),
+                            ),
+                            const SizedBox(width: 16),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    layer.name,
+                                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                                  ),
+                                  Text(
+                                    layer.type == 'public_restroom' ? 'Public Restroom' : 'Pisonet / Self-Service',
+                                    style: TextStyle(color: (layer.type == 'public_restroom' ? Colors.blue : Colors.indigo), fontWeight: FontWeight.w600),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 16),
+                        if (layer.address.isNotEmpty)
+                          Row(
+                            children: [
+                              const Icon(LucideIcons.mapPin, size: 16, color: Color(0xFF64748B)),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(layer.address, style: const TextStyle(color: Color(0xFF64748B))),
+                              ),
+                            ],
+                          ),
+                        if (layer.notes.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              const Icon(LucideIcons.info, size: 16, color: Color(0xFF64748B)),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(layer.notes, style: const TextStyle(color: Color(0xFF64748B))),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+                    child: ElevatedButton(
+                      onPressed: () {
+                        Navigator.pop(context);
+                        _fetchRoute(LatLng(layer.latitude, layer.longitude));
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF0D9488),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        minimumSize: const Size(double.infinity, 54),
+                        elevation: 8,
+                        shadowColor: const Color(0xFF0D9488).withOpacity(0.4),
+                      ),
+                      child: const Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(LucideIcons.navigation, color: Colors.white, size: 20),
+                          const SizedBox(width: 8),
+                          Text('Navigate Now', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<Map<String, dynamic>> _fetchShopReviews(String shopId) async {
+    try {
+      final response = await http.get(
+        Uri.parse(BackendConfig.getApiUrl(path: '/feedbacks/shop/$shopId')),
+        headers: {'Content-Type': 'application/json'},
+      );
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body);
+      }
+    } catch (e) {
+      debugPrint('Error fetching reviews: $e');
+    }
+    return {'reviews': []};
+  }
+  
+  Future<List<Map<String, dynamic>>> _fetchShopServices(String shopId) async {
+    try {
+      final response = await http.get(
+        Uri.parse(BackendConfig.getApiUrl(path: '/maps/shops/$shopId/services')),
+        headers: {'Content-Type': 'application/json'},
+      );
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        return List<Map<String, dynamic>>.from(data['services'] ?? []);
+      }
+    } catch (e) {
+      debugPrint('Error fetching services: $e');
+    }
+    return [];
+  }
+
+  Future<List<Map<String, dynamic>>> _fetchShopHours(String shopId) async {
+    try {
+      final response = await http.get(
+        Uri.parse(BackendConfig.getApiUrl(path: '/maps/shops/$shopId/hours')),
+        headers: {'Content-Type': 'application/json'},
+      );
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        return List<Map<String, dynamic>>.from(data['hours'] ?? []);
+      }
+    } catch (e) {
+      debugPrint('Error fetching hours: $e');
+    }
+    return [];
+  }
+
+  Future<void> _toggleSaveShop(String shopId) async {
+    try {
+      final token = await AuthService().getAuthToken();
+      if (token == null) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Please log in to save shops')),
+        );
+        return;
+      }
+
+      // We'll use the customers/saved-shops endpoint which we'll add to the backend
+      final url = BackendConfig.getApiUrl(path: '/customers/saved-shops/$shopId');
+      final response = await http.post(
+        Uri.parse(url),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
+      );
+
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        if (!mounted) return;
+        setState(() {
+          // Trigger a map sync to update the bookmark status
+          _fetchMapData();
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Saved shops updated!')),
+        );
+      }
+    } catch (e) {
+      debugPrint('Error saving shop: $e');
+    }
+  }
+
+  Map<String, String> _calculateAverageRating(List reviews) {
+    if (reviews.isEmpty) return {'emoji': '✨', 'label': 'New Shop'};
+    final ratings = reviews.map((r) => r['emoji_rating']?.toString() ?? 'Fair').toList();
+    final counts = <String, int>{};
+    for (var r in ratings) {
+      counts[r] = (counts[r] ?? 0) + 1;
+    }
+    final mostFrequent = counts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    String rating = mostFrequent.first.key;
+    switch (rating) {
+      case 'Excellent': return {'emoji': '🤩', 'label': 'Excellent'};
+      case 'Good': return {'emoji': '😊', 'label': 'Good'};
+      case 'Fair': return {'emoji': '😐', 'label': 'Fair'};
+      case 'Poor': return {'emoji': '☹️', 'label': 'Poor'};
+      case 'Very Poor': return {'emoji': '😡', 'label': 'Very Poor'};
+      default: return {'emoji': '✨', 'label': rating};
+    }
+
+  }
+
+  Widget _buildReviewItem(Map<String, dynamic> review) {
+    String emoji = '⭐';
+    switch (review['emoji_rating']) {
+      case 'Excellent': emoji = '🤩'; break;
+      case 'Good': emoji = '😊'; break;
+      case 'Fair': emoji = '😐'; break;
+      case 'Poor': emoji = '☹️'; break;
+      case 'Very Poor': emoji = '😡'; break;
+    }
+    final date = DateTime.tryParse(review['submitted_at'] ?? '') ?? DateTime.now();
+    final dateStr = '${date.day}/${date.month}/${date.year}';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(emoji, style: const TextStyle(fontSize: 14)),
+              const SizedBox(width: 8),
+              const Text('Customer', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF334155))),
+              const Spacer(),
+              Text(dateStr, style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8))),
+            ],
+          ),
+          const SizedBox(height: 4),
+          if (review['review_text']?.toString().isNotEmpty ?? false)
+            Text(review['review_text'], style: const TextStyle(fontSize: 13, color: Color(0xFF64748B), height: 1.4)),
+          const SizedBox(height: 8),
+          const Divider(height: 1),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRatingBar(String emoji, String label, int count, int total, Color color) {
+    double progress = total > 0 ? count / total : 0.0;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 70,
+            child: Row(
+              children: [
+                Text(emoji, style: const TextStyle(fontSize: 16)),
+                const SizedBox(width: 6),
+                Text(label, style: const TextStyle(fontSize: 10, color: Color(0xFF64748B), fontWeight: FontWeight.bold)),
+              ],
+            ),
+          ),
+          Expanded(
+            child: Container(
+              height: 10,
+              decoration: BoxDecoration(
+                color: const Color(0xFFF1F5F9),
+                borderRadius: BorderRadius.circular(5),
+              ),
+              child: FractionallySizedBox(
+                alignment: Alignment.centerLeft,
+                widthFactor: progress,
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: color,
+                    borderRadius: BorderRadius.circular(5),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          SizedBox(
+            width: 25,
+            child: Text(
+              '$count',
+              textAlign: TextAlign.right,
+              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF475569)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.white,
-      appBar: PreferredSize(
-        preferredSize: const Size.fromHeight(180),
-        child: SafeArea(
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(24, 20, 24, 0),
-                child: Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: const BoxDecoration(
-                        color: Color(0xFFF1F5F9),
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(LucideIcons.bell, size: 20, color: Color(0xFF64748B)),
-                    ),
-                    const Spacer(),
-                    const Text(
-                      'WashQueue',
-                      style: TextStyle(
-                        fontSize: 24,
-                        fontWeight: FontWeight.w900,
-                        color: Color(0xFF0D9488),
-                      ),
-                    ),
-                    const Spacer(),
-                    Container(
-                      width: 40,
-                      height: 40,
-                      decoration: const BoxDecoration(
-                        shape: BoxShape.circle,
-                        image: DecorationImage(
-                          image: NetworkImage('https://i.pravatar.cc/150?u=juan'),
-                          fit: BoxFit.cover,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 20),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF1F5F9),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: const TextField(
-                          style: TextStyle(color: Color(0xFF0F172A)),
-                          decoration: InputDecoration(
-                            hintText: 'Search premium shops...',
-                            hintStyle: TextStyle(color: Color(0xFF94A3B8), fontWeight: FontWeight.bold),
-                            prefixIcon: Icon(LucideIcons.search, size: 20, color: Color(0xFF94A3B8)),
-                            border: InputBorder.none,
-                            contentPadding: EdgeInsets.symmetric(vertical: 15),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Container(
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF0D9488),
-                        borderRadius: BorderRadius.circular(15),
-                      ),
-                      child: IconButton(
-                        icon: const Icon(LucideIcons.layers, color: Colors.white),
-                        onPressed: () => _showLayerPicker(context),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
       body: Stack(
         children: [
-          FlutterMap(
-            mapController: _mapController,
-            options: MapOptions(
-              initialCenter: const LatLng(10.665, 122.953),
-              initialZoom: 14.0,
-              onMapEvent: (event) {
-                if (event is MapEventMove || event is MapEventScrollWheelZoom) {
-                  final newZoom = _mapController.camera.zoom;
-                  if ((newZoom - _currentZoom).abs() > 0.2) {
-                    setState(() => _currentZoom = newZoom);
+          // Full-screen Map Base Layer
+          Positioned.fill(
+            child: FlutterMap(
+              mapController: _mapController,
+              options: MapOptions(
+                initialCenter: const LatLng(10.3157, 122.9922),
+                initialZoom: 9.0,
+                minZoom: 2.0,
+                maxZoom: 18.0,
+                onMapEvent: (event) {
+                  if (event is MapEventMove || event is MapEventScrollWheelZoom || event is MapEventRotate) {
+                    final newZoom = _mapController.camera.zoom;
+                    final newRotation = _mapController.camera.rotation;
+                    
+                    bool needsUpdate = false;
+                    if ((newZoom - _currentZoom).abs() > 0.2) {
+                      _currentZoom = newZoom;
+                      needsUpdate = true;
+                    }
+                    if ((newRotation - _currentRotation).abs() > 1.0) {
+                      _currentRotation = newRotation;
+                      needsUpdate = true;
+                    }
+                    
+                    if (needsUpdate && mounted) {
+                      setState(() {});
+                    }
                   }
-                }
-              },
-              interactionOptions: const InteractionOptions(
-                flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
+                },
+                interactionOptions: const InteractionOptions(
+                  flags: InteractiveFlag.all,
+                ),
               ),
-            ),
-            children: [
-              TileLayer(
-                urlTemplate: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
-                subdomains: const ['a', 'b', 'c', 'd'],
-                userAgentPackageName: 'com.example.mobile_app_flutter',
-                tileDisplay: const TileDisplay.fadeIn(duration: Duration(milliseconds: 300)),
-                keepBuffer: 2,
-              ),
-              // Base route line (static, soft)
-              if (_isNavigating && _routePoints.isNotEmpty)
-                PolylineLayer<Object>(
-                  polylines: [
-                    Polyline(
-                      points: _routePoints,
-                      strokeWidth: 8,
-                      color: const Color(0xFF0D9488).withOpacity(0.18),
-                      borderColor: const Color(0xFF0D9488).withOpacity(0.5),
-                      borderStrokeWidth: 2,
-                      strokeCap: StrokeCap.round,
+              children: [
+                TileLayer(
+                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                  userAgentPackageName: 'com.example.mobile_app_flutter',
+                  tileDisplay: const TileDisplay.fadeIn(duration: Duration(milliseconds: 200)),
+                  keepBuffer: 3,
+                  retinaMode: false, // Set to false for significantly better performance on mid-range devices
+                  tileBuilder: (context, widget, tile) {
+                    return RepaintBoundary(
+                      child: ColorFiltered(
+                        colorFilter: const ColorFilter.matrix([
+                          0.33, 0.33, 0.33, 0, -10,
+                          0.33, 0.33, 0.33, 0, 10,
+                          0.33, 0.33, 0.33, 0, 20,
+                          0, 0, 0, 0.7, 0,
+                        ]),
+                        child: widget,
+                      ),
+                    );
+                  },
+                ),
+
+                // Base route line (static, soft)
+                if (_isNavigating && _routePoints.isNotEmpty)
+                  PolylineLayer<Object>(
+                    polylines: [
+                      Polyline(
+                        points: _routePoints,
+                        strokeWidth: 8,
+                        color: const Color(0xFF0D9488).withOpacity(0.18),
+                        borderColor: const Color(0xFF0D9488).withOpacity(0.5),
+                        borderStrokeWidth: 2,
+                        strokeCap: StrokeCap.round,
+                      ),
+                    ],
+                  ),
+                // Flowing animated dashes on top of the route
+                if (_isNavigating && _routePoints.isNotEmpty && _navigationAnimationController != null)
+                  AnimatedBuilder(
+                    animation: _navigationAnimationController!,
+                    builder: (context, child) {
+                      return PolylineLayer<Object>(
+                        polylines: _buildFlowingDashes(),
+                      );
+                    },
+                  ),
+                if (_currentLocation != null)
+                  MarkerLayer(
+                    markers: [
+                      Marker(
+                        point: _currentLocation!,
+                        width: 120,
+                        height: 120,
+                        child: _UserLocationMarker(heading: _userHeading),
+                      ),
+                    ],
+                  ),
+                  RepaintBoundary(
+                    child: MarkerLayer(
+                      markers: [
+                        if (_showCarWash)
+                          ..._shopMarkers.where((m) {
+                            if (_activeFilter == 'All') return true;
+                            if (_activeFilter == 'Open now') return m.isOpen;
+                            if (_activeFilter == 'New') {
+                              final sevenDaysAgo = DateTime.now().subtract(const Duration(days: 7));
+                              return m.createdAt.isAfter(sevenDaysAgo);
+                            }
+                            if (_activeFilter == 'Saved') return m.isSaved;
+                            return true;
+                          }).map((m) => _buildShopMarker(m)),
+
+                        if (_showPeeStations)
+                          ..._layerMarkers.where((l) => l.type == 'public_restroom').map((l) => _buildLayerMarker(l)),
+
+                        if (_showPisonet)
+                          ..._layerMarkers.where((l) => l.type == 'peso_vendo').map((l) => _buildLayerMarker(l)),
+                      ],
+                      rotate: false,
                     ),
-                  ],
-                ),
-              // Flowing animated dashes on top of the route
-              if (_isNavigating && _routePoints.isNotEmpty && _navigationAnimationController != null)
-                PolylineLayer<Object>(
-                  polylines: _buildFlowingDashes(),
-                ),
-              if (_currentLocation != null)
-                MarkerLayer(
-                  markers: [
-                    Marker(
-                      point: _currentLocation!,
-                      width: 40,
-                      height: 40,
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: Colors.blue.withOpacity(0.2),
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(
-                          LucideIcons.navigation,
-                          color: Colors.blue,
-                          size: 24,
+                  ),
+
+              ],
+            ),
+          ),
+
+
+
+          // Floating Top UI Overlay
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: SafeArea(
+              child: Column(
+              children: [
+                // 1. Header Row (Logo, Notifications, Profile)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 10, 24, 0),
+                  child: Row(
+                    children: [
+                      GestureDetector(
+                        onTap: () {
+                          // Notification logic here
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            shape: BoxShape.circle,
+                            boxShadow: const [
+                              BoxShadow(color: Color(0x1A000000), blurRadius: 10, offset: Offset(0, 4)),
+                            ],
+                          ),
+                          child: const Icon(LucideIcons.bell, size: 20, color: Color(0xFF64748B)),
                         ),
                       ),
-                    ),
-                  ],
+                      const Expanded(
+                        child: Text(
+                          'WashQueue',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 24,
+                            fontWeight: FontWeight.w900,
+                            color: Color(0xFF0D9488),
+                            shadows: [
+                              Shadow(color: Colors.white, blurRadius: 10),
+                            ],
+                          ),
+                        ),
+                      ),
+                      Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 2),
+                          boxShadow: [
+                            BoxShadow(color: Colors.black.withOpacity(0.1), blurRadius: 10, offset: const Offset(0, 4)),
+                          ],
+                          image: const DecorationImage(
+                            image: NetworkImage('https://i.pravatar.cc/150?u=juan'),
+                            fit: BoxFit.cover,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              MarkerLayer(
-                markers: [
-                  if (_showCarWash)
-                    ..._shopMarkers.map(
-                      (m) => _buildShopMarker(m),
+                
+                const SizedBox(height: 20),
+
+                // 2. Search & Layers Row
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(20),
+                            boxShadow: const [
+                              BoxShadow(color: Color(0x1A000000), blurRadius: 10, offset: Offset(0, 4)),
+                            ],
+                          ),
+                          child: const TextField(
+                            style: TextStyle(color: Color(0xFF0F172A)),
+                            decoration: InputDecoration(
+                              hintText: 'Search premium shops...',
+                              hintStyle: TextStyle(color: Color(0xFF94A3B8), fontWeight: FontWeight.bold),
+                              prefixIcon: Icon(LucideIcons.search, size: 20, color: Color(0xFF94A3B8)),
+                              border: InputBorder.none,
+                              contentPadding: EdgeInsets.symmetric(vertical: 15),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      GestureDetector(
+                        onTap: () => _showLayerPicker(context),
+                        child: Container(
+                          height: 52,
+                          width: 52,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0D9488),
+                            borderRadius: BorderRadius.circular(15),
+                            boxShadow: [
+                              BoxShadow(color: const Color(0xFF0D9488).withOpacity(0.3), blurRadius: 15, offset: const Offset(0, 8)),
+                            ],
+                          ),
+                          child: const Icon(LucideIcons.layers, color: Colors.white),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                
+                const SizedBox(height: 16),
+
+                // 3. Filter Pills Row
+                SizedBox(
+                  height: 45,
+                  child: ListView(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    scrollDirection: Axis.horizontal,
+                    children: [
+                      _FilterPill(
+                        label: 'All', 
+                        isActive: _activeFilter == 'All',
+                        onTap: () => setState(() => _activeFilter = 'All'),
+                      ),
+                      _FilterPill(
+                        label: 'Open now', 
+                        isActive: _activeFilter == 'Open now',
+                        onTap: () => setState(() => _activeFilter = 'Open now'),
+                      ),
+                      _FilterPill(
+                        label: 'New', 
+                        isActive: _activeFilter == 'New',
+                        onTap: () => setState(() => _activeFilter = 'New'),
+                      ),
+                      _FilterPill(
+                        label: 'Saved', 
+                        isActive: _activeFilter == 'Saved',
+                        onTap: () => setState(() => _activeFilter = 'Saved'),
+                      ),
+
+                    ],
+                  ),
+                ),
+                
+                // Navigation Overlay (Moved below filters)
+                if (_isNavigating)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0F172A).withOpacity(0.95),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: Colors.white12),
+                        boxShadow: const [
+                          BoxShadow(color: Colors.black45, blurRadius: 20, offset: Offset(0, 10)),
+                        ],
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF0D9488),
+                              borderRadius: BorderRadius.circular(12),
+                              boxShadow: [BoxShadow(color: const Color(0xFF0D9488).withOpacity(0.4), blurRadius: 10)],
+                            ),
+                            child: const Icon(LucideIcons.navigation, color: Colors.white, size: 20),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Text(
+                                  'EN ROUTE TO SHOP',
+                                  style: TextStyle(color: Colors.tealAccent, fontSize: 10, fontStyle: FontStyle.italic, fontWeight: FontWeight.w900, letterSpacing: 2),
+                                ),
+                                  Flexible(
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      alignment: Alignment.centerLeft,
+                                      child: Row(
+                                        children: [
+                                          Text(_eta, style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w900)),
+                                          const SizedBox(width: 8),
+                                          const Text('•', style: TextStyle(color: Colors.white30)),
+                                          const SizedBox(width: 8),
+                                          Text(_distance, style: const TextStyle(color: Colors.white70, fontSize: 14, fontWeight: FontWeight.bold)),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            icon: const Icon(LucideIcons.x, color: Colors.white24, size: 20),
+                            onPressed: () {
+                              setState(() {
+                                _isNavigating = false;
+                                _routePoints = [];
+                                _navigationAnimationController?.stop();
+                              });
+                            },
+                          ),
+                        ],
+                      ),
                     ),
-
-                  if (_showPeeStations)
-                    ..._layerMarkers.where((l) => l.type == 'public_restroom').map(
-                          (l) => Marker(
-                            point: LatLng(l.latitude, l.longitude),
-                            width: 100,
-                            height: 60,
-                            child: Column(
-                              children: [
-                                const Icon(LucideIcons.droplets, color: Colors.blue, size: 24),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white,
-                                    borderRadius: BorderRadius.circular(4),
-                                    border: Border.all(color: Colors.blue.withOpacity(0.5)),
-                                  ),
-                                  child: Text(
-                                    l.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontSize: 8, fontWeight: FontWeight.bold, color: Colors.blue),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-
-                  if (_showPisonet)
-                    ..._layerMarkers.where((l) => l.type == 'peso_vendo').map(
-                          (l) => Marker(
-                            point: LatLng(l.latitude, l.longitude),
-                            width: 100,
-                            height: 60,
-                            child: Column(
-                              children: [
-                                const Icon(LucideIcons.monitor, color: Colors.indigo, size: 24),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white,
-                                    borderRadius: BorderRadius.circular(4),
-                                    border: Border.all(color: Colors.indigo.withOpacity(0.5)),
-                                  ),
-                                  child: Text(
-                                    l.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontSize: 8, fontWeight: FontWeight.bold, color: Colors.indigo),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-
-                  // No extra markers needed; flow is handled by PolylineLayer above
-                ],
-                rotate: false,
-              ),
-            ],
+                  ),
+              ],
+            ),
+          ),
           ),
           
           // Show My Location Button
@@ -968,29 +1870,34 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
               onPressed: _getCurrentLocation,
               backgroundColor: Colors.white,
               mini: true,
+              heroTag: 'locate_btn',
               child: const Icon(LucideIcons.locate, color: Color(0xFF0D9488)),
             ),
           ),
-          
-          // Filter Pills
-          Positioned(
-            top: 16,
-            left: 0,
-            right: 0,
-            child: SizedBox(
-              height: 45,
-              child: ListView(
-                padding: const EdgeInsets.symmetric(horizontal: 24),
-                scrollDirection: Axis.horizontal,
-                children: const [
-                  _FilterPill(label: 'All', isActive: true),
-                  _FilterPill(label: 'Open now'),
-                  _FilterPill(label: 'New'),
-                  _FilterPill(label: 'Saved'),
-                ],
+
+          // Compass Reset Button (Only shows when rotated)
+          if (_currentRotation != 0)
+            Positioned(
+              bottom: 155,
+              right: 24,
+              child: FloatingActionButton(
+                onPressed: () {
+                  _mapController.rotate(0);
+                  setState(() => _currentRotation = 0);
+                },
+                backgroundColor: Colors.white,
+                mini: true,
+                heroTag: 'compass_btn',
+                child: Transform.rotate(
+                  angle: -_currentRotation * (math.pi / 180),
+                  child: const Icon(LucideIcons.compass, color: Color(0xFF0D9488)),
+                ),
               ),
             ),
-          ),
+
+
+
+
           
           // Distance Info Bottom
           Positioned(
@@ -1024,7 +1931,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                   Text(
                     _shopMarkers.isEmpty || _currentLocation == null 
                         ? '-- KM' 
-                        : _calculateDistance(_shopMarkers.first),
+                        : _calculateDistance(),
                     style: const TextStyle(
                       fontWeight: FontWeight.w900,
                       fontSize: 14,
@@ -1037,70 +1944,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
             ),
           ),
           
-          // Navigation Overlay
-          if (_isNavigating)
-            Positioned(
-              top: 16,
-              left: 24,
-              right: 24,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF0F172A).withOpacity(0.95),
-                  borderRadius: BorderRadius.circular(24),
-                  border: Border.all(color: Colors.white12),
-                  boxShadow: [
-                    BoxShadow(color: Colors.black45, blurRadius: 30, offset: const Offset(0, 15)),
-                  ],
-                ),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 48,
-                      height: 48,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF0D9488),
-                        borderRadius: BorderRadius.circular(16),
-                        boxShadow: [BoxShadow(color: const Color(0xFF0D9488).withOpacity(0.4), blurRadius: 15)],
-                      ),
-                      child: const Icon(LucideIcons.navigation, color: Colors.white, size: 24),
-                    ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Text(
-                            'EN ROUTE TO SHOP',
-                            style: TextStyle(color: Colors.tealAccent, fontSize: 10, fontStyle: FontStyle.italic, fontWeight: FontWeight.w900, letterSpacing: 2),
-                          ),
-                          Row(
-                            children: [
-                              Text(_eta, style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w900)),
-                              const SizedBox(width: 8),
-                              const Text('•', style: TextStyle(color: Colors.white30)),
-                              const SizedBox(width: 8),
-                              Text(_distance, style: const TextStyle(color: Colors.white70, fontSize: 16, fontWeight: FontWeight.bold)),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                    IconButton(
-                      icon: const Icon(LucideIcons.x, color: Colors.white24, size: 20),
-                      onPressed: () {
-                        setState(() {
-                          _isNavigating = false;
-                          _routePoints = [];
-                          _navigationAnimationController?.stop();
-                        });
-                      },
-                    ),
-                  ],
-                ),
-              ),
-            ),
+
         ],
       ),
     );
@@ -1137,8 +1981,8 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                   const SizedBox(height: 24),
                   _LayerToggle(
                     title: 'Car Wash Businesses',
-                    subtitle: 'Primary booking-enabled locations',
-                    icon: LucideIcons.car,
+                    subtitle: 'Full-service shops',
+                    icon: Icons.local_car_wash,
                     value: _showCarWash,
                     onChanged: (val) {
                       setModalState(() => _showCarWash = val);
@@ -1148,7 +1992,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                   _LayerToggle(
                     title: 'Public Pee Stations',
                     subtitle: 'Visibility only',
-                    icon: LucideIcons.droplets,
+                    icon: Icons.wc,
                     value: _showPeeStations,
                     onChanged: (val) {
                       setModalState(() => _showPeeStations = val);
@@ -1156,8 +2000,8 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                     },
                   ),
                   _LayerToggle(
-                    title: 'Pisonet / Self-Service',
-                    subtitle: 'Add-on map layers',
+                    title: 'Peso Vendo / Self-Service',
+                    subtitle: 'Coin-operated carwash',
                     icon: LucideIcons.monitor,
                     value: _showPisonet,
                     onChanged: (val) {
@@ -1165,6 +2009,8 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                       setState(() => _showPisonet = val);
                     },
                   ),
+
+
                   const SizedBox(height: 16),
                 ],
               ),
@@ -1193,82 +2039,184 @@ class _LayerToggle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 20),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF1F5F9),
-              borderRadius: BorderRadius.circular(12),
+    return InkWell(
+      onTap: () => onChanged(!value),
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF1F5F9),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(icon, color: const Color(0xFF0D9488), size: 24),
             ),
-            child: Icon(icon, color: const Color(0xFF0D9488), size: 24),
-          ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF0F172A),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF0F172A),
+                    ),
                   ),
-                ),
-                Text(
-                  subtitle,
-                  style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
-                ),
-              ],
+                  Text(
+                    subtitle,
+                    style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                  ),
+                ],
+              ),
             ),
-          ),
-          Switch(
-            value: value,
-            activeColor: const Color(0xFF0D9488),
-            onChanged: onChanged,
-          ),
-        ],
+            Switch(
+              value: value,
+              activeColor: const Color(0xFF0D9488),
+              onChanged: onChanged,
+            ),
+          ],
+        ),
       ),
     );
+
   }
 }
 
 class _FilterPill extends StatelessWidget {
   final String label;
   final bool isActive;
+  final VoidCallback onTap;
 
-  const _FilterPill({required this.label, this.isActive = false});
+  const _FilterPill({
+    required this.label, 
+    this.isActive = false,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(right: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 20),
-      decoration: BoxDecoration(
-        color: isActive ? const Color(0xFF0D9488) : Colors.white,
-        borderRadius: BorderRadius.circular(100),
-        border: Border.all(
-          color: isActive ? const Color(0xFF0D9488) : const Color(0xFFE2E8F0),
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        margin: const EdgeInsets.only(right: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        decoration: BoxDecoration(
+          color: isActive ? const Color(0xFF0D9488) : Colors.white,
+          borderRadius: BorderRadius.circular(100),
+          border: Border.all(
+            color: isActive ? const Color(0xFF0D9488) : const Color(0xFFE2E8F0),
+          ),
+          boxShadow: isActive ? [
+            BoxShadow(
+              color: const Color(0xFF0D9488).withOpacity(0.3),
+              blurRadius: 10,
+              offset: const Offset(0, 4),
+            )
+          ] : null,
         ),
-        boxShadow: isActive ? [
-          BoxShadow(
-            color: const Color(0xFF0D9488).withOpacity(0.3),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          )
-        ] : null,
-      ),
-      child: Center(
-        child: Text(
-          label,
-          style: TextStyle(
-            color: isActive ? Colors.white : const Color(0xFF64748B),
-            fontWeight: FontWeight.w900,
+        child: Center(
+          child: Text(
+            label,
+            style: TextStyle(
+              color: isActive ? Colors.white : const Color(0xFF64748B),
+              fontWeight: FontWeight.w900,
+            ),
           ),
         ),
       ),
+    );
+  }
+}
+
+
+class _UserLocationMarker extends StatefulWidget {
+  final double heading;
+  const _UserLocationMarker({required this.heading});
+
+  @override
+  State<_UserLocationMarker> createState() => _UserLocationMarkerState();
+}
+
+class _UserLocationMarkerState extends State<_UserLocationMarker> with SingleTickerProviderStateMixin {
+  late AnimationController _pulseController;
+
+  @override
+  void initState() {
+    super.initState();
+    _pulseController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 2),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _pulseController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      alignment: Alignment.center,
+      clipBehavior: Clip.none,
+      children: [
+        // 1. Core Blue Dot Pulse
+        ScaleTransition(
+          scale: Tween(begin: 1.0, end: 2.2).animate(
+            CurvedAnimation(parent: _pulseController, curve: Curves.easeOut),
+          ),
+          child: FadeTransition(
+            opacity: Tween(begin: 0.5, end: 0.0).animate(
+              CurvedAnimation(parent: _pulseController, curve: Curves.easeOut),
+            ),
+            child: Container(
+              width: 18,
+              height: 18,
+              decoration: const BoxDecoration(
+                color: Colors.blue,
+                shape: BoxShape.circle,
+              ),
+            ),
+          ),
+        ),
+        // 2. Directional Arrow (Rotated)
+        Transform.rotate(
+          angle: widget.heading * (math.pi / 180),
+          child: Transform.translate(
+            offset: const Offset(0, -16),
+            child: const Icon(
+              Icons.arrow_drop_up,
+              size: 32,
+              color: Colors.blue,
+              shadows: [
+                Shadow(color: Colors.white, blurRadius: 4),
+              ],
+            ),
+          ),
+        ),
+        // 3. Core Blue Dot
+        Container(
+          width: 16,
+          height: 16,
+          decoration: BoxDecoration(
+            color: Colors.blue,
+            shape: BoxShape.circle,
+            border: Border.all(color: Colors.white, width: 3),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.blue.withOpacity(0.5),
+                blurRadius: 8,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

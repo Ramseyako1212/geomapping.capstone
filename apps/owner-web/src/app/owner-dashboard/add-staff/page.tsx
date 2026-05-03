@@ -59,6 +59,8 @@ export default function AddStaffPage() {
     addStaff({
       ...formData,
       avatar: formData.name.split(' ').map(n => n[0]).join('').toUpperCase(),
+      is_active: true,
+      productivity_score: 0,
     });
 
     toast.success(`${formData.name} added successfully!`);

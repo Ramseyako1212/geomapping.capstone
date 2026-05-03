@@ -8,15 +8,21 @@ const router = Router();
 
 // ── Helper: resolve the owner's shop and its business chain ──
 async function getOwnerShopData(user_id: string) {
-  const { data: ownerProfile } = await supabase
+  console.log(`[Diagnostic] Resolving shop for user_id: ${user_id}`);
+  
+  const { data: ownerProfile, error: ownerError } = await supabase
     .from('owner_profile')
     .select('owner_id, full_name, contact_number')
     .eq('user_id', user_id)
     .maybeSingle();
 
-  if (!ownerProfile) return null;
+  if (ownerError) console.error(`[Diagnostic] owner_profile error:`, ownerError);
+  if (!ownerProfile) {
+    console.warn(`[Diagnostic] No owner_profile found for user_id: ${user_id}`);
+    return null;
+  }
 
-  const { data: business } = await supabase
+  const { data: business, error: businessError } = await supabase
     .from('approved_business_records')
     .select('business_id')
     .eq('owner_id', ownerProfile.owner_id)
@@ -24,16 +30,25 @@ async function getOwnerShopData(user_id: string) {
     .limit(1)
     .maybeSingle();
 
-  if (!business) return null;
+  if (businessError) console.error(`[Diagnostic] approved_business_records error:`, businessError);
+  if (!business) {
+    console.warn(`[Diagnostic] No approved business record found for owner_id: ${ownerProfile.owner_id}`);
+    return null;
+  }
 
-  const { data: shop } = await supabase
+  const { data: shop, error: shopError } = await supabase
     .from('shop_profiles')
     .select('*')
     .eq('business_id', business.business_id)
     .maybeSingle();
 
-  if (!shop) return null;
+  if (shopError) console.error(`[Diagnostic] shop_profiles error:`, shopError);
+  if (!shop) {
+    console.warn(`[Diagnostic] No shop_profile found for business_id: ${business.business_id}`);
+    return null;
+  }
 
+  console.log(`[Diagnostic] Success! Resolved Shop: ${shop.shop_name} (${shop.shop_id})`);
   return { ownerProfile, business, shop };
 }
 
@@ -410,11 +425,13 @@ router.get(
         shop_id: ctx.shop.shop_id,
         shop_name: ctx.shop.shop_name,
         queue_capacity: ctx.shop.queue_capacity,
+        washing_bays: ctx.shop.washing_bays ?? 1,
         rules_description: ctx.shop.rules_description,
         grants_reward_points: ctx.shop.grants_reward_points,
         accepts_point_redemption: ctx.shop.accepts_point_redemption,
-        points_per_service: ctx.shop.points_per_service,
         min_points_for_redemption: ctx.shop.min_points_for_redemption,
+        reward_type: ctx.shop.reward_type ?? 'points',
+        reward_value: ctx.shop.reward_value ?? 10,
       };
 
       res.json({ settings });
@@ -439,17 +456,24 @@ router.put(
 
       const {
         queue_capacity,
+        washing_bays,
         rules_description,
         grants_reward_points,
         accepts_point_redemption,
-        points_per_service,
         min_points_for_redemption,
+        reward_type,
+        reward_value,
       } = req.body;
 
       const updates: any = { updated_at: new Date().toISOString() };
 
       if (queue_capacity !== undefined) {
         updates.queue_capacity = queue_capacity === null ? null : Number(queue_capacity);
+      }
+      if (washing_bays !== undefined) {
+        const bays = Number(washing_bays);
+        if (bays < 1) return res.status(400).json({ error: 'washing_bays must be at least 1' });
+        updates.washing_bays = bays;
       }
       if (rules_description !== undefined) {
         updates.rules_description = rules_description?.trim() || null;
@@ -460,15 +484,19 @@ router.put(
       if (accepts_point_redemption !== undefined) {
         updates.accepts_point_redemption = Boolean(accepts_point_redemption);
       }
-      if (points_per_service !== undefined) {
-        const pts = Number(points_per_service);
-        if (pts < 0) return res.status(400).json({ error: 'points_per_service cannot be negative' });
-        updates.points_per_service = pts;
-      }
       if (min_points_for_redemption !== undefined) {
         const minPts = Number(min_points_for_redemption);
         if (minPts < 0) return res.status(400).json({ error: 'min_points_for_redemption cannot be negative' });
         updates.min_points_for_redemption = minPts;
+      }
+      if (reward_type !== undefined) {
+        if (!['points', 'percent'].includes(reward_type)) {
+          return res.status(400).json({ error: 'reward_type must be points or percent' });
+        }
+        updates.reward_type = reward_type;
+      }
+      if (reward_value !== undefined) {
+        updates.reward_value = Number(reward_value);
       }
 
       const { data, error } = await supabase

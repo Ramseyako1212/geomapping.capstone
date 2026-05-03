@@ -1,6 +1,8 @@
 import { Router, Request, Response } from 'express';
 import supabase from '../config/supabase';
 import { authMiddleware } from '../middleware/auth';
+import { validateRequest } from '../middleware/validation';
+import { OwnerProfileSchema, ShopRegistrationSchema, UpdateShopLocationSchema } from '../validators/schemas';
 
 const router = Router();
 
@@ -9,13 +11,23 @@ const isValidCoordinate = (value: any, min: number, max: number) => {
   return Number.isFinite(parsed) && parsed >= min && parsed <= max;
 };
 
+const isValidUrl = (url: any) => {
+  if (typeof url !== 'string') return false;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+};
+
 const normalizeContactNumber = (contactNumber: string) => contactNumber.trim();
 
 /**
  * POST /api/owners/profile
  * Create or update owner profile
  */
-router.post('/profile', authMiddleware, async (req: Request, res: Response) => {
+router.post('/profile', authMiddleware, validateRequest(OwnerProfileSchema), async (req: Request, res: Response) => {
   try {
     const { full_name, phone, contact_number } = req.body;
     const user_id = req.user?.user_id;
@@ -80,7 +92,7 @@ router.post('/profile', authMiddleware, async (req: Request, res: Response) => {
  * POST /api/owners/shop-registration
  * Create (or refresh) owner shop registration for admin approval
  */
-router.post('/shop-registration', authMiddleware, async (req: Request, res: Response) => {
+router.post('/shop-registration', authMiddleware, validateRequest(ShopRegistrationSchema), async (req: Request, res: Response) => {
   try {
     const user_id = req.user?.user_id;
     const role = req.user?.role;
@@ -91,23 +103,34 @@ router.post('/shop-registration', authMiddleware, async (req: Request, res: Resp
       longitude,
       contact_number,
       phone,
+      queue_capacity,
       business_permit_url,
+      personal_id_type,
+      personal_id_front_url,
+      personal_id_back_url,
+      shop_photo_url,
     } = req.body;
 
-    const normalizedContact = normalizeContactNumber(contact_number ?? phone ?? '');
+    const normalizedContact = contact_number ?? phone ?? '';
 
-    if (!user_id || !role) {
-      return res.status(401).json({ error: 'Unauthorized' });
+    if (!business_permit_url || !personal_id_front_url || !personal_id_back_url) {
+      return res.status(400).json({ error: 'Missing required document URLs (Business Permit, ID Front, ID Back)' });
+    }
+
+    if (!isValidUrl(business_permit_url) || !isValidUrl(personal_id_front_url) || !isValidUrl(personal_id_back_url)) {
+      return res.status(400).json({ error: 'Invalid document URLs provided. Must be valid HTTP/HTTPS URLs.' });
+    }
+
+    // Diagnostics for shop registration
+    console.log(`[Diagnostic] Processing shop registration for user ${user_id}`);
+    console.log(`[Diagnostic] shop_name: ${shop_name}, queue_capacity: ${queue_capacity || 'NOT PROVIDED'}`);
+
+    if (queue_capacity !== undefined && (isNaN(Number(queue_capacity)) || Number(queue_capacity) <= 0)) {
+      return res.status(400).json({ error: 'queue_capacity must be a positive number' });
     }
 
     if (role !== 'owner') {
       return res.status(403).json({ error: 'Only owners can register shops' });
-    }
-
-    if (!shop_name || !shop_address || !normalizedContact) {
-      return res.status(400).json({
-        error: 'shop_name, shop_address, and contact_number are required',
-      });
     }
 
     if (!isValidCoordinate(latitude, -90, 90) || !isValidCoordinate(longitude, -180, 180)) {
@@ -152,7 +175,11 @@ router.post('/shop-registration', authMiddleware, async (req: Request, res: Resp
           latitude: Number(latitude),
           longitude: Number(longitude),
           contact_number: normalizedContact,
-          business_permit_url: business_permit_url || null,
+          business_permit_url: business_permit_url,
+          personal_id_type: personal_id_type,
+          personal_id_front_url: personal_id_front_url,
+          personal_id_back_url: personal_id_back_url,
+          shop_photo_url: shop_photo_url || null,
           status: 'pending',
           review_notes: null,
         })
@@ -175,7 +202,11 @@ router.post('/shop-registration', authMiddleware, async (req: Request, res: Resp
             latitude: Number(latitude),
             longitude: Number(longitude),
             contact_number: normalizedContact,
-            business_permit_url: business_permit_url || null,
+            business_permit_url: business_permit_url,
+            personal_id_type: personal_id_type,
+            personal_id_front_url: personal_id_front_url,
+            personal_id_back_url: personal_id_back_url,
+            shop_photo_url: shop_photo_url || null,
             status: 'pending',
           },
         ])
@@ -257,7 +288,7 @@ router.get('/shop-registration', authMiddleware, async (req: Request, res: Respo
  * PUT /api/owners/shop-location
  * Keep map data in sync by updating pending registration or approved shop profile.
  */
-router.put('/shop-location', authMiddleware, async (req: Request, res: Response) => {
+router.put('/shop-location', authMiddleware, validateRequest(UpdateShopLocationSchema), async (req: Request, res: Response) => {
   try {
     const user_id = req.user?.user_id;
     const role = req.user?.role;

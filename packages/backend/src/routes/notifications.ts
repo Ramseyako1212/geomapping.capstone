@@ -62,7 +62,7 @@ router.patch('/read-all', authMiddleware, async (req: Request, res: Response) =>
 /**
  * Helper to send notification from other routes
  */
-export async function createNotification(user_id: string, title: string, body: string, type: 'appointment' | 'queue' | 'announcement' | 'system') {
+export async function createNotification(user_id: string, title: string, body: string, type: 'appointment' | 'queue' | 'announcement' | 'system' | 'loyalty') {
   try {
     await supabase.from('notifications').insert({
       user_id,

@@ -1,6 +1,10 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../services/owner_registration_service.dart';
+import '../../utils/validators.dart';
 
 class ShopRegistrationScreen extends StatefulWidget {
   const ShopRegistrationScreen({super.key});
@@ -16,10 +20,27 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
   final _contactNumberController = TextEditingController();
   final _latitudeController = TextEditingController();
   final _longitudeController = TextEditingController();
-  final _businessPermitController = TextEditingController();
+  
   final _service = OwnerRegistrationService();
+  static final ImagePicker _picker = ImagePicker();
+
+  XFile? _businessPermitFile;
+  XFile? _idFrontFile;
+  XFile? _idBackFile;
+  XFile? _shopPhotoFile;
+  
+  String _idType = "Driver's License";
+  final List<String> _idTypes = [
+    "Driver's License",
+    "National ID",
+    "Passport",
+    "Postal ID",
+    "Voter's ID",
+    "UMID"
+  ];
 
   bool _isSubmitting = false;
+  bool _isPickerActive = false;
   String? _errorMessage;
 
   @override
@@ -29,12 +50,80 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
     _contactNumberController.dispose();
     _latitudeController.dispose();
     _longitudeController.dispose();
-    _businessPermitController.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickImage(String type) async {
+    if (_isPickerActive) return;
+    
+    setState(() {
+      _isPickerActive = true;
+    });
+
+    try {
+      final XFile? image = await _picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1920,
+        maxHeight: 1080,
+        imageQuality: 80,
+      );
+      
+      if (image != null && mounted) {
+        setState(() {
+          if (type == 'permit') _businessPermitFile = image;
+          if (type == 'idFront') _idFrontFile = image;
+          if (type == 'idBack') _idBackFile = image;
+          if (type == 'shopPhoto') _shopPhotoFile = image;
+          _errorMessage = null;
+        });
+      }
+    } catch (e) {
+      if (e.toString().contains('already_active')) {
+        debugPrint('Image picker already active, ignoring request');
+      } else {
+        setState(() {
+          _errorMessage = 'Failed to pick image: $e';
+        });
+      }
+    } finally {
+      // Give the platform a moment to breathe before allowing another pick
+      await Future.delayed(const Duration(milliseconds: 500));
+      if (mounted) {
+        setState(() {
+          _isPickerActive = false;
+        });
+      }
+    }
+  }
+
+  Future<String> _uploadImageToSupabase(XFile file, String folder) async {
+    final fileName = '${folder}/${DateTime.now().millisecondsSinceEpoch}_${file.name}';
+    final fileBytes = await file.readAsBytes();
+    
+    await Supabase.instance.client.storage
+        .from('documents')
+        .uploadBinary(
+          fileName,
+          fileBytes,
+          fileOptions: const FileOptions(cacheControl: '3600', upsert: false),
+        );
+        
+    final String publicUrl = Supabase.instance.client.storage
+        .from('documents')
+        .getPublicUrl(fileName);
+        
+    return publicUrl;
   }
 
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
+
+    if (_businessPermitFile == null || _idFrontFile == null || _idBackFile == null) {
+      setState(() {
+        _errorMessage = 'Please upload all required documents (Business Permit, ID Front, and ID Back).';
+      });
+      return;
+    }
 
     setState(() {
       _isSubmitting = true;
@@ -51,26 +140,47 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
       return;
     }
 
-    final result = await _service.submitShopRegistration(
-      shopName: _shopNameController.text,
-      shopAddress: _shopAddressController.text,
-      contactNumber: _contactNumberController.text,
-      latitude: lat,
-      longitude: lng,
-      businessPermitUrl: _businessPermitController.text,
-    );
+    try {
+      // 1. Upload files
+      final permitUrl = await _uploadImageToSupabase(_businessPermitFile!, 'business_permits');
+      final idFrontUrl = await _uploadImageToSupabase(_idFrontFile!, 'personal_ids');
+      final idBackUrl = await _uploadImageToSupabase(_idBackFile!, 'personal_ids');
+      String? shopPhotoUrl;
+      if (_shopPhotoFile != null) {
+        shopPhotoUrl = await _uploadImageToSupabase(_shopPhotoFile!, 'shop_photos');
+      }
 
-    if (!mounted) return;
+      // 2. Submit form
+      final result = await _service.submitShopRegistration(
+        shopName: _shopNameController.text,
+        shopAddress: _shopAddressController.text,
+        contactNumber: _contactNumberController.text,
+        latitude: lat,
+        longitude: lng,
+        businessPermitUrl: permitUrl,
+        personalIdType: _idType,
+        personalIdFrontUrl: idFrontUrl,
+        personalIdBackUrl: idBackUrl,
+        shopPhotoUrl: shopPhotoUrl,
+      );
 
-    if (result['status'] == 'success') {
-      Navigator.pushReplacementNamed(context, '/owner-pending-approval');
-      return;
+      if (!mounted) return;
+
+      if (result['status'] == 'success') {
+        Navigator.pushReplacementNamed(context, '/owner-pending-approval');
+        return;
+      }
+
+      setState(() {
+        _isSubmitting = false;
+        _errorMessage = result['message']?.toString() ?? 'Failed to submit shop registration.';
+      });
+    } catch (e) {
+      setState(() {
+        _isSubmitting = false;
+        _errorMessage = 'An error occurred during submission: $e';
+      });
     }
-
-    setState(() {
-      _isSubmitting = false;
-      _errorMessage = result['message']?.toString() ?? 'Failed to submit shop registration.';
-    });
   }
 
   InputDecoration _inputDecoration(String hint, IconData icon) {
@@ -89,6 +199,56 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
         borderRadius: BorderRadius.circular(14),
         borderSide: const BorderSide(color: Color(0xFF0D9488), width: 2),
       ),
+      errorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: Colors.red, width: 2),
+      ),
+    );
+  }
+
+  Widget _buildFilePicker(String label, String type, XFile? currentFile) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '$label *',
+          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF475569)),
+        ),
+        const SizedBox(height: 8),
+        InkWell(
+          onTap: () => _pickImage(type),
+          borderRadius: BorderRadius.circular(14),
+          child: Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            decoration: BoxDecoration(
+              border: Border.all(color: currentFile == null ? const Color(0xFFE2E8F0) : const Color(0xFF0D9488), width: 2),
+              borderRadius: BorderRadius.circular(14),
+              color: currentFile == null ? Colors.white : const Color(0xFFF0FDFA),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  currentFile == null ? LucideIcons.uploadCloud : LucideIcons.checkCircle,
+                  color: currentFile == null ? const Color(0xFF94A3B8) : const Color(0xFF0D9488),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    currentFile == null ? 'Tap to upload photo' : currentFile.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: currentFile == null ? const Color(0xFF94A3B8) : const Color(0xFF0F172A),
+                      fontWeight: currentFile == null ? FontWeight.normal : FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -114,14 +274,18 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Complete your shop details to continue.',
+                  'Complete your shop details and verification documents to continue.',
                   style: TextStyle(color: Color(0xFF64748B)),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 20),
+                
+                // --- Basic Info ---
+                const Text('BASIC INFORMATION', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF94A3B8), letterSpacing: 1)),
+                const SizedBox(height: 12),
                 TextFormField(
                   controller: _shopNameController,
                   decoration: _inputDecoration('Shop name', LucideIcons.store),
-                  validator: (v) => (v == null || v.trim().isEmpty) ? 'Shop name is required' : null,
+                  validator: (v) => (v == null || v.trim().length < 3) ? 'Shop name must be at least 3 characters' : null,
                 ),
                 const SizedBox(height: 12),
                 TextFormField(
@@ -133,8 +297,8 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
                 TextFormField(
                   controller: _contactNumberController,
                   keyboardType: TextInputType.phone,
-                  decoration: _inputDecoration('Contact number', LucideIcons.phone),
-                  validator: (v) => (v == null || v.trim().isEmpty) ? 'Contact number is required' : null,
+                  decoration: _inputDecoration('+639XXXXXXXXX', LucideIcons.phone),
+                  validator: AppValidators.validatePhone,
                 ),
                 const SizedBox(height: 12),
                 Row(
@@ -158,13 +322,67 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: _businessPermitController,
-                  decoration: _inputDecoration('Business permit URL (optional)', LucideIcons.fileText),
+                const SizedBox(height: 24),
+
+                // --- Shop Photo ---
+                const Text('SHOP PHOTO', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF94A3B8), letterSpacing: 1)),
+                const SizedBox(height: 8),
+                const Text(
+                  'Upload a photo of your shop so customers can recognize it on the map.',
+                  style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
                 ),
+                const SizedBox(height: 12),
+                _buildFilePicker('Shop Photo (Optional)', 'shopPhoto', _shopPhotoFile),
+                const SizedBox(height: 24),
+                
+                // --- Verification Documents ---
+                const Text('VERIFICATION DOCUMENTS', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF94A3B8), letterSpacing: 1)),
+                const SizedBox(height: 16),
+                
+                _buildFilePicker('Business Permit', 'permit', _businessPermitFile),
+                const SizedBox(height: 16),
+                
+                const Text(
+                  'Personal ID Type *',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF475569)),
+                ),
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                    borderRadius: BorderRadius.circular(14),
+                    color: Colors.white,
+                  ),
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<String>(
+                      value: _idType,
+                      isExpanded: true,
+                      icon: const Icon(LucideIcons.chevronDown, color: Color(0xFF94A3B8)),
+                      items: _idTypes.map((String type) {
+                        return DropdownMenuItem<String>(
+                          value: type,
+                          child: Text(type),
+                        );
+                      }).toList(),
+                      onChanged: (String? newValue) {
+                        if (newValue != null) {
+                          setState(() {
+                            _idType = newValue;
+                          });
+                        }
+                      },
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                
+                _buildFilePicker('Personal ID (Front)', 'idFront', _idFrontFile),
+                const SizedBox(height: 16),
+                _buildFilePicker('Personal ID (Back)', 'idBack', _idBackFile),
+
                 if (_errorMessage != null) ...[
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 16),
                   Container(
                     width: double.infinity,
                     padding: const EdgeInsets.all(12),
@@ -179,7 +397,9 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
                     ),
                   ),
                 ],
-                const SizedBox(height: 20),
+                
+                const SizedBox(height: 24),
+                
                 SizedBox(
                   width: double.infinity,
                   height: 54,
@@ -191,17 +411,25 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                     ),
                     child: _isSubmitting
-                        ? const SizedBox(
-                            width: 22,
-                            height: 22,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        ? const Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                              ),
+                              SizedBox(width: 12),
+                              Text('UPLOADING...'),
+                            ],
                           )
                         : const Text(
                             'SUBMIT FOR ADMIN APPROVAL',
-                            style: TextStyle(fontWeight: FontWeight.w700),
+                            style: TextStyle(fontWeight: FontWeight.w700, letterSpacing: 0.5),
                           ),
                   ),
                 ),
+                const SizedBox(height: 20),
               ],
             ),
           ),
@@ -210,4 +438,3 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
     );
   }
 }
-

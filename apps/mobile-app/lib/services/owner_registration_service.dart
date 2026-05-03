@@ -53,7 +53,11 @@ class OwnerRegistrationService {
     required String contactNumber,
     required double latitude,
     required double longitude,
-    String? businessPermitUrl,
+    required String businessPermitUrl,
+    required String personalIdType,
+    required String personalIdFrontUrl,
+    required String personalIdBackUrl,
+    String? shopPhotoUrl,
   }) async {
     try {
       final token = await _authService.getAuthToken();
@@ -76,7 +80,11 @@ class OwnerRegistrationService {
           'contact_number': contactNumber.trim(),
           'latitude': latitude,
           'longitude': longitude,
-          'business_permit_url': businessPermitUrl?.trim().isEmpty == true ? null : businessPermitUrl?.trim(),
+          'business_permit_url': businessPermitUrl.trim(),
+          'personal_id_type': personalIdType.trim(),
+          'personal_id_front_url': personalIdFrontUrl.trim(),
+          'personal_id_back_url': personalIdBackUrl.trim(),
+          if (shopPhotoUrl != null) 'shop_photo_url': shopPhotoUrl.trim(),
         }),
       );
 
