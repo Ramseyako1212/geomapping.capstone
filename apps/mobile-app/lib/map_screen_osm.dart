@@ -49,9 +49,10 @@ class _BackendShopMarker {
   double get queueLoad => queueCapacity > 0 ? queueCount / queueCapacity : 0.0;
 
   Color get loadColor {
+    if (!isOpen) return const Color(0xFF64748B); // Slate Grey for Closed
     if (queueLoad >= 0.9 || (queueCapacity > 0 && queueCount >= queueCapacity)) return Colors.red;
     if (queueLoad >= 0.6) return Colors.orange;
-    return const Color(0xFF0D9488); // Teal/Success
+    return const Color(0xFF0D9488); // Teal for Open
   }
 }
 
@@ -113,25 +114,53 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
   bool _isSyncing = false;
   double _userHeading = 0.0;
   StreamSubscription? _compassSubscription;
+  StreamSubscription<Position>? _positionSubscription;
   String _debugMessage = 'Initializing...';
   String _apiUrl = '';
   int _failCount = 0;
+  bool _isMapReady = false; // Flag to show loading overlay
+  String _mapStyle = 'satellite'; // 'satellite' or 'street'
+  double _loadingProgress = 0.0;
+  Timer? _loadingTimer;
+
 
   @override
   void initState() {
     super.initState();
     _fetchMapData();
     _setupCompass();
-    // Request location immediately on app startup
-    // This ensures location permission prompt appears right away
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        _getCurrentLocation();
-      }
+    
+    // Simulate premium loading progress
+    _loadingTimer = Timer.periodic(const Duration(milliseconds: 50), (timer) {
+      setState(() {
+        if (_loadingProgress < 1.0) {
+          _loadingProgress += 0.02; // Smoothly fill in ~2.5 seconds
+        } else {
+          _loadingTimer?.cancel();
+          Future.delayed(const Duration(milliseconds: 800), () {
+            if (mounted) {
+              setState(() {
+                _isMapReady = true;
+              });
+              // Give the map another 1.5 seconds to "settle" and render tiles 
+              // before auto-locating to prevent laggy jumps
+              Future.delayed(const Duration(milliseconds: 1500), () {
+                if (mounted) _startLocationTracking();
+              });
+            }
+          });
+        }
+      });
     });
+
     _syncTimer = Timer.periodic(const Duration(seconds: 15), (_) {
       _fetchMapData();
     });
+    
+    _navigationAnimationController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 6), // Slower, more luxury glide
+    );
   }
 
   void _setupCompass() {
@@ -146,9 +175,12 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
 
   @override
   void dispose() {
+    _loadingTimer?.cancel();
     _syncTimer?.cancel();
     _navigationAnimationController?.dispose();
     _compassSubscription?.cancel();
+    _positionSubscription?.cancel();
+    _mapController.dispose();
     super.dispose();
   }
 
@@ -212,29 +244,26 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
         
         debugPrint('[Map] Received ${markers.length} raw markers from backend');
 
-        for (final item in markers) {
-          if (item['latitude'] == null || item['longitude'] == null) {
-            debugPrint('[Map] ⚠️ Skipping shop with missing coordinates: ${item['shop_name']}');
+        for (final s in markers) {
+          if (s['latitude'] == null || s['longitude'] == null) {
+            debugPrint('[Map] ⚠️ Skipping shop with missing coordinates: ${s['shop_name']}');
             continue;
           }
-          final double lat = (item['latitude'] as num).toDouble();
-          final double lng = (item['longitude'] as num).toDouble();
-
           shops.add(_BackendShopMarker(
-            shopName: item['shop_name']?.toString() ?? 'Carwash',
-            shopAddress: item['shop_address']?.toString() ?? '',
-            latitude: lat,
-            longitude: lng,
-            contactNumber: item['contact_number']?.toString() ?? 'N/A',
-            ownerName: item['owner_name']?.toString() ?? 'Unknown',
-            shopId: item['shop_id']?.toString() ?? '',
-            queueCount: item['queue_count'] as int? ?? 0,
-            queueCapacity: item['queue_capacity'] as int? ?? 0,
-            shopPhotoUrl: item['shop_photo_url']?.toString(),
-            avgRating: item['avg_rating']?.toString() ?? 'Good',
-            isOpen: item['is_open'] == true,
-            createdAt: DateTime.tryParse(item['created_at'] ?? '') ?? DateTime.now(),
-            isSaved: item['is_saved'] == true,
+            shopName: s['shop_name'] ?? 'Carwash',
+            shopAddress: s['address'] ?? '',
+            latitude: (s['latitude'] as num).toDouble(),
+            longitude: (s['longitude'] as num).toDouble(),
+            contactNumber: s['contact_number'] ?? '',
+            ownerName: s['owner_name'] ?? 'Unknown',
+            shopId: s['id'] ?? '',
+            queueCount: s['queue_count'] ?? 0,
+            queueCapacity: s['queue_capacity'] ?? 0,
+            shopPhotoUrl: s['photo_url'],
+            avgRating: s['avg_rating'] ?? 'Good',
+            isOpen: s['is_open'] ?? true, // Capture live status
+            createdAt: s['created_at'] != null ? DateTime.parse(s['created_at']) : DateTime.now(),
+            isSaved: s['is_saved'] ?? false,
           ));
         }
 
@@ -242,7 +271,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
         if (mounted) {
           setState(() {
             _debugMessage = '✅ ${shops.length} shops loaded';
-            _showCarWash = true; // Ensure they are toggled on if data arrived
+            _showCarWash = true;
           });
         }
       }
@@ -353,67 +382,65 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
   }
 
   void _startNavigationAnimation() {
-    _navigationAnimationController?.dispose();
-    _navigationAnimationController = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 3),
-    )..repeat();
+    _navigationAnimationController?.stop();
+    _navigationAnimationController?.repeat();
   }
 
-  /// Builds a list of short bright Polyline segments that "flow" along the route,
-  /// giving the impression of arrows moving from current location toward the shop.
+  /// Builds multiple "Glowing White Pulses" that stream along the route.
   List<Polyline> _buildFlowingDashes() {
     if (_routePoints.length < 2 || _navigationAnimationController == null) return [];
 
-    final progress = _navigationAnimationController!.value; // 0.0 → 1.0 repeating
+    final progress = _navigationAnimationController!.value; // 0.0 → 1.0
     final total = _routePoints.length;
     
-    int numDashes = 6;      // number of dashes on the line at once
-    double dashLength = 0.06;  // fraction of route each dash covers
-    
-    // Scale dashes for short distances to prevent overlap and lag
-    if (_distance.endsWith('m')) {
-      final double dist = double.tryParse(_distance.replaceAll(' m', '')) ?? 1000;
-      if (dist < 200) {
-        numDashes = 1;
-        dashLength = 0.2;
-      } else if (dist < 500) {
-        numDashes = 2;
-        dashLength = 0.15;
-      } else if (dist < 1000) {
-        numDashes = 4;
-        dashLength = 0.1;
-      }
-    }
+    // 1. THE OUTLINE (Black shadow for maximum contrast on bright maps)
+    final ghostPath = Polyline(
+      points: _routePoints,
+      strokeWidth: 6,
+      color: Colors.black.withOpacity(0.2),
+      strokeCap: StrokeCap.round,
+    );
 
-    final double gap = 1.0 / numDashes; // spacing between dash starts
+    final List<Polyline> polylines = [ghostPath];
+    const int numPulses = 3; // Fewer pulses for a cleaner look
+    const double pulseLength = 0.05; // Shorter pulses
+    const double gap = 1.0 / numPulses;
 
-    final dashes = <Polyline>[];
-
-    for (int d = 0; d < numDashes; d++) {
-      // Each dash starts at a different offset, shifted by animation progress
-      double start = ((d * gap) + progress) % 1.0;
-      double end = (start + dashLength).clamp(0.0, 1.0);
-
+    for (int i = 0; i < numPulses; i++) {
+      double start = ((i * gap) + progress) % 1.0;
+      double end = (start + pulseLength).clamp(0.0, 1.0);
+      
       if (start >= end) continue;
 
-      final startIdx = (start * (total - 1)).floor().clamp(0, total - 1);
-      final endIdx = (end * (total - 1)).ceil().clamp(0, total - 1);
+      // Smooth Vignette: Fade opacity near the ends of the route
+      double opacity = 1.0;
+      if (start < 0.1) opacity = start / 0.1;
+      if (end > 0.9) opacity = (1.0 - end) / 0.1;
+      opacity = opacity.clamp(0.0, 1.0);
 
+      final int startIdx = (start * (total - 1)).floor();
+      final int endIdx = (end * (total - 1)).ceil();
       if (startIdx >= endIdx) continue;
 
-      // Fade: dashes near the front are brighter
-      final brightness = 0.5 + (0.5 * (1.0 - (d / numDashes)));
+      final points = _routePoints.sublist(startIdx, endIdx + 1);
 
-      dashes.add(Polyline(
-        points: _routePoints.sublist(startIdx, endIdx + 1),
-        strokeWidth: 6,
-        color: const Color(0xFF0D9488).withOpacity(brightness),
+      // A. OUTER GLOW (Electric Blue with fade)
+      polylines.add(Polyline(
+        points: points,
+        strokeWidth: 12,
+        color: const Color(0xFF3B82F6).withOpacity(0.4 * opacity),
+        strokeCap: StrokeCap.round,
+      ));
+      // B. INNER CORE (Pure White with fade)
+      polylines.add(Polyline(
+        points: points,
+        strokeWidth: 4,
+        color: Colors.white.withOpacity(0.9 * opacity),
         strokeCap: StrokeCap.round,
       ));
     }
 
-    return dashes;
+    return polylines;
   }
 
   /// Builds a zoom-aware shop marker. At low zoom: compact dot only.
@@ -481,17 +508,10 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                       color: Colors.white,
                       shape: BoxShape.circle,
                       boxShadow: [BoxShadow(color: m.loadColor.withOpacity(0.4), blurRadius: 14, spreadRadius: 2)],
-                      border: Border.all(color: m.loadColor, width: 3),
+                      border: Border.all(color: m.loadColor, width: 2),
                     ),
-                    padding: const EdgeInsets.all(8),
-                    child: Text(
-                      m.avgRating == 'Excellent' ? '🤩' : 
-                      m.avgRating == 'Good' ? '😊' : 
-                      m.avgRating == 'Fair' ? '😐' : 
-                      m.avgRating == 'Poor' ? '☹️' : '😡',
-                      style: const TextStyle(fontSize: 22),
-                    ),
-
+                    padding: const EdgeInsets.all(10),
+                    child: Icon(LucideIcons.droplets, color: m.loadColor, size: 22),
                   ),
                   if (m.queueCapacity > 0)
                     Positioned(
@@ -500,13 +520,13 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                         decoration: BoxDecoration(
-                          color: m.loadColor,
+                          color: m.isOpen ? m.loadColor : const Color(0xFFEF4444),
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(color: Colors.white, width: 1.5),
                           boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.2), blurRadius: 4)],
                         ),
                         child: Text(
-                          '${m.queueCount}/${m.queueCapacity}',
+                          m.isOpen ? '${m.queueCount}/${m.queueCapacity}' : 'OFF',
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 10,
@@ -519,17 +539,18 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
               ),
               const SizedBox(height: 4),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 decoration: BoxDecoration(
-                  color: m.loadColor,
-                  borderRadius: BorderRadius.circular(100),
-                  boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.15), blurRadius: 6, offset: const Offset(0, 3))],
+                  color: m.isOpen ? const Color(0xFF0F172A).withOpacity(0.9) : const Color(0xFF334155).withOpacity(0.9),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: m.isOpen ? Colors.white12 : Colors.transparent),
+                  boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 6, offset: const Offset(0, 3))],
                 ),
                 child: Text(
-                  m.shopName,
+                  m.shopName.toUpperCase(),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w900, letterSpacing: 0.3),
+                  style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w900, letterSpacing: 1.0),
                 ),
               ),
             ],
@@ -656,14 +677,14 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
 
   void _animatedMapMove(LatLng destLocation, double destZoom) {
     try {
-      // Create some animations, then use controller.drive() to extract their values
       final latTween = Tween<double>(begin: _mapController.camera.center.latitude, end: destLocation.latitude);
       final lngTween = Tween<double>(begin: _mapController.camera.center.longitude, end: destLocation.longitude);
       final zoomTween = Tween<double>(begin: _mapController.camera.zoom, end: destZoom);
 
-    final controller = AnimationController(duration: const Duration(milliseconds: 2000), vsync: this);
-    // The animation determines 'how far' [0,1] along the hypothetical path we are.
-    final Animation<double> animation = CurvedAnimation(parent: controller, curve: Curves.easeInOutCubic);
+    // Luxury Glide move (3000ms) to allow satellite tiles to render smoothly
+    final duration = const Duration(milliseconds: 3000);
+    final controller = AnimationController(duration: duration, vsync: this);
+    final Animation<double> animation = CurvedAnimation(parent: controller, curve: Curves.fastLinearToSlowEaseIn);
 
     controller.addListener(() {
       _mapController.move(
@@ -686,69 +707,59 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
     }
   }
 
-  Future<void> _getCurrentLocation() async {
+  Future<void> _startLocationTracking() async {
     bool serviceEnabled;
     LocationPermission permission;
 
     serviceEnabled = await Geolocator.isLocationServiceEnabled();
-    if (!serviceEnabled) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Location services are disabled. Please enable GPS.')),
-        );
-      }
-      return;
-    }
+    if (!serviceEnabled) return;
 
     permission = await Geolocator.checkPermission();
     if (permission == LocationPermission.denied) {
       permission = await Geolocator.requestPermission();
-      if (permission == LocationPermission.denied) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Location permissions are denied.')),
-          );
-        }
-        return;
-      }
+      if (permission == LocationPermission.denied) return;
     }
 
-    if (permission == LocationPermission.deniedForever) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Location permissions are permanently denied. Please check settings.')),
-        );
-      }
-      return;
-    }
+    if (permission == LocationPermission.deniedForever) return;
 
-    try {
-      final position = await Geolocator.getCurrentPosition(
-        desiredAccuracy: LocationAccuracy.high,
-        timeLimit: const Duration(seconds: 5),
-      );
-      
+    const settings = LocationSettings(
+      accuracy: LocationAccuracy.best,
+      distanceFilter: 2, // Update every 2 meters
+    );
+
+    _positionSubscription?.cancel();
+    _positionSubscription = Geolocator.getPositionStream(locationSettings: settings)
+        .listen((Position position) {
       if (mounted) {
         setState(() {
           _currentLocation = LatLng(position.latitude, position.longitude);
-          _showCarWash = true; // Ensure shops are visible
         });
-
-        // Auto-center on user if this is the first time we get location
-        _animatedMapMove(_currentLocation!, 15.0);
 
         // Update backend with current location
         _syncLocationToBackend(position.latitude, position.longitude);
+      }
+    });
 
-        // Trigger a fresh fetch to ensure data is current
-        _fetchMapData();
+    // Also get initial position immediately
+    try {
+      final initialPosition = await Geolocator.getCurrentPosition(
+        desiredAccuracy: LocationAccuracy.best,
+      );
+      if (mounted) {
+        setState(() {
+          _currentLocation = LatLng(initialPosition.latitude, initialPosition.longitude);
+        });
+        _animatedMapMove(_currentLocation!, 15.5);
       }
     } catch (e) {
-      if (mounted) {
-        String msg = 'Error getting location: $e';
-        if (e is TimeoutException) msg = 'Location request timed out. Please check GPS signal.';
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-      }
+      debugPrint('Error getting initial location: $e');
+    }
+  }
+
+  Future<void> _getCurrentLocation() async {
+    await _startLocationTracking();
+    if (_currentLocation != null) {
+      _animatedMapMove(_currentLocation!, 15.5);
     }
   }
 
@@ -769,23 +780,21 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
   String _calculateDistance() {
     if (_currentLocation == null || _shopMarkers.isEmpty) return '-- KM';
     
-    double minDistance = double.infinity;
-    for (var marker in _shopMarkers) {
-      final dist = Geolocator.distanceBetween(
-        _currentLocation!.latitude,
-        _currentLocation!.longitude,
-        marker.latitude,
-        marker.longitude,
+    // Safety check for finite coordinates
+    if (!_currentLocation!.latitude.isFinite || !_currentLocation!.longitude.isFinite) return '-- KM';
+
+    double shortest = double.infinity;
+    for (var shop in _shopMarkers) {
+      if (!shop.latitude.isFinite || !shop.longitude.isFinite) continue;
+      
+      final d = const Distance().as(
+        LengthUnit.Kilometer,
+        _currentLocation!,
+        LatLng(shop.latitude, shop.longitude),
       );
-      if (dist < minDistance) {
-        minDistance = dist;
-      }
+      if (d < shortest) shortest = d.toDouble();
     }
-    
-    if (minDistance >= 1000) {
-      return '${(minDistance / 1000).toStringAsFixed(1)} KM';
-    }
-    return '${minDistance.toStringAsFixed(0)} m';
+    return shortest == double.infinity ? '-- KM' : '${shortest.toStringAsFixed(1)} KM';
   }
 
   void _showShopPreview(BuildContext context, _BackendShopMarker marker) {
@@ -1077,7 +1086,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                                           child: Text(
                                             marker.shopAddress,
                                             style: const TextStyle(
-                                              color: Color(0xFF475569),
+                                              color: Color(0xFF64748B),
                                               fontSize: 13,
                                             ),
                                           ),
@@ -1085,45 +1094,10 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                                       ],
                                     ),
                                   ),
-                                if (marker.ownerName.isNotEmpty && marker.ownerName != 'Unknown')
-                                  Padding(
-                                    padding: const EdgeInsets.only(bottom: 10),
-                                    child: Row(
-                                      children: [
-                                        const Icon(LucideIcons.user, size: 16, color: Color(0xFF64748B)),
-                                        const SizedBox(width: 10),
-                                        Expanded(
-                                          child: Text(
-                                            'Owner: ${marker.ownerName}',
-                                            style: const TextStyle(
-                                              color: Color(0xFF475569),
-                                              fontSize: 13,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                if (marker.contactNumber.isNotEmpty && marker.contactNumber != 'N/A')
-                                  Row(
-                                    children: [
-                                      const Icon(LucideIcons.phone, size: 16, color: Color(0xFF64748B)),
-                                      const SizedBox(width: 10),
-                                      Expanded(
-                                        child: Text(
-                                          marker.contactNumber,
-                                          style: const TextStyle(
-                                            color: Color(0xFF475569),
-                                            fontSize: 13,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                              ],
+                                ],
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 20),
+                            const SizedBox(height: 24),
                         ],
                       ),
                     ),
@@ -1207,6 +1181,22 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
           ),
         );
       },
+    );
+  }
+
+  Widget _buildInfoRow(IconData icon, String label, String value, {bool isHighlight = false}) {
+    return Row(
+      children: [
+        Icon(icon, size: 18, color: isHighlight ? const Color(0xFF0D9488) : const Color(0xFF64748B)),
+        const SizedBox(width: 12),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(label, style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 0.5)),
+            Text(value, style: TextStyle(color: isHighlight ? const Color(0xFF0D9488) : const Color(0xFF1E293B), fontSize: 14, fontWeight: isHighlight ? FontWeight.bold : FontWeight.w500)),
+          ],
+        ),
+      ],
     );
   }
 
@@ -1315,7 +1305,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           Icon(LucideIcons.navigation, color: Colors.white, size: 20),
-                          const SizedBox(width: 8),
+                          SizedBox(width: 8),
                           Text('Navigate Now', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
                         ],
                       ),
@@ -1351,10 +1341,11 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
         Uri.parse(BackendConfig.getApiUrl(path: '/maps/shops/$shopId/services')),
         headers: {'Content-Type': 'application/json'},
       );
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        return List<Map<String, dynamic>>.from(data['services'] ?? []);
-      }
+        if (response.statusCode == 200) {
+          final data = jsonDecode(response.body);
+          final services = List<Map<String, dynamic>>.from(data['services'] ?? []);
+          return services.where((s) => s['is_active'] == true).toList();
+        }
     } catch (e) {
       debugPrint('Error fetching services: $e');
     }
@@ -1538,18 +1529,22 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                     final newZoom = _mapController.camera.zoom;
                     final newRotation = _mapController.camera.rotation;
                     
+                    // Throttled state update for better performance
                     bool needsUpdate = false;
-                    if ((newZoom - _currentZoom).abs() > 0.2) {
+                    if ((newZoom - _currentZoom).abs() > 0.4) { // Increased threshold to 0.4
                       _currentZoom = newZoom;
                       needsUpdate = true;
                     }
-                    if ((newRotation - _currentRotation).abs() > 1.0) {
+                    if ((newRotation - _currentRotation).abs() > 5.0) { // Increased rotation threshold
                       _currentRotation = newRotation;
                       needsUpdate = true;
                     }
                     
                     if (needsUpdate && mounted) {
-                      setState(() {});
+                      // Use a microtask to ensure we don't call setState during a build
+                      Future.microtask(() {
+                        if (mounted) setState(() {});
+                      });
                     }
                   }
                 },
@@ -1559,23 +1554,15 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
               ),
               children: [
                 TileLayer(
-                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                  urlTemplate: _mapStyle == 'satellite' 
+                      ? 'https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}'
+                      : 'https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
                   userAgentPackageName: 'com.example.mobile_app_flutter',
-                  tileDisplay: const TileDisplay.fadeIn(duration: Duration(milliseconds: 200)),
-                  keepBuffer: 3,
-                  retinaMode: false, // Set to false for significantly better performance on mid-range devices
+                  tileDisplay: const TileDisplay.fadeIn(duration: Duration(milliseconds: 600)),
+                  keepBuffer: 6,
+                  retinaMode: false,
                   tileBuilder: (context, widget, tile) {
-                    return RepaintBoundary(
-                      child: ColorFiltered(
-                        colorFilter: const ColorFilter.matrix([
-                          0.33, 0.33, 0.33, 0, -10,
-                          0.33, 0.33, 0.33, 0, 10,
-                          0.33, 0.33, 0.33, 0, 20,
-                          0, 0, 0, 0.7, 0,
-                        ]),
-                        child: widget,
-                      ),
-                    );
+                    return widget;
                   },
                 ),
 
@@ -1603,14 +1590,14 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                       );
                     },
                   ),
-                if (_currentLocation != null)
+                if (_currentLocation != null && _currentLocation!.latitude.isFinite && _currentLocation!.longitude.isFinite)
                   MarkerLayer(
                     markers: [
                       Marker(
                         point: _currentLocation!,
                         width: 120,
                         height: 120,
-                        child: _UserLocationMarker(heading: _userHeading),
+                        child: _UserLocationMarker(heading: _userHeading.isFinite ? _userHeading : 0.0),
                       ),
                     ],
                   ),
@@ -1642,6 +1629,64 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
               ],
             ),
           ),
+
+          // 7. EXECUTIVE LOADING OVERLAY (Must be LAST in Stack to cover everything)
+          if (!_isMapReady)
+            Positioned.fill(
+              child: Container(
+                color: const Color(0xFF0F172A), // Solid Obsidian Black
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    // Minimalist Logo
+                    const Text(
+                      'WASHQUEUE',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 32,
+                        fontWeight: FontWeight.w100,
+                        letterSpacing: 8, // Fixed spacing
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Container(
+                      width: 40,
+                      height: 1,
+                      color: const Color(0xFF0D9488),
+                    ),
+                    const SizedBox(height: 60),
+                    
+                    // Razor-Thin Progress Line
+                    SizedBox(
+                      width: 200,
+                      child: Column(
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(2),
+                            child: LinearProgressIndicator(
+                              value: _loadingProgress,
+                              minHeight: 2,
+                              backgroundColor: Colors.white.withOpacity(0.05),
+                              valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF0D9488)),
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          Text(
+                            'ENCRYPTING MAP TILES...',
+                            style: TextStyle(
+                              color: Colors.white.withOpacity(0.2),
+                              fontSize: 9,
+                              fontWeight: FontWeight.w600,
+                              letterSpacing: 2,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
 
 
 
@@ -1717,7 +1762,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                       Expanded(
                         child: Container(
                           decoration: BoxDecoration(
-                            color: Colors.white,
+                            color: Colors.white.withOpacity(0.9),
                             borderRadius: BorderRadius.circular(20),
                             boxShadow: const [
                               BoxShadow(color: Color(0x1A000000), blurRadius: 10, offset: Offset(0, 4)),
@@ -1726,7 +1771,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                           child: const TextField(
                             style: TextStyle(color: Color(0xFF0F172A)),
                             decoration: InputDecoration(
-                              hintText: 'Search premium shops...',
+                              hintText: 'Search shops...',
                               hintStyle: TextStyle(color: Color(0xFF94A3B8), fontWeight: FontWeight.bold),
                               prefixIcon: Icon(LucideIcons.search, size: 20, color: Color(0xFF94A3B8)),
                               border: InputBorder.none,
@@ -1757,42 +1802,10 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                 
                 const SizedBox(height: 16),
 
-                // 3. Filter Pills Row
-                SizedBox(
-                  height: 45,
-                  child: ListView(
-                    padding: const EdgeInsets.symmetric(horizontal: 24),
-                    scrollDirection: Axis.horizontal,
-                    children: [
-                      _FilterPill(
-                        label: 'All', 
-                        isActive: _activeFilter == 'All',
-                        onTap: () => setState(() => _activeFilter = 'All'),
-                      ),
-                      _FilterPill(
-                        label: 'Open now', 
-                        isActive: _activeFilter == 'Open now',
-                        onTap: () => setState(() => _activeFilter = 'Open now'),
-                      ),
-                      _FilterPill(
-                        label: 'New', 
-                        isActive: _activeFilter == 'New',
-                        onTap: () => setState(() => _activeFilter = 'New'),
-                      ),
-                      _FilterPill(
-                        label: 'Saved', 
-                        isActive: _activeFilter == 'Saved',
-                        onTap: () => setState(() => _activeFilter = 'Saved'),
-                      ),
-
-                    ],
-                  ),
-                ),
-                
-                // Navigation Overlay (Moved below filters)
+                // Navigation Overlay
                 if (_isNavigating)
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+                    padding: const EdgeInsets.fromLTRB(24, 0, 24, 0),
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                       decoration: BoxDecoration(
@@ -1895,10 +1908,6 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
               ),
             ),
 
-
-
-
-          
           // Distance Info Bottom
           Positioned(
             bottom: 24,
@@ -1943,8 +1952,6 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
               ),
             ),
           ),
-          
-
         ],
       ),
     );
@@ -1953,66 +1960,104 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
   void _showLayerPicker(BuildContext context) {
     showModalBottomSheet(
       context: context,
+      backgroundColor: const Color(0xFF0F172A),
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(32)),
       ),
+      isScrollControlled: true,
       builder: (context) {
         return StatefulBuilder(
           builder: (context, setModalState) {
-            return Container(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Map Layers',
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF0F172A),
+            return Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.of(context).viewInsets.bottom + 24,
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(24, 32, 24, 24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 40, height: 4,
+                        decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(2)),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Toggle visibility for specific service locations.',
-                    style: TextStyle(color: Color(0xFF64748B)),
-                  ),
-                  const SizedBox(height: 24),
-                  _LayerToggle(
-                    title: 'Car Wash Businesses',
-                    subtitle: 'Full-service shops',
-                    icon: Icons.local_car_wash,
-                    value: _showCarWash,
-                    onChanged: (val) {
-                      setModalState(() => _showCarWash = val);
-                      setState(() => _showCarWash = val);
-                    },
-                  ),
-                  _LayerToggle(
-                    title: 'Public Pee Stations',
-                    subtitle: 'Visibility only',
-                    icon: Icons.wc,
-                    value: _showPeeStations,
-                    onChanged: (val) {
-                      setModalState(() => _showPeeStations = val);
-                      setState(() => _showPeeStations = val);
-                    },
-                  ),
-                  _LayerToggle(
-                    title: 'Peso Vendo / Self-Service',
-                    subtitle: 'Coin-operated carwash',
-                    icon: LucideIcons.monitor,
-                    value: _showPisonet,
-                    onChanged: (val) {
-                      setModalState(() => _showPisonet = val);
-                      setState(() => _showPisonet = val);
-                    },
-                  ),
-
-
-                  const SizedBox(height: 16),
-                ],
+                    const SizedBox(height: 24),
+                    const Text(
+                      'Map Layers',
+                      style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: Colors.white),
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Toggle visibility for specific service locations.',
+                      style: TextStyle(color: Colors.white60),
+                    ),
+                    const SizedBox(height: 24),
+                    _LayerToggle(
+                      title: 'Car Wash Businesses',
+                      subtitle: 'Full-service shops',
+                      icon: Icons.local_car_wash,
+                      value: _showCarWash,
+                      onChanged: (val) {
+                        setModalState(() => _showCarWash = val);
+                        setState(() => _showCarWash = val);
+                      },
+                    ),
+                    _LayerToggle(
+                      title: 'Public Pee Stations',
+                      subtitle: 'Visibility only',
+                      icon: Icons.wc,
+                      value: _showPeeStations,
+                      onChanged: (val) {
+                        setModalState(() => _showPeeStations = val);
+                        setState(() => _showPeeStations = val);
+                      },
+                    ),
+                    _LayerToggle(
+                      title: 'Peso Vendo / Self-Service',
+                      subtitle: 'Coin-operated carwash',
+                      icon: LucideIcons.monitor,
+                      value: _showPisonet,
+                      onChanged: (val) {
+                        setModalState(() => _showPisonet = val);
+                        setState(() => _showPisonet = val);
+                      },
+                    ),
+                    const SizedBox(height: 24),
+                    const Divider(color: Colors.white12),
+                    const SizedBox(height: 24),
+                    const Text(
+                      'Map Style',
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: Colors.white),
+                    ),
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
+                        _StyleCard(
+                          label: 'Satellite',
+                          icon: Icons.satellite_alt,
+                          isActive: _mapStyle == 'satellite',
+                          onTap: () {
+                            setModalState(() => _mapStyle = 'satellite');
+                            setState(() => _mapStyle = 'satellite');
+                          },
+                        ),
+                        const SizedBox(width: 16),
+                        _StyleCard(
+                          label: 'Street',
+                          icon: Icons.map_outlined,
+                          isActive: _mapStyle == 'street',
+                          onTap: () {
+                            setModalState(() => _mapStyle = 'street');
+                            setState(() => _mapStyle = 'street');
+                          },
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             );
           },
@@ -2049,7 +2094,7 @@ class _LayerToggle extends StatelessWidget {
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: const Color(0xFFF1F5F9),
+                color: Colors.white.withOpacity(0.05),
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Icon(icon, color: const Color(0xFF0D9488), size: 24),
@@ -2061,14 +2106,11 @@ class _LayerToggle extends StatelessWidget {
                 children: [
                   Text(
                     title,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF0F172A),
-                    ),
+                    style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white),
                   ),
                   Text(
                     subtitle,
-                    style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                    style: const TextStyle(fontSize: 12, color: Colors.white60),
                   ),
                 ],
               ),
@@ -2082,49 +2124,49 @@ class _LayerToggle extends StatelessWidget {
         ),
       ),
     );
-
   }
 }
 
-class _FilterPill extends StatelessWidget {
+class _StyleCard extends StatelessWidget {
   final String label;
+  final IconData icon;
   final bool isActive;
   final VoidCallback onTap;
 
-  const _FilterPill({
-    required this.label, 
-    this.isActive = false,
+  const _StyleCard({
+    required this.label,
+    required this.icon,
+    required this.isActive,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        margin: const EdgeInsets.only(right: 8),
-        padding: const EdgeInsets.symmetric(horizontal: 20),
-        decoration: BoxDecoration(
-          color: isActive ? const Color(0xFF0D9488) : Colors.white,
-          borderRadius: BorderRadius.circular(100),
-          border: Border.all(
-            color: isActive ? const Color(0xFF0D9488) : const Color(0xFFE2E8F0),
-          ),
-          boxShadow: isActive ? [
-            BoxShadow(
-              color: const Color(0xFF0D9488).withOpacity(0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 4),
-            )
-          ] : null,
-        ),
-        child: Center(
-          child: Text(
-            label,
-            style: TextStyle(
-              color: isActive ? Colors.white : const Color(0xFF64748B),
-              fontWeight: FontWeight.w900,
+    return Expanded(
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 16),
+          decoration: BoxDecoration(
+            color: isActive ? const Color(0xFF0D9488) : Colors.white.withOpacity(0.05),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: isActive ? const Color(0xFF0D9488) : Colors.white12,
             ),
+          ),
+          child: Column(
+            children: [
+              Icon(icon, color: isActive ? Colors.white : Colors.white38, size: 24),
+              const SizedBox(height: 8),
+              Text(
+                label,
+                style: TextStyle(
+                  color: isActive ? Colors.white : Colors.white38,
+                  fontWeight: FontWeight.w900,
+                  fontSize: 12,
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -2165,7 +2207,6 @@ class _UserLocationMarkerState extends State<_UserLocationMarker> with SingleTic
       alignment: Alignment.center,
       clipBehavior: Clip.none,
       children: [
-        // 1. Core Blue Dot Pulse
         ScaleTransition(
           scale: Tween(begin: 1.0, end: 2.2).animate(
             CurvedAnimation(parent: _pulseController, curve: Curves.easeOut),
@@ -2175,45 +2216,24 @@ class _UserLocationMarkerState extends State<_UserLocationMarker> with SingleTic
               CurvedAnimation(parent: _pulseController, curve: Curves.easeOut),
             ),
             child: Container(
-              width: 18,
-              height: 18,
-              decoration: const BoxDecoration(
-                color: Colors.blue,
-                shape: BoxShape.circle,
-              ),
+              width: 18, height: 18,
+              decoration: const BoxDecoration(color: Colors.blue, shape: BoxShape.circle),
             ),
           ),
         ),
-        // 2. Directional Arrow (Rotated)
         Transform.rotate(
-          angle: widget.heading * (math.pi / 180),
+          angle: widget.heading * (3.14159 / 180),
           child: Transform.translate(
             offset: const Offset(0, -16),
-            child: const Icon(
-              Icons.arrow_drop_up,
-              size: 32,
-              color: Colors.blue,
-              shadows: [
-                Shadow(color: Colors.white, blurRadius: 4),
-              ],
-            ),
+            child: const Icon(Icons.arrow_drop_up, size: 32, color: Colors.blue, shadows: [Shadow(color: Colors.white, blurRadius: 4)]),
           ),
         ),
-        // 3. Core Blue Dot
         Container(
-          width: 16,
-          height: 16,
+          width: 16, height: 16,
           decoration: BoxDecoration(
-            color: Colors.blue,
-            shape: BoxShape.circle,
+            color: Colors.blue, shape: BoxShape.circle,
             border: Border.all(color: Colors.white, width: 3),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.blue.withOpacity(0.5),
-                blurRadius: 8,
-                offset: const Offset(0, 2),
-              ),
-            ],
+            boxShadow: [BoxShadow(color: Colors.blue.withOpacity(0.5), blurRadius: 8, offset: const Offset(0, 2))],
           ),
         ),
       ],

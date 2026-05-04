@@ -47,8 +47,8 @@ class LocationBroadcastService {
 
     // 3. Watch GPS position
     const settings = LocationSettings(
-      accuracy: LocationAccuracy.high,
-      distanceFilter: 10, // only broadcast when moved ≥10 m
+      accuracy: LocationAccuracy.best,
+      distanceFilter: 5, // only broadcast when moved ≥5 m
     );
 
     _positionSub = Geolocator.getPositionStream(locationSettings: settings)

@@ -95,14 +95,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (confirm != true) return;
 
     await _authService.signOut();
-    await _authService.clearSession();
     if (!mounted) return;
     
     // Safely defer navigation to prevent '_dependents.isEmpty' assertion error
     Future.microtask(() {
       if (mounted) {
         Navigator.of(context, rootNavigator: true)
-            .pushNamedAndRemoveUntil('/welcome', (route) => false);
+            .pushNamedAndRemoveUntil('/', (route) => false);
       }
     });
   }

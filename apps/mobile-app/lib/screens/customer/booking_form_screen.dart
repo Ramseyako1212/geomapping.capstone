@@ -202,7 +202,14 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                 items: _localServices.map((s) => DropdownMenuItem(
                   value: s,
                   child: Row(children: [
-                    Expanded(child: Text(s['service_name'] ?? '', style: const TextStyle(fontWeight: FontWeight.w600))),
+                    Expanded(child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(s['service_name'] ?? '', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                        Text('+${s['reward_points'] ?? 10} points', style: const TextStyle(color: Color(0xFF0D9488), fontSize: 10, fontWeight: FontWeight.bold)),
+                      ],
+                    )),
                     Text('₱${s['price']}', style: const TextStyle(color: Color(0xFF0D9488), fontWeight: FontWeight.bold, fontSize: 13)),
                   ]),
                 )).toList(),

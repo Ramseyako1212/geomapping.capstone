@@ -158,7 +158,6 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
   );
 
   Widget _buildBalanceCard() {
-    final progress = _nextTier > 0 ? (_balance / _nextTier).clamp(0.0, 1.0) : 0.0;
     return Container(
       padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
@@ -182,7 +181,20 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
           Container(
             width: 80, height: 80,
             decoration: BoxDecoration(color: const Color(0xFFDCEBFF).withOpacity(0.5), borderRadius: BorderRadius.circular(24)),
-            child: const Icon(LucideIcons.trophy, color: Color(0xFF2563EB), size: 32),
+            child: const Icon(LucideIcons.gift, color: Color(0xFF2563EB), size: 32),
+          ),
+        ]),
+        const Divider(height: 32),
+        const Text('HOW IT WORKS', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF94A3B8), letterSpacing: 0.5)),
+        const SizedBox(height: 8),
+        Row(children: [
+          const Icon(LucideIcons.info, size: 14, color: Color(0xFF0D9488)),
+          const SizedBox(width: 8),
+          const Expanded(
+            child: Text(
+              'Every 10 points = 1% discount. Redeem up to 100 points for a 10% discount on any service!',
+              style: TextStyle(fontSize: 12, color: Color(0xFF475569), fontWeight: FontWeight.w500),
+            ),
           ),
         ]),
       ]),

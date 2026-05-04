@@ -307,25 +307,7 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
             ]),
           ],
           const SizedBox(height: 12),
-          Row(children: [
-            const Icon(LucideIcons.trendingUp, size: 14, color: Color(0xFF64748B)),
-            const SizedBox(width: 6),
-            Text('Productivity Score', style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
-            const Spacer(),
-            Text('${(score * 10).toStringAsFixed(1)}%', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0D9488))),
-          ]),
-          const SizedBox(height: 6),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(4),
-            child: LinearProgressIndicator(
-              value: score / 10,
-              backgroundColor: const Color(0xFFF1F5F9),
-              valueColor: AlwaysStoppedAnimation<Color>(
-                score > 7 ? const Color(0xFF10B981) : score > 4 ? const Color(0xFFF59E0B) : const Color(0xFFEF4444),
-              ),
-              minHeight: 8,
-            ),
-          ),
+          const SizedBox(height: 12),
           const SizedBox(height: 12),
           Row(children: [
             if (emp['contact_number'] != null) ...[

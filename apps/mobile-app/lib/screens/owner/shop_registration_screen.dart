@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../services/owner_registration_service.dart';
 import '../../utils/validators.dart';
+import 'package:geolocator/geolocator.dart';
 
 class ShopRegistrationScreen extends StatefulWidget {
   const ShopRegistrationScreen({super.key});
@@ -113,6 +114,28 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
         .getPublicUrl(fileName);
         
     return publicUrl;
+  }
+
+  Future<void> _useCurrentLocation() async {
+    setState(() => _isSubmitting = true);
+    try {
+      final position = await Geolocator.getCurrentPosition(
+        desiredAccuracy: LocationAccuracy.best,
+      );
+      setState(() {
+        _latitudeController.text = position.latitude.toStringAsFixed(6);
+        _longitudeController.text = position.longitude.toStringAsFixed(6);
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Current location captured successfully!')),
+        );
+      }
+    } catch (e) {
+      setState(() => _errorMessage = 'Could not get location: $e');
+    } finally {
+      setState(() => _isSubmitting = false);
+    }
   }
 
   Future<void> _submit() async {
@@ -321,6 +344,19 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
                       ),
                     ),
                   ],
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: TextButton.icon(
+                    onPressed: _isSubmitting ? null : _useCurrentLocation,
+                    icon: const Icon(LucideIcons.locateFixed, size: 18),
+                    label: const Text('USE MY CURRENT LOCATION'),
+                    style: TextButton.styleFrom(
+                      foregroundColor: const Color(0xFF0D9488),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                  ),
                 ),
                 const SizedBox(height: 24),
 

@@ -32,6 +32,10 @@ class BackendConfig {
     final prefs = await SharedPreferences.getInstance();
     final savedIp = prefs.getString('custom_backend_ip');
     if (savedIp != null && savedIp.isNotEmpty) {
+      if (savedIp.startsWith('169.254')) {
+        print('💾 [Config] Ignoring saved APIPA IP: $savedIp');
+        return;
+      }
       _currentIp = savedIp;
       print('💾 [Config] Loaded saved IP: $_currentIp');
     }
@@ -68,6 +72,10 @@ class BackendConfig {
             final isIp = RegExp(r'^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$').hasMatch(host);
 
             if (isIp) {
+              if (host.startsWith('169.254')) {
+                print('⚠️ [NSD] Ignoring APIPA address: $host');
+                continue;
+              }
               _currentIp = host;
               found = true;
               print('✅ [NSD] SUCCESS! Connected to Capstone Server at $_currentIp:$port');

@@ -664,6 +664,7 @@ router.patch(
             .eq('service_id', resolvedServiceId)
             .single();
           originalPrice = Number(serviceData?.price) || 0;
+          pointsAmount = 1; // Default until schema is updated
 
           const { data: shopSettings } = await supabase
             .from('shop_profiles')
@@ -672,12 +673,14 @@ router.patch(
             .maybeSingle();
 
           if (shopSettings?.grants_reward_points) {
-            // Milestone System: 1 point per visit
-            pointsAmount = 1;
+            // Service-specific points system
+            // (pointsAmount is already resolved from the service above)
+          } else {
+            pointsAmount = 0;
           }
 
-          // ── Milestone Redemption (10 points = Free Basic Wash) ──
-          if (shopSettings?.accepts_point_redemption && resolvedCustomerId) {
+          // ── Percentage Redemption (10 points = 1% discount, Max 100 points = 10%) ──
+          if (shopSettings?.accepts_point_redemption && resolvedCustomerId && pointsRedeemed > 0) {
             const { data: rewards } = await supabase
               .from('rewards')
               .select('current_balance')
@@ -686,22 +689,16 @@ router.patch(
             
             const balance = Number(rewards?.current_balance) || 0;
             
-            if (balance >= 10) {
-              // Fetch the price of the 'Basic Wash' service to use as the discount amount
-              const { data: basicService } = await supabase
-                .from('services')
-                .select('price')
-                .eq('shop_id', shop_id)
-                .ilike('service_name', '%Basic%')
-                .limit(1)
-                .maybeSingle();
-              
-              // If no 'Basic' service found, default to a reasonable baseline or the current service price
-              const basicPrice = Number(basicService?.price) || 150; 
-              
-              pointsRedeemed = 10;
-              discountAmount = Math.min(originalPrice, basicPrice); 
-            }
+            // Limit redemption to balance and max 100 points (10%)
+            const finalPointsToRedeem = Math.min(balance, pointsRedeemed, 100);
+            
+            // 10 points = 1% -> discountPercent = points / 10
+            const discountPercent = finalPointsToRedeem / 10.0;
+            discountAmount = originalPrice * (discountPercent / 100.0);
+            pointsRedeemed = finalPointsToRedeem;
+          } else {
+            pointsRedeemed = 0;
+            discountAmount = 0;
           }
         }
 

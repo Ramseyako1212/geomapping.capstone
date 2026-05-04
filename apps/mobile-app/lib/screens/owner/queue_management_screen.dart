@@ -116,18 +116,18 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
       employeeId = selected['employee_id'];
     }
 
-    int? pointsToRedeem;
+    int pointsToRedeem = 0;
     if (targetStatus == 'served') {
-      final redemption = await _showCompletionSummaryDialog(entry);
-      if (redemption == null) return; // User cancelled the summary dialog
-      pointsToRedeem = redemption['points_to_redeem'];
+      final summary = await _showCompletionSummaryDialog(entry);
+      if (summary == null) return; // User cancelled the summary dialog
+      pointsToRedeem = summary['points_to_redeem'] ?? 0;
     }
 
     final result = await _service.updateQueueStatus(
       entry['queue_id'], 
       targetStatus, 
       employeeId: employeeId,
-      // pointsToRedeem is now handled automatically by the backend
+      pointsToRedeem: pointsToRedeem,
     );
     if (result['status'] == 'success') {
       _loadData();
@@ -901,74 +901,104 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
     final customerId = appt?['customer_id'];
     final customerName = appt?['customer_profile']?['full_name'] ?? walkin?['customer_name'] ?? 'Walk-in';
 
-    double discountAmount = 0.0;
-    bool isMilestone = false;
+    int pointsToRedeem = 0;
+    int maxRedeemable = 0;
     if (customerId != null) {
       final rewardData = await _service.getCustomerRewards(customerId);
       if (rewardData['status'] == 'success' && rewardData['data'] != null) {
-        final balance = rewardData['data']['rewards']['current_balance'] ?? 0;
-        if (balance >= 10) {
-          isMilestone = true;
-          // UI preview: Estimate discount as 150 (typical basic wash price) or full price if cheaper
-          discountAmount = (price > 150 ? 150 : price);
-        }
+        final balance = (rewardData['data']['rewards']['current_balance'] ?? 0) as int;
+        maxRedeemable = balance > 100 ? 100 : balance; // Cap at 100 pts (10%)
+        // Auto-select max redeemable (multiples of 10)
+        pointsToRedeem = (maxRedeemable ~/ 10) * 10;
       }
     }
 
     return showDialog<Map<String, dynamic>>(
       context: context,
       builder: (context) {
-        final finalPrice = price - discountAmount;
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            final discountPercent = pointsToRedeem / 10.0;
+            final discountAmount = price * (discountPercent / 100.0);
+            final finalPrice = price - discountAmount;
 
-        return AlertDialog(
-          title: const Text('Service Summary', style: TextStyle(fontWeight: FontWeight.bold)),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _summaryRow('Customer', customerName),
-                _summaryRow('Service', service?['service_name'] ?? 'Unknown'),
-                _summaryRow('Base Price', '₱${price.toStringAsFixed(2)}'),
-                if (isMilestone) ...[
-                  const SizedBox(height: 8),
-                  _summaryRow('Milestone Reward', '-₱${discountAmount.toStringAsFixed(2)}', color: Colors.teal.shade700),
-                ],
-                const Divider(height: 24),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: Colors.grey.shade100,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text('Total to Collect', style: TextStyle(fontWeight: FontWeight.bold)),
-                      Text('₱${finalPrice.toStringAsFixed(2)}', 
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: Color(0xFF0D9488))),
+            return AlertDialog(
+              title: const Text('Service Summary', style: TextStyle(fontWeight: FontWeight.bold)),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _summaryRow('Customer', customerName),
+                    _summaryRow('Service', service?['service_name'] ?? 'Unknown'),
+                    _summaryRow('Base Price', '₱${price.toStringAsFixed(2)}'),
+                    const Divider(),
+                    if (maxRedeemable >= 10) ...[
+                      const Text('Redeem Points', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0D9488))),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Slider(
+                              value: pointsToRedeem.toDouble(),
+                              min: 0,
+                              max: (maxRedeemable ~/ 10 * 10).toDouble(),
+                              divisions: (maxRedeemable ~/ 10) == 0 ? 1 : (maxRedeemable ~/ 10),
+                              activeColor: const Color(0xFF0D9488),
+                              onChanged: (val) {
+                                setDialogState(() => pointsToRedeem = val.toInt());
+                              },
+                            ),
+                          ),
+                          Text('$pointsToRedeem pts', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                        ],
+                      ),
+                      Text(
+                        'This will apply a ${discountPercent.toStringAsFixed(1)}% discount.',
+                        style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontStyle: FontStyle.italic),
+                      ),
+                      const SizedBox(height: 8),
+                    ] else if (customerId != null) ...[
+                      const Text(
+                        'Customer has insufficient points for a discount.',
+                        style: TextStyle(fontSize: 11, color: Colors.orange, fontStyle: FontStyle.italic),
+                      ),
+                      const SizedBox(height: 8),
                     ],
-                  ),
-                ),
-                if (isMilestone)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: Text(
-                      'Points were automatically applied from the customer\'s balance.',
-                      style: TextStyle(fontSize: 11, color: Colors.grey.shade600, fontStyle: FontStyle.italic),
+                    if (pointsToRedeem > 0)
+                      _summaryRow('Loyalty Discount (${discountPercent.toStringAsFixed(0)}%)', '-₱${discountAmount.toStringAsFixed(2)}', color: Colors.teal.shade700),
+                    const Divider(height: 24),
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Colors.grey.shade100,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text('Total to Collect', style: TextStyle(fontWeight: FontWeight.bold)),
+                          Text('₱${finalPrice.toStringAsFixed(2)}', 
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: Color(0xFF0D9488))),
+                        ],
+                      ),
                     ),
-                  ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D9488)),
+                  onPressed: () => Navigator.pop(context, {
+                    'confirmed': true,
+                    'points_to_redeem': pointsToRedeem,
+                  }), 
+                  child: const Text('Complete Service', style: TextStyle(color: Colors.white)),
+                ),
               ],
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D9488)),
-              onPressed: () => Navigator.pop(context, {'confirmed': true}), 
-              child: const Text('Complete Service', style: TextStyle(color: Colors.white)),
-            ),
-          ],
+            );
+          },
         );
       },
     );

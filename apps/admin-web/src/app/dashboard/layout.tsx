@@ -19,7 +19,8 @@ import {
   Megaphone,
   Loader2,
   LayoutGrid,
-  ShieldAlert
+  ShieldAlert,
+  History
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 
@@ -32,6 +33,7 @@ const NAV_ITEMS = [
   { href: "/dashboard/infrastructure", label: "Infrastructure Hub", icon: LayoutGrid, sublabel: "AUXILIARY NODES" },
   { href: "/dashboard/settings", label: "Settings", icon: SettingsIcon },
   { href: "/dashboard/settings/maintenance", label: "Maintenance", icon: ShieldAlert, sublabel: "SYSTEM LOCKDOWN" },
+  { href: "/dashboard/logs", label: "System Logs", icon: History, sublabel: "AUDIT TRAIL" },
 ];
 
 export default function DashboardLayout({

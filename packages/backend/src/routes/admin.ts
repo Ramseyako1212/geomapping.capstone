@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import supabase from '../config/supabase';
 import { authMiddleware, roleMiddleware } from '../middleware/auth';
 import { SystemSettingsService } from '../services/system-settings';
+import { AuditService } from '../services/audit';
 
 const router = Router();
 
@@ -314,6 +315,12 @@ router.post('/approvals/:pendingId/approve', authMiddleware, roleMiddleware(['ad
       .update({ registration_status: 'approved' })
       .eq('owner_id', pendingRegistration.owner_id);
 
+    await AuditService.logAdminAction(adminId, 'SHOP_APPROVED', shopProfile.shop_id, {
+      shop_name: shopProfile.shop_name,
+      owner_id: pendingRegistration.owner_id,
+      notes: review_notes
+    });
+
     res.json({
       success: true,
       message: 'Shop approved successfully',
@@ -359,6 +366,11 @@ router.post('/approvals/:pendingId/reject', authMiddleware, roleMiddleware(['adm
       .from('owner_profile')
       .update({ registration_status: 'rejected' })
       .eq('owner_id', pendingRegistration.owner_id);
+
+    await AuditService.logAdminAction(req.user!.user_id, 'SHOP_REJECTED', pendingId, {
+      owner_id: pendingRegistration.owner_id,
+      notes: review_notes
+    });
 
     res.json({
       success: true,
@@ -651,6 +663,11 @@ router.patch('/users/:id/status', authMiddleware, roleMiddleware(['admin']), asy
 
     if (error) throw error;
 
+    await AuditService.logAdminAction(req.user!.user_id, 'USER_STATUS_TOGGLE', id, {
+      is_active,
+      target_user_id: id
+    });
+
     res.json({ success: true, data });
   } catch (error: any) {
     console.error('Admin update user status error:', error);
@@ -750,6 +767,10 @@ router.post('/maintenance', authMiddleware, roleMiddleware(['admin']), async (re
     
     if (success) {
       console.log('✅ [Maintenance] Status successfully committed to database');
+      await AuditService.logAdminAction(req.user!.user_id, 'MAINTENANCE_TOGGLE', 'system_config', {
+        enabled,
+        message: message || 'No message provided'
+      });
       res.json({ success: true, message: 'Maintenance status updated' });
     } else {
       console.error('❌ [Maintenance] Service failed to update database');
@@ -758,6 +779,38 @@ router.post('/maintenance', authMiddleware, roleMiddleware(['admin']), async (re
   } catch (error: any) {
     console.error('❌ [Maintenance] POST Error:', error);
     res.status(500).json({ error: 'Operation failed' });
+  }
+});
+
+/**
+ * GET /api/admin/logs
+ * Fetch system audit logs for administrative monitoring
+ */
+router.get('/logs', authMiddleware, roleMiddleware(['admin']), async (req: Request, res: Response) => {
+  try {
+    const { limit = 50, offset = 0, action_type, severity } = req.query;
+
+    let query = supabase
+      .from('system_logs')
+      .select('*', { count: 'exact' });
+
+    if (action_type) query = query.eq('action_type', action_type);
+    if (severity) query = query.eq('severity', severity);
+
+    const { data, count, error } = await query
+      .order('created_at', { ascending: false })
+      .range(Number(offset), Number(offset) + Number(limit) - 1);
+
+    if (error) throw error;
+
+    res.json({
+      success: true,
+      data: data || [],
+      total: count || 0
+    });
+  } catch (error: any) {
+    console.error('Admin fetch logs error:', error);
+    res.status(500).json({ error: error.message || 'Failed to fetch logs' });
   }
 });
 

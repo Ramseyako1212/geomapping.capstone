@@ -67,6 +67,7 @@ export default function AdminLoginPage() {
                     onChange={(e) => setEmail(e.target.value)}
                     className="w-full bg-white/5 border border-white/5 rounded-2xl pl-12 pr-6 py-4 focus:outline-none focus:ring-2 focus:ring-teal-500/50 transition-all font-medium text-sm placeholder:text-white/10"
                     placeholder="name@precision.com"
+                    suppressHydrationWarning
                   />
                 </div>
               </div>
@@ -82,6 +83,7 @@ export default function AdminLoginPage() {
                     onChange={(e) => setPassword(e.target.value)}
                     className="w-full bg-white/5 border border-white/5 rounded-2xl pl-12 pr-6 py-4 focus:outline-none focus:ring-2 focus:ring-teal-500/50 transition-all font-medium text-sm placeholder:text-white/10"
                     placeholder="••••••••"
+                    suppressHydrationWarning
                   />
                 </div>
               </div>
@@ -98,6 +100,7 @@ export default function AdminLoginPage() {
               disabled={isLoggingIn}
               type="submit"
               className="btn-primary w-full flex items-center justify-center gap-3 active:scale-95 disabled:opacity-50"
+              suppressHydrationWarning
             >
               {isLoggingIn ? (
                 <>

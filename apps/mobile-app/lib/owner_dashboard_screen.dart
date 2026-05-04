@@ -43,11 +43,11 @@ class _OwnerDashboardScreenState extends State<OwnerDashboardScreen> {
     if (result['status'] != 'success') {
       final code = result['code'];
       if (code == 401 || code == 403) {
-        await _authService.clearSession();
+        await _authService.signOut();
         if (!mounted) return;
         Future.microtask(() {
           if (mounted) {
-            Navigator.of(context, rootNavigator: true).pushNamedAndRemoveUntil('/welcome', (route) => false);
+            Navigator.of(context, rootNavigator: true).pushNamedAndRemoveUntil('/', (route) => false);
           }
         });
         return;
@@ -239,13 +239,7 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
               ],
             ),
           ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text('${(score * 10).toStringAsFixed(1)}%', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF0D9488))),
-              const Text('Productivity', style: TextStyle(fontSize: 9, color: Color(0xFF94A3B8))),
-            ],
-          ),
+          // Efficiency column removed
         ],
       ),
     );
@@ -392,23 +386,7 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
 
               const SizedBox(height: 24),
 
-              // Workforce Section (Productivity Summary)
-              const Text(
-                "Top Performance",
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
-              ),
-              const SizedBox(height: 12),
-              if (topStaff.isEmpty)
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: Colors.white, borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
-                  ),
-                  child: const Center(child: Text('No employee data yet', style: TextStyle(color: Color(0xFF64748B)))),
-                )
-              else
-                ...topStaff.map((s) => _buildStaffSummaryItem(s)),
+              // Workforce Section removed
 
 
             // Workforce Action Card
@@ -437,7 +415,7 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
                             style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18),
                           ),
                           Text(
-                            'Assign tasks and monitor productivity',
+                            'Manage staff and assignments',
                             style: TextStyle(color: Colors.white70, fontSize: 13),
                           ),
                         ],
@@ -583,6 +561,15 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(builder: (_) => const LoyaltyRecordsScreen()),
+                  ),
+                ),
+                _QuickActionButton(
+                  label: 'Insights',
+                  icon: LucideIcons.lineChart,
+                  color: const Color(0xFFEC4899),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const FeedbackInsightsScreen()),
                   ),
                 ),
                 _QuickActionButton(

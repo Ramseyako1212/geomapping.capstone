@@ -9,7 +9,7 @@ const router = Router();
 // ── Helper: resolve the owner's shop and its business chain ──
 async function getOwnerShopData(user_id: string) {
   console.log(`[Diagnostic] Resolving shop for user_id: ${user_id}`);
-  
+
   const { data: ownerProfile, error: ownerError } = await supabase
     .from('owner_profile')
     .select('owner_id, full_name, contact_number')
@@ -257,7 +257,7 @@ router.get(
 
       const { data, error } = await supabase
         .from('services')
-        .select('*')
+        .select('service_id, shop_id, service_name, service_description, price, estimated_duration_minutes, is_active')
         .eq('shop_id', ctx.shop.shop_id)
         .order('service_name', { ascending: true });
 
@@ -283,7 +283,7 @@ router.post(
       const ctx = await getOwnerShopData(req.user!.user_id);
       if (!ctx) return res.status(404).json({ error: 'No approved shop found' });
 
-      const { service_name, service_description, price, estimated_duration_minutes } = req.body;
+      const { service_name, service_description, price, estimated_duration_minutes, reward_points } = req.body;
 
       if (!service_name || price === undefined) {
         return res.status(400).json({ error: 'service_name and price are required' });
@@ -325,12 +325,13 @@ router.put(
       if (!ctx) return res.status(404).json({ error: 'No approved shop found' });
 
       const { service_id } = req.params;
-      const { service_name, service_description, price, estimated_duration_minutes, is_active } = req.body;
+      const { service_name, service_description, price, estimated_duration_minutes, reward_points, is_active } = req.body;
 
       const updates: any = {};
       if (service_name !== undefined) updates.service_name = service_name.trim();
       if (service_description !== undefined) updates.service_description = service_description?.trim() || null;
       if (price !== undefined) updates.price = Number(price);
+      // if (reward_points !== undefined) updates.reward_points = Number(reward_points);
       if (estimated_duration_minutes !== undefined) updates.estimated_duration_minutes = estimated_duration_minutes ? Number(estimated_duration_minutes) : null;
       if (is_active !== undefined) updates.is_active = Boolean(is_active);
 
@@ -385,8 +386,19 @@ router.delete(
         });
       }
 
-      // Soft delete — mark inactive instead of hard delete (service_records reference services)
-      const { data, error } = await supabase
+      // First, try a hard delete
+      const { error: deleteError } = await supabase
+        .from('services')
+        .delete()
+        .eq('service_id', service_id)
+        .eq('shop_id', ctx.shop.shop_id);
+
+      if (!deleteError) {
+        return res.json({ success: true, message: 'Service permanently deleted' });
+      }
+
+      // If hard delete fails (usually FK constraint), fall back to soft delete
+      const { data, error: updateError } = await supabase
         .from('services')
         .update({ is_active: false })
         .eq('service_id', service_id)
@@ -394,10 +406,10 @@ router.delete(
         .select()
         .single();
 
-      if (error) throw error;
+      if (updateError) throw updateError;
       if (!data) return res.status(404).json({ error: 'Service not found' });
 
-      res.json({ success: true, message: 'Service deactivated', service: data });
+      res.json({ success: true, message: 'Service deactivated (has historical records)', service: data });
     } catch (error: any) {
       console.error('Delete service error:', error);
       res.status(500).json({ error: error.message || 'Failed to delete service' });
@@ -728,7 +740,7 @@ router.get(
       const pointsGranted = (pointStats ?? [])
         .filter(t => t.transaction_type === 'earned')
         .reduce((sum, t) => sum + t.point_amount, 0);
-      
+
       const pointsRedeemed = (pointStats ?? [])
         .filter(t => t.transaction_type === 'redeemed')
         .reduce((sum, t) => sum + t.point_amount, 0);

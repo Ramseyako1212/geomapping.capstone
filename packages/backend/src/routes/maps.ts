@@ -57,46 +57,64 @@ router.get('/shops', async (req: Request, res: Response) => {
       throw shopError;
     }
 
-    // Step 3: Fetch active queue counts for each shop
     const shopIds = (shopRows || []).map((s: any) => s.shop_id);
-    console.log(`🔍 [Maps] Step 3: Fetching queue counts for ${shopIds.length} shops...`);
-    const { data: queueCounts, error: queueError } = await supabase
-      .from('queue')
-      .select('shop_id, queue_status')
-      .in('shop_id', shopIds)
-      .in('queue_status', ['waiting', 'called', 'in_service']);
+    const ownerIds = Array.from(new Set((approvedRecords || []).map((row: any) => row.owner_id)));
 
-    if (queueError) {
-      throw queueError;
-    }
+    // Step 3-7: Parallelize independent lookups
+    console.log(`🚀 [Maps] Parallelizing lookups for ${shopIds.length} shops...`);
+    
+    const [
+      { data: queueCounts, error: queueError },
+      { data: ownerRows, error: ownerError },
+      { data: ratingsData },
+      { data: allHours },
+      { data: savedData }
+    ] = await Promise.all([
+      // Step 3: Queue counts
+      supabase
+        .from('queue')
+        .select('shop_id, queue_status')
+        .in('shop_id', shopIds)
+        .in('queue_status', ['waiting', 'called', 'in_service']),
+      
+      // Step 4: Owner profiles
+      supabase
+        .from('owner_profile')
+        .select('owner_id, full_name')
+        .in('owner_id', ownerIds.length > 0 ? ownerIds : ['00000000-0000-0000-0000-000000000000']),
+      
+      // Step 5: Ratings
+      supabase
+        .from('feedbacks')
+        .select('shop_id, emoji_rating')
+        .in('shop_id', shopIds),
+      
+      // Step 6: Operating hours
+      supabase
+        .from('operating_hours')
+        .select('*')
+        .in('shop_id', shopIds),
+      
+      // Step 7: Saved status (only if authenticated)
+      authenticatedUserId 
+        ? supabase.from('saved_shops').select('shop_id').eq('user_id', authenticatedUserId)
+        : Promise.resolve({ data: [], error: null })
+    ]);
 
+    if (queueError) throw queueError;
+    if (ownerError) throw ownerError;
+
+    // Process Step 3: Queue map
     const countMap = new Map<string, number>();
     (queueCounts || []).forEach((q: any) => {
       countMap.set(q.shop_id, (countMap.get(q.shop_id) || 0) + 1);
     });
 
-    console.log('🔍 [Maps] Step 4: Fetching owners...');
-    // Step 4: Build owner lookup
-    const ownerIds = Array.from(new Set((approvedRecords || []).map((row: any) => row.owner_id)));
-    const { data: ownerRows, error: ownerError } = await supabase
-      .from('owner_profile')
-      .select('owner_id, full_name')
-      .in('owner_id', ownerIds.length > 0 ? ownerIds : ['00000000-0000-0000-0000-000000000000']);
-
-    if (ownerError) {
-      throw ownerError;
-    }
-
+    // Process Step 4: Owner map
     const businessById = new Map((approvedRecords || []).map((row: any) => [row.business_id, row]));
     const ownerById = new Map((ownerRows || []).map((row: any) => [row.owner_id, row]));
 
-    console.log('🔍 [Maps] Step 5: Fetching ratings...');
-    // Step 5: Fetch average ratings (most frequent emoji)
-    const { data: ratingsData } = await supabase
-      .from('feedbacks')
-      .select('shop_id, emoji_rating')
-      .in('shop_id', shopIds);
-
+    // Process Step 5: Rating map
     const ratingMap = new Map<string, string>();
     if (ratingsData && ratingsData.length > 0) {
       const counts: Record<string, Record<string, number>> = {};
@@ -107,19 +125,11 @@ router.get('/shops', async (req: Request, res: Response) => {
       });
       Object.entries(counts).forEach(([shopId, emojiCounts]) => {
         const sorted = Object.entries(emojiCounts).sort((a, b) => b[1] - a[1]);
-        if (sorted.length > 0) {
-          ratingMap.set(shopId, sorted[0][0]);
-        }
+        if (sorted.length > 0) ratingMap.set(shopId, sorted[0][0]);
       });
     }
 
-    console.log('🔍 [Maps] Step 6: Fetching operating hours...');
-    // Step 6: Fetch operating hours to calculate is_open status
-    const { data: allHours } = await supabase
-      .from('operating_hours')
-      .select('*')
-      .in('shop_id', shopIds);
-
+    // Process Step 6: Operating hours map
     const hoursByShop = new Map<string, any[]>();
     (allHours || []).forEach(h => {
       const list = hoursByShop.get(h.shop_id) || [];
@@ -127,21 +137,14 @@ router.get('/shops', async (req: Request, res: Response) => {
       hoursByShop.set(h.shop_id, list);
     });
 
+    // Process Step 7: Saved status set
+    const savedShopIds = new Set<string>();
+    (savedData || []).forEach((s: any) => savedShopIds.add(s.shop_id));
+
     const now = new Date();
     const dayOfWeek = now.getDay(); // 0=Sun, 1=Mon...
-    const currentTime = now.getHours() * 100 + now.getMinutes(); // e.g. 1430 for 2:30 PM
+    const currentTime = now.getHours() * 100 + now.getMinutes(); 
 
-    console.log('🔍 [Maps] Step 7: Checking saved status...');
-    // Step 7: Fetch saved shops if user is authenticated
-    const savedShopIds = new Set<string>();
-    if (authenticatedUserId) {
-      const { data: savedData } = await supabase
-        .from('saved_shops')
-        .select('shop_id')
-        .eq('user_id', authenticatedUserId);
-      
-      (savedData || []).forEach(s => savedShopIds.add(s.shop_id));
-    }
 
     console.log('🛠️ [Maps] Finalizing markers...');
     const markers = (shopRows || []).map((shop: any) => {

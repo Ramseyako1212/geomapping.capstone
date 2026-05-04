@@ -19,6 +19,7 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
   final LocationBroadcastService _locationService = LocationBroadcastService();
   
   String _userName = 'Loading...';
+  String _photoUrl = '';
   int _points = 0;
   int _washes = 0;
   Map<String, dynamic>? _activeQueueEntry;
@@ -39,8 +40,13 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
   }
 
   Future<void> _loadUserName() async {
-    final name = await _authService.getUserName();
-    if (mounted) setState(() => _userName = name);
+    final user = await _authService.getUserProfile();
+    if (mounted) {
+      setState(() {
+        _userName = user['full_name'] ?? 'User';
+        _photoUrl = user['photo_url'] ?? '';
+      });
+    }
   }
 
   Future<void> _loadStats() async {
@@ -232,7 +238,14 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                       width: 100,
                       height: 100,
                       color: const Color(0xFF0D9488),
-                      child: const Icon(LucideIcons.user, color: Colors.white, size: 50),
+                      child: _photoUrl.isNotEmpty 
+                        ? Image.network(_photoUrl, fit: BoxFit.cover)
+                        : Center(
+                            child: Text(
+                              _userName.isNotEmpty ? _userName[0].toUpperCase() : 'U',
+                              style: const TextStyle(color: Colors.white, fontSize: 40, fontWeight: FontWeight.bold),
+                            ),
+                          ),
                     ),
                   ),
                 ),
@@ -313,12 +326,11 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
     return TextButton(
       onPressed: () async {
         await _authService.signOut();
-        await _authService.clearSession();
         if (!mounted) return;
         
         Future.microtask(() {
           if (mounted) {
-            Navigator.of(context, rootNavigator: true).pushNamedAndRemoveUntil('/welcome', (route) => false);
+            Navigator.of(context, rootNavigator: true).pushNamedAndRemoveUntil('/', (route) => false);
           }
         });
       },
@@ -341,26 +353,136 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
   }
 
   void _showAccountDetails() {
-    showDialog(
+    showModalBottomSheet(
       context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: const Text('Account Details', style: TextStyle(fontWeight: FontWeight.w900)),
-        content: Column(
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (context) => Container(
+        padding: const EdgeInsets.all(24),
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(32)),
+        ),
+        child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _detailRow('Name', _userName),
-            const SizedBox(height: 12),
-            _detailRow('Role', 'Customer'),
-            const SizedBox(height: 12),
-            _detailRow('Status', 'Verified'),
+            Center(child: Container(width: 40, height: 4, decoration: BoxDecoration(color: const Color(0xFFE2E8F0), borderRadius: BorderRadius.circular(2)))),
+            const SizedBox(height: 24),
+            Row(
+              children: [
+                Container(
+                  width: 60, height: 60,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF0D9488),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: _photoUrl.isNotEmpty 
+                    ? ClipRRect(borderRadius: BorderRadius.circular(16), child: Image.network(_photoUrl, fit: BoxFit.cover))
+                    : Center(child: Text(_userName.isNotEmpty ? _userName[0].toUpperCase() : 'U', style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold))),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(_userName, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: Color(0xFF0F172A))),
+                      const Text('Verified Account', style: TextStyle(color: Color(0xFF0D9488), fontWeight: FontWeight.bold, fontSize: 12)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 32),
+            _detailRow('User Role', 'Customer'),
+            const SizedBox(height: 16),
+            _detailRow('Membership', 'Premium Member'),
+            const SizedBox(height: 32),
+            SizedBox(
+              width: double.infinity,
+              height: 56,
+              child: ElevatedButton(
+                onPressed: () {
+                  Navigator.pop(context);
+                  _showEditProfileModal();
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF0F172A),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                ),
+                child: const Text('EDIT PROFILE', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900)),
+              ),
+            ),
+            const SizedBox(height: 16),
           ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),
-        ],
+      ),
+    );
+  }
+
+  void _showEditProfileModal() {
+    final nameCtrl = TextEditingController(text: _userName);
+    final photoCtrl = TextEditingController(text: _photoUrl);
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        padding: EdgeInsets.only(left: 24, right: 24, top: 24, bottom: MediaQuery.of(ctx).viewInsets.bottom + 24),
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(32)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Edit Profile', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+            const SizedBox(height: 24),
+            TextField(
+              controller: nameCtrl,
+              decoration: InputDecoration(
+                labelText: 'Full Name',
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
+              ),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: photoCtrl,
+              decoration: InputDecoration(
+                labelText: 'Photo URL',
+                hintText: 'Paste image link here',
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
+              ),
+            ),
+            const SizedBox(height: 24),
+            SizedBox(
+              width: double.infinity,
+              height: 56,
+              child: ElevatedButton(
+                onPressed: () async {
+                  final res = await _authService.updateUserProfile({
+                    'full_name': nameCtrl.text.trim(),
+                    'photo_url': photoCtrl.text.trim(),
+                  });
+                  if (res['status'] == 'success') {
+                    await _loadUserName();
+                    if (mounted) {
+                      Navigator.pop(ctx);
+                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Profile updated!'), backgroundColor: Color(0xFF0D9488)));
+                    }
+                  }
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF0D9488),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                ),
+                child: const Text('SAVE CHANGES', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900)),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -40,6 +40,7 @@ class AuthService {
     await prefs.remove('user_role');
     await prefs.remove('user_id');
     await prefs.remove('user_email');
+    await prefs.remove('user_name');
   }
 
   AuthService._internal() {
@@ -59,6 +60,59 @@ class AuthService {
       print('Saved user name locally: $name');
     } catch (e) {
       print('Error saving user name: $e');
+    }
+  }
+
+  /// Get full user profile (from server)
+  Future<Map<String, dynamic>> getUserProfile() async {
+    final token = await getAuthToken();
+    if (token == null) return {};
+    
+    try {
+      final response = await http.get(
+        Uri.parse(BackendConfig.getApiUrl(path: '/auth/profile')),
+        headers: {'Authorization': 'Bearer $token'},
+      ).timeout(const Duration(seconds: 10));
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        final profile = (data['profile'] ?? {}) as Map<String, dynamic>;
+        if (profile['full_name'] != null) await _saveUserName(profile['full_name']);
+        return profile;
+      }
+      return {};
+    } catch (e) {
+      print('Error getting profile: $e');
+      return {};
+    }
+  }
+
+  /// Update user profile data
+  Future<Map<String, dynamic>> updateUserProfile(Map<String, dynamic> data) async {
+    final token = await getAuthToken();
+    if (token == null) return {'status': 'error', 'message': 'Not authenticated'};
+    
+    try {
+      final response = await http.put(
+        Uri.parse(BackendConfig.getApiUrl(path: '/auth/profile')),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
+        body: jsonEncode(data),
+      ).timeout(const Duration(seconds: 15));
+
+      if (response.statusCode == 200) {
+        final resData = jsonDecode(response.body);
+        if (data.containsKey('full_name')) {
+          await _saveUserName(data['full_name']);
+        }
+        return {'status': 'success', 'profile': resData['profile']};
+      } else {
+        return {'status': 'error', 'message': 'Update failed (${response.statusCode})'};
+      }
+    } catch (e) {
+      return {'status': 'error', 'message': e.toString()};
     }
   }
 
@@ -464,7 +518,12 @@ class AuthService {
 
   /// Sign out
   Future<void> signOut() async {
-    await _googleSignIn.signOut();
+    try {
+      await _googleSignIn.signOut();
+    } catch (e) {
+      print('Google Sign-out error: $e');
+    }
+    await clearSession();
   }
 
   /// Get current user

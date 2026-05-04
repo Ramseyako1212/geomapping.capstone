@@ -310,85 +310,85 @@ wala kwenta,Payment
 grabe ang mahal,Payment
 dili maayo ang presyo,Payment
 manami ang presyo,Payment
-machine,Facility
-equipment,Facility
-water,Facility
-tubig,Facility
-bay,Facility
-hose,Facility
-pressure,Facility
-self-service,Facility
-parking,Facility
-waiting area,Facility
-lounge,Facility
-aircon,Facility
-malamig,Facility
-mainit,Facility
-comfort room,Facility
-cr,Facility
-buak,Facility
-broken,Facility
-damaged,Facility
-lugar,Facility
-malaki,Facility
-masikip,Facility
-maingay,Facility
-noisy,Facility
-comfortable,Facility
-komportable,Facility
-kalmado,Facility
-upuan,Facility
-silya,Facility
-maliwanag,Facility
-maaliwalas,Facility
-shade,Facility
-silong,Facility
-atop,Facility
-bubong,Facility
-covered,Facility
-wifi,Facility
-fan,Facility
-electric fan,Facility
-bentilador,Facility
-tv,Facility
-bench,Facility
-banko,Facility
-spacious,Facility
-crowded,Facility
-messy,Facility
-smelly,Facility
-wet,Facility
-madilim,Facility
-mainit sa loob,Facility
-mainit sa sulod,Facility
-madilim sa loob,Facility
-masikip ang parking,Facility
-walang upuan,Facility
-walang aircon,Facility
-walang tubig,Facility
-wala aircon,Facility
-wala upuan,Facility
-maingay sa loob,Facility
-maingay gid,Facility
-masikip gid,Facility
-kalmado gid,Facility
-kalmado gid ang lugar,Facility
-malinong sang lugar,Facility
-matinlo ang lugar,Facility
-matinlo ka lugar,Facility
-dili matinlo ang lugar,Facility
-mahigko ang lugar,Facility
-dili matinlo ang cr,Facility
-dili nami ang lugar,Facility
-guba ang makina,Facility
-buak ang hose,Facility
-kulang sang tubig,Facility
-dili maayo ang tubig,Facility
-maganda dito,Facility
-malinis dito,Facility
-masabad gid ang lugar,Facility
-pinaka matinlo sang lugar,Facility
-pinaka mahigko ang lugar,Facility
+machine,Shop Facility
+equipment,Shop Facility
+water,Shop Facility
+tubig,Shop Facility
+bay,Shop Facility
+hose,Shop Facility
+pressure,Shop Facility
+self-service,Shop Facility
+parking,Shop Facility
+waiting area,Place Ambiance
+lounge,Place Ambiance
+aircon,Place Ambiance
+malamig,Place Ambiance
+mainit,Place Ambiance
+comfort room,Place Ambiance
+cr,Place Ambiance
+buak,Shop Facility
+broken,Shop Facility
+damaged,Shop Facility
+lugar,Place Ambiance
+malaki,Place Ambiance
+masikip,Place Ambiance
+maingay,Place Ambiance
+noisy,Place Ambiance
+comfortable,Place Ambiance
+komportable,Place Ambiance
+kalmado,Place Ambiance
+upuan,Place Ambiance
+silya,Place Ambiance
+maliwanag,Place Ambiance
+maaliwalas,Place Ambiance
+shade,Place Ambiance
+silong,Place Ambiance
+atop,Place Ambiance
+bubong,Place Ambiance
+covered,Place Ambiance
+wifi,Place Ambiance
+fan,Place Ambiance
+electric fan,Place Ambiance
+bentilador,Place Ambiance
+tv,Place Ambiance
+bench,Place Ambiance
+banko,Place Ambiance
+spacious,Place Ambiance
+crowded,Place Ambiance
+messy,Place Ambiance
+smelly,Place Ambiance
+wet,Place Ambiance
+madilim,Place Ambiance
+mainit sa loob,Place Ambiance
+mainit sa sulod,Place Ambiance
+madilim sa loob,Place Ambiance
+masikip ang parking,Place Ambiance
+walang upuan,Place Ambiance
+walang aircon,Place Ambiance
+walang tubig,Shop Facility
+wala aircon,Place Ambiance
+wala upuan,Place Ambiance
+maingay sa loob,Place Ambiance
+maingay gid,Place Ambiance
+masikip gid,Place Ambiance
+kalmado gid,Place Ambiance
+kalmado gid ang lugar,Place Ambiance
+malinong sang lugar,Place Ambiance
+matinlo ang lugar,Place Ambiance
+matinlo ka lugar,Place Ambiance
+dili matinlo ang lugar,Place Ambiance
+mahigko ang lugar,Place Ambiance
+dili matinlo ang cr,Place Ambiance
+dili nami ang lugar,Place Ambiance
+guba ang makina,Shop Facility
+buak ang hose,Shop Facility
+kulang sang tubig,Shop Facility
+dili maayo ang tubig,Shop Facility
+maganda dito,Place Ambiance
+malinis dito,Place Ambiance
+masabad gid ang lugar,Place Ambiance
+pinaka matinlo sang lugar,Place Ambiance
+pinaka mahigko ang lugar,Place Ambiance
 booking,Booking & Queue
 queue,Booking & Queue
 appointment,Booking & Queue

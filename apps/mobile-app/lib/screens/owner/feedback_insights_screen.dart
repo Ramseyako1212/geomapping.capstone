@@ -38,7 +38,7 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
-        title: const Text('Feedback Insights', style: TextStyle(fontWeight: FontWeight.bold)),
+        title: const Text('Categorical Insights', style: TextStyle(fontWeight: FontWeight.bold)),
         backgroundColor: Colors.white,
         elevation: 0,
         actions: [
@@ -54,18 +54,90 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _buildEmojiSentimentCard(),
-                      const SizedBox(height: 20),
-                      _buildSentimentCard(),
-                      const SizedBox(height: 20),
-                      _buildThemeCard(),
-                      const SizedBox(height: 20),
+                      _buildRecommendationCard(),
+                      const SizedBox(height: 24),
                       _buildKeywordsSection(),
-                      const SizedBox(height: 20),
+                      const SizedBox(height: 24),
+                      _buildEmojiSentimentCard(),
+                      const SizedBox(height: 24),
+                      _buildSentimentCard(),
+                      const SizedBox(height: 24),
                       _buildLatestReviewsSection(),
                     ],
                   ),
                 ),
+    );
+  }
+
+  Widget _buildRecommendationCard() {
+    final complaints = _insights['complaint_themes'] as Map? ?? {};
+    if (complaints.isEmpty) return const SizedBox.shrink();
+
+    // Find top complaint category
+    String topCategory = '';
+    int maxCount = 0;
+    complaints.forEach((key, value) {
+      if (value > maxCount && key != 'Other') {
+        maxCount = value;
+        topCategory = key;
+      }
+    });
+
+    if (topCategory.isEmpty) return const SizedBox.shrink();
+
+    // Map internal categories to user-friendly names
+    final displayNames = {
+      'Staff Behavior': 'Staff & Hospitality',
+      'Service Quality': 'Service Performance',
+      'Service Speed': 'Service Speed',
+      'Payment': 'Payment & Pricing',
+      'Shop Facility': 'Shop Facility',
+      'Place Ambiance': 'Place Ambiance',
+    };
+
+    final friendlyName = displayNames[topCategory] ?? topCategory;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xFF0D9488), Color(0xFF0F766E)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(28),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF0D9488).withOpacity(0.3),
+            blurRadius: 20,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(LucideIcons.lightbulb, color: Colors.white, size: 20),
+              SizedBox(width: 10),
+              Text('Smart Recommendation', 
+                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Text(
+            'Based on current feedback, focus on improving your $friendlyName.',
+            style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600, height: 1.4),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Customers are highlighting specific issues in this department that need your attention.',
+            style: TextStyle(color: Colors.white.withOpacity(0.8), fontSize: 13),
+          ),
+        ],
+      ),
     );
   }
 
@@ -288,53 +360,145 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
   }
 
   Widget _buildKeywordsSection() {
-    final compliments = (_insights['compliment_themes'] as Map? ?? {}).keys.toList().cast<String>();
-    final complaints = (_insights['complaint_themes'] as Map? ?? {}).keys.toList().cast<String>();
-
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildKeywordCard('What Customers Love', compliments, Colors.green, LucideIcons.thumbsUp),
-        const SizedBox(height: 20),
-        _buildKeywordCard('Areas to Improve', complaints, Colors.orange, LucideIcons.trendingDown),
+        const Padding(
+          padding: EdgeInsets.only(left: 4, bottom: 12),
+          child: Text('Performance Categories', 
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: Color(0xFF0F172A))),
+        ),
+        _buildCategoryCard('Staff & Hospitality', [
+          'Staff Behavior'
+        ], LucideIcons.userCheck, const Color(0xFF0D9488)),
+        const SizedBox(height: 16),
+        _buildCategoryCard('Service Performance', [
+          'Service Quality',
+          'Service Speed'
+        ], LucideIcons.sparkles, Colors.blue),
+        const SizedBox(height: 16),
+        _buildCategoryCard('Payment & Value', ['Payment'], LucideIcons.banknote, Colors.indigo),
+        const SizedBox(height: 16),
+        _buildCategoryCard('Shop Facility & Equipment', ['Shop Facility'], LucideIcons.wrench, Colors.orange),
+        const SizedBox(height: 16),
+        _buildCategoryCard('Place Ambiance & Comfort', ['Place Ambiance'], LucideIcons.home, Colors.pink),
+        const SizedBox(height: 16),
+        _buildCategoryCard('Booking & Experience', [
+          'Booking & Queue',
+          'Customer Experience'
+        ], LucideIcons.layoutGrid, Colors.purple),
       ],
     );
   }
 
-  Widget _buildKeywordCard(String title, List<String> items, Color color, IconData icon) {
+  Widget _buildCategoryCard(String title, List<String> subCategories, IconData icon, Color color) {
+    final compliments = _insights['compliment_themes'] as Map? ?? {};
+    final complaints = _insights['complaint_themes'] as Map? ?? {};
+
+    int positiveCount = 0;
+    int negativeCount = 0;
+
+    // Filter themes for this category
+    // For Ambiance vs Facility, we split based on keywords if needed, 
+    // but for now we'll use the themes returned by backend.
+    for (var cat in subCategories) {
+      positiveCount += (compliments[cat] ?? 0) as int;
+      negativeCount += (complaints[cat] ?? 0) as int;
+    }
+
+    final total = positiveCount + negativeCount;
+    final posPercent = total > 0 ? positiveCount / total : 0.0;
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: Colors.white, borderRadius: BorderRadius.circular(20),
+        color: Colors.white, borderRadius: BorderRadius.circular(24),
         border: Border.all(color: const Color(0xFFE2E8F0)),
+        boxShadow: [
+          BoxShadow(color: Colors.black.withOpacity(0.02), blurRadius: 10, offset: const Offset(0, 4)),
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(icon, size: 18, color: color),
-              const SizedBox(width: 10),
-              Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(color: color.withOpacity(0.1), borderRadius: BorderRadius.circular(12)),
+                child: Icon(icon, size: 20, color: color),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F172A))),
+                    Text('$total feedback signals', style: const TextStyle(color: Color(0xFF64748B), fontSize: 12)),
+                  ],
+                ),
+              ),
+              if (total > 0)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: posPercent > 0.7 ? Colors.green.withOpacity(0.1) : (posPercent < 0.4 ? Colors.red.withOpacity(0.1) : Colors.amber.withOpacity(0.1)),
+                    borderRadius: BorderRadius.circular(100),
+                  ),
+                  child: Text(
+                    posPercent > 0.7 ? 'Excel' : (posPercent < 0.4 ? 'Alert' : 'Fair'),
+                    style: TextStyle(
+                      fontSize: 10, 
+                      fontWeight: FontWeight.bold, 
+                      color: posPercent > 0.7 ? Colors.green : (posPercent < 0.4 ? Colors.red : Colors.amber[800]),
+                    ),
+                  ),
+                ),
             ],
           ),
-          const SizedBox(height: 16),
-          if (items.isEmpty)
-            const Text('No trends detected yet.', style: TextStyle(color: Color(0xFF64748B), fontSize: 13))
-          else
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: items.take(10).map((w) => Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                decoration: BoxDecoration(
-                  color: color.withOpacity(0.1),
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: color.withOpacity(0.3)),
+          if (total > 0) ...[
+            const SizedBox(height: 20),
+            Row(
+              children: [
+                Expanded(
+                  flex: (posPercent * 100).toInt().clamp(5, 95),
+                  child: Container(height: 6, decoration: BoxDecoration(color: Colors.green, borderRadius: BorderRadius.circular(3))),
                 ),
-                child: Text(w, style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.bold)),
-              )).toList(),
+                const SizedBox(width: 4),
+                Expanded(
+                  flex: ((1 - posPercent) * 100).toInt().clamp(5, 95),
+                  child: Container(height: 6, decoration: BoxDecoration(color: Colors.red.withOpacity(0.2), borderRadius: BorderRadius.circular(3))),
+                ),
+              ],
             ),
+            const SizedBox(height: 12),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Row(
+                  children: [
+                    const Icon(LucideIcons.arrowUpRight, size: 14, color: Colors.green),
+                    const SizedBox(width: 4),
+                    Text('$positiveCount Compliments', style: const TextStyle(fontSize: 11, color: Colors.green, fontWeight: FontWeight.w600)),
+                  ],
+                ),
+                Row(
+                  children: [
+                    Text('$negativeCount Complaints', style: const TextStyle(fontSize: 11, color: Color(0xFFEF4444), fontWeight: FontWeight.w600)),
+                    const SizedBox(width: 4),
+                    const Icon(LucideIcons.arrowDownRight, size: 14, color: Color(0xFFEF4444)),
+                  ],
+                ),
+              ],
+            ),
+          ] else ...[
+            const SizedBox(height: 16),
+            const Center(
+              child: Text('No categorical data available', 
+                style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12, fontStyle: FontStyle.italic)),
+            ),
+          ],
         ],
       ),
     );
