@@ -1,5 +1,6 @@
 import 'package:http/http.dart' as http;
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import '../config/backend_config.dart';
 import 'auth_service.dart';
 
@@ -20,17 +21,23 @@ class BookingService {
 
   Future<Map<String, dynamic>> getShopServices(String shopId) async {
     try {
+      final url = BackendConfig.getApiUrl(path: '/maps/shops/$shopId/services');
+      debugPrint('📡 [BookingService] Fetching services from: $url');
       final headers = await _authHeaders();
       final response = await http.get(
-        Uri.parse(BackendConfig.getApiUrl(path: '/owner/shop/services?shop_id=$shopId')),
+        Uri.parse(url),
         headers: headers,
       );
+      debugPrint('📡 [BookingService] Response Status: ${response.statusCode}');
+      debugPrint('📡 [BookingService] Response Body: ${response.body}');
+      
       final body = jsonDecode(response.body);
       if (response.statusCode == 200) {
         return {'status': 'success', 'services': body['services']};
       }
       return {'status': 'error', 'message': body['error'] ?? 'Failed to fetch services'};
     } catch (e) {
+      debugPrint('❌ [BookingService] Error: $e');
       return {'status': 'error', 'message': e.toString()};
     }
   }
@@ -136,7 +143,14 @@ class BookingService {
       );
       final body = jsonDecode(response.body);
       if (response.statusCode == 200) {
-        return {'status': 'success', 'bookings': body['bookings']};
+        return {
+          'status': 'success',
+          'appointments': body['appointments'],
+          'pending': body['pending'],
+          'confirmed': body['confirmed'],
+          'history': body['history'],
+          'counts': body['counts'],
+        };
       }
       return {'status': 'error', 'message': body['error'] ?? 'Failed to fetch shop bookings'};
     } catch (e) {

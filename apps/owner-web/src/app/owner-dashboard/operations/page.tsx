@@ -154,6 +154,74 @@ export default function OperationsPage() {
         </div>
       </div>
 
+      {/* Pending Requests Section */}
+      {queueContext.pending.length > 0 && (
+        <div className="space-y-4">
+          <div className="flex items-center gap-2 px-2">
+            <div className="w-2 h-2 rounded-full bg-red-500 animate-pulse shadow-[0_0_8px_rgba(239,68,68,0.8)]" />
+            <h2 className="text-[10px] font-black text-white/40 tracking-[0.4em] uppercase">Pending Requests ({queueContext.pending.length})</h2>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {queueContext.pending.map((item) => (
+              <div key={item.queue_id} className="glass-card p-5 border-red-500/20 bg-red-500/5 hover:bg-red-500/10 transition-all group">
+                <div className="flex justify-between items-start mb-4">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-red-500/20 flex items-center justify-center text-red-400">
+                      <Clock size={20} />
+                    </div>
+                    <div>
+                      <div className="font-bold text-slate-100">{item.customer}</div>
+                      <div className="text-[10px] text-red-400 font-black uppercase tracking-widest mt-0.5">{item.time} Scheduled</div>
+                    </div>
+                  </div>
+                  <div className="text-[9px] bg-slate-800 text-slate-400 px-2 py-1 rounded font-black tracking-tighter italic">#{item.id.slice(-4)}</div>
+                </div>
+                
+                <div className="space-y-2 mb-5">
+                  <div className="flex items-center gap-2 text-xs text-slate-300">
+                    <Car size={14} className="text-slate-500" />
+                    {item.vehicle}
+                  </div>
+                  <div className="flex items-center gap-2 text-xs text-slate-300">
+                    <Zap size={14} className="text-slate-500" />
+                    {item.service}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button 
+                    onClick={() => {
+                      toast.promise(queueContext.confirmBooking(item.id), {
+                        loading: 'Confirming booking...',
+                        success: 'Booking confirmed and queued!',
+                        error: (err) => err.message || 'Failed to confirm'
+                      });
+                    }}
+                    className="bg-teal-500 hover:bg-teal-400 text-slate-950 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all"
+                  >
+                    Accept
+                  </button>
+                  <button 
+                    onClick={() => {
+                      if (confirm("Are you sure you want to cancel this booking?")) {
+                        toast.promise(queueContext.cancelBooking(item.id), {
+                          loading: 'Cancelling...',
+                          success: 'Booking cancelled',
+                          error: (err) => err.message || 'Failed to cancel'
+                        });
+                      }
+                    }}
+                    className="bg-white/5 hover:bg-red-500/20 text-slate-400 hover:text-red-400 border border-white/5 hover:border-red-500/30 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all"
+                  >
+                    Decline
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Error Banner */}
       {queueContext.error && (
         <div className="bg-red-500/10 border border-red-500/20 rounded-2xl px-5 py-4 flex items-center gap-3">

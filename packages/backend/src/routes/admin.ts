@@ -7,70 +7,98 @@ import { AuditService } from '../services/audit';
 const router = Router();
 
 const getAdminId = async (adminUserId?: string): Promise<string> => {
-  if (adminUserId) {
-    const { data, error } = await supabase
+  try {
+    if (adminUserId) {
+      console.log(`[Admin] Looking up profile for user_id: ${adminUserId}`);
+      const { data, error } = await supabase
+        .from('admin_profile')
+        .select('admin_id')
+        .eq('user_id', adminUserId)
+        .maybeSingle();
+
+      if (error) {
+        console.error('[Admin] Database error during profile lookup:', error);
+        throw error;
+      }
+      if (!data) {
+        console.warn(`[Admin] No admin profile found for user ${adminUserId}. Attempting to create one...`);
+        // Check if this user is actually an admin
+        const { data: user } = await supabase.from('users').select('role').eq('user_id', adminUserId).single();
+        if (user?.role === 'admin') {
+          const { data: newProfile, error: createError } = await supabase
+            .from('admin_profile')
+            .insert([{ user_id: adminUserId, full_name: 'Admin' }])
+            .select('admin_id')
+            .single();
+          if (createError) throw createError;
+          return newProfile.admin_id;
+        }
+        throw new Error(`Admin profile not found for user ${adminUserId} and user is not an admin`);
+      }
+      return data.admin_id;
+    }
+
+    // Default fallback: get the first available admin
+    console.log('[Admin] No adminUserId provided, searching for any available admin...');
+    let { data, error } = await supabase
       .from('admin_profile')
       .select('admin_id')
-      .eq('user_id', adminUserId)
-      .maybeSingle();
-
-    if (error) {
-      throw error;
-    }
-    if (!data) {
-      throw new Error('Admin profile not found for provided user');
-    }
-    return data.admin_id;
-  }
-
-  let { data, error } = await supabase
-    .from('admin_profile')
-    .select('admin_id')
-    .order('date_assigned', { ascending: true })
-    .limit(1)
-    .maybeSingle();
-
-  if (error) {
-    throw error;
-  }
-  if (!data) {
-    // Auto-heal missing admin_profile by creating one from the first admin user.
-    const { data: adminUser, error: adminUserError } = await supabase
-      .from('users')
-      .select('user_id, email')
-      .eq('role', 'admin')
-      .order('created_at', { ascending: true })
+      .order('date_assigned', { ascending: true })
       .limit(1)
       .maybeSingle();
 
-    if (adminUserError) {
-      throw adminUserError;
+    if (error) {
+      console.error('[Admin] Error fetching fallback admin profile:', error);
+      throw error;
     }
 
-    if (!adminUser) {
-      throw new Error('No admin user found. Create a users row with role=admin first.');
+    if (!data) {
+      console.warn('[Admin] No admin_profile exists. Attempting auto-heal...');
+      // Auto-heal missing admin_profile by creating one from the first admin user.
+      const { data: adminUser, error: adminUserError } = await supabase
+        .from('users')
+        .select('user_id, email')
+        .eq('role', 'admin')
+        .order('created_at', { ascending: true })
+        .limit(1)
+        .maybeSingle();
+
+      if (adminUserError) {
+        console.error('[Admin] Error fetching fallback admin user:', adminUserError);
+        throw adminUserError;
+      }
+
+      if (!adminUser) {
+        console.error('[Admin] CRITICAL: No admin user found in database.');
+        throw new Error('No admin user found. Please create a user with role="admin" in the database.');
+      }
+
+      const fallbackName = adminUser.email ? String(adminUser.email).split('@')[0] : 'System Admin';
+      const { data: createdProfile, error: createProfileError } = await supabase
+        .from('admin_profile')
+        .insert([
+          {
+            user_id: adminUser.user_id,
+            full_name: fallbackName,
+            contact_number: null,
+          },
+        ])
+        .select('admin_id')
+        .single();
+
+      if (createProfileError) {
+        console.error('[Admin] Failed to create auto-heal admin profile:', createProfileError);
+        throw createProfileError;
+      }
+
+      console.log(`[Admin] Auto-healed: Created admin profile for user ${adminUser.user_id}`);
+      data = createdProfile;
     }
-
-    const fallbackName = adminUser.email ? String(adminUser.email).split('@')[0] : 'System Admin';
-    const { data: createdProfile, error: createProfileError } = await supabase
-      .from('admin_profile')
-      .insert([
-        {
-          user_id: adminUser.user_id,
-          full_name: fallbackName,
-          contact_number: null,
-        },
-      ])
-      .select('admin_id')
-      .single();
-
-    if (createProfileError) {
-      throw createProfileError;
-    }
-
-    data = createdProfile;
+    return data.admin_id;
+  } catch (err: any) {
+    console.error('❌ [getAdminId] Failed:', err.message);
+    throw err;
   }
-  return data.admin_id;
 };
 
 /**

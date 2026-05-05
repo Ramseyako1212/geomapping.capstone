@@ -1,11 +1,11 @@
 # 🔧 CARWASH MAP DEBUG GUIDE
 
 ## The Problem
-Your phone can't connect to the backend API at `192.168.1.4:3001`
+Your phone can't connect to the backend API at `192.168.79.237:3001`
 
 **Why**: Your phone is either:
 1. ❌ Not on the same WiFi network as your computer
-2. ❌ Has a different IP than expected (192.168.1.4)
+2. ❌ Has a different IP than expected (192.168.79.237)
 3. ❌ Firewall is blocking port 3001
 4. ❌ Backend is not running
 
@@ -36,7 +36,7 @@ ipconfig | findstr "IPv4"
 
 **Look for a WiFi adapter IP** (not 127.0.0.1):
 - Starts with `192.168.` or `10.` or `172.`
-- Example: `192.168.1.4`, `192.168.0.100`, etc.
+- Example: `192.168.79.237`, `192.168.0.100`, etc.
 
 **THIS IS YOUR ACTUAL PC IP** - use this in the next step.
 
@@ -64,7 +64,7 @@ You have 2 options:
 Edit `apps/mobile-app/lib/config/backend_config.dart` line 18:
 
 ```dart
-static String _currentIp = '192.168.1.4'; // Change to YOUR PC's IP
+static String _currentIp = '192.168.79.237'; // Change to YOUR PC's IP
 ```
 
 Example:
@@ -101,7 +101,17 @@ flutter run
 The red box will tell you:
 - **API**: shows URL it's trying
 - **Message**: describes the error
-- **Failures**: How many times it failed
+- [ ] **Firewall**: Port 3001 is open for TCP inbound connections.
+- [ ] **Supabase Key**: `supabaseAnonKey` in `backend_config.dart` is NOT a placeholder.
+
+### 🛑 Common Errors
+
+| Error | Cause | Fix |
+|-------|-------|-----|
+| `Connection refused` | Backend server not running | Run `npm run dev` in `packages/backend` |
+| `Network error` | Wrong IP or different WiFi | Update `_currentIp` in `backend_config.dart` |
+| `Invalid Compact JWS` | Placeholder Supabase Key | Paste "anon public" key in `backend_config.dart` |
+| `403 Forbidden` (Storage) | RLS policies or bad key | Check bucket policies and verify `anon` key |
 
 ---
 

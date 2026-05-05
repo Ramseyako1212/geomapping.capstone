@@ -11,11 +11,11 @@ class BackendConfig {
   );
   static const String supabaseAnonKey = String.fromEnvironment(
     'SUPABASE_ANON_KEY',
-    defaultValue: 'YOUR_FALLBACK_KEY_FOR_DEV',
+    defaultValue: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxqdWlpb2RoZHN0aW90dGh3eHRuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYyMjg3NzEsImV4cCI6MjA5MTgwNDc3MX0.PD6M-sDwfbRum_RtzBgUsPoEc5WLFMLWYstSDncdR7w',
   );
 
   // Backend Server Configuration
-  static String _currentIp = '192.168.1.4'; // PC backend IP
+  static String _currentIp = '192.168.1.38'; // PC backend IP (Update this if your WiFi changes)
   static String get apiBaseUrl => 'http://$_currentIp:3001/api';
 
   static String get currentIp => _currentIp;

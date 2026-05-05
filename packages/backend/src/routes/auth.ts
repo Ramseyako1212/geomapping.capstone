@@ -112,18 +112,21 @@ router.post('/google-login', rateLimitGoogleLogin, async (req: Request, res: Res
         }
         payload = await userInfoResponse.json();
       } catch (accessTokenError: any) {
-        console.error('Token verification failed entirely:', accessTokenError.message);
+        console.error('❌ [Google Login] Token verification failed entirely:', accessTokenError.message);
         return res.status(401).json({ error: 'Invalid or expired Google token' });
       }
     }
 
     if (!payload) {
+      console.error('❌ [Google Login] Unable to retrieve token payload');
       return res.status(401).json({ error: 'Unable to retrieve token payload' });
     }
 
     const email = (payload as any).email?.toLowerCase();
     const google_id = (payload as any).sub; // Subject ID from Google
     const full_name = (payload as any).name || '';
+
+    console.log(`🔍 [Google Login] Verified user: ${email} (ID: ${google_id})`);
 
     if (!email) {
       return res.status(400).json({ error: 'Email not found in token' });
@@ -1529,7 +1532,7 @@ router.put('/profile', authMiddleware, async (req: Request, res: Response) => {
     });
   } catch (error: any) {
     console.error('Profile update error:', error);
-    res.status(500).json({ error: 'Failed to update profile' });
+    res.status(500).json({ error: error.message || 'Failed to update profile' });
   }
 });
 
@@ -1745,52 +1748,6 @@ router.get('/profile', authMiddleware, async (req: Request, res: Response) => {
   } catch (error: any) {
     console.error('Profile fetch error:', error);
     res.status(500).json({ error: error.message || 'Failed to fetch profile' });
-  }
-});
-
-/**
- * PUT /api/auth/profile
- * Update user profile after registration (name + phone).
- * Called by ProfileSetupScreen in the Flutter mobile app.
- * Requires: Authorization: Bearer <token>
- * Body: { full_name?, phone?, contact_number? }
- */
-router.put('/profile', authMiddleware, async (req: Request, res: Response) => {
-  try {
-    const { user_id, role } = req.user!;
-    const { full_name, phone, contact_number } = req.body;
-
-    // Accept either 'phone' or 'contact_number' (Flutter sends both for compatibility)
-    const contactVal = contact_number || phone || null;
-
-    if (!full_name && !contactVal) {
-      return res.status(400).json({ error: 'At least full_name or contact_number is required' });
-    }
-
-    const updates: Record<string, any> = {};
-    if (full_name) updates.full_name = String(full_name).trim();
-    if (contactVal) updates.contact_number = String(contactVal).trim();
-
-    if (role === 'customer') {
-      const { error } = await supabase
-        .from('customer_profile')
-        .update(updates)
-        .eq('user_id', user_id);
-      if (error) throw error;
-    } else if (role === 'owner') {
-      const { error } = await supabase
-        .from('owner_profile')
-        .update(updates)
-        .eq('user_id', user_id);
-      if (error) throw error;
-    } else {
-      return res.status(403).json({ error: 'Profile update not supported for this role' });
-    }
-
-    res.json({ success: true, message: 'Profile updated successfully', profile: updates });
-  } catch (error: any) {
-    console.error('Profile update error:', error);
-    res.status(500).json({ error: error.message || 'Profile update failed' });
   }
 });
 

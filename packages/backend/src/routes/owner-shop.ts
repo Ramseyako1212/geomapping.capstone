@@ -297,6 +297,7 @@ router.post(
           service_description: service_description?.trim() || null,
           price: Number(price),
           estimated_duration_minutes: estimated_duration_minutes ? Number(estimated_duration_minutes) : null,
+          reward_points: reward_points ? Number(reward_points) : 10,
           is_active: true,
         })
         .select()
@@ -331,7 +332,7 @@ router.put(
       if (service_name !== undefined) updates.service_name = service_name.trim();
       if (service_description !== undefined) updates.service_description = service_description?.trim() || null;
       if (price !== undefined) updates.price = Number(price);
-      // if (reward_points !== undefined) updates.reward_points = Number(reward_points);
+      if (reward_points !== undefined) updates.reward_points = Number(reward_points);
       if (estimated_duration_minutes !== undefined) updates.estimated_duration_minutes = estimated_duration_minutes ? Number(estimated_duration_minutes) : null;
       if (is_active !== undefined) updates.is_active = Boolean(is_active);
 
@@ -756,6 +757,13 @@ router.get(
       const totalRevenue = (records ?? [])
         .reduce((sum, r) => sum + Number((r.services as any)?.price || 0), 0);
 
+      // 4. Pending Bookings Count (booked but not yet confirmed)
+      const { count: pendingCount } = await supabase
+        .from('appointments')
+        .select('appointment_id', { count: 'exact', head: true })
+        .eq('shop_id', shop_id)
+        .eq('status', 'booked');
+
       res.json({
         productivity_summary: topStaff ?? [],
         points_tracking: {
@@ -763,6 +771,7 @@ router.get(
           redeemed_30d: pointsRedeemed,
         },
         revenue_30d: totalRevenue,
+        pending_bookings_count: pendingCount ?? 0,
         period: 'Last 30 Days'
       });
     } catch (error: any) {

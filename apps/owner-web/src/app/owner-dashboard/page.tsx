@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import { 
   TrendingUp, 
   TrendingDown, 
@@ -18,7 +19,9 @@ import {
   ThumbsDown,
   Zap,
   Activity,
-  ShieldCheck
+  ShieldCheck,
+  Loader2,
+  CalendarClock
 } from "lucide-react";
 import { 
   BarChart, 
@@ -33,6 +36,10 @@ import {
   AreaChart,
   Area
 } from "recharts";
+import { useAuth } from '@/app/contexts/AuthContext';
+import Link from 'next/link';
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
 
 const weeklyData = [
   { day: "Mon", value: 8 },
@@ -51,13 +58,18 @@ interface StatCardProps {
   trend?: string;
   trendUp?: boolean;
   subtitle?: string;
+  colorClass?: string;
+  onClick?: () => void;
 }
 
-function StatCard({ icon, title, value, trend, trendUp, subtitle }: StatCardProps) {
+function StatCard({ icon, title, value, trend, trendUp, subtitle, colorClass = "text-teal-400", onClick }: StatCardProps) {
   return (
-    <div className="glass-card p-6 hover:bg-white/5 transition-all group">
+    <div 
+      className={`glass-card p-6 hover:bg-white/5 transition-all group cursor-pointer ${onClick ? 'active:scale-95' : ''}`}
+      onClick={onClick}
+    >
       <div className="flex items-start justify-between mb-6">
-        <div className="w-12 h-12 rounded-xl bg-white/5 flex items-center justify-center group-hover:scale-110 transition-transform text-teal-400">
+        <div className={`w-12 h-12 rounded-xl bg-white/5 flex items-center justify-center group-hover:scale-110 transition-transform ${colorClass}`}>
           {icon}
         </div>
         {trend && (
@@ -69,12 +81,49 @@ function StatCard({ icon, title, value, trend, trendUp, subtitle }: StatCardProp
       </div>
       <div className="text-3xl font-black tracking-tighter mb-1">{value}</div>
       <div className="text-[10px] font-black text-white/40 tracking-[0.2em] uppercase">{title}</div>
-      {subtitle && <div className="text-[9px] text-teal-500/60 font-bold uppercase mt-1">{subtitle}</div>}
+      {subtitle && <div className={`text-[9px] font-bold uppercase mt-1 ${colorClass.replace('text-', 'text-opacity-60 ')}`}>{subtitle}</div>}
     </div>
   );
 }
 
 export default function DashboardPage() {
+  const { token } = useAuth();
+  const [stats, setStats] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!token) return;
+
+    const fetchStats = async () => {
+      try {
+        const res = await fetch(`${API_URL}/owner/shop/dashboard-stats`, {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        if (!res.ok) throw new Error('Failed to fetch stats');
+        const data = await res.json();
+        setStats(data);
+      } catch (err: any) {
+        setError(err.message);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchStats();
+    const interval = setInterval(fetchStats, 30000); // refresh every 30s
+    return () => clearInterval(interval);
+  }, [token]);
+
+  if (loading) {
+    return (
+      <div className="h-[60vh] flex flex-col items-center justify-center space-y-4">
+        <Loader2 className="w-12 h-12 text-teal-500 animate-spin" />
+        <p className="text-[10px] font-black tracking-[0.4em] uppercase text-white/40">Synchronizing Matrix...</p>
+      </div>
+    );
+  }
+
   return (
     <div className="p-8 space-y-10 animate-in">
       {/* Strategic Header */}
@@ -89,41 +138,40 @@ export default function DashboardPage() {
         </div>
         <div className="glass-card px-6 py-3 flex items-center gap-4 border-white/5">
           <Calendar size={16} className="text-teal-400" />
-          <span className="text-[10px] font-black tracking-widest uppercase">26 APR 2026</span>
+          <span className="text-[10px] font-black tracking-widest uppercase">
+            {new Date().toLocaleDateString('en-PH', { day: '2-digit', month: 'short', year: 'numeric' }).toUpperCase()}
+          </span>
         </div>
       </div>
 
       {/* Primary Stats Matrix */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         <StatCard
-          icon={<Clock size={24} />}
-          title="ACTIVE QUEUE"
-          value="08"
-          trend="+12%"
-          trendUp={true}
-          subtitle="Real-time loading"
+          icon={<CalendarClock size={24} />}
+          title="PENDING REQUESTS"
+          value={stats?.pending_bookings_count || 0}
+          colorClass="text-red-500"
+          subtitle="Awaiting Confirmation"
         />
         <StatCard
-          icon={<CheckCircle size={24} />}
-          title="COMPLETED"
-          value="24"
+          icon={<TrendingUp size={24} />}
+          title="REVENUE (30D)"
+          value={`\u20b1${(stats?.revenue_30d || 0).toLocaleString()}`}
           trend="+5%"
           trendUp={true}
-          subtitle="Services finalized"
+          subtitle="Monthly Yield"
         />
         <StatCard
-          icon={<XCircle size={24} />}
-          title="NO-SHOWS"
-          value="02"
-          trend="-30%"
-          trendUp={false}
-          subtitle="Missed window"
+          icon={<Users size={24} />}
+          title="LOYALTY"
+          value={stats?.points_tracking?.granted_30d || 0}
+          subtitle="Points Distributed"
         />
         <StatCard
           icon={<Sparkles size={24} />}
-          title="REWARDS"
-          value="1.2K"
-          subtitle="Points distributed"
+          title="REDEEMED"
+          value={stats?.points_tracking?.redeemed_30d || 0}
+          subtitle="Customer Savings"
         />
       </div>
 
@@ -176,12 +224,16 @@ export default function DashboardPage() {
           <h2 className="text-[10px] font-black text-white/30 tracking-[0.4em] uppercase pl-2">Strategic Control</h2>
           <div className="grid grid-cols-1 gap-4">
             {[
-              { label: "MANAGE QUEUE", icon: Users, color: "bg-teal-500", desc: "Live service flow" },
-              { label: "STAFF HUB", icon: UserCog, color: "bg-blue-600", desc: "Productivity matrix" },
-              { label: "FLEET REPORTS", icon: TrendingUp, color: "bg-slate-700", desc: "Download data logs" },
-              { label: "NODE CONFIG", icon: Settings, color: "bg-teal-900", desc: "Shop parameters" },
+              { label: "MANAGE QUEUE", icon: Users, color: "bg-teal-500", desc: "Live service flow", path: "/owner-dashboard/operations" },
+              { label: "STAFF HUB", icon: UserCog, color: "bg-blue-600", desc: "Productivity matrix", path: "/owner-dashboard/workforce" },
+              { label: "FLEET REPORTS", icon: TrendingUp, color: "bg-slate-700", desc: "Download data logs", path: "#" },
+              { label: "NODE CONFIG", icon: Settings, color: "bg-teal-900", desc: "Shop parameters", path: "/owner-dashboard/shop-profile" },
             ].map((action, i) => (
-              <button key={i} className="glass-card p-5 flex items-center gap-6 hover:bg-white/10 transition-all group text-left">
+              <Link 
+                key={i} 
+                href={action.path}
+                className="glass-card p-5 flex items-center gap-6 hover:bg-white/10 transition-all group text-left w-full"
+              >
                 <div className={`w-14 h-14 rounded-2xl ${action.color} flex items-center justify-center shadow-lg group-hover:rotate-6 transition-transform`}>
                   <action.icon size={24} className="text-white" />
                 </div>
@@ -190,41 +242,32 @@ export default function DashboardPage() {
                   <div className="text-[9px] text-white/30 font-bold uppercase tracking-widest">{action.desc}</div>
                 </div>
                 <ChevronRight size={16} className="text-white/20 group-hover:translate-x-2 transition-transform" />
-              </button>
+              </Link>
             ))}
           </div>
         </div>
       </div>
 
-      {/* Consumer Sentiment Hub */}
+      {/* Productivity Matrix */}
       <div className="space-y-6">
-        <h2 className="text-[10px] font-black text-white/30 tracking-[0.4em] uppercase pl-2">Consumer Sentiment Hub</h2>
-        <div className="glass-card p-10">
-          <div className="grid grid-cols-1 lg:grid-cols-4 gap-12">
-            <div className="space-y-4">
-              <div className="text-6xl font-black tracking-tighter">4.8</div>
-              <div className="flex gap-1">
-                {[...Array(5)].map((_, i) => <Star key={i} size={16} className="fill-teal-400 text-teal-400" />)}
+        <h2 className="text-[10px] font-black text-white/30 tracking-[0.4em] uppercase pl-2">Productivity Matrix</h2>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          {stats?.productivity_summary?.slice(0, 3).map((staff: any, i: number) => (
+            <div key={i} className="glass-card p-6 flex items-center gap-4">
+              <div className="w-12 h-12 rounded-full bg-white/5 flex items-center justify-center text-xl font-black italic text-teal-400">
+                {staff.staff_name[0]}
               </div>
-              <div className="text-[10px] font-black text-white/30 tracking-widest uppercase">BASED ON 127 NODES</div>
+              <div>
+                <div className="font-bold text-slate-100">{staff.staff_name}</div>
+                <div className="text-[10px] text-teal-500 font-black uppercase tracking-widest">{staff.completed_tasks} Tasks Completed</div>
+              </div>
             </div>
-            
-            <div className="lg:col-span-3 grid grid-cols-1 md:grid-cols-3 gap-6">
-              {[
-                { label: "POSITIVE", value: "75%", icon: ThumbsUp, color: "bg-teal-500" },
-                { label: "NEUTRAL", value: "17%", icon: Activity, color: "bg-white/10" },
-                { label: "NEGATIVE", value: "08%", icon: ThumbsDown, color: "bg-red-500/20" },
-              ].map((sentiment, i) => (
-                <div key={i} className="p-6 rounded-3xl bg-white/5 border border-white/5 flex items-center justify-between">
-                  <div>
-                    <div className="text-2xl font-black">{sentiment.value}</div>
-                    <div className="text-[9px] font-black text-white/30 tracking-widest uppercase">{sentiment.label}</div>
-                  </div>
-                  <sentiment.icon size={24} className={i === 0 ? "text-teal-400" : i === 2 ? "text-red-400" : "text-white/20"} />
-                </div>
-              ))}
+          ))}
+          {(!stats?.productivity_summary || stats.productivity_summary.length === 0) && (
+            <div className="col-span-3 glass-card p-8 text-center text-white/20 font-bold uppercase tracking-widest text-[10px]">
+              No Task Data Available
             </div>
-          </div>
+          )}
         </div>
       </div>
     </div>

@@ -17,9 +17,15 @@ class SupabaseService {
   /// Should be called in main() before running the app
   static Future<void> initialize() async {
     try {
+      final anonKey = BackendConfig.supabaseAnonKey;
+      if (anonKey == 'PASTE_YOUR_SUPABASE_ANON_KEY_HERE' || anonKey == 'YOUR_FALLBACK_KEY_FOR_DEV') {
+        print('⚠️ [Supabase] WARNING: You are using a placeholder Anon Key.');
+        print('⚠️ [Supabase] Go to Supabase Dashboard > Settings > API and copy the "anon public" key.');
+      }
+      
       await Supabase.initialize(
         url: BackendConfig.supabaseUrl,
-        anonKey: BackendConfig.supabaseAnonKey,
+        anonKey: anonKey,
         debug: BackendConfig.isDevelopment,
       );
       print('✓ Supabase initialized successfully');

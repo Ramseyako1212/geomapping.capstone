@@ -251,15 +251,15 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
           }
           shops.add(_BackendShopMarker(
             shopName: s['shop_name'] ?? 'Carwash',
-            shopAddress: s['address'] ?? '',
+            shopAddress: s['shop_address'] ?? '',
             latitude: (s['latitude'] as num).toDouble(),
             longitude: (s['longitude'] as num).toDouble(),
             contactNumber: s['contact_number'] ?? '',
             ownerName: s['owner_name'] ?? 'Unknown',
-            shopId: s['id'] ?? '',
+            shopId: s['shop_id'] ?? '',
             queueCount: s['queue_count'] ?? 0,
             queueCapacity: s['queue_capacity'] ?? 0,
-            shopPhotoUrl: s['photo_url'],
+            shopPhotoUrl: s['shop_photo_url'],
             avgRating: s['avg_rating'] ?? 'Good',
             isOpen: s['is_open'] ?? true, // Capture live status
             createdAt: s['created_at'] != null ? DateTime.parse(s['created_at']) : DateTime.now(),

@@ -183,12 +183,39 @@ router.get(
       const { data, error } = await query;
       if (error) throw error;
 
+      // ── Also fetch PENDING appointments (booked status) ──────────────────
+      const { data: pending, error: pendingErr } = await supabase
+        .from('appointments')
+        .select(`
+          appointment_id,
+          scheduled_datetime,
+          status,
+          plate_number,
+          vehicle_type,
+          notes,
+          customer_profile (
+            full_name,
+            contact_number
+          ),
+          services ( service_name, price, estimated_duration_minutes )
+        `)
+        .eq('shop_id', shop_id)
+        .eq('status', 'booked')
+        .order('scheduled_datetime', { ascending: true });
+
+      if (pendingErr) throw pendingErr;
+
       console.log('--- GET /api/owner/queue RESPONSE ---');
       console.log('shop_id:', shop_id);
       console.log('queue length:', data?.length);
+      console.log('pending length:', pending?.length);
       console.log('---------------------------------------');
 
-      res.json({ shop_id, queue: data });
+      res.json({ 
+        shop_id, 
+        queue: data,
+        pending: pending ?? []
+      });
     } catch (error: any) {
       console.error('Get queue error:', error);
       res.status(500).json({ error: error.message || 'Failed to fetch queue' });

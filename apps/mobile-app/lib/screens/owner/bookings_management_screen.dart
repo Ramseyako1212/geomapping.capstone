@@ -54,12 +54,12 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
       setState(() {
         _today = active.where((a) {
           final dt = DateTime.tryParse(a['scheduled_datetime']?.toString() ?? '');
-          return dt != null && dt.isAfter(todayStart) && dt.isBefore(todayEnd);
+          return dt != null && (dt.isAtSameMomentAs(todayStart) || dt.isAfter(todayStart)) && dt.isBefore(todayEnd);
         }).toList();
 
         _upcoming = active.where((a) {
           final dt = DateTime.tryParse(a['scheduled_datetime']?.toString() ?? '');
-          return dt != null && dt.isAfter(todayEnd);
+          return dt != null && (dt.isAtSameMomentAs(todayEnd) || dt.isAfter(todayEnd));
         }).toList();
 
         _history = historyList;
@@ -299,8 +299,8 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
                 : TabBarView(
                     controller: _tabController,
                     children: [
-                      _buildList(_today, label: 'today'),
-                      _buildList(_upcoming, label: 'upcoming'),
+                      _buildList(_today, label: 'today', showPendingActions: true, showConfirmedActions: true),
+                      _buildList(_upcoming, label: 'upcoming', showPendingActions: true, showConfirmedActions: true),
                       _buildList(_history),
                     ],
                   ),
@@ -379,7 +379,8 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
         itemBuilder: (_, i) => Padding(
           padding: const EdgeInsets.only(bottom: 12),
           child: _buildCard(items[i],
-              showConfirmedActions: label == 'today' || label == 'upcoming'),
+              showPendingActions: showPendingActions,
+              showConfirmedActions: showConfirmedActions),
         ),
       ),
     );

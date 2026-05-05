@@ -38,6 +38,7 @@ export interface QueueItem {
 
 interface QueueContextType {
   queue: QueueItem[];
+  pending: QueueItem[];
   isLoading: boolean;
   error: string | null;
   shopId: string | null;
@@ -45,6 +46,8 @@ interface QueueContextType {
   refreshQueue: () => Promise<void>;
 
   // Actions (call API, then refresh)
+  confirmBooking: (appointment_id: string) => Promise<void>;
+  cancelBooking: (appointment_id: string) => Promise<void>;
   updateStatus: (queue_id: string, newQueueStatus: QueueItem['queue_status'], employee_id?: string) => Promise<void>;
   reorderQueue: (fromIndex: number, toIndex: number) => Promise<void>;
 
@@ -143,11 +146,43 @@ function formatEntry(raw: any): QueueItem {
   };
 }
 
+// ── Format a raw backend appointment → QueueItem (as a pending booking) ──
+function formatPending(raw: any): QueueItem {
+  const customer = raw.customer_profile?.full_name || 'Customer';
+  const phone = raw.customer_profile?.contact_number || '';
+  const plate = raw.plate_number || '';
+  const vtype = raw.vehicle_type || '';
+  const vehicle = [plate, vtype].filter(Boolean).join(' — ') || 'Pending Vehicle';
+  const service = raw.services?.service_name || '—';
+  
+  const scheduled = raw.scheduled_datetime ? new Date(raw.scheduled_datetime) : new Date();
+  const timeStr = scheduled.toLocaleTimeString('en-PH', { hour: '2-digit', minute: '2-digit' });
+
+  return {
+    queue_id: `pending-${raw.appointment_id}`,
+    id: raw.appointment_id,
+    appointment_id: raw.appointment_id,
+    customer,
+    vehicle,
+    service,
+    time: timeStr,
+    phone,
+    location: '',
+    distance: '',
+    queue_status: 'waiting', // default for pending
+    status: 'waiting',
+    queue_position: 0,
+    waitDuration: 0,
+    isWalkIn: false,
+  };
+}
+
 const QueueContext = createContext<QueueContextType | undefined>(undefined);
 
 export function QueueProvider({ children }: { children: ReactNode }) {
   const { token, user } = useAuth();
   const [queue, setQueue] = useState<QueueItem[]>([]);
+  const [pending, setPending] = useState<QueueItem[]>([]);
   const [shopId, setShopId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -168,9 +203,12 @@ export function QueueProvider({ children }: { children: ReactNode }) {
       const data = await res.json();
       setShopId(data.shop_id ?? null);
       const formatted: QueueItem[] = (data.queue ?? []).map(formatEntry);
+      const pendingFormatted: QueueItem[] = (data.pending ?? []).map(formatPending);
+      
       // Sort by position
       formatted.sort((a, b) => a.queue_position - b.queue_position);
       setQueue(formatted);
+      setPending(pendingFormatted);
     } catch (e: any) {
       setError(e.message);
       console.error('[QueueContext] fetch error:', e);
@@ -334,13 +372,60 @@ export function QueueProvider({ children }: { children: ReactNode }) {
     );
   }, []);
 
+  const confirmBooking = useCallback(async (appointment_id: string) => {
+    if (!token) return;
+    try {
+      const res = await fetch(`${API_URL}/bookings/${appointment_id}/status`, {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ status: 'confirmed' }),
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.error || 'Failed to confirm booking');
+      }
+      refreshQueue();
+    } catch (e: any) {
+      setError(e.message);
+      throw e;
+    }
+  }, [token, refreshQueue]);
+
+  const cancelBooking = useCallback(async (appointment_id: string) => {
+    if (!token) return;
+    try {
+      const res = await fetch(`${API_URL}/bookings/${appointment_id}/status`, {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ status: 'cancelled' }),
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.error || 'Failed to cancel booking');
+      }
+      refreshQueue();
+    } catch (e: any) {
+      setError(e.message);
+      throw e;
+    }
+  }, [token, refreshQueue]);
+
   return (
     <QueueContext.Provider value={{
       queue,
+      pending,
       isLoading,
       error,
       shopId,
       refreshQueue,
+      confirmBooking,
+      cancelBooking,
       updateStatus,
       reorderQueue,
       togglePriority,

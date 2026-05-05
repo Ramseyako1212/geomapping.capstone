@@ -29,11 +29,23 @@ class _OwnerDashboardScreenState extends State<OwnerDashboardScreen> {
   bool _isGateChecking = true;
   final OwnerRegistrationService _ownerRegistrationService = OwnerRegistrationService();
   final AuthService _authService = AuthService();
+  Map<String, dynamic> _stats = {};
+  final OwnerDashboardService _dashboardService = OwnerDashboardService();
 
   @override
   void initState() {
     super.initState();
     _checkOwnerRegistrationGate();
+    _fetchStats();
+  }
+
+  Future<void> _fetchStats() async {
+    final result = await _dashboardService.getDashboardStats();
+    if (mounted && result['status'] == 'success') {
+      setState(() {
+        _stats = result['data'];
+      });
+    }
   }
 
   Future<void> _checkOwnerRegistrationGate() async {
@@ -89,7 +101,10 @@ class _OwnerDashboardScreenState extends State<OwnerDashboardScreen> {
   Widget _buildPage() {
     switch (_selectedIndex) {
       case 0:
-        return _OwnerDashboardHome(onNavigate: (index) => setState(() => _selectedIndex = index));
+        return _OwnerDashboardHome(
+          onNavigate: (index) => setState(() => _selectedIndex = index),
+          initialStats: _stats,
+        );
       case 1:
         return const QueueManagementScreen();
       case 2:
@@ -101,7 +116,10 @@ class _OwnerDashboardScreenState extends State<OwnerDashboardScreen> {
       case 5:
         return const SettingsScreen();
       default:
-        return _OwnerDashboardHome(onNavigate: (index) => setState(() => _selectedIndex = index));
+        return _OwnerDashboardHome(
+          onNavigate: (index) => setState(() => _selectedIndex = index),
+          initialStats: _stats,
+        );
     }
   }
 
@@ -122,14 +140,22 @@ class _OwnerDashboardScreenState extends State<OwnerDashboardScreen> {
         selectedIndex: _selectedIndex,
         onDestinationSelected: (index) {
           setState(() => _selectedIndex = index);
+          if (index == 0) _fetchStats();
         },
         height: 74,
         backgroundColor: Colors.white,
         indicatorColor: const Color(0xFFE2F7F5),
-        destinations: const [
-          NavigationDestination(icon: Icon(LucideIcons.layoutGrid), label: 'Dashboard'),
-          NavigationDestination(icon: Icon(LucideIcons.users), label: 'Queue'),
-          NavigationDestination(icon: Icon(LucideIcons.calendarCheck), label: 'Bookings'),
+        destinations: [
+          const NavigationDestination(icon: Icon(LucideIcons.layoutGrid), label: 'Dashboard'),
+          const NavigationDestination(icon: Icon(LucideIcons.users), label: 'Queue'),
+          NavigationDestination(
+            icon: Badge(
+              label: Text('${_stats['pending_bookings_count'] ?? '0'}'),
+              isLabelVisible: (_stats['pending_bookings_count'] ?? 0) > 0,
+              child: const Icon(LucideIcons.calendarCheck),
+            ),
+            label: 'Bookings',
+          ),
           NavigationDestination(icon: Icon(LucideIcons.userCog), label: 'Staff'),
           NavigationDestination(icon: Icon(LucideIcons.store), label: 'Shop'),
           NavigationDestination(icon: Icon(LucideIcons.settings), label: 'Settings'),
@@ -141,7 +167,8 @@ class _OwnerDashboardScreenState extends State<OwnerDashboardScreen> {
 
 class _OwnerDashboardHome extends StatefulWidget {
   final void Function(int index) onNavigate;
-  const _OwnerDashboardHome({required this.onNavigate});
+  final Map<String, dynamic>? initialStats;
+  const _OwnerDashboardHome({required this.onNavigate, this.initialStats});
 
   @override
   State<_OwnerDashboardHome> createState() => _OwnerDashboardHomeState();
@@ -157,8 +184,21 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
   final NotificationService _notificationService = NotificationService();
 
   @override
+  void didUpdateWidget(_OwnerDashboardHome oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialStats != null && widget.initialStats != oldWidget.initialStats) {
+      setState(() {
+        _stats = widget.initialStats!;
+      });
+    }
+  }
+
+  @override
   void initState() {
     super.initState();
+    if (widget.initialStats != null) {
+      _stats = widget.initialStats!;
+    }
     _loadData();
   }
 
@@ -375,11 +415,11 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
                     color: Colors.purple,
                   ),
                   StatCard(
-                    title: 'Points Used',
-                    value: '${points['redeemed_30d'] ?? '0'}',
-                    subtitle: 'redeemed by users',
-                    icon: LucideIcons.gift,
-                    color: Colors.orange,
+                    title: 'Pending Requests',
+                    value: '${_stats['pending_bookings_count'] ?? '0'}',
+                    subtitle: 'new bookings to accept',
+                    icon: LucideIcons.calendarClock,
+                    color: Colors.red,
                   ),
                 ],
               ),
@@ -541,6 +581,7 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
                   icon: LucideIcons.calendarCheck,
                   color: const Color(0xFF2563EB),
                   onTap: () => widget.onNavigate(2),
+                  badgeCount: _stats['pending_bookings_count'] ?? 0,
                 ),
                 _QuickActionButton(
                   label: 'Staff',
@@ -668,12 +709,14 @@ class _QuickActionButton extends StatelessWidget {
   final IconData icon;
   final Color color;
   final VoidCallback onTap;
+  final int badgeCount;
 
   const _QuickActionButton({
     required this.label,
     required this.icon,
     required this.color,
     required this.onTap,
+    this.badgeCount = 0,
   });
 
   @override
@@ -695,13 +738,17 @@ class _QuickActionButton extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.2),
-                borderRadius: BorderRadius.circular(10),
+            Badge(
+              label: Text('$badgeCount'),
+              isLabelVisible: badgeCount > 0,
+              child: Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: Colors.white.withOpacity(0.2),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(icon, color: Colors.white, size: 20),
               ),
-              child: Icon(icon, color: Colors.white, size: 20),
             ),
             const SizedBox(height: 8),
             Text(

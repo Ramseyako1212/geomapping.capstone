@@ -68,7 +68,7 @@ class _ConnectionTestScreenState extends State<ConnectionTestScreen> {
                     decoration: InputDecoration(
                       labelText: 'Server IP Address',
                       labelStyle: const TextStyle(color: Color(0xFF0D9488)),
-                      hintText: 'e.g. 192.168.1.4',
+                      hintText: 'e.g. 10.31.205.61',
                       hintStyle: TextStyle(color: Colors.white.withOpacity(0.3)),
                       prefixIcon: const Icon(LucideIcons.server, color: Color(0xFF0D9488)),
                       filled: true,

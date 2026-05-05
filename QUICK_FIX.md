@@ -30,7 +30,7 @@ Look for an IP like: `192.168.0.XXX`, `192.168.1.XXX`, `10.X.X.XXX`
 **EXAMPLE OUTPUT**:
 ```
 IPv4 Address. . . . . . . . . . . : 192.168.56.1
-IPv4 Address. . . . . . . . . . . : 192.168.1.4    <-- WiFi IP (this one!)
+IPv4 Address. . . . . . . . . . . : 192.168.79.237    <-- WiFi IP (this one!)
 ```
 
 ### Step 2: Update Mobile App
@@ -39,7 +39,7 @@ Edit this file: `apps/mobile-app/lib/config/backend_config.dart`
 **Line 18** - change the IP to YOUR actual PC IP:
 ```dart
 // BEFORE:
-static String _currentIp = '192.168.1.4';
+static String _currentIp = '192.168.79.237';
 
 // AFTER (use YOUR IP from Step 1):
 static String _currentIp = '192.168.56.1';  // or whatever YOUR PC IP is
@@ -102,7 +102,70 @@ TCP    0.0.0.0:3001    0.0.0.0:0    LISTENING    XXXX
 - [ ] Phone connected to same WiFi as PC
 - [ ] Backend running (`npm run dev`)
 - [ ] Firewall allows port 3001
-- [ ] Map shows carwashes in app ✅
+- [ ] Fixed "Invalid Compact JWS" error (See below)
+- [ ] ADB Device Authorized (Check phone screen!)
+- [ ] Google Sign-In Working (Check firewall!)
+
+---
+
+## 🔑 Fix: "Cannot connect to server" (Google Sign-In)
+
+If Google Sign-In says "Cannot connect to server":
+
+1. **Keep Backend Running**: Do **NOT** stop the `npm run dev` terminal. It must stay open while you use the app.
+2. **Open Firewall Port**: Run this command in **PowerShell (Admin)** to let your phone talk to your PC:
+   ```powershell
+   New-NetFirewallRule -DisplayName "Allow Capstone Backend" -Direction Inbound -LocalPort 3001 -Protocol TCP -Action Allow
+   ```
+3. **Verify IP**: Make sure your phone is on the SAME WiFi as your PC and your IP in `backend_config.dart` is still **192.168.79.237**.
+
+---
+
+## 📱 Fix: "device unauthorized" (ADB Error)
+
+If you see `adb.exe: device unauthorized` when running the app:
+
+1. **Check your Phone**: Look for a popup saying **"Allow USB Debugging?"**.
+2. **Check "Always allow"**: Tick the box and tap **OK**.
+3. **If no popup**: 
+   - Unplug the USB cable and plug it back in.
+   - Go to **Settings > Developer Options**.
+   - Tap **"Revoke USB debugging authorizations"** and try again.
+4. **Reset ADB**: Run this in your terminal:
+   ```powershell
+   adb kill-server
+   adb devices
+   ```
+
+---
+
+## 🌐 Fix: "Software caused connection abort"
+
+If you see this error in the logs:
+
+1. **Check Backend**: Is `npm run dev` still running in the other terminal?
+2. **Check WiFi**: Is your phone still on the same WiFi as your PC?
+3. **Check Firewall**: Ensure port **3001** is allowed (See STEP 11 above).
+4. **Restart Backend**: Stop the backend (Ctrl+C) and run `npm run dev` again.
+
+---
+
+## 🔑 Fix: "Invalid Compact JWS" (Shop Registration)
+
+If you see this error when uploading photos:
+
+1. **Go to**: [Supabase Dashboard](https://supabase.com/dashboard)
+2. **Project**: Select your project
+3. **Settings**: Click the Gear icon (bottom left)
+4. **API**: Click "API"
+5. **Key**: Find **"anon public"** (under Project API keys)
+6. **Update**: Open `apps/mobile-app/lib/config/backend_config.dart`
+7. **Paste**: Replace `PASTE_YOUR_SUPABASE_ANON_KEY_HERE` with your actual key.
+
+```dart
+// lib/config/backend_config.dart
+static const String supabaseAnonKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...'; 
+```
 
 ---
 

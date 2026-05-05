@@ -110,7 +110,7 @@ export default function SystemLogsPage() {
           <select 
             value={filterType}
             onChange={(e) => setFilterType(e.target.value)}
-            className="bg-white/5 border border-white/10 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/50 transition-all appearance-none cursor-pointer"
+            className="bg-white/5 border border-white/10 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/50 transition-all appearance-none cursor-pointer text-white [&>option]:bg-[#0F172A] [&>option]:text-white"
           >
             <option value="all">All Severities</option>
             <option value="info">Info</option>
