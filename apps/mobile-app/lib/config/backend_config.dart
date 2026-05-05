@@ -15,7 +15,7 @@ class BackendConfig {
   );
 
   // Backend Server Configuration
-  static String _currentIp = '192.168.1.38'; // PC backend IP (Update this if your WiFi changes)
+  static String _currentIp = '192.168.79.237'; // PC backend IP (Update this if your WiFi changes)
   static String get apiBaseUrl => 'http://$_currentIp:3001/api';
 
   static String get currentIp => _currentIp;
