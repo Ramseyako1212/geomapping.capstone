@@ -605,8 +605,8 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
                   ),
                 ),
                 _QuickActionButton(
-                  label: 'Insights',
-                  icon: LucideIcons.lineChart,
+                  label: 'Feedback',
+                  icon: LucideIcons.messageSquare,
                   color: const Color(0xFFEC4899),
                   onTap: () => Navigator.push(
                     context,

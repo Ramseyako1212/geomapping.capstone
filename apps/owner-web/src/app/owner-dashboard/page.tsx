@@ -21,7 +21,8 @@ import {
   Activity,
   ShieldCheck,
   Loader2,
-  CalendarClock
+  CalendarClock,
+  MessageSquare
 } from "lucide-react";
 import { 
   BarChart, 
@@ -226,7 +227,7 @@ export default function DashboardPage() {
             {[
               { label: "MANAGE QUEUE", icon: Users, color: "bg-teal-500", desc: "Live service flow", path: "/owner-dashboard/operations" },
               { label: "STAFF HUB", icon: UserCog, color: "bg-blue-600", desc: "Productivity matrix", path: "/owner-dashboard/workforce" },
-              { label: "FLEET REPORTS", icon: TrendingUp, color: "bg-slate-700", desc: "Download data logs", path: "#" },
+              { label: "CUSTOMER FEEDBACK", icon: MessageSquare, color: "bg-pink-600", desc: "Sentiment analysis", path: "#" },
               { label: "NODE CONFIG", icon: Settings, color: "bg-teal-900", desc: "Shop parameters", path: "/owner-dashboard/shop-profile" },
             ].map((action, i) => (
               <Link 

@@ -313,6 +313,12 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
           onTap: () => _showComingSoon('Notification Settings'),
         ),
         _PreferenceTile(
+          icon: LucideIcons.messageSquare,
+          title: 'Share Feedback',
+          color: const Color(0xFFFFEEEE),
+          onTap: () => _showFeedbackGuide(),
+        ),
+        _PreferenceTile(
           icon: LucideIcons.helpCircle,
           title: 'Support & Help',
           color: const Color(0xFFF8ECD9),
@@ -503,6 +509,50 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
         content: Text('$feature feature coming soon!'),
         behavior: SnackBarBehavior.floating,
         backgroundColor: const Color(0xFF0D9488),
+      ),
+    );
+  }
+
+  void _showFeedbackGuide() {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: const Row(
+          children: [
+            Icon(LucideIcons.messageSquare, color: Color(0xFF0D9488)),
+            SizedBox(width: 12),
+            Text('Customer Feedback', style: TextStyle(fontWeight: FontWeight.w900)),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Your feedback helps us improve!',
+              style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'To leave a review for a carwash service:',
+              style: TextStyle(color: Color(0xFF64748B), fontSize: 13),
+            ),
+            const SizedBox(height: 8),
+            const Text('1. Go to your "Bookings" tab'),
+            const Text('2. Scroll down to "History Logs"'),
+            const Text('3. Tap "Leave a Review" on any completed service'),
+            const SizedBox(height: 16),
+            const Text(
+              'For general app feedback, please contact support.',
+              style: TextStyle(fontStyle: FontStyle.italic, color: Color(0xFF94A3B8), fontSize: 12),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Understood')),
+        ],
       ),
     );
   }

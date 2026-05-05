@@ -3,6 +3,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import '../../services/owner_dashboard_service.dart';
 import '../../services/auth_service.dart';
 import 'operating_hours_screen.dart';
+import 'feedback_insights_screen.dart';
 
 
 class SettingsScreen extends StatefulWidget {
@@ -173,6 +174,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         Navigator.push(
                           context,
                           MaterialPageRoute(builder: (context) => const OperatingHoursScreen()),
+                        );
+                      },
+                    ),
+                    const Divider(height: 32),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEC4899).withOpacity(0.1),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Icon(LucideIcons.messageSquare, size: 20, color: Color(0xFFEC4899)),
+                      ),
+                      title: const Text('Customer Feedback', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+                      subtitle: const Text('View reviews and sentiment analysis', style: TextStyle(fontSize: 12)),
+                      trailing: const Icon(LucideIcons.chevronRight, size: 18),
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (context) => const FeedbackInsightsScreen()),
                         );
                       },
                     ),
