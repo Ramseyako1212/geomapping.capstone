@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'dart:math' as math;
 import 'package:flutter_map/flutter_map.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import './screens/customer/booking_form_screen.dart';
@@ -8,10 +9,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'config/backend_config.dart';
-import 'services/auth_service.dart';
-import 'dart:math' as math;
 import 'package:flutter_compass/flutter_compass.dart';
-
+import 'screens/common/notification_screen.dart';
+import 'services/notification_service.dart';
+import 'services/local_notification_service.dart';
+import 'screens/common/notification_screen.dart';
+import 'services/notification_service.dart';
+import 'services/auth_service.dart';
 
 class _BackendShopMarker {
   final String shopName;
@@ -122,12 +126,43 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
   String _mapStyle = 'satellite'; // 'satellite' or 'street'
   double _loadingProgress = 0.0;
   Timer? _loadingTimer;
+  final NotificationService _notificationService = NotificationService();
+  bool _hasUnreadNotifications = false;
+  final Set<String> _seenNotificationIds = {};
 
+  Future<void> _checkNotifications() async {
+    final result = await _notificationService.getNotifications();
+    if (result['status'] == 'success') {
+      final List notifications = result['data'];
+      
+      bool hasNew = false;
+      for (var n in notifications) {
+        if (n['is_read'] == false) {
+          final id = n['notification_id'].toString();
+          if (!_seenNotificationIds.contains(id)) {
+            _seenNotificationIds.add(id);
+            hasNew = true;
+            LocalNotificationService().showNotification(
+              id: id.hashCode,
+              title: n['title'] ?? 'New Notification',
+              body: n['body'] ?? 'You have a new update.',
+            );
+          }
+        }
+      }
 
+      if (mounted) {
+        setState(() {
+          _hasUnreadNotifications = notifications.any((n) => n['is_read'] == false);
+        });
+      }
+    }
+  }
   @override
   void initState() {
     super.initState();
     _fetchMapData();
+    _checkNotifications();
     _setupCompass();
     
     // Simulate premium loading progress
@@ -155,6 +190,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
 
     _syncTimer = Timer.periodic(const Duration(seconds: 15), (_) {
       _fetchMapData();
+      _checkNotifications();
     });
     
     _navigationAnimationController = AnimationController(
@@ -1035,9 +1071,10 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                                   children: hours.map((h) {
                                     final dayIdx = h['day_of_week'] ?? 0;
                                     final dayName = dayIdx < dayNames.length ? dayNames[dayIdx] : 'Day';
-                                    final isOpen = h['is_open'] ?? false;
-                                    final openTime = h['open_time']?.toString().substring(0, 5) ?? '--:--';
-                                    final closeTime = h['close_time']?.toString().substring(0, 5) ?? '--:--';
+                                    final isClosed = h['is_closed'] == true;
+                                    final isOpen = !isClosed;
+                                    final openTime = h['opening_time']?.toString().substring(0, 5) ?? '--:--';
+                                    final closeTime = h['closing_time']?.toString().substring(0, 5) ?? '--:--';
                                     
                                     return Padding(
                                       padding: const EdgeInsets.symmetric(vertical: 4),
@@ -1705,7 +1742,10 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                     children: [
                       GestureDetector(
                         onTap: () {
-                          // Notification logic here
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(builder: (_) => const NotificationScreen()),
+                          ).then((_) => _checkNotifications());
                         },
                         child: Container(
                           padding: const EdgeInsets.all(12),
@@ -1716,7 +1756,26 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                               BoxShadow(color: Color(0x1A000000), blurRadius: 10, offset: Offset(0, 4)),
                             ],
                           ),
-                          child: const Icon(LucideIcons.bell, size: 20, color: Color(0xFF64748B)),
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              const Icon(LucideIcons.bell, size: 20, color: Color(0xFF64748B)),
+                              if (_hasUnreadNotifications)
+                                Positioned(
+                                  top: -2,
+                                  right: -2,
+                                  child: Container(
+                                    width: 10,
+                                    height: 10,
+                                    decoration: BoxDecoration(
+                                      color: Colors.red,
+                                      shape: BoxShape.circle,
+                                      border: Border.all(color: Colors.white, width: 2),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
                         ),
                       ),
                       const Expanded(
@@ -1908,50 +1967,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
               ),
             ),
 
-          // Distance Info Bottom
-          Positioned(
-            bottom: 24,
-            right: 24,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(100),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.1),
-                    blurRadius: 20,
-                    offset: const Offset(0, 10),
-                  ),
-                ],
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: const BoxDecoration(
-                      color: Color(0xFF0D9488),
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    _shopMarkers.isEmpty || _currentLocation == null 
-                        ? '-- KM' 
-                        : _calculateDistance(),
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w900,
-                      fontSize: 14,
-                      color: Color(0xFF0F172A),
-                    ),
-                  ),
 
-                ],
-              ),
-            ),
-          ),
         ],
       ),
     );

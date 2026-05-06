@@ -290,6 +290,7 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
 
     final points = _stats['points_tracking'] ?? {};
     final topStaff = _stats['productivity_summary'] as List? ?? [];
+    final weeklyActivity = _stats['weekly_activity'] as List? ?? [0, 0, 0, 0, 0, 0, 0];
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
@@ -516,7 +517,8 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
                             sideTitles: SideTitles(
                               showTitles: true,
                               getTitlesWidget: (value, meta) {
-                                const days = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+                                final now = DateTime.now();
+                                final days = List.generate(7, (index) => DateFormat('E').format(now.subtract(Duration(days: 6 - index))).substring(0, 1));
                                 if (value >= 0 && value < days.length) {
                                   return Text(days[value.toInt()], style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8)));
                                 }
@@ -528,15 +530,10 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
                         borderData: FlBorderData(show: false),
                         lineBarsData: [
                           LineChartBarData(
-                            spots: const [
-                              FlSpot(0, 8),
-                              FlSpot(1, 15),
-                              FlSpot(2, 12),
-                              FlSpot(3, 18),
-                              FlSpot(4, 25),
-                              FlSpot(5, 30),
-                              FlSpot(6, 22),
-                            ],
+                            spots: List.generate(
+                              7,
+                              (i) => FlSpot(i.toDouble(), (weeklyActivity[i] as num).toDouble()),
+                            ),
                             isCurved: true,
                             color: const Color(0xFF0D9488),
                             barWidth: 3,
@@ -612,12 +609,6 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
                     context,
                     MaterialPageRoute(builder: (_) => const FeedbackInsightsScreen()),
                   ),
-                ),
-                _QuickActionButton(
-                  label: 'Settings',
-                  icon: LucideIcons.settings,
-                  color: const Color(0xFF64748B),
-                  onTap: () => widget.onNavigate(5),
                 ),
               ],
             ),
@@ -723,13 +714,15 @@ class _QuickActionButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
       child: Container(
         decoration: BoxDecoration(
-          color: color,
+          color: Colors.white,
           borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: const Color(0xFFE2E8F0)),
           boxShadow: [
             BoxShadow(
-              color: color.withOpacity(0.3),
+              color: Colors.black.withOpacity(0.02),
               blurRadius: 8,
               offset: const Offset(0, 4),
             ),
@@ -742,21 +735,21 @@ class _QuickActionButton extends StatelessWidget {
               label: Text('$badgeCount'),
               isLabelVisible: badgeCount > 0,
               child: Container(
-                padding: const EdgeInsets.all(8),
+                padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: Colors.white.withOpacity(0.2),
-                  borderRadius: BorderRadius.circular(10),
+                  color: color.withOpacity(0.1),
+                  borderRadius: BorderRadius.circular(12),
                 ),
-                child: Icon(icon, color: Colors.white, size: 20),
+                child: Icon(icon, color: color, size: 24),
               ),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             Text(
               label,
               style: const TextStyle(
-                color: Colors.white,
+                color: Color(0xFF0F172A),
                 fontWeight: FontWeight.bold,
-                fontSize: 13,
+                fontSize: 12,
               ),
             ),
           ],

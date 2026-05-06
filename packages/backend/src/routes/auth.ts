@@ -21,6 +21,7 @@ import {
   rateLimitEmailCheck,
   rateLimitGoogleLogin,
 } from '../middleware/rateLimit';
+import { SystemSettingsService } from '../services/system-settings';
 import { OAuth2Client } from 'google-auth-library';
 import { sendEmail, emailTemplates, emailConfig } from '../config/email';
 import { validateRequest } from '../middleware/validation';
@@ -540,6 +541,25 @@ router.post('/email-login', rateLimitLogin, validateRequest(LoginEmailSchema), a
   } catch (error: any) {
     console.error('Email login error:', error);
     res.status(401).json({ error: error.message || 'Login failed' });
+  }
+});
+
+/**
+ * GET /api/auth/status
+ * Check system maintenance status
+ */
+router.get('/status', async (req: Request, res: Response) => {
+  try {
+    const status = await SystemSettingsService.getMaintenanceStatus();
+    if (status.enabled) {
+      return res.status(503).json({
+        maintenance: true,
+        message: status.message
+      });
+    }
+    res.json({ maintenance: false });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to check status' });
   }
 });
 

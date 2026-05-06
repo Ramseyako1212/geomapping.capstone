@@ -15,7 +15,7 @@ class BackendConfig {
   );
 
   // Backend Server Configuration
-  static String _currentIp = '192.168.79.237'; // PC backend IP (Update this if your WiFi changes)
+  static String _currentIp = '192.168.1.4'; // PC backend IP (Update this if your WiFi changes)
   static String get apiBaseUrl => 'http://$_currentIp:3001/api';
 
   static String get currentIp => _currentIp;
@@ -34,6 +34,12 @@ class BackendConfig {
     if (savedIp != null && savedIp.isNotEmpty) {
       if (savedIp.startsWith('169.254')) {
         print('💾 [Config] Ignoring saved APIPA IP: $savedIp');
+        return;
+      }
+      // Fix for the cached old IP
+      if (savedIp == '192.168.79.237') {
+        print('💾 [Config] Ignoring old cached IP and using current IP: $_currentIp');
+        await prefs.remove('custom_backend_ip');
         return;
       }
       _currentIp = savedIp;

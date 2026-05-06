@@ -52,7 +52,7 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
     final nameCtrl = TextEditingController(text: _shop['shop_name'] ?? '');
     final descCtrl = TextEditingController(text: _shop['shop_description'] ?? '');
     final addressCtrl = TextEditingController(text: _shop['shop_address'] ?? '');
-    final contactCtrl = TextEditingController(text: _shop['contact_number'] ?? '');
+    final contactCtrl = TextEditingController(text: (_shop['contact_number'] ?? '').toString().replaceFirst('+63', ''));
 
     showModalBottomSheet(
       context: context,
@@ -73,7 +73,7 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
             const SizedBox(height: 12),
             TextField(controller: addressCtrl, decoration: _inputDecor('Address')),
             const SizedBox(height: 12),
-            TextField(controller: contactCtrl, decoration: _inputDecor('Contact Number'), keyboardType: TextInputType.phone),
+            TextField(controller: contactCtrl, decoration: _inputDecor('Contact Number (9XXXXXXXXX)', isPhone: true), keyboardType: TextInputType.phone),
             const SizedBox(height: 20),
             SizedBox(width: double.infinity, height: 50, child: ElevatedButton(
               style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D9488), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
@@ -82,7 +82,7 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
                   'shop_name': nameCtrl.text.trim(),
                   'shop_description': descCtrl.text.trim(),
                   'shop_address': addressCtrl.text.trim(),
-                  'contact_number': contactCtrl.text.trim(),
+                  'contact_number': '+63' + contactCtrl.text.trim(),
                 });
                 if (!mounted) return;
                 Navigator.pop(ctx);
@@ -261,8 +261,24 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
     );
   }
 
-  InputDecoration _inputDecor(String label) => InputDecoration(
+  InputDecoration _inputDecor(String label, {bool isPhone = false}) => InputDecoration(
     labelText: label,
+    prefixIcon: isPhone
+        ? Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(LucideIcons.phone, color: Color(0xFF94A3B8), size: 20),
+                const SizedBox(width: 8),
+                const Text('+63', style: TextStyle(color: Color(0xFF475569), fontWeight: FontWeight.bold, fontSize: 16)),
+                const SizedBox(width: 8),
+                Container(width: 1, height: 24, color: const Color(0xFFE2E8F0)),
+                const SizedBox(width: 8),
+              ],
+            ),
+          )
+        : null,
     border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
     contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
   );

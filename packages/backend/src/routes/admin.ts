@@ -772,8 +772,10 @@ router.post('/announcements/broadcast', authMiddleware, roleMiddleware(['admin']
 router.get('/maintenance', authMiddleware, roleMiddleware(['admin']), async (_req: Request, res: Response) => {
   try {
     const status = await SystemSettingsService.getMaintenanceStatus();
+    console.log('📡 [AdminAPI] Sending status to UI:', JSON.stringify(status));
     res.json({ success: true, status });
   } catch (error: any) {
+    console.error('❌ [AdminAPI] GET Maintenance Error:', error);
     res.status(500).json({ error: 'Failed to fetch maintenance status' });
   }
 });

@@ -251,7 +251,7 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                 const SizedBox(height: 20),
                 TextField(controller: nameCtrl, decoration: _inputDecor('Customer Name *')),
                 const SizedBox(height: 12),
-                TextField(controller: contactCtrl, decoration: _inputDecor('Contact Number'), keyboardType: TextInputType.phone),
+                TextField(controller: contactCtrl, decoration: _inputDecor('Contact Number (9XXXXXXXXX)', isPhone: true), keyboardType: TextInputType.phone),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
                   value: selectedServiceId,
@@ -289,7 +289,7 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
 
                       final payload = {
                         'customer_name': nameCtrl.text.trim(),
-                        'customer_contact': contactCtrl.text.trim(),
+                        'customer_contact': '+63' + contactCtrl.text.trim(),
                         'service_id': selectedServiceId,
                         'plate_number': plateCtrl.text.trim(),
                         'vehicle_type': vehicleCtrl.text.trim(),
@@ -397,8 +397,24 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
     );
   }
 
-  InputDecoration _inputDecor(String label) => InputDecoration(
+  InputDecoration _inputDecor(String label, {bool isPhone = false}) => InputDecoration(
     labelText: label,
+    prefixIcon: isPhone
+        ? Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(LucideIcons.phone, color: Color(0xFF94A3B8), size: 20),
+                const SizedBox(width: 8),
+                const Text('+63', style: TextStyle(color: Color(0xFF475569), fontWeight: FontWeight.bold, fontSize: 16)),
+                const SizedBox(width: 8),
+                Container(width: 1, height: 24, color: const Color(0xFFE2E8F0)),
+                const SizedBox(width: 8),
+              ],
+            ),
+          )
+        : null,
     border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
     contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
   );

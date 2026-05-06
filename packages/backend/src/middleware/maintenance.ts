@@ -3,8 +3,15 @@ import { Request, Response, NextFunction } from 'express';
 import { SystemSettingsService } from '../services/system-settings';
 
 export const maintenanceMiddleware = async (req: Request, res: Response, next: NextFunction) => {
-  // Allow health check and admin login always
-  if (req.path === '/health' || req.path === '/api/auth/login' || req.path.includes('/auth/admin')) {
+  // Allow health check, admin login, and ALL admin panel routes always
+  // Admins need to be able to access the dashboard to TURN OFF maintenance mode
+  if (
+    req.path === '/health' || 
+    req.path === '/api/auth/login' || 
+    req.path === '/api/auth/status' || 
+    req.path.includes('/auth/admin') || 
+    req.path.startsWith('/api/admin')
+  ) {
     return next();
   }
 
@@ -15,6 +22,7 @@ export const maintenanceMiddleware = async (req: Request, res: Response, next: N
   const status = await SystemSettingsService.getMaintenanceStatus();
 
   if (status.enabled) {
+    console.log(`🛡️ [Maintenance] System is LOCKED. Checking bypass for path: ${req.path}`);
     // If it's an admin, we might want to allow them.
     // For now, let's just block everyone except if they have an admin role in their token.
     const authHeader = req.headers.authorization;
@@ -26,6 +34,11 @@ export const maintenanceMiddleware = async (req: Request, res: Response, next: N
         return next();
       }
     }
+
+    // Prevent caching of the maintenance state
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
 
     return res.status(503).json({
       error: 'Maintenance Mode',

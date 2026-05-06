@@ -764,6 +764,34 @@ router.get(
         .eq('shop_id', shop_id)
         .eq('status', 'booked');
 
+      // 5. Weekly Activity (Completed services per day for the last 7 days)
+      const weeklyActivity = [0, 0, 0, 0, 0, 0, 0];
+      const today = new Date();
+      today.setHours(23, 59, 59, 999);
+      const sevenDaysAgo = new Date(today);
+      sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
+      sevenDaysAgo.setHours(0, 0, 0, 0);
+
+      const { data: weeklyRecords } = await supabase
+        .from('service_records')
+        .select('service_end_time')
+        .eq('shop_id', shop_id)
+        .eq('final_status', 'completed')
+        .gte('service_end_time', sevenDaysAgo.toISOString())
+        .lte('service_end_time', today.toISOString());
+
+      if (weeklyRecords) {
+        weeklyRecords.forEach(r => {
+          if (!r.service_end_time) return;
+          const recordDate = new Date(r.service_end_time);
+          const diffTime = recordDate.getTime() - sevenDaysAgo.getTime();
+          const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
+          if (diffDays >= 0 && diffDays < 7) {
+            weeklyActivity[diffDays]++;
+          }
+        });
+      }
+
       res.json({
         productivity_summary: topStaff ?? [],
         points_tracking: {
@@ -772,6 +800,7 @@ router.get(
         },
         revenue_30d: totalRevenue,
         pending_bookings_count: pendingCount ?? 0,
+        weekly_activity: weeklyActivity,
         period: 'Last 30 Days'
       });
     } catch (error: any) {

@@ -22,7 +22,7 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 // For local networking, use your machine's IP (e.g. 192.168.79.175) instead of localhost
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://192.168.79.175:3001/api';
+const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://192.168.1.4:3001/api';
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);

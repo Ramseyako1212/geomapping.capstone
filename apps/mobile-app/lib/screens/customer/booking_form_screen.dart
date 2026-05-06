@@ -199,6 +199,9 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
             _card(child: DropdownButtonHideUnderline(
               child: DropdownButton<Map<String, dynamic>>(
                 value: _selectedService, isExpanded: true,
+                dropdownColor: Colors.white,
+                icon: const Icon(LucideIcons.chevronDown, color: Color(0xFF94A3B8)),
+                style: const TextStyle(color: Color(0xFF1E293B)),
                 items: _localServices.map((s) => DropdownMenuItem(
                   value: s,
                   child: Row(children: [
@@ -206,8 +209,16 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(s['service_name'] ?? '', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-                        Text('+${s['reward_points'] ?? 10} points', style: const TextStyle(color: Color(0xFF0D9488), fontSize: 10, fontWeight: FontWeight.bold)),
+                        Text(s['service_name'] ?? '', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: Color(0xFF1E293B))),
+                        const SizedBox(height: 2),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0D9488).withOpacity(0.1),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text('+${s['reward_points'] ?? 10} points', style: const TextStyle(color: Color(0xFF0D9488), fontSize: 10, fontWeight: FontWeight.bold)),
+                        ),
                       ],
                     )),
                     Text('₱${s['price']}', style: const TextStyle(color: Color(0xFF0D9488), fontWeight: FontWeight.bold, fontSize: 13)),

@@ -11,7 +11,8 @@ class ProfileSetupScreen extends StatefulWidget {
 }
 
 class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
-  final _fullNameController = TextEditingController();
+  final _firstNameController = TextEditingController();
+  final _secondNameController = TextEditingController();
   final _phoneController = TextEditingController();
   final _authService = AuthService();
   final _formKey = GlobalKey<FormState>();
@@ -20,7 +21,8 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
 
   @override
   void dispose() {
-    _fullNameController.dispose();
+    _firstNameController.dispose();
+    _secondNameController.dispose();
     _phoneController.dispose();
     super.dispose();
   }
@@ -41,10 +43,12 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     final token = args?['token'] ?? '';
     final role = args?['role'] ?? 'customer';
 
+    final fullName = '${_firstNameController.text.trim()} ${_secondNameController.text.trim()}';
+
     final result = await _authService.createProfile(
       userId: userId,
-      fullName: _fullNameController.text.trim(),
-      phone: _phoneController.text.trim(),
+      fullName: fullName,
+      phone: '+63' + _phoneController.text.trim(),
       token: token,
       role: role,
     );
@@ -108,12 +112,12 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
               ),
               const SizedBox(height: 40),
 
-              // Full Name Field
+              // First Name Field
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    'FULL NAME',
+                    'FIRST NAME',
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.bold,
@@ -123,10 +127,52 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                   ),
                   const SizedBox(height: 8),
                   TextFormField(
-                    controller: _fullNameController,
+                    controller: _firstNameController,
                     validator: AppValidators.validateName,
                     decoration: InputDecoration(
-                      hintText: 'John Doe',
+                      hintText: 'John',
+                      prefixIcon: const Icon(LucideIcons.user),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        borderSide: const BorderSide(color: Color(0xFF0D9488), width: 2),
+                      ),
+                      errorBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        borderSide: const BorderSide(color: Colors.red, width: 2),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 24),
+
+              // Second Name Field
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'SECOND NAME',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 1,
+                      color: Color(0xFF64748B),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextFormField(
+                    controller: _secondNameController,
+                    validator: AppValidators.validateName,
+                    decoration: InputDecoration(
+                      hintText: 'Doe',
                       prefixIcon: const Icon(LucideIcons.user),
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(16),
@@ -169,8 +215,21 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                     keyboardType: TextInputType.phone,
                     validator: AppValidators.validatePhone,
                     decoration: InputDecoration(
-                      hintText: '+639XXXXXXXXX',
-                      prefixIcon: const Icon(LucideIcons.phone),
+                      hintText: '9XXXXXXXXX',
+                      prefixIcon: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(LucideIcons.phone, color: Color(0xFF94A3B8), size: 20),
+                            const SizedBox(width: 8),
+                            const Text('+63', style: TextStyle(color: Color(0xFF475569), fontWeight: FontWeight.bold, fontSize: 16)),
+                            const SizedBox(width: 8),
+                            Container(width: 1, height: 24, color: const Color(0xFFE2E8F0)),
+                            const SizedBox(width: 8),
+                          ],
+                        ),
+                      ),
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(16),
                         borderSide: const BorderSide(color: Color(0xFFE2E8F0)),

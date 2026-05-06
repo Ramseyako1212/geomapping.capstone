@@ -1,5 +1,7 @@
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -23,7 +25,8 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
   final _longitudeController = TextEditingController();
   
   final _service = OwnerRegistrationService();
-  static final ImagePicker _picker = ImagePicker();
+  // NOT static — avoids stale reference crash when Android kills the activity
+  final ImagePicker _picker = ImagePicker();
 
   XFile? _businessPermitFile;
   XFile? _idFrontFile;
@@ -54,41 +57,94 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
     super.dispose();
   }
 
+  // NOTE: We removed _requestPhotoPermissions() entirely.
+  // image_picker handles its own permissions internally.
+  // Manually requesting via permission_handler was causing a double-permission
+  // race condition that crashed the app on Infinix/XOS devices.
+
   Future<void> _pickImage(String type) async {
-    if (_isPickerActive) return;
-    
+    if (_isPickerActive) {
+      debugPrint('Image picker already active, ignoring duplicate request');
+      return;
+    }
+
     setState(() {
       _isPickerActive = true;
+      _errorMessage = null;
     });
 
     try {
+      // Small delay to let the UI settle before opening native picker
+      await Future.delayed(const Duration(milliseconds: 200));
+
+      if (!mounted) return;
+
+      // image_picker handles permissions internally — do NOT pre-request them.
+      // Use smaller dimensions to prevent OOM on low-RAM devices (Infinix X6711).
       final XFile? image = await _picker.pickImage(
         source: ImageSource.gallery,
-        maxWidth: 1920,
-        maxHeight: 1080,
-        imageQuality: 80,
+        maxWidth: 1024,
+        maxHeight: 1024,
+        imageQuality: 60,
       );
-      
-      if (image != null && mounted) {
+
+      if (!mounted) return;
+
+      if (image != null) {
+        // Verify the picked file exists and is readable
+        final file = File(image.path);
+        final fileExists = await file.exists();
+
+        if (fileExists) {
+          // Verify file is not empty / corrupted
+          final fileSize = await file.length();
+          if (fileSize == 0) {
+            setState(() {
+              _errorMessage = 'Selected file is empty. Please try another photo.';
+            });
+            return;
+          }
+
+          debugPrint('Image picked successfully: ${image.name} (${fileSize} bytes)');
+          setState(() {
+            if (type == 'permit') _businessPermitFile = image;
+            if (type == 'idFront') _idFrontFile = image;
+            if (type == 'idBack') _idBackFile = image;
+            if (type == 'shopPhoto') _shopPhotoFile = image;
+            _errorMessage = null;
+          });
+        } else {
+          setState(() {
+            _errorMessage = 'Selected file no longer exists. Please try again.';
+          });
+        }
+      }
+    } on PlatformException catch (e) {
+      debugPrint('Image picker platform error: ${e.code} - ${e.message}');
+      if (mounted) {
+        String userMessage;
+        if (e.code == 'photo_access_denied') {
+          userMessage = 'Photo access denied. Please allow photo access in your device Settings > Apps > mobile_app_flutter > Permissions.';
+        } else {
+          userMessage = 'Could not open photo picker: ${e.message ?? "Unknown error"}';
+        }
         setState(() {
-          if (type == 'permit') _businessPermitFile = image;
-          if (type == 'idFront') _idFrontFile = image;
-          if (type == 'idBack') _idBackFile = image;
-          if (type == 'shopPhoto') _shopPhotoFile = image;
-          _errorMessage = null;
+          _errorMessage = userMessage;
         });
       }
     } catch (e) {
-      if (e.toString().contains('already_active')) {
+      final errorStr = e.toString();
+      if (errorStr.contains('already_active')) {
         debugPrint('Image picker already active, ignoring request');
       } else {
-        setState(() {
-          _errorMessage = 'Failed to pick image: $e';
-        });
+        debugPrint('Image picker error: $e');
+        if (mounted) {
+          setState(() {
+            _errorMessage = 'Failed to pick image. Please try again.';
+          });
+        }
       }
     } finally {
-      // Give the platform a moment to breathe before allowing another pick
-      await Future.delayed(const Duration(milliseconds: 500));
       if (mounted) {
         setState(() {
           _isPickerActive = false;
@@ -98,22 +154,46 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
   }
 
   Future<String> _uploadImageToSupabase(XFile file, String folder) async {
-    final fileName = '${folder}/${DateTime.now().millisecondsSinceEpoch}_${file.name}';
-    final fileBytes = await file.readAsBytes();
-    
-    await Supabase.instance.client.storage
-        .from('documents')
-        .uploadBinary(
-          fileName,
-          fileBytes,
-          fileOptions: const FileOptions(cacheControl: '3600', upsert: false),
-        );
-        
-    final String publicUrl = Supabase.instance.client.storage
-        .from('documents')
-        .getPublicUrl(fileName);
-        
-    return publicUrl;
+    try {
+      final fileName = '${folder}/${DateTime.now().millisecondsSinceEpoch}_${file.name}';
+      
+      // Read file bytes with explicit error handling to avoid OOM
+      final Uint8List fileBytes;
+      try {
+        fileBytes = await file.readAsBytes();
+      } catch (e) {
+        throw Exception('Failed to read image file. The file may be too large or corrupted: $e');
+      }
+      
+      debugPrint('Uploading ${fileBytes.length} bytes to $fileName');
+
+      // Upload with proper error handling
+      final response = await Supabase.instance.client.storage
+          .from('documents')
+          .uploadBinary(
+            fileName,
+            fileBytes,
+            fileOptions: const FileOptions(cacheControl: '3600', upsert: false),
+          );
+
+      if (response.isEmpty) {
+        throw Exception('Upload failed: No response from server');
+      }
+
+      // Get public URL
+      final String publicUrl = Supabase.instance.client.storage
+          .from('documents')
+          .getPublicUrl(fileName);
+
+      if (publicUrl.isEmpty) {
+        throw Exception('Failed to get public URL for uploaded file');
+      }
+
+      return publicUrl;
+    } catch (e) {
+      debugPrint('Upload error details: $e');
+      rethrow;
+    }
   }
 
   Future<void> _useCurrentLocation() async {
@@ -177,7 +257,7 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
       final result = await _service.submitShopRegistration(
         shopName: _shopNameController.text,
         shopAddress: _shopAddressController.text,
-        contactNumber: _contactNumberController.text,
+        contactNumber: '+63' + _contactNumberController.text.trim(),
         latitude: lat,
         longitude: lng,
         businessPermitUrl: permitUrl,
@@ -206,10 +286,25 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
     }
   }
 
-  InputDecoration _inputDecoration(String hint, IconData icon) {
+  InputDecoration _inputDecoration(String hint, IconData icon, {bool isPhone = false}) {
     return InputDecoration(
       hintText: hint,
-      prefixIcon: Icon(icon),
+      prefixIcon: isPhone
+          ? Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, color: const Color(0xFF94A3B8)),
+                  const SizedBox(width: 8),
+                  const Text('+63', style: TextStyle(color: Color(0xFF475569), fontWeight: FontWeight.bold, fontSize: 16)),
+                  const SizedBox(width: 8),
+                  Container(width: 1, height: 24, color: const Color(0xFFE2E8F0)),
+                  const SizedBox(width: 8),
+                ],
+              ),
+            )
+          : Icon(icon),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
         borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
@@ -320,7 +415,7 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
                 TextFormField(
                   controller: _contactNumberController,
                   keyboardType: TextInputType.phone,
-                  decoration: _inputDecoration('+639XXXXXXXXX', LucideIcons.phone),
+                  decoration: _inputDecoration('9XXXXXXXXX', LucideIcons.phone, isPhone: true),
                   validator: AppValidators.validatePhone,
                 ),
                 const SizedBox(height: 12),
@@ -394,6 +489,9 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
                     child: DropdownButton<String>(
                       value: _idType,
                       isExpanded: true,
+                      dropdownColor: Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      style: const TextStyle(color: Color(0xFF0F172A), fontSize: 15, fontFamily: 'Inter'),
                       icon: const Icon(LucideIcons.chevronDown, color: Color(0xFF94A3B8)),
                       items: _idTypes.map((String type) {
                         return DropdownMenuItem<String>(

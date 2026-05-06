@@ -11,6 +11,7 @@ export default function MaintenancePage() {
   const [status, setStatus] = useState({ enabled: false, message: "" });
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
 
   const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api";
 
@@ -22,12 +23,12 @@ export default function MaintenancePage() {
     if (!token) return;
     try {
       console.log("Fetching maintenance status...");
-      const res = await fetch(`${API_URL}/admin/maintenance`, {
+      const res = await fetch(`${API_URL}/admin/maintenance?t=${Date.now()}`, {
         headers: { 'Authorization': `Bearer ${token}`, 'Cache-Control': 'no-cache' }
       });
       const data = await res.json();
       if (data.success) {
-        console.log("Current status:", data.status);
+        console.log("Current status synchronized:", data.status);
         setStatus(data.status);
       }
     } catch (err) {
@@ -38,15 +39,18 @@ export default function MaintenancePage() {
     }
   };
 
-  const handleSave = async () => {
+  const handleSave = async (forceEnabled?: boolean, forceMessage?: string) => {
     setIsSaving(true);
     setError(null);
     setSuccess(false);
     
-    // Explicitly confirm the payload
+    // Use forced values if provided, otherwise use current state
+    const targetEnabled = typeof forceEnabled === 'boolean' ? forceEnabled : status.enabled;
+    const targetMessage = typeof forceMessage === 'string' ? forceMessage : status.message;
+
     const payload = {
-      enabled: status.enabled,
-      message: status.message || "Scheduled Maintenance"
+      enabled: targetEnabled,
+      message: targetMessage || "Scheduled Maintenance"
     };
 
     console.log("Committing changes:", payload);
@@ -64,9 +68,15 @@ export default function MaintenancePage() {
       const data = await res.json();
       if (data.success) {
         setSuccess(true);
-        // FORCE a re-fetch to confirm it saved
+        // Update local state to match saved state
+        setStatus({ enabled: targetEnabled, message: targetMessage });
+        
+        // FORCE a re-fetch and then reload
         await fetchStatus();
-        setTimeout(() => setSuccess(false), 3000);
+        setTimeout(() => {
+          setSuccess(false);
+          window.location.reload();
+        }, 1500);
       } else {
         setError(data.error || "Command rejected by server");
       }
@@ -103,21 +113,29 @@ export default function MaintenancePage() {
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
         {/* Status Card */}
-        <div className="md:col-span-1">
-           <div className={`glass-card p-8 border-2 transition-all duration-500 ${status.enabled ? 'border-red-500/50 bg-red-500/5' : 'border-teal-500/20 bg-teal-500/5'}`}>
+        <div className="lg:col-span-1">
+           <div className={`glass-card p-6 md:p-8 border-2 transition-all duration-500 ${status.enabled ? 'border-red-500/50 bg-red-500/5' : 'border-teal-500/20 bg-teal-500/5'}`}>
               <div className="flex flex-col items-center text-center space-y-6">
-                 <div className={`w-20 h-20 rounded-full flex items-center justify-center shadow-2xl transition-all duration-500 ${status.enabled ? 'bg-red-500 shadow-red-500/40 rotate-12' : 'bg-teal-500 shadow-teal-500/40'}`}>
-                    <ShieldAlert size={40} className="text-white" />
+                 <div className={`w-16 h-16 md:w-20 md:h-20 rounded-full flex items-center justify-center shadow-2xl transition-all duration-500 ${status.enabled ? 'bg-red-500 shadow-red-500/40 rotate-12' : 'bg-teal-500 shadow-teal-500/40'}`}>
+                    <ShieldAlert size={32} className="text-white md:hidden" />
+                    <ShieldAlert size={40} className="text-white hidden md:block" />
                  </div>
                  <div>
                     <div className="text-[10px] font-black text-white/30 uppercase tracking-widest mb-1">Status</div>
-                    <div className={`text-2xl font-black italic uppercase ${status.enabled ? 'text-red-500' : 'text-teal-500'}`}>
+                    <div className={`text-xl md:text-2xl font-black italic uppercase ${status.enabled ? 'text-red-500' : 'text-teal-500'}`}>
                        {status.enabled ? 'Active' : 'Offline'}
                     </div>
                  </div>
                  <button 
-                    onClick={() => setStatus(prev => ({ ...prev, enabled: !prev.enabled }))}
-                    className={`w-full py-4 rounded-xl font-black uppercase tracking-widest text-[11px] transition-all active:scale-95 ${status.enabled ? 'bg-white text-red-600 hover:bg-white/90' : 'bg-white/10 text-white hover:bg-white/20'}`}
+                    onClick={() => {
+                      if (!status.enabled) {
+                        setShowConfirm(true);
+                      } else {
+                        // Immediate save for disabling
+                        handleSave(false);
+                      }
+                    }}
+                    className={`w-full py-4 rounded-xl font-black uppercase tracking-widest text-[10px] md:text-[11px] transition-all active:scale-95 ${status.enabled ? 'bg-white text-red-600 hover:bg-white/90' : 'bg-white/10 text-white hover:bg-white/20'}`}
                  >
                     {status.enabled ? 'Disable Maintenance' : 'Enable Maintenance'}
                  </button>
@@ -126,7 +144,7 @@ export default function MaintenancePage() {
         </div>
 
         {/* Configuration Card */}
-        <div className="md:col-span-2 space-y-6">
+        <div className="lg:col-span-2 space-y-6">
            <div className="glass-card p-8 space-y-8">
               <div className="flex items-center gap-3">
                  <Terminal size={18} className="text-teal-400" />
@@ -206,6 +224,54 @@ export default function MaintenancePage() {
            </div>
         </div>
       </div>
+
+      {/* Confirmation Modal */}
+      {showConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-6 md:p-0">
+          <div className="absolute inset-0 bg-black/80 backdrop-blur-sm" onClick={() => setShowConfirm(false)} />
+          <div className="relative glass-card border-red-500/30 bg-red-500/5 p-8 max-w-md w-full space-y-8 animate-in zoom-in-95 duration-200">
+            <div className="flex flex-col items-center text-center space-y-4">
+              <div className="w-16 h-16 rounded-full bg-red-500 flex items-center justify-center shadow-2xl shadow-red-500/40">
+                <AlertTriangle size={32} className="text-white" />
+              </div>
+              <div className="space-y-2">
+                <h3 className="text-2xl font-black italic uppercase text-red-500 tracking-tighter">Confirm Lockout</h3>
+                <p className="text-[10px] font-black text-white/40 uppercase tracking-[0.2em] leading-relaxed">
+                  You are about to initiate a global system maintenance. All customer operations will be suspended immediately.
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <label className="text-[10px] font-black text-white/30 uppercase tracking-widest pl-1">Review Broadcast Message</label>
+                <div className="p-4 bg-white/5 border border-white/5 rounded-xl text-xs text-white/60 font-bold leading-relaxed">
+                  {status.message || "Scheduled Maintenance"}
+                </div>
+              </div>
+              
+              <div className="flex gap-4 pt-4">
+                <button 
+                  onClick={() => setShowConfirm(false)}
+                  className="flex-1 py-4 rounded-xl font-black uppercase tracking-widest text-[10px] text-white/40 hover:bg-white/5 transition-all"
+                >
+                  Abort
+                </button>
+                <button 
+                  disabled={isSaving}
+                  onClick={() => {
+                    handleSave(true);
+                    setShowConfirm(false);
+                  }}
+                  className="flex-1 py-4 bg-red-500 rounded-xl font-black uppercase tracking-widest text-[10px] text-white hover:bg-red-400 shadow-xl shadow-red-500/20 transition-all active:scale-95 disabled:opacity-50"
+                >
+                  {isSaving ? <Loader2 size={16} className="animate-spin" /> : "Initiate Lock"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

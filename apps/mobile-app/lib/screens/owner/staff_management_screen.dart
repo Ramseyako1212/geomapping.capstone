@@ -36,7 +36,7 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
   void _showAddEditDialog({Map<String, dynamic>? employee}) {
     final isEdit = employee != null;
     final nameCtrl = TextEditingController(text: employee?['full_name'] ?? '');
-    final contactCtrl = TextEditingController(text: employee?['contact_number'] ?? '');
+    final contactCtrl = TextEditingController(text: (employee?['contact_number'] ?? '').toString().replaceFirst('+63', ''));
     final positionCtrl = TextEditingController(text: employee?['position'] ?? '');
     final taskCtrl = TextEditingController(text: employee?['assigned_task'] ?? '');
 
@@ -68,7 +68,7 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
               const SizedBox(height: 20),
               TextField(controller: nameCtrl, decoration: _inputDecor('Full Name *')),
               const SizedBox(height: 12),
-              TextField(controller: contactCtrl, decoration: _inputDecor('Contact Number'), keyboardType: TextInputType.phone),
+              TextField(controller: contactCtrl, decoration: _inputDecor('Contact Number (9XXXXXXXXX)', isPhone: true), keyboardType: TextInputType.phone),
               const SizedBox(height: 12),
               TextField(controller: positionCtrl, decoration: _inputDecor('Position (e.g. Washer, Detailer)')),
               const SizedBox(height: 12),
@@ -90,7 +90,7 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
                     }
                     final data = {
                       'full_name': nameCtrl.text.trim(),
-                      'contact_number': contactCtrl.text.trim(),
+                      'contact_number': '+63' + contactCtrl.text.trim(),
                       'position': positionCtrl.text.trim(),
                       'assigned_task': taskCtrl.text.trim(),
                     };
@@ -152,9 +152,24 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
     }
   }
 
-  InputDecoration _inputDecor(String label) => InputDecoration(
-
+  InputDecoration _inputDecor(String label, {bool isPhone = false}) => InputDecoration(
     labelText: label,
+    prefixIcon: isPhone
+        ? Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(LucideIcons.phone, color: Color(0xFF94A3B8), size: 20),
+                const SizedBox(width: 8),
+                const Text('+63', style: TextStyle(color: Color(0xFF475569), fontWeight: FontWeight.bold, fontSize: 16)),
+                const SizedBox(width: 8),
+                Container(width: 1, height: 24, color: const Color(0xFFE2E8F0)),
+                const SizedBox(width: 8),
+              ],
+            ),
+          )
+        : null,
     border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
     contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
   );

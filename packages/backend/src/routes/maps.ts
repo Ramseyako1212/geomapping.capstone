@@ -156,10 +156,10 @@ router.get('/shops', async (req: Request, res: Response) => {
       const todayHours = shopHours.find(h => h.day_of_week === dayOfWeek);
       
       let isOpen = false;
-      if (todayHours && !todayHours.is_closed && todayHours.open_time && todayHours.close_time) {
+      if (todayHours && !todayHours.is_closed && todayHours.opening_time && todayHours.closing_time) {
         try {
-          const [openH, openM] = todayHours.open_time.split(':').map(Number);
-          const [closeH, closeM] = todayHours.close_time.split(':').map(Number);
+          const [openH, openM] = todayHours.opening_time.split(':').map(Number);
+          const [closeH, closeM] = todayHours.closing_time.split(':').map(Number);
           const openVal = openH * 100 + openM;
           const closeVal = closeH * 100 + closeM;
           isOpen = currentTime >= openVal && currentTime <= closeVal;

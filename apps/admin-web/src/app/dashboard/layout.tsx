@@ -41,6 +41,7 @@ export default function DashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
+  const [isSidebarOpen, setIsSidebarOpen] = React.useState(false);
   const pathname = usePathname();
   const router = useRouter();
   const { user, isAuthenticated, isLoading, logout } = useAuth();
@@ -75,9 +76,20 @@ export default function DashboardLayout({
   if (!isAuthenticated) return null;
 
   return (
-    <div className="flex h-screen overflow-hidden text-white selection:bg-teal-500/30">
+    <div className="flex h-screen overflow-hidden text-white selection:bg-teal-500/30 relative">
+      {/* Mobile Toggle */}
+      <button 
+        onClick={() => setIsSidebarOpen(!isSidebarOpen)}
+        className="lg:hidden fixed bottom-6 right-6 z-50 w-14 h-14 bg-teal-500 rounded-full flex items-center justify-center shadow-2xl shadow-teal-500/40 active:scale-95 transition-all"
+      >
+        <LayoutGrid className="w-6 h-6 text-white" />
+      </button>
+
       {/* Sidebar - Glassmorphism Navigation */}
-      <aside className="w-80 glass-nav flex flex-col z-20">
+      <aside className={`
+        fixed inset-y-0 left-0 z-40 w-80 glass-nav flex flex-col transition-transform duration-500 lg:static lg:translate-x-0
+        ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full'}
+      `}>
         {/* Brand Identity */}
         <div className="p-8 mb-4">
           <div className="flex items-center gap-4 group">
@@ -144,11 +156,19 @@ export default function DashboardLayout({
         </div>
       </aside>
 
+      {/* Mobile Overlay */}
+      {isSidebarOpen && (
+        <div 
+          className="fixed inset-0 bg-black/60 backdrop-blur-sm z-30 lg:hidden"
+          onClick={() => setIsSidebarOpen(false)}
+        />
+      )}
+
       {/* Main Execution Area */}
       <div className="flex-1 flex flex-col overflow-hidden">
         {/* High-Level Header */}
-        <header className="px-10 py-6 flex items-center justify-between border-b border-white/5 bg-black/10 backdrop-blur-md z-10">
-          <div className="flex-1 max-w-xl">
+        <header className="px-6 md:px-10 py-6 flex items-center justify-between border-b border-white/5 bg-black/10 backdrop-blur-md z-10">
+          <div className="flex-1 max-w-xl hidden md:block">
             <div className="relative group">
               <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-white/30 group-focus-within:text-teal-400 transition-colors" />
               <input
@@ -159,20 +179,27 @@ export default function DashboardLayout({
             </div>
           </div>
 
+          <div className="md:hidden flex items-center gap-3">
+            <div className="w-10 h-10 bg-white rounded-xl flex items-center justify-center">
+              <Zap className="w-6 h-6 text-[#0D9488] fill-[#0D9488]" />
+            </div>
+            <div className="font-black text-lg italic tracking-tighter">WASHQUEUE</div>
+          </div>
+
           <div className="flex items-center gap-6">
             <button className="relative w-12 h-12 bg-white/5 rounded-2xl flex items-center justify-center hover:bg-white/10 transition-colors group">
               <Bell className="w-5 h-5 text-white/40 group-hover:text-white" />
               <div className="absolute top-3 right-3 w-2 h-2 bg-teal-500 rounded-full shadow-lg shadow-teal-500/50" />
             </button>
             
-            <div className="flex items-center gap-4 pl-6 border-l border-white/5">
-              <div className="text-right">
+            <div className="flex items-center gap-3 md:gap-4 md:pl-6 md:border-l md:border-white/5">
+              <div className="text-right hidden sm:block">
                 <div className="font-black text-sm tracking-tight">{user?.full_name}</div>
                 <div className="text-[9px] text-teal-400 font-black tracking-[0.2em] uppercase opacity-60">
                   {user?.role} NODE
                 </div>
               </div>
-              <div className="w-12 h-12 bg-white rounded-2xl flex items-center justify-center shadow-xl shadow-teal-500/20 text-[#0D9488] font-black text-lg">
+              <div className="w-10 h-10 md:w-12 md:h-12 bg-white rounded-xl md:rounded-2xl flex items-center justify-center shadow-xl shadow-teal-500/20 text-[#0D9488] font-black text-lg">
                 {user?.avatar || user?.full_name?.[0]}
               </div>
             </div>
