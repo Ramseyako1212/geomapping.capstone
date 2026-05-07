@@ -45,6 +45,8 @@ class AuthService {
 
   AuthService._internal() {
     _googleSignIn = GoogleSignIn(
+      // IMPORTANT: Use the WEB client ID here, NOT the Android client ID
+      serverClientId: '795576483722-kune07tc23bnps6p61d6rivcq1a8fime.apps.googleusercontent.com', 
       scopes: [
         'email',
         'profile',
@@ -77,7 +79,12 @@ class AuthService {
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
         final profile = (data['profile'] ?? {}) as Map<String, dynamic>;
-        if (profile['full_name'] != null) await _saveUserName(profile['full_name']);
+        
+        // Ensure local storage is updated with latest server data to prevent stale photo/name
+        final prefs = await SharedPreferences.getInstance();
+        if (profile['full_name'] != null) await prefs.setString('user_name', profile['full_name']);
+        if (profile['photo_url'] != null) await prefs.setString('user_photo', profile['photo_url']);
+        
         return profile;
       }
       return {};

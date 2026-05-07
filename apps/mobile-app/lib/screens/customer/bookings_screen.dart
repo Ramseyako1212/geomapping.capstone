@@ -29,8 +29,13 @@ class _BookingsScreenState extends State<BookingsScreen> {
     if (!mounted) return;
     if (res['status'] == 'success') {
       setState(() {
-        _active = res['active'] as List<dynamic>;
-        _history = res['history'] as List<dynamic>;
+        // Double filter for safety: Ensure completed items don't leak into active
+        final List<dynamic> allActive = res['active'] as List<dynamic>;
+        _active = allActive.where((a) => !['completed', 'cancelled', 'no_show'].contains(a['status'])).toList();
+        
+        final List<dynamic> allHistory = res['history'] as List<dynamic>;
+        _history = allHistory;
+        
         _isLoading = false;
       });
     } else {
@@ -392,8 +397,9 @@ class _BookingsScreenState extends State<BookingsScreen> {
     final serviceRecordId = appt['service_record_id']?.toString();
     final hasReview = appt['has_feedback'] == true;
     final shopId = _shopId(appt);
-    final isCompleted = appt['status'] == 'completed';
-    final canReview = isCompleted && serviceRecordId != null && !hasReview;
+    final isCompleted = ['completed', 'done'].contains(appt['status']);
+    final canReview = isCompleted && appt['appointment_id'] != null && !hasReview;
+    final finalAmount = appt['final_amount_paid'];
 
     return Container(
       padding: const EdgeInsets.all(20),
@@ -411,11 +417,20 @@ class _BookingsScreenState extends State<BookingsScreen> {
             Text(_shopName(appt), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: Color(0xFF0F172A))),
             Text(_serviceName(appt).toUpperCase(), style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF94A3B8))),
           ])),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: BoxDecoration(color: style['bg'], borderRadius: BorderRadius.circular(10)),
-            child: Text(style['label'], style: TextStyle(color: style['text'], fontSize: 10, fontWeight: FontWeight.w900)),
-          ),
+          Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(color: style['bg'], borderRadius: BorderRadius.circular(10)),
+              child: Text(style['label'], style: TextStyle(color: style['text'], fontSize: 10, fontWeight: FontWeight.w900)),
+            ),
+            if (finalAmount != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                '₱${finalAmount.toString()}',
+                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: Color(0xFF0D9488)),
+              ),
+            ],
+          ]),
         ]),
         const SizedBox(height: 16),
         const Divider(color: Color(0xFFF1F5F9)),
@@ -447,21 +462,32 @@ class _BookingsScreenState extends State<BookingsScreen> {
                 ],
               ),
             )
-          else if (canReview)
+          else
             SizedBox(
               width: double.infinity,
               child: ElevatedButton.icon(
                 onPressed: () async {
-                  await Navigator.push(
+                  // Pass pending_ prefix so backend recovery logic triggers correctly.
+                  // If no service_record_id yet, construct one from the appointment_id.
+                  final String feedbackSvcId;
+                  if (serviceRecordId == null || serviceRecordId.startsWith('pending_')) {
+                    feedbackSvcId = 'pending_${appt['appointment_id']}';
+                  } else {
+                    feedbackSvcId = serviceRecordId;
+                  }
+
+                  final result = await Navigator.push(
                     context,
                     MaterialPageRoute(
                       builder: (_) => CustomerFeedbackScreen(
-                        serviceRecordId: serviceRecordId,
+                        serviceRecordId: feedbackSvcId,
                         shopId: shopId,
                       ),
                     ),
                   );
-                  _loadBookings(); // Refresh to show "Review Submitted"
+                  if (result == true) {
+                    _loadBookings(); 
+                  }
                 },
                 icon: const Icon(LucideIcons.star, size: 16),
                 label: const Text('Leave a Review'),

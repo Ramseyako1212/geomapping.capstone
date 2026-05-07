@@ -217,25 +217,25 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
 
   Color _statusColor(String status) {
     switch (status) {
-      case 'booked': return const Color(0xFF2563EB);
-      case 'confirmed': return const Color(0xFF0D9488);
-      case 'in_progress': return const Color(0xFFF97316);
-      case 'completed': return const Color(0xFF16A34A);
-      case 'cancelled': return const Color(0xFFEF4444);
-      case 'no_show': return const Color(0xFFD97706);
-      default: return const Color(0xFF64748B);
+      case 'booked': return const Color(0xFFF59E0B); // Amber for legacy pending
+      case 'confirmed': return const Color(0xFF0D9488); // Teal for auto-accepted
+      case 'in_progress': return const Color(0xFF8B5CF6); // Purple for washing
+      case 'completed': return const Color(0xFF10B981); // Emerald for done
+      case 'cancelled': return const Color(0xFFEF4444); // Red
+      case 'no_show': return const Color(0xFF64748B); // Slate
+      default: return const Color(0xFF94A3B8);
     }
   }
 
   String _statusLabel(String status) {
     switch (status) {
-      case 'booked': return 'Pending';
+      case 'booked': return 'New Request'; 
       case 'confirmed': return 'Confirmed';
-      case 'in_progress': return 'In Service';
-      case 'completed': return 'Completed';
+      case 'in_progress': return 'In Progress';
+      case 'completed': return 'Successful';
       case 'cancelled': return 'Cancelled';
       case 'no_show': return 'No Show';
-      default: return status;
+      default: return status.toUpperCase();
     }
   }
 
@@ -299,8 +299,8 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
                 : TabBarView(
                     controller: _tabController,
                     children: [
-                      _buildList(_today, label: 'today', showPendingActions: true, showConfirmedActions: true),
-                      _buildList(_upcoming, label: 'upcoming', showPendingActions: true, showConfirmedActions: true),
+                      _buildList(_today, label: 'today', showPendingActions: false, showConfirmedActions: true),
+                      _buildList(_upcoming, label: 'upcoming', showPendingActions: false, showConfirmedActions: true),
                       _buildList(_history),
                     ],
                   ),
@@ -493,7 +493,10 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
           const Divider(color: Color(0xFFF1F5F9), height: 1, indent: 16, endIndent: 16),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-            child: _buildActions(id, status, showPendingActions, showConfirmedActions),
+            child: _buildActions(id, status, showPendingActions, showConfirmedActions,
+              inQueue: appt['in_queue'] == true,
+              queuePosition: appt['queue_position'] as int?,
+            ),
           ),
         ],
       ]),
@@ -522,7 +525,8 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
   }
 
   Widget _buildActions(
-      String id, String status, bool showPendingActions, bool showConfirmedActions) {
+      String id, String status, bool showPendingActions, bool showConfirmedActions,
+      {bool inQueue = false, int? queuePosition}) {
     // Status-driven action buttons — matches the backend transitions map exactly:
     //   booked    → confirmed, cancelled, no_show
     //   confirmed → in_progress, cancelled, no_show
@@ -555,7 +559,42 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
     }
 
     if (status == 'confirmed') {
-      // Confirmed appointment → Check In or No Show
+      if (inQueue) {
+        // Already in the live queue — show queue position badge + No Show
+        return Row(children: [
+          Expanded(
+            flex: 2,
+            child: Container(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF0FDF4),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFBBF7D0)),
+              ),
+              child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                const Icon(LucideIcons.users, size: 15, color: Color(0xFF16A34A)),
+                const SizedBox(width: 6),
+                Text(
+                  queuePosition != null ? 'In Queue · #$queuePosition' : 'In Queue',
+                  style: const TextStyle(color: Color(0xFF16A34A), fontWeight: FontWeight.w900, fontSize: 13),
+                ),
+              ]),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: _actionBtn(
+              label: 'No Show',
+              icon: LucideIcons.userX,
+              color: const Color(0xFFD97706),
+              outlined: true,
+              onTap: () => _updateStatus(id, 'no_show', 'No Show'),
+            ),
+          ),
+        ]);
+      }
+
+      // Not yet in queue — show Check In button
       return Row(children: [
         Expanded(
           flex: 2,

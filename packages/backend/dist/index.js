@@ -28,13 +28,28 @@ const bonjour_service_1 = require("bonjour-service");
 const maintenance_1 = require("./middleware/maintenance");
 const app = (0, express_1.default)();
 const PORT = process.env.PORT || 3001;
-// Middleware
+// CORS must be first to handle preflight
 app.use((0, cors_1.default)({
-    origin: true, // Allow all origins (needed for mobile app on local network)
+    origin: true,
     credentials: true,
 }));
 app.use(express_1.default.json());
 app.use(express_1.default.urlencoded({ extended: true }));
+// Request logging middleware - moved after body parsing
+app.use((req, res, next) => {
+    const timestamp = new Date().toISOString();
+    console.log(`[${timestamp}] ${req.method} ${req.url}`);
+    if (req.method === 'POST' && req.body) {
+        const bodyStr = JSON.stringify(req.body);
+        if (bodyStr && bodyStr.length < 500) {
+            console.log('Body:', JSON.stringify(req.body, null, 2));
+        }
+        else if (bodyStr) {
+            console.log('Body: (too large to log)');
+        }
+    }
+    next();
+});
 // Apply maintenance check globally
 app.use(maintenance_1.maintenanceMiddleware);
 // Routes
@@ -51,14 +66,6 @@ app.use('/api/rewards', rewards_1.default);
 app.use('/api/profile', profile_1.default);
 app.use('/api/notifications', notifications_1.default);
 app.use('/api/feedbacks', feedbacks_1.default);
-// Request logging middleware
-app.use((req, res, next) => {
-    console.log(`[${new Date().toISOString()}] ${req.method} ${req.url}`);
-    if (req.method === 'POST') {
-        console.log('Body:', JSON.stringify(req.body, null, 2));
-    }
-    next();
-});
 // Health check endpoint
 app.get('/health', (req, res) => {
     res.json({ status: 'Backend is running' });

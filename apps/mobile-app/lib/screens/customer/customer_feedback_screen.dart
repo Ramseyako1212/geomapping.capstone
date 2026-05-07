@@ -152,6 +152,20 @@ class _CustomerFeedbackScreenState extends State<CustomerFeedbackScreen> {
     );
   }
 
+  String _humanizeTheme(String theme) {
+    const map = {
+      'Staff Behavior': 'Staff & Hospitality',
+      'Service Quality': 'Service Quality',
+      'Service Speed': 'Service Speed',
+      'Payment': 'Payment & Pricing',
+      'Shop Facility': 'Shop Facility',
+      'Place Ambiance': 'Ambiance & Comfort',
+      'Booking & Queue': 'Booking Experience',
+      'Customer Experience': 'Overall Experience',
+    };
+    return map[theme] ?? theme;
+  }
+
   void _submitFeedback() async {
     if (_selectedEmojiIndex == -1) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Please select an emoji rating.')));
@@ -178,18 +192,86 @@ class _CustomerFeedbackScreenState extends State<CustomerFeedbackScreen> {
     setState(() => _isLoading = false);
 
     if (result['status'] == 'success') {
+      final data = result['data'];
+      final analysis = data?['analysis'];
+
+      String sentimentMsg = "Thank you for your feedback!";
+      String sentimentEmoji = "🙏";
+      String? aiInsight;
+
+      if (analysis != null) {
+        final cat = analysis['sentiment_category'] as String?;
+        if (cat == 'very_positive') {
+          sentimentMsg = "Excellent! We're thrilled you loved the experience!";
+          sentimentEmoji = "🤩";
+        } else if (cat == 'positive') {
+          sentimentMsg = "Thanks! Great to hear you had a good experience.";
+          sentimentEmoji = "😊";
+        } else if (cat == 'neutral') {
+          sentimentMsg = "Thank you for your honest feedback!";
+          sentimentEmoji = "😐";
+        } else if (cat == 'negative') {
+          sentimentMsg = "We're sorry to hear that. We'll work on improving!";
+          sentimentEmoji = "🙏";
+        } else if (cat == 'very_negative') {
+          sentimentMsg = "We sincerely apologize. Your feedback will help us improve.";
+          sentimentEmoji = "🙏";
+        }
+
+        // Build AI insight summary
+        final themes = (analysis['detected_themes'] as Map? ?? {});
+        if (themes.isNotEmpty) {
+          final topTheme = (themes.entries.toList()
+            ..sort((a, b) => (b.value as num).compareTo(a.value as num)))
+            .first.key;
+          aiInsight = 'AI detected: ${_humanizeTheme(topTheme)}';
+        }
+
+        // Show inline AI insight widget
+        if (mounted && aiInsight != null) {
+          setState(() => _analysisResult = aiInsight);
+        }
+      }
+
+      if (!mounted) return;
       showDialog(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('Review Submitted!'),
-          content: const Text('Thank you! Your feedback helps us improve our service.'),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: Text('$sentimentEmoji Review Submitted!'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(sentimentMsg),
+              if (aiInsight != null) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF0D9488).withOpacity(0.08),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.auto_awesome, size: 16, color: Color(0xFF0D9488)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(aiInsight!, style: const TextStyle(fontSize: 12, color: Color(0xFF0D9488), fontWeight: FontWeight.w600)),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
           actions: [
             TextButton(
               onPressed: () {
-                Navigator.pop(context); // Dialog
-                Navigator.pop(context); // Screen
+                Navigator.pop(context);
+                Navigator.pop(context, true);
               },
-              child: const Text('Close'),
+              child: const Text('Close', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF0D9488))),
             ),
           ],
         ),

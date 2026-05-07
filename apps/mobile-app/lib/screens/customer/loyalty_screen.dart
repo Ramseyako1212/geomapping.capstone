@@ -101,6 +101,13 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
 
                       const SizedBox(height: 32),
 
+                      // ── How to Redeem ─────────────────────────────────
+                      const Text('HOW TO REDEEM', style: TextStyle(
+                          fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 2.0, color: Color(0xFF94A3B8))),
+                      const SizedBox(height: 12),
+                      _buildRedeemGuide(),
+                      const SizedBox(height: 32),
+
                       // ── Transaction History ───────────────────────────
                       const Text('ACTIVITY LOG', style: TextStyle(
                           fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 2.0, color: Color(0xFF94A3B8))),
@@ -143,6 +150,53 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
                     ]),
                   ),
                 ),
+    );
+  }
+
+  Widget _buildRedeemGuide() {
+    final steps = [
+      (LucideIcons.car, 'Book & complete a car wash', 'You earn 1 point per completed service.'),
+      (LucideIcons.layers, 'Accumulate points', '10 points = 1% discount. Max 10% off (100 pts).'),
+      (LucideIcons.tag, 'Discount applied at the shop', 'The staff sees your balance and applies a loyalty discount when completing your service. No action needed from you!'),
+    ];
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        children: steps.asMap().entries.map((e) {
+          final i = e.key;
+          final step = e.value;
+          return Padding(
+            padding: EdgeInsets.only(bottom: i < steps.length - 1 ? 16 : 0),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 36, height: 36,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF0D9488).withOpacity(0.1),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(step.$1, color: const Color(0xFF0D9488), size: 18),
+                ),
+                const SizedBox(width: 12),
+                Expanded(child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(step.$2, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A))),
+                    const SizedBox(height: 2),
+                    Text(step.$3, style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                  ],
+                )),
+              ],
+            ),
+          );
+        }).toList(),
+      ),
     );
   }
 

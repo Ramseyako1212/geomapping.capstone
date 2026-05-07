@@ -320,7 +320,12 @@ router.post(
         });
       }
 
-      // Create appointment
+      // Create appointment - Auto-Accept by setting status to 'confirmed'
+      const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+      const dayName = days[scheduledDate.getDay()];
+      const timeStr = scheduledDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const bookingLabel = `Booked for ${dayName} at ${timeStr}`;
+
       const { data: appointment, error } = await supabase
         .from('appointments')
         .insert({
@@ -330,8 +335,8 @@ router.post(
           scheduled_datetime: scheduledDate.toISOString(),
           vehicle_type: vehicle_type?.trim() || null,
           plate_number: plate_number?.trim() || null,
-          notes: notes?.trim() || null,
-          status: 'booked',
+          notes: notes ? `${notes.trim()} (${bookingLabel})` : bookingLabel,
+          status: 'confirmed', // Changed from 'booked' to 'confirmed' for auto-accept
           payment_method: payment_method || 'cash',
           points_spent: pointsToRedeem
         })
@@ -351,6 +356,34 @@ router.post(
         .single();
 
       if (error) throw error;
+
+      // ── AUTO-QUEUE LOGIC ──
+      // Automatically add to live queue if the appointment is confirmed
+      try {
+        const { data: lastInQueue } = await supabase
+          .from('queue')
+          .select('queue_position')
+          .eq('shop_id', shop_id)
+          .in('queue_status', ['waiting', 'called', 'in_service'])
+          .order('queue_position', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        const nextPosition = (lastInQueue?.queue_position ?? 0) + 1;
+
+        await supabase.from('queue').insert({
+          shop_id,
+          appointment_id: appointment.appointment_id,
+          queue_position: nextPosition,
+          entry_type: 'appointment',
+          queue_status: 'waiting',
+        });
+        console.log(`[AutoQueue] Added Appt ${appointment.appointment_id} to position ${nextPosition}`);
+      } catch (queueErr) {
+        console.error('[AutoQueue Error] Failed to auto-queue:', queueErr);
+        // We don't fail the whole request if auto-queueing fails, 
+        // as the booking itself is already saved.
+      }
 
       res.status(201).json({ success: true, appointment, points_redeemed: pointsToRedeem });
     } catch (error: any) {
@@ -397,9 +430,9 @@ router.get(
         .order('scheduled_datetime', { ascending: false });
 
       if (filter === 'active') {
-        query = query.in('status', ['booked', 'confirmed', 'in_progress']);
+        query = query.in('status', ['booked', 'confirmed', 'in_progress', 'called']);
       } else if (filter === 'history') {
-        query = query.in('status', ['completed', 'cancelled', 'no_show']);
+        query = query.in('status', ['completed', 'cancelled', 'no_show', 'done']);
       }
 
       const { data, error } = await query;
@@ -409,8 +442,8 @@ router.get(
 
       // ── Enrich completed appointments with service_record + feedback info ──
       for (const appt of appointments) {
-        if (appt.status === 'completed') {
-          // Get queue_id for this appointment
+        if (appt.status === 'completed' || appt.status === 'done') {
+          // 1. Try to find precise record via queue link
           const queueData = appt.queue;
           let queueId: string | null = null;
           if (Array.isArray(queueData) && queueData.length > 0) {
@@ -419,33 +452,72 @@ router.get(
             queueId = (queueData as any).queue_id;
           }
 
+          let svcRec = null;
+
           if (queueId) {
-            // Find service_record linked to this queue entry
-            const { data: svcRec } = await supabase
+            const { data } = await supabase
               .from('service_records')
-              .select('service_record_id')
+              .select('service_record_id, final_amount_paid')
               .eq('queue_id', queueId)
               .maybeSingle();
+            svcRec = data;
+          }
 
-            if (svcRec) {
-              appt.service_record_id = svcRec.service_record_id;
+          // 2. Fallback: Search by service_id and customer_id if queue link is missing
+          if (!svcRec) {
+            const { data } = await supabase
+              .from('service_records')
+              .select('service_record_id, final_amount_paid')
+              .eq('customer_id', customer_id)
+              .eq('service_id', appt.services?.service_id)
+              .order('service_end_time', { ascending: false })
+              .limit(1)
+              .maybeSingle();
+            svcRec = data;
+          }
 
-              // Check if feedback exists for this service record
+          const shopId = (appt.shop_profiles as any)?.shop_id || appt.shop_id;
+
+          if (svcRec) {
+            appt.service_record_id = svcRec.service_record_id;
+            appt.final_amount_paid = svcRec.final_amount_paid;
+
+            // Primary check: feedback linked by service_record_id
+            const { data: fb } = await supabase
+              .from('feedbacks')
+              .select('feedback_id')
+              .eq('service_record_id', svcRec.service_record_id)
+              .maybeSingle();
+
+            // Only trust a direct service_record_id match — broad fallbacks cause false positives
+            appt.has_feedback = !!fb;
+          } else {
+            appt.service_record_id = `pending_${appt.appointment_id}`;
+            appt.final_amount_paid = appt.services?.price;
+
+            // Match feedback by time window: must be submitted within 24h of this appointment
+            if (shopId && appt.scheduled_datetime) {
+              const apptTime = new Date(appt.scheduled_datetime).getTime();
+              const windowEnd = new Date(apptTime + 24 * 60 * 60 * 1000).toISOString();
               const { data: fb } = await supabase
                 .from('feedbacks')
                 .select('feedback_id')
-                .eq('service_record_id', svcRec.service_record_id)
+                .eq('customer_id', customer_id)
+                .eq('shop_id', shopId)
+                .gte('submitted_at', appt.scheduled_datetime)
+                .lte('submitted_at', windowEnd)
+                .order('submitted_at', { ascending: false })
+                .limit(1)
                 .maybeSingle();
-
               appt.has_feedback = !!fb;
             }
           }
         }
       }
 
-      // Separate active vs history for convenience
-      const active = appointments.filter(a => ['booked', 'confirmed', 'in_progress'].includes(a.status));
-      const history = appointments.filter(a => ['completed', 'cancelled', 'no_show'].includes(a.status));
+      // Separation of active vs history for convenience
+      const active = appointments.filter(a => ['booked', 'confirmed', 'in_progress', 'called'].includes(a.status));
+      const history = appointments.filter(a => ['completed', 'cancelled', 'no_show', 'done'].includes(a.status));
 
       res.json({ appointments, active, history });
     } catch (error: any) {
@@ -617,8 +689,65 @@ router.get(
       if (error) throw error;
 
       const pending = (data ?? []).filter(a => a.status === 'booked');
-      const confirmed = (data ?? []).filter(a => ['confirmed', 'in_progress'].includes(a.status));
-      const history = (data ?? []).filter(a => ['completed', 'cancelled', 'no_show'].includes(a.status));
+      const allConfirmed = (data ?? []).filter(a => ['confirmed', 'in_progress'].includes(a.status));
+
+      // Tag each confirmed appointment with in_queue flag
+      const confirmed: any[] = [];
+      for (const appt of allConfirmed) {
+        const { data: inQueue } = await supabase
+          .from('queue')
+          .select('queue_id, queue_status, queue_position')
+          .eq('appointment_id', appt.appointment_id)
+          .in('queue_status', ['waiting', 'called', 'in_service'])
+          .maybeSingle();
+
+        appt.in_queue = !!inQueue;
+        appt.queue_status = inQueue?.queue_status ?? null;
+        appt.queue_position = inQueue?.queue_position ?? null;
+        confirmed.push(appt); // show all confirmed, let UI decide what to display
+      }
+      
+      // Fetch walk-ins for history
+      const { data: walkinsHistory } = await supabase
+        .from('walk_ins')
+        .select(`
+          walkin_id,
+          status,
+          created_at,
+          customer_name,
+          customer_contact,
+          plate_number,
+          vehicle_type,
+          notes,
+          services ( service_id, service_name, price, estimated_duration_minutes )
+        `)
+        .eq('shop_id', shop_id)
+        .in('status', ['completed', 'cancelled', 'no_show'])
+        .order('created_at', { ascending: false });
+
+      // Combine appointment history with walk-in history
+      const apptHistory = (data ?? []).filter(a => ['completed', 'cancelled', 'no_show'].includes(a.status));
+      
+      // Transform walk-ins to look like appointments for UI consistency
+      const transformedWalkins = (walkinsHistory ?? []).map(w => ({
+        appointment_id: w.walkin_id,
+        status: w.status,
+        scheduled_datetime: w.created_at, // Use created_at as reference time
+        vehicle_type: w.vehicle_type,
+        plate_number: w.plate_number,
+        notes: w.notes,
+        created_at: w.created_at,
+        is_walkin: true,
+        customer_profile: {
+          full_name: w.customer_name,
+          contact_number: w.customer_contact
+        },
+        services: w.services
+      }));
+
+      const history = [...apptHistory, ...transformedWalkins].sort((a, b) => 
+        new Date(b.scheduled_datetime).getTime() - new Date(a.scheduled_datetime).getTime()
+      );
 
       res.json({
         shop_id,
@@ -630,7 +759,7 @@ router.get(
           pending: pending.length,
           confirmed: confirmed.length,
           history: history.length,
-          total: (data ?? []).length,
+          total: (data ?? []).length + transformedWalkins.length,
         },
       });
     } catch (error: any) {

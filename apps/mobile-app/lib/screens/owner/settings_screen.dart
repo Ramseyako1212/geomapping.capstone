@@ -25,6 +25,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late TextEditingController _washingBaysCtrl;
   late TextEditingController _rulesCtrl;
 
+  // Loyalty Settings
+  bool _enableLoyalty = false;
+
   @override
   void initState() {
     super.initState();
@@ -53,16 +56,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _capacityCtrl.text = (_settings['queue_capacity'] ?? '').toString();
         _washingBaysCtrl.text = (_settings['washing_bays'] ?? 1).toString();
         _rulesCtrl.text = _settings['rules_description'] ?? '';
+        // Use grants_reward_points as the standard loyalty toggle
+        _enableLoyalty = _settings['grants_reward_points'] == true || _settings['grants_reward_points'] == 1;
       }
     });
   }
 
   Future<void> _saveSettings() async {
     setState(() => _isSaving = true);
+    // Align with backend field names: grants_reward_points and accepts_point_redemption
     final result = await _service.updateSettings({
       'queue_capacity': int.tryParse(_capacityCtrl.text.trim()),
       'washing_bays': int.tryParse(_washingBaysCtrl.text.trim()) ?? 1,
       'rules_description': _rulesCtrl.text.trim(),
+      'grants_reward_points': _enableLoyalty,
+      'accepts_point_redemption': _enableLoyalty,
     });
     if (!mounted) return;
     setState(() => _isSaving = false);
@@ -70,6 +78,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Settings saved!'), backgroundColor: Color(0xFF10B981)),
       );
+      _loadSettings(); // Reload to confirm state
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(result['message'] ?? 'Failed to save'), backgroundColor: Colors.red),
@@ -177,6 +186,50 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         );
                       },
                     ),
+                    const Divider(height: 32),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF59E0B).withOpacity(0.1),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Icon(LucideIcons.award, size: 20, color: Color(0xFFF59E0B)),
+                      ),
+                      title: const Text('Loyalty Points System', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+                      subtitle: Text(_enableLoyalty ? 'Currently active' : 'Currently disabled', style: const TextStyle(fontSize: 12)),
+                      trailing: Transform.scale(
+                        scale: 0.8,
+                        child: Switch(
+                          value: _enableLoyalty,
+                          activeColor: Colors.white,
+                          activeTrackColor: const Color(0xFF0D9488),
+                          inactiveThumbColor: Colors.white,
+                          inactiveTrackColor: const Color(0xFFBFCAD9),
+                          onChanged: (val) {
+                            setState(() => _enableLoyalty = val);
+                          },
+                        ),
+                      ),
+                    ),
+                    if (_enableLoyalty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: SizedBox(
+                          width: double.infinity,
+                          child: ElevatedButton(
+                            onPressed: _saveSettings,
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF0D9488).withOpacity(0.1),
+                              foregroundColor: const Color(0xFF0D9488),
+                              elevation: 0,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                            ),
+                            child: const Text('Apply Changes Now', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                          ),
+                        ),
+                      ),
                     const Divider(height: 32),
                     ListTile(
                       contentPadding: EdgeInsets.zero,

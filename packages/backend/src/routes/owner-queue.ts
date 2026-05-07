@@ -325,6 +325,26 @@ router.post(
         return res.status(400).json({ error: 'customer_name and service_id are required' });
       }
 
+        // ── Step 0.1: Recovery - If this walk-in already exists from a failed attempt, find it ──
+      const { data: recoveredWalkin } = await supabase
+        .from('walk_ins')
+        .select(`
+          walkin_id,
+          queue ( queue_id )
+        `)
+        .eq('shop_id', shop_id)
+        .eq('customer_name', cleanName)
+        .eq('plate_number', cleanPlate)
+        .eq('status', 'waiting')
+        .maybeSingle();
+
+      if (recoveredWalkin && (recoveredWalkin as any).queue?.length > 0) {
+        return res.status(400).json({ error: 'This customer with the same plate number is already in the queue.' });
+      }
+
+      // If walkin exists but no queue entry, we'll continue and try to create it, 
+      // but we should probably just use the ID if we can.
+
       // ── Step 1: Fetch the selected service's duration ──
       const { data: service, error: serviceErr } = await supabase
         .from('services')
@@ -643,6 +663,46 @@ router.patch(
             }
           }
         }
+
+        // ── Notify for Service Start ──
+        if (queue_status === 'in_service') {
+          const { data: appt } = await supabase
+            .from('appointments')
+            .select('customer_id, shop_profiles(shop_name), customer_profile(user_id)')
+            .eq('appointment_id', entry.appointment_id)
+            .single();
+          
+          const userId = (appt?.customer_profile as any)?.user_id;
+          if (userId) {
+            const shopName = (appt?.shop_profiles as any)?.shop_name || 'The Car Wash';
+            createNotification(
+              userId,
+              'Wash Started! 🧼',
+              `Your car is now being serviced at ${shopName}. We'll notify you when it's done!`,
+              'queue'
+            );
+          }
+        }
+
+        // ── Notify for Completion ──
+        if (queue_status === 'served') {
+          const { data: appt } = await supabase
+            .from('appointments')
+            .select('customer_id, shop_profiles(shop_name), customer_profile(user_id)')
+            .eq('appointment_id', entry.appointment_id)
+            .single();
+          
+          const userId = (appt?.customer_profile as any)?.user_id;
+          if (userId) {
+            const shopName = (appt?.shop_profiles as any)?.shop_name || 'The Car Wash';
+            createNotification(
+              userId,
+              'All Done! ✨',
+              `Your car is ready for pickup at ${shopName}. Thank you for using our service!`,
+              'queue'
+            );
+          }
+        }
       }
 
 
@@ -687,11 +747,11 @@ router.patch(
         if (resolvedServiceId) {
           const { data: serviceData } = await supabase
             .from('services')
-            .select('price')
+            .select('price, reward_points')
             .eq('service_id', resolvedServiceId)
             .single();
           originalPrice = Number(serviceData?.price) || 0;
-          pointsAmount = 1; // Default until schema is updated
+          const servicePoints = Number(serviceData?.reward_points) || 1;
 
           const { data: shopSettings } = await supabase
             .from('shop_profiles')
@@ -699,15 +759,16 @@ router.patch(
             .eq('shop_id', shop_id)
             .maybeSingle();
 
-          if (shopSettings?.grants_reward_points) {
-            // Service-specific points system
-            // (pointsAmount is already resolved from the service above)
-          } else {
+          // Grant points based on the service's reward_points value (set by owner per service)
+          // Only skip if the shop explicitly disabled the loyalty program
+          if (shopSettings?.grants_reward_points === false) {
             pointsAmount = 0;
+          } else {
+            pointsAmount = servicePoints;
           }
 
           // ── Percentage Redemption (10 points = 1% discount, Max 100 points = 10%) ──
-          if (shopSettings?.accepts_point_redemption && resolvedCustomerId && pointsRedeemed > 0) {
+          if (shopSettings?.accepts_point_redemption !== false && resolvedCustomerId && pointsRedeemed > 0) {
             const { data: rewards } = await supabase
               .from('rewards')
               .select('current_balance')

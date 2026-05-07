@@ -109,8 +109,8 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
 
     String? employeeId;
 
-    // Staff Assignment Logic: Mandatory for starting (in_service) or completing (served)
-    if (targetStatus == 'in_service' || targetStatus == 'served') {
+    // Staff Assignment Logic: Mandatory for starting (in_service)
+    if (targetStatus == 'in_service') {
       final selected = await _showStaffSelectionDialog();
       if (selected == null) return; // Owner cancelled selection
       employeeId = selected['employee_id'];
@@ -162,7 +162,11 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
     return showDialog<Map<String, dynamic>>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Assign Staff'),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.white,
+        title: const Text('Assign Staff', 
+          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: Color(0xFF0F172A))),
         content: SizedBox(
           width: double.maxFinite,
           child: ListView.builder(
@@ -170,20 +174,34 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
             itemCount: staffList.length,
             itemBuilder: (context, index) {
               final s = staffList[index];
-              return ListTile(
-                leading: const CircleAvatar(
-                  backgroundColor: Color(0xFF0D9488),
-                  child: Icon(LucideIcons.user, color: Colors.white, size: 20),
+              return Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
                 ),
-                title: Text(s['full_name'] ?? 'Unknown'),
-                subtitle: Text(s['position'] ?? 'Staff'),
-                onTap: () => Navigator.pop(ctx, s),
+                child: ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                  leading: const CircleAvatar(
+                    backgroundColor: Color(0xFF0D9488),
+                    child: Icon(LucideIcons.user, color: Colors.white, size: 20),
+                  ),
+                  title: Text(s['full_name'] ?? 'Unknown', 
+                    style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E293B))),
+                  subtitle: Text(s['position']?.toString().toUpperCase() ?? 'STAFF', 
+                    style: const TextStyle(fontSize: 10, color: Color(0xFF64748B), fontWeight: FontWeight.bold, letterSpacing: 0.5)),
+                  onTap: () => Navigator.pop(ctx, s),
+                ),
               );
             },
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx), 
+            child: const Text('Cancel', style: TextStyle(color: Color(0xFF64748B), fontWeight: FontWeight.bold))
+          ),
         ],
       ),
     );
@@ -251,16 +269,33 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                 const SizedBox(height: 20),
                 TextField(controller: nameCtrl, decoration: _inputDecor('Customer Name *')),
                 const SizedBox(height: 12),
-                TextField(controller: contactCtrl, decoration: _inputDecor('Contact Number (9XXXXXXXXX)', isPhone: true), keyboardType: TextInputType.phone),
+                TextField(
+                  controller: contactCtrl, 
+                  decoration: _inputDecor('Contact Number (9XXXXXXXXX)', isPhone: true), 
+                  keyboardType: TextInputType.phone,
+                  style: const TextStyle(fontSize: 16, letterSpacing: 1.2),
+                ),
                 const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  value: selectedServiceId,
-                  decoration: _inputDecor('Service *'),
-                  items: _services.map<DropdownMenuItem<String>>((s) => DropdownMenuItem(
-                    value: s['service_id'],
-                    child: Text('${s['service_name']} — ₱${s['price']}'),
-                  )).toList(),
-                  onChanged: (v) => setSheetState(() => selectedServiceId = v),
+                ButtonTheme(
+                  alignedDropdown: true,
+                  child: DropdownButtonFormField<String>(
+                    value: selectedServiceId,
+                    decoration: _inputDecor('Service *'),
+                    icon: const Icon(LucideIcons.chevronDown, size: 20, color: Color(0xFF0D9488)),
+                    borderRadius: BorderRadius.circular(16),
+                    dropdownColor: Colors.white,
+                    style: const TextStyle(fontSize: 14, color: Color(0xFF1E293B), fontWeight: FontWeight.w600),
+                    isExpanded: true,
+                    hint: const Text('Select Service', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 14, fontWeight: FontWeight.normal)),
+                    items: _services.map<DropdownMenuItem<String>>((s) => DropdownMenuItem(
+                      value: s['service_id'],
+                      child: Text(
+                        '${s['service_name']} — ₱${s['price']}',
+                        style: const TextStyle(fontSize: 14, color: Color(0xFF1E293B), fontWeight: FontWeight.w600),
+                      ),
+                    )).toList(),
+                    onChanged: (v) => setSheetState(() => selectedServiceId = v),
+                  ),
                 ),
                 const SizedBox(height: 12),
                 Row(children: [
@@ -399,24 +434,39 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
 
   InputDecoration _inputDecor(String label, {bool isPhone = false}) => InputDecoration(
     labelText: label,
+    labelStyle: const TextStyle(color: Color(0xFF64748B), fontSize: 13),
+    floatingLabelStyle: const TextStyle(color: Color(0xFF0D9488), fontWeight: FontWeight.bold),
     prefixIcon: isPhone
         ? Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(LucideIcons.phone, color: Color(0xFF94A3B8), size: 20),
+                const Icon(LucideIcons.phone, color: Color(0xFF0D9488), size: 16),
                 const SizedBox(width: 8),
-                const Text('+63', style: TextStyle(color: Color(0xFF475569), fontWeight: FontWeight.bold, fontSize: 16)),
+                const Text('+63', style: TextStyle(color: Color(0xFF1E293B), fontWeight: FontWeight.bold, fontSize: 14)),
                 const SizedBox(width: 8),
-                Container(width: 1, height: 24, color: const Color(0xFFE2E8F0)),
-                const SizedBox(width: 8),
+                Container(width: 1, height: 18, color: const Color(0xFFE2E8F0)),
               ],
             ),
           )
         : null,
-    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+    filled: true,
+    fillColor: Colors.white,
+    isDense: true,
+    border: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+    ),
+    enabledBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+    ),
+    focusedBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: const BorderSide(color: Color(0xFF0D9488), width: 1.5),
+    ),
+    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
   );
 
   @override
@@ -426,34 +476,66 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
     
     // Find current and next
     final inService = activeQueue.where((e) => e['queue_status'] == 'in_service').toList();
-    final nextUp = activeQueue.where((e) => e['queue_status'] == 'called' || e['queue_status'] == 'waiting').toList();
+    // A person is only "Next Up" if they haven't been highlighted in "In Service" yet
+    final nextCandidate = activeQueue.where((e) => e['queue_status'] == 'called' || e['queue_status'] == 'waiting').toList();
+    
+    // Logic: If someone is in service, the "Next" is the first person waiting. 
+    // If no one is in service, the "Next" is still just the first person in line.
+    final nextUp = (nextCandidate.isNotEmpty) ? [nextCandidate.first] : [];
+
+    // CUSTOMERS ACTUALLY IN THE LIST BELOW (Excluding the ones featured at the top)
+    final listQueue = activeQueue.where((entry) {
+      if (inService.isNotEmpty && entry['queue_id'] == inService.first['queue_id']) return false;
+      if (nextUp.isNotEmpty && entry['queue_id'] == nextUp.first['queue_id']) return false;
+      return true;
+    }).toList();
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: const Color(0xFFF1F5F9), // Subtle grey-blue background for professionalism
       appBar: AppBar(
+        toolbarHeight: 70,
         backgroundColor: Colors.white,
         elevation: 0,
+        centerTitle: false,
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Queue Dashboard', style: TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.bold, fontSize: 18)),
+            const Text('Dashboard', style: TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.w900, fontSize: 24, letterSpacing: -1)),
             if (_shopProfile != null)
-              Text(_shopProfile!['shop_name'] ?? 'Car Wash', style: const TextStyle(color: Color(0xFF64748B), fontSize: 12)),
+              Row(
+                children: [
+                  const Icon(LucideIcons.store, size: 12, color: Color(0xFF0D9488)),
+                  const SizedBox(width: 4),
+                  Text(_shopProfile!['shop_name']?.toUpperCase() ?? 'CAR WASH', 
+                    style: const TextStyle(color: Color(0xFF0D9488), fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 1)),
+                ],
+              ),
           ],
         ),
         actions: [
-          IconButton(
-            icon: const Icon(LucideIcons.refreshCw, color: Color(0xFF64748B), size: 20),
-            onPressed: _loadData,
+          Container(
+            margin: const EdgeInsets.only(right: 16),
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF8FAFC),
+              shape: BoxShape.circle,
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: InkWell(
+              onTap: _loadData,
+              child: const Icon(LucideIcons.refreshCw, color: Color(0xFF64748B), size: 20),
+            ),
           ),
-          const SizedBox(width: 8),
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _showAddWalkinDialog,
         backgroundColor: const Color(0xFF0D9488),
-        icon: const Icon(LucideIcons.userPlus, color: Colors.white, size: 20),
-        label: const Text('Add Walk-in', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        elevation: 4,
+        highlightElevation: 8,
+        icon: const Icon(LucideIcons.plus, color: Colors.white, size: 20),
+        label: const Text('WALK-IN', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 13, letterSpacing: 1)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator(color: Color(0xFF0D9488)))
@@ -461,38 +543,59 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
               onRefresh: _loadData,
               color: const Color(0xFF0D9488),
               child: ListView(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
                 children: [
                   // ── DASHBOARD STATS ──
+                  const Text('QUICK STATS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF94A3B8), letterSpacing: 1.5)),
+                  const SizedBox(height: 12),
                   _buildStatsGrid(active),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 32),
 
                   // ── FEATURED: CURRENT & NEXT ──
                   if (activeQueue.isNotEmpty) ...[
+                    const Text('ACTIVE TRACKING', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF94A3B8), letterSpacing: 1.5)),
+                    const SizedBox(height: 12),
                     _buildFeaturedSection(inService, nextUp),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 32),
                   ],
 
                   // ── FULL QUEUE LIST ──
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text('Live Queue', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
+                      const Text('LIVE QUEUE', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF94A3B8), letterSpacing: 1.5)),
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(20)),
-                        child: Text('${activeQueue.length} Active', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF64748B))),
+                        decoration: BoxDecoration(color: const Color(0xFF0D9488).withOpacity(0.1), borderRadius: BorderRadius.circular(20)),
+                        child: Text('${activeQueue.length} ON QUEUE', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFF0D9488), letterSpacing: 0.5)),
                       ),
                     ],
                   ),
                   const SizedBox(height: 16),
 
-                  if (activeQueue.isEmpty)
+                  if (listQueue.isEmpty && activeQueue.isEmpty)
                     _buildEmptyState()
+                  else if (listQueue.isEmpty)
+                    Container(
+                      padding: const EdgeInsets.all(24),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: const Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(LucideIcons.arrowUp, size: 16, color: Color(0xFF0D9488)),
+                          SizedBox(width: 8),
+                          Text('All queue members shown above', style: TextStyle(color: Color(0xFF64748B), fontSize: 13, fontWeight: FontWeight.w500)),
+                        ],
+                      ),
+                    )
                   else
-                    ...activeQueue.map((entry) => _buildQueueCard(entry)),
+                    ...listQueue.map((entry) => _buildQueueCard(entry)),
                   
-                  const SizedBox(height: 80), // Space for FAB
+                  const SizedBox(height: 100), // More space for professional feel
                 ],
               ),
             ),
@@ -500,41 +603,40 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
   }
 
   Widget _buildStatsGrid(Map<String, dynamic> active) {
-    return Row(
-      children: [
-        _miniStat('Waiting', '${active['waiting'] ?? 0}', const Color(0xFFF59E0B), LucideIcons.clock),
-        const SizedBox(width: 10),
-        _miniStat('Called', '${active['called'] ?? 0}', const Color(0xFF3B82F6), LucideIcons.megaphone),
-        const SizedBox(width: 10),
-        _miniStat('Active', '${active['in_service'] ?? 0}', const Color(0xFF8B5CF6), LucideIcons.wrench),
-        const SizedBox(width: 10),
-        _miniStat('Done', '${_stats['served_today'] ?? 0}', const Color(0xFF10B981), LucideIcons.checkCircle),
-      ],
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+        boxShadow: [
+          BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 20, offset: const Offset(0, 8)),
+        ],
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceAround,
+        children: [
+          _statItem('Waiting', '${active['waiting'] ?? 0}', const Color(0xFFF59E0B), LucideIcons.clock),
+          _divider(),
+          _statItem('Called', '${active['called'] ?? 0}', const Color(0xFF3B82F6), LucideIcons.megaphone),
+          _divider(),
+          _statItem('Active', '${active['in_service'] ?? 0}', const Color(0xFF8B5CF6), LucideIcons.wrench),
+          _divider(),
+          _statItem('Served', '${_stats['served_today'] ?? 0}', const Color(0xFF10B981), LucideIcons.checkCircle),
+        ],
+      ),
     );
   }
 
-  Widget _miniStat(String label, String value, Color color, IconData icon) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 8),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          boxShadow: [
-            BoxShadow(color: Colors.black.withOpacity(0.03), blurRadius: 10, offset: const Offset(0, 4)),
-          ],
-          border: Border.all(color: const Color(0xFFF1F5F9)),
-        ),
-        child: Column(
-          children: [
-            Icon(icon, size: 16, color: color.withOpacity(0.7)),
-            const SizedBox(height: 8),
-            Text(value, style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: color)),
-            const SizedBox(height: 2),
-            Text(label, style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8), fontWeight: FontWeight.w600)),
-          ],
-        ),
-      ),
+  Widget _divider() => Container(width: 1, height: 30, color: const Color(0xFFF1F5F9));
+
+  Widget _statItem(String label, String value, Color color, IconData icon) {
+    return Column(
+      children: [
+        Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: color, letterSpacing: -1)),
+        const SizedBox(height: 4),
+        Text(label.toUpperCase(), style: const TextStyle(fontSize: 9, color: Color(0xFF94A3B8), fontWeight: FontWeight.w800, letterSpacing: 0.5)),
+      ],
     );
   }
 
@@ -625,9 +727,23 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
               child: GestureDetector(
                 onTap: () => _advanceStatus(entry),
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(color: Colors.white.withOpacity(0.2), borderRadius: BorderRadius.circular(8)),
-                  child: const Text('UPDATE', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    shape: BoxShape.circle,
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withOpacity(0.1),
+                        blurRadius: 4,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                  child: Icon(
+                    _statusIcon(_nextStatus(entry['queue_status'] ?? 'waiting')),
+                    color: color,
+                    size: 18,
+                  ),
                 ),
               ),
             ),
@@ -671,98 +787,152 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
     final isWalkin = entry['entry_type'] == 'walkin';
 
     String name = 'Unknown';
+    String phone = 'No Contact';
     String serviceInfo = '';
-    String subInfo = '';
+    String vehicleInfo = '';
     
     if (isWalkin && entry['walk_ins'] != null) {
       name = entry['walk_ins']['customer_name'] ?? 'Walk-in';
+      phone = entry['walk_ins']['customer_contact'] ?? 'No Contact';
       final svc = entry['walk_ins']['services'];
       if (svc != null) serviceInfo = '${svc['service_name']}';
-      subInfo = entry['walk_ins']['plate_number'] ?? entry['walk_ins']['vehicle_type'] ?? 'Walk-in';
+      vehicleInfo = entry['walk_ins']['plate_number'] ?? entry['walk_ins']['vehicle_type'] ?? 'Walk-in';
     } else if (!isWalkin && entry['appointments'] != null) {
       final profile = entry['appointments']['customer_profile'];
       name = profile != null ? profile['full_name'] ?? 'Appointment' : 'Appointment';
+      phone = profile != null ? profile['phone'] ?? 'No Contact' : 'No Contact';
       final svc = entry['appointments']['services'];
       if (svc != null) serviceInfo = '${svc['service_name']}';
-      subInfo = 'Appointment • ${entry['appointments']['plate_number'] ?? 'No Plate'}';
+      vehicleInfo = 'Appointment • ${entry['appointments']['plate_number'] ?? 'No Plate'}';
     }
 
-    final action = _nextAction(status);
-
     return Container(
-      margin: const EdgeInsets.only(bottom: 16),
+      margin: const EdgeInsets.only(bottom: 20),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(24),
         boxShadow: [
-          BoxShadow(color: Colors.black.withOpacity(0.02), blurRadius: 10, offset: const Offset(0, 4)),
+          BoxShadow(
+            color: Colors.black.withOpacity(0.04),
+            blurRadius: 20,
+            offset: const Offset(0, 8),
+          ),
         ],
         border: Border.all(color: const Color(0xFFF1F5F9)),
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(24),
         child: IntrinsicHeight(
           child: Row(
             children: [
-              // Position Indicator
+              // 1. Vertical Status Indicator
               Container(
-                width: 6,
-                color: color,
+                width: 8,
+                decoration: BoxDecoration(
+                  color: color,
+                  borderRadius: const BorderRadius.only(
+                    topLeft: Radius.circular(24),
+                    bottomLeft: Radius.circular(24),
+                  ),
+                ),
               ),
               Expanded(
                 child: Padding(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(20),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      // Header: Badge + Name
                       Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
                         children: [
+                          // 3. Position Badge (Ticket Style)
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                            decoration: BoxDecoration(color: color.withOpacity(0.1), borderRadius: BorderRadius.circular(6)),
-                            child: Text('#$position', style: TextStyle(fontWeight: FontWeight.bold, color: color, fontSize: 12)),
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: color.withOpacity(0.12),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: color.withOpacity(0.2)),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(LucideIcons.ticket, size: 12, color: color),
+                                const SizedBox(width: 4),
+                                Text(
+                                  'POS #$position',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    color: color,
+                                    fontSize: 11,
+                                    letterSpacing: 0.5,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                          const SizedBox(width: 10),
+                          const SizedBox(width: 12),
                           Expanded(
                             child: Text(
                               name,
-                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF1E293B)),
-                              maxLines: 1, overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 18,
+                                color: Color(0xFF1E293B),
+                                letterSpacing: -0.5,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ),
                           if (!isWalkin && entry['appointments']?['customer_profile'] != null)
                             _buildDistanceBadge(entry['appointments']['customer_profile']),
                         ],
                       ),
-                      const SizedBox(height: 6),
-                      Row(
+                      const SizedBox(height: 16),
+                      
+                      // 2. Row Info with Icons
+                      Column(
                         children: [
-                          Icon(LucideIcons.wrench, size: 12, color: const Color(0xFF64748B).withOpacity(0.7)),
-                          const SizedBox(width: 6),
-                          Text(serviceInfo, style: const TextStyle(fontSize: 13, color: Color(0xFF475569), fontWeight: FontWeight.w500)),
+                          _buildInfoRow(LucideIcons.phone, phone, const Color(0xFF64748B)),
+                          const SizedBox(height: 8),
+                          _buildInfoRow(LucideIcons.car, vehicleInfo, const Color(0xFF64748B)),
+                          const SizedBox(height: 8),
+                          _buildInfoRow(LucideIcons.settings, serviceInfo, color, isBold: true),
                         ],
                       ),
-                      const SizedBox(height: 4),
-                      Text(subInfo, style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8))),
                       
                       // Show assigned worker if in_service
                       if (status == 'in_service' && entry['employees'] != null) ...[
-                        const SizedBox(height: 12),
+                        const SizedBox(height: 16),
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFF1F5F9),
-                            borderRadius: BorderRadius.circular(8),
+                            color: const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(12),
                             border: Border.all(color: const Color(0xFFE2E8F0)),
                           ),
                           child: Row(
-                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              const Icon(LucideIcons.user, size: 12, color: Color(0xFF0D9488)),
-                              const SizedBox(width: 6),
-                              Text(
-                                'Worker: ${entry['employees']['full_name']}',
-                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0D9488)),
+                              Container(
+                                padding: const EdgeInsets.all(4),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF0D9488).withOpacity(0.1),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const Icon(LucideIcons.user, size: 14, color: Color(0xFF0D9488)),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'ASSIGNED TO: ${entry['employees']['full_name'].toUpperCase()}',
+                                  style: const TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF0D9488),
+                                    letterSpacing: 0.5,
+                                  ),
+                                ),
                               ),
                             ],
                           ),
@@ -770,12 +940,12 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                       ],
                       
                       if (!isWalkin) ...[
-                        const SizedBox(height: 12),
+                        const SizedBox(height: 16),
                         SizedBox(
                           width: double.infinity,
-                          child: OutlinedButton.icon(
+                          child: ElevatedButton.icon(
                             icon: const Icon(LucideIcons.navigation, size: 14),
-                            label: const Text('TRACK LIVE LOCATION', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+                            label: const Text('TRACK LIVE LOCATION', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 0.5)),
                             onPressed: () {
                               Navigator.push(
                                 context,
@@ -787,76 +957,95 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                                 ),
                               );
                             },
-                            style: OutlinedButton.styleFrom(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: Colors.white,
                               foregroundColor: const Color(0xFF8B5CF6),
-                              side: const BorderSide(color: Color(0xFF8B5CF6)),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                              padding: const EdgeInsets.symmetric(vertical: 8),
+                              elevation: 0,
+                              side: const BorderSide(color: Color(0xFF8B5CF6), width: 1.5),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                              padding: const EdgeInsets.symmetric(vertical: 12),
                             ),
                           ),
                         ),
                       ],
                       
+                      const SizedBox(height: 16),
+                      
+                      // Bottom Action Button with PopupMenu Selection
                       Row(
                         children: [
                           Expanded(
-                            child: Theme(
-                              data: Theme.of(context).copyWith(
-                                cardColor: Colors.white,
-                              ),
-                              child: PopupMenuButton<String>(
-                                onSelected: (val) {
-                                  if (val == 'remove') {
-                                    _removeEntry(entry['queue_id']);
-                                  } else {
-                                    _updateStatus(entry, val);
-                                  }
-                                },
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                itemBuilder: (context) => [
-                                  if (status == 'waiting') ...[
-                                    const PopupMenuItem(value: 'called', child: _ActionItem(LucideIcons.megaphone, 'Call Customer')),
-                                    const PopupMenuItem(value: 'in_service', child: _ActionItem(LucideIcons.wrench, 'Start Service')),
-                                  ],
-                                  if (status == 'called') ...[
-                                    const PopupMenuItem(value: 'in_service', child: _ActionItem(LucideIcons.wrench, 'Start Service')),
-                                    const PopupMenuItem(value: 'called', child: _ActionItem(LucideIcons.megaphone, 'Re-Call Customer')),
-                                    const PopupMenuItem(value: 'waiting', child: _ActionItem(LucideIcons.clock, 'Back to Waiting')),
-                                  ],
-                                  if (status == 'in_service') ...[
-                                    const PopupMenuItem(value: 'served', child: _ActionItem(LucideIcons.checkCircle, 'Complete Service')),
-                                    const PopupMenuItem(value: 'called', child: _ActionItem(LucideIcons.megaphone, 'Back to Called')),
-                                  ],
-                                  const PopupMenuDivider(),
-                                  const PopupMenuItem(
-                                    value: 'abandoned', 
-                                    child: _ActionItem(LucideIcons.userX, 'Mark as No-Show', color: Colors.orange),
-                                  ),
-                                  const PopupMenuItem(
-                                    value: 'remove', 
-                                    child: _ActionItem(LucideIcons.trash2, 'Remove from Queue', color: Colors.red),
-                                  ),
+                            child: PopupMenuButton<String>(
+                              offset: const Offset(0, 50),
+                              elevation: 8,
+                              color: Colors.white,
+                              surfaceTintColor: Colors.white,
+                              onSelected: (val) {
+                                if (val == 'remove') {
+                                  _removeEntry(entry['queue_id']);
+                                } else {
+                                  _updateStatus(entry, val);
+                                }
+                              },
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                              itemBuilder: (context) => [
+                                if (status == 'waiting') ...[
+                                  const PopupMenuItem(value: 'called', child: _ActionItem(LucideIcons.megaphone, 'Call Customer')),
+                                  const PopupMenuItem(value: 'in_service', child: _ActionItem(LucideIcons.wrench, 'Start Service')),
                                 ],
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
-                                  decoration: BoxDecoration(
-                                    color: color,
-                                    borderRadius: BorderRadius.circular(12),
-                                    boxShadow: [
-                                      BoxShadow(color: color.withOpacity(0.2), blurRadius: 8, offset: const Offset(0, 4)),
-                                    ],
+                                if (status == 'called') ...[
+                                  const PopupMenuItem(value: 'in_service', child: _ActionItem(LucideIcons.wrench, 'Start Service')),
+                                  const PopupMenuItem(value: 'called', child: _ActionItem(LucideIcons.megaphone, 'Re-Call Customer')),
+                                  const PopupMenuItem(value: 'waiting', child: _ActionItem(LucideIcons.clock, 'Back to Waiting')),
+                                ],
+                                if (status == 'in_service') ...[
+                                  const PopupMenuItem(value: 'served', child: _ActionItem(LucideIcons.checkCircle, 'Complete Service')),
+                                  const PopupMenuItem(value: 'called', child: _ActionItem(LucideIcons.megaphone, 'Back to Called')),
+                                ],
+                                const PopupMenuDivider(),
+                                const PopupMenuItem(
+                                  value: 'abandoned',
+                                  child: _ActionItem(LucideIcons.userX, 'Mark as No-Show', color: Colors.orange),
+                                ),
+                                const PopupMenuItem(
+                                  value: 'remove',
+                                  child: _ActionItem(LucideIcons.trash2, 'Remove from Queue', color: Colors.red),
+                                ),
+                              ],
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(vertical: 16),
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    colors: [color, color.withOpacity(0.8)],
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
                                   ),
-                                  child: Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      Text(
-                                        status == 'waiting' ? 'TAKE ACTION' : 'UPDATE STATUS',
-                                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 11, letterSpacing: 1),
+                                  borderRadius: BorderRadius.circular(16),
+                                  boxShadow: [
+                                    BoxShadow(color: color.withOpacity(0.3), blurRadius: 12, offset: const Offset(0, 6)),
+                                  ],
+                                ),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Icon(
+                                      status == 'waiting' ? LucideIcons.megaphone : LucideIcons.refreshCcw,
+                                      color: Colors.white,
+                                      size: 18
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Text(
+                                      status == 'waiting' ? 'CALL CUSTOMER' : 'UPDATE STATUS',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.w900,
+                                        fontSize: 14,
+                                        letterSpacing: 0.5
                                       ),
-                                      const SizedBox(width: 8),
-                                      const Icon(LucideIcons.chevronDown, color: Colors.white, size: 14),
-                                    ],
-                                  ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    const Icon(LucideIcons.chevronDown, color: Colors.white, size: 16),
+                                  ],
                                 ),
                               ),
                             ),
@@ -867,16 +1056,22 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                   ),
                 ),
               ),
+              
               // Status Badge (Vertical)
               Container(
-                width: 40,
+                width: 44,
                 decoration: BoxDecoration(color: color.withOpacity(0.05)),
                 child: RotatedBox(
                   quarterTurns: 1,
                   child: Center(
                     child: Text(
                       status.replaceAll('_', ' ').toUpperCase(),
-                      style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: color, letterSpacing: 1),
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w900,
+                        color: color.withOpacity(0.6),
+                        letterSpacing: 2,
+                      ),
                     ),
                   ),
                 ),
@@ -885,6 +1080,27 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildInfoRow(IconData icon, String text, Color color, {bool isBold = false}) {
+    return Row(
+      children: [
+        Icon(icon, size: 14, color: color.withOpacity(0.7)),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            text,
+            style: TextStyle(
+              fontSize: 13,
+              color: isBold ? color : const Color(0xFF475569),
+              fontWeight: isBold ? FontWeight.w700 : FontWeight.w500,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ],
     );
   }
 
@@ -932,15 +1148,19 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
     return showDialog<Map<String, dynamic>>(
       context: context,
       builder: (context) {
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            final discountPercent = pointsToRedeem / 10.0;
-            final discountAmount = price * (discountPercent / 100.0);
-            final finalPrice = price - discountAmount;
+        return AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          backgroundColor: Colors.white,
+          surfaceTintColor: Colors.white,
+          title: const Text('Service Summary', 
+            style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
+          content: StatefulBuilder(
+            builder: (context, setDialogState) {
+              final discountPercent = pointsToRedeem / 10.0;
+              final discountAmount = price * (discountPercent / 100.0);
+              final finalPrice = price - discountAmount;
 
-            return AlertDialog(
-              title: const Text('Service Summary', style: TextStyle(fontWeight: FontWeight.bold)),
-              content: SingleChildScrollView(
+              return SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -948,29 +1168,48 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                     _summaryRow('Customer', customerName),
                     _summaryRow('Service', service?['service_name'] ?? 'Unknown'),
                     _summaryRow('Base Price', '₱${price.toStringAsFixed(2)}'),
-                    const Divider(),
+                    const Divider(height: 32),
                     if (maxRedeemable >= 10) ...[
-                      const Text('Redeem Points', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0D9488))),
+                      const Text('REDEEM LOYALTY POINTS', 
+                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Color(0xFF0D9488), letterSpacing: 0.5)),
                       const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Slider(
-                              value: pointsToRedeem.toDouble(),
-                              min: 0,
-                              max: (maxRedeemable ~/ 10 * 10).toDouble(),
-                              divisions: (maxRedeemable ~/ 10) == 0 ? 1 : (maxRedeemable ~/ 10),
-                              activeColor: const Color(0xFF0D9488),
-                              onChanged: (val) {
-                                setDialogState(() => pointsToRedeem = val.toInt());
-                              },
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Slider(
+                                value: pointsToRedeem.toDouble(),
+                                min: 0,
+                                max: (maxRedeemable ~/ 10 * 10).toDouble(),
+                                divisions: (maxRedeemable ~/ 10) == 0 ? 1 : (maxRedeemable ~/ 10),
+                                activeColor: const Color(0xFF0D9488),
+                                inactiveColor: const Color(0xFFE2E8F0),
+                                onChanged: (val) {
+                                  setDialogState(() => pointsToRedeem = val.toInt());
+                                },
+                              ),
                             ),
-                          ),
-                          Text('$pointsToRedeem pts', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                        ],
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF0D9488).withOpacity(0.1),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text('$pointsToRedeem pts', 
+                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0D9488))),
+                            ),
+                          ],
+                        ),
                       ),
+                      const SizedBox(height: 8),
                       Text(
-                        'This will apply a ${discountPercent.toStringAsFixed(1)}% discount.',
+                        'Will apply a ${discountPercent.toStringAsFixed(1)}% discount.',
                         style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontStyle: FontStyle.italic),
                       ),
                       const SizedBox(height: 8),
@@ -983,38 +1222,46 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                     ],
                     if (pointsToRedeem > 0)
                       _summaryRow('Loyalty Discount (${discountPercent.toStringAsFixed(0)}%)', '-₱${discountAmount.toStringAsFixed(2)}', color: Colors.teal.shade700),
-                    const Divider(height: 24),
+                    const Divider(height: 32),
                     Container(
-                      padding: const EdgeInsets.all(12),
+                      padding: const EdgeInsets.all(16),
                       decoration: BoxDecoration(
-                        color: Colors.grey.shade100,
-                        borderRadius: BorderRadius.circular(8),
+                        color: const Color(0xFFF1F5F9),
+                        borderRadius: BorderRadius.circular(12),
                       ),
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          const Text('Total to Collect', style: TextStyle(fontWeight: FontWeight.bold)),
+                          const Text('Total to Collect', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E293B))),
                           Text('₱${finalPrice.toStringAsFixed(2)}', 
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: Color(0xFF0D9488))),
+                            style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 20, color: Color(0xFF0D9488))),
                         ],
                       ),
                     ),
                   ],
                 ),
+              );
+            },
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context), 
+              child: const Text('Cancel', style: TextStyle(color: Color(0xFF64748B), fontWeight: FontWeight.bold))
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF0D9488),
+                elevation: 0,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
               ),
-              actions: [
-                TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D9488)),
-                  onPressed: () => Navigator.pop(context, {
-                    'confirmed': true,
-                    'points_to_redeem': pointsToRedeem,
-                  }), 
-                  child: const Text('Complete Service', style: TextStyle(color: Colors.white)),
-                ),
-              ],
-            );
-          },
+              onPressed: () => Navigator.pop(context, {
+                'confirmed': true,
+                'points_to_redeem': pointsToRedeem,
+              }), 
+              child: const Text('Complete Service', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+            ),
+          ],
         );
       },
     );
@@ -1043,19 +1290,27 @@ class _ActionItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Icon(icon, size: 16, color: color ?? const Color(0xFF64748B)),
-        const SizedBox(width: 12),
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w500,
-            color: color ?? const Color(0xFF1E293B),
+    // Force a high-contrast color if none provided to ensure it is never "invisible" or black-on-black
+    final textColor = color ?? const Color(0xFF1E293B);
+    final iconColor = color ?? const Color(0xFF64748B);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Icon(icon, size: 20, color: iconColor),
+          const SizedBox(width: 14),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: textColor,
+              letterSpacing: 0.2,
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

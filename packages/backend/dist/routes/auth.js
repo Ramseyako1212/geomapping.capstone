@@ -8,6 +8,7 @@ const supabase_1 = __importDefault(require("../config/supabase"));
 const auth_1 = require("../utils/auth");
 const auth_2 = require("../middleware/auth");
 const rateLimit_1 = require("../middleware/rateLimit");
+const system_settings_1 = require("../services/system-settings");
 const google_auth_library_1 = require("google-auth-library");
 const email_1 = require("../config/email");
 const validation_1 = require("../middleware/validation");
@@ -73,7 +74,11 @@ router.post('/google-login', rateLimit_1.rateLimitGoogleLogin, async (req, res) 
             // Try verifying as ID token first
             ticket = await oauthClient.verifyIdToken({
                 idToken: id_token,
-                audience: GOOGLE_CLIENT_ID,
+                audience: [
+                    GOOGLE_CLIENT_ID,
+                    '795576483722-kune07tc23bnps6p61d6rivcq1a8fime.apps.googleusercontent.com', // Web Client ID
+                    '795576483722-g733gnnvaoi0lad56u2bb4vgco7ag4n4.apps.googleusercontent.com', // Android Client ID
+                ],
             });
             payload = ticket.getPayload();
         }
@@ -88,16 +93,18 @@ router.post('/google-login', rateLimit_1.rateLimitGoogleLogin, async (req, res) 
                 payload = await userInfoResponse.json();
             }
             catch (accessTokenError) {
-                console.error('Token verification failed entirely:', accessTokenError.message);
+                console.error('❌ [Google Login] Token verification failed entirely:', accessTokenError.message);
                 return res.status(401).json({ error: 'Invalid or expired Google token' });
             }
         }
         if (!payload) {
+            console.error('❌ [Google Login] Unable to retrieve token payload');
             return res.status(401).json({ error: 'Unable to retrieve token payload' });
         }
         const email = payload.email?.toLowerCase();
         const google_id = payload.sub; // Subject ID from Google
         const full_name = payload.name || '';
+        console.log(`🔍 [Google Login] Verified user: ${email} (ID: ${google_id})`);
         if (!email) {
             return res.status(400).json({ error: 'Email not found in token' });
         }
@@ -464,6 +471,25 @@ router.post('/email-login', rateLimit_1.rateLimitLogin, (0, validation_1.validat
     catch (error) {
         console.error('Email login error:', error);
         res.status(401).json({ error: error.message || 'Login failed' });
+    }
+});
+/**
+ * GET /api/auth/status
+ * Check system maintenance status
+ */
+router.get('/status', async (req, res) => {
+    try {
+        const status = await system_settings_1.SystemSettingsService.getMaintenanceStatus();
+        if (status.enabled) {
+            return res.status(503).json({
+                maintenance: true,
+                message: status.message
+            });
+        }
+        res.json({ maintenance: false });
+    }
+    catch (error) {
+        res.status(500).json({ error: 'Failed to check status' });
     }
 });
 /**
@@ -1273,8 +1299,14 @@ router.put('/profile', auth_2.authMiddleware, async (req, res) => {
             updateData.full_name = full_name.trim();
         if (normalizedContactNumber !== undefined)
             updateData.contact_number = normalizedContactNumber;
-        if (profile_picture !== undefined)
-            updateData.profile_picture = profile_picture;
+        // Support multiple field names for profile images across different tables
+        const imageField = user.role === 'customer' ? 'profile_image_url' : 'profile_picture';
+        if (req.body.profile_picture !== undefined)
+            updateData[imageField] = req.body.profile_picture;
+        if (req.body.photo_url !== undefined)
+            updateData[imageField] = req.body.photo_url;
+        if (req.body.profile_image_url !== undefined)
+            updateData[imageField] = req.body.profile_image_url;
         if (Object.keys(updateData).length === 0) {
             return res.status(400).json({ error: 'No fields to update' });
         }
@@ -1321,6 +1353,9 @@ router.put('/profile', auth_2.authMiddleware, async (req, res) => {
             }
             updatedProfile = data;
         }
+        if (updatedProfile) {
+            updatedProfile.photo_url = updatedProfile.profile_image_url || updatedProfile.profile_picture;
+        }
         res.json({
             success: true,
             message: 'Profile updated successfully',
@@ -1329,7 +1364,7 @@ router.put('/profile', auth_2.authMiddleware, async (req, res) => {
     }
     catch (error) {
         console.error('Profile update error:', error);
-        res.status(500).json({ error: 'Failed to update profile' });
+        res.status(500).json({ error: error.message || 'Failed to update profile' });
     }
 });
 /**
@@ -1492,6 +1527,10 @@ router.get('/profile', auth_2.authMiddleware, async (req, res) => {
             if (error && error.code !== 'PGRST116')
                 throw error;
             profile = data;
+            if (profile) {
+                // Alias database fields to photo_url for mobile compatibility
+                profile.photo_url = profile.profile_image_url || profile.profile_picture;
+            }
             if (!profile) {
                 const { data: newProfile, error: insertError } = await supabase_1.default
                     .from('customer_profile')
@@ -1508,6 +1547,10 @@ router.get('/profile', auth_2.authMiddleware, async (req, res) => {
             if (error && error.code !== 'PGRST116')
                 throw error;
             profile = data;
+            if (profile) {
+                // Alias database fields to photo_url for mobile compatibility
+                profile.photo_url = profile.profile_image_url || profile.profile_picture;
+            }
             if (!profile) {
                 const { data: newProfile, error: insertError } = await supabase_1.default
                     .from('owner_profile')
@@ -1524,53 +1567,6 @@ router.get('/profile', auth_2.authMiddleware, async (req, res) => {
     catch (error) {
         console.error('Profile fetch error:', error);
         res.status(500).json({ error: error.message || 'Failed to fetch profile' });
-    }
-});
-/**
- * PUT /api/auth/profile
- * Update user profile after registration (name + phone).
- * Called by ProfileSetupScreen in the Flutter mobile app.
- * Requires: Authorization: Bearer <token>
- * Body: { full_name?, phone?, contact_number? }
- */
-router.put('/profile', auth_2.authMiddleware, async (req, res) => {
-    try {
-        const { user_id, role } = req.user;
-        const { full_name, phone, contact_number } = req.body;
-        // Accept either 'phone' or 'contact_number' (Flutter sends both for compatibility)
-        const contactVal = contact_number || phone || null;
-        if (!full_name && !contactVal) {
-            return res.status(400).json({ error: 'At least full_name or contact_number is required' });
-        }
-        const updates = {};
-        if (full_name)
-            updates.full_name = String(full_name).trim();
-        if (contactVal)
-            updates.contact_number = String(contactVal).trim();
-        if (role === 'customer') {
-            const { error } = await supabase_1.default
-                .from('customer_profile')
-                .update(updates)
-                .eq('user_id', user_id);
-            if (error)
-                throw error;
-        }
-        else if (role === 'owner') {
-            const { error } = await supabase_1.default
-                .from('owner_profile')
-                .update(updates)
-                .eq('user_id', user_id);
-            if (error)
-                throw error;
-        }
-        else {
-            return res.status(403).json({ error: 'Profile update not supported for this role' });
-        }
-        res.json({ success: true, message: 'Profile updated successfully', profile: updates });
-    }
-    catch (error) {
-        console.error('Profile update error:', error);
-        res.status(500).json({ error: error.message || 'Profile update failed' });
     }
 });
 exports.default = router;

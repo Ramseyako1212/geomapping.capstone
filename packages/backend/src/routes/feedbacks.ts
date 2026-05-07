@@ -49,24 +49,115 @@ router.post('/', authMiddleware, async (req: Request, res: Response) => {
     const customer_id = await getCustomerId(req.user!.user_id);
     if (!customer_id) return res.status(404).json({ error: 'Customer profile not found' });
 
-    const { service_record_id, shop_id, emoji_rating, review_text } = req.body;
+    let { service_record_id, shop_id, emoji_rating, review_text } = req.body;
 
     if (!service_record_id || !shop_id) {
       return res.status(400).json({ error: 'service_record_id and shop_id are required' });
     }
 
+    // ── Verify service_record_id exists (non-pending IDs may still be invalid) ──
+    if (!service_record_id.startsWith('pending_')) {
+      const { data: existingRec } = await supabase
+        .from('service_records')
+        .select('service_record_id')
+        .eq('service_record_id', service_record_id)
+        .maybeSingle();
+
+      // If the ID doesn't exist in service_records, treat it as a pending appointment_id
+      if (!existingRec) {
+        console.log(`[Feedback] service_record_id ${service_record_id} not found in service_records, treating as appointment_id for recovery`);
+        service_record_id = `pending_${service_record_id}`;
+      }
+    }
+
+    // ── Placeholder ID Recovery ──
+    // If we receive a placeholder ID (e.g., 'pending_123'), we find the REAL service_record
+    if (service_record_id.startsWith('pending_')) {
+      const apptId = service_record_id.replace('pending_', '');
+      console.log(`[Feedback Recovery] Resolving placeholder for Appt ${apptId}...`);
+
+      // 1. Try to find via queue link
+      const { data: queueLink } = await supabase
+        .from('queue')
+        .select('queue_id')
+        .eq('appointment_id', apptId)
+        .maybeSingle();
+
+      if (queueLink) {
+        const { data: svcRec } = await supabase
+          .from('service_records')
+          .select('service_record_id')
+          .eq('queue_id', queueLink.queue_id)
+          .maybeSingle();
+
+        if (svcRec) {
+          service_record_id = svcRec.service_record_id;
+          console.log(`[Feedback Recovery] Found real ID: ${service_record_id}`);
+        }
+      }
+
+      // 2. Secondary Fallback: Search by shop/customer/time if ID still pending
+      if (service_record_id.startsWith('pending_')) {
+        const { data: lastRec } = await supabase
+          .from('service_records')
+          .select('service_record_id')
+          .eq('customer_id', customer_id)
+          .eq('shop_id', shop_id)
+          .order('service_end_time', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        
+        if (lastRec) {
+          service_record_id = lastRec.service_record_id;
+          console.log(`[Feedback Recovery] Found fallback ID: ${service_record_id}`);
+        }
+      }
+    } // FIXED: Added missing closing bracket for `if (service_record_id.startsWith('pending_'))`
+
+    // At this point, if the ID is still pending, no real service record exists yet.
+    // Since service_record_id is now nullable in the DB, we save without it.
+    const finalServiceRecordId: string | null = service_record_id.startsWith('pending_')
+      ? null
+      : service_record_id;
+
+    console.log(`[Feedback] Saving with service_record_id: ${finalServiceRecordId ?? 'null (unlinked)'}`);
+
     // 1. Save feedback
-    const { data: feedback, error: fbErr } = await supabase
-      .from('feedbacks')
-      .insert({
-        service_record_id,
-        customer_id,
-        shop_id,
-        emoji_rating,
-        review_text: review_text?.trim() || '',
-      })
-      .select()
-      .single();
+    let feedbackData: any;
+    let fbErr: any;
+
+    if (finalServiceRecordId) {
+      // Upsert by service_record_id to prevent duplicate reviews for the same service
+      const result = await supabase
+        .from('feedbacks')
+        .upsert({
+          service_record_id: finalServiceRecordId,
+          customer_id,
+          shop_id,
+          emoji_rating,
+          review_text: review_text?.trim() || '',
+        }, { onConflict: 'service_record_id' })
+        .select()
+        .single();
+      feedbackData = result.data;
+      fbErr = result.error;
+    } else {
+      // No service record yet — insert directly (service_record_id is nullable)
+      const result = await supabase
+        .from('feedbacks')
+        .insert({
+          customer_id,
+          shop_id,
+          emoji_rating,
+          review_text: review_text?.trim() || '',
+        })
+        .select()
+        .single();
+      feedbackData = result.data;
+      fbErr = result.error;
+    }
+
+    const feedback = feedbackData;
 
     if (fbErr) {
       if (fbErr.code === '23505') return res.status(409).json({ error: 'Feedback already submitted for this service' });
@@ -74,31 +165,39 @@ router.post('/', authMiddleware, async (req: Request, res: Response) => {
     }
 
     // 2. Run analysis if text exists
+    let analysis: any = null;
     if (review_text && review_text.trim().length > 0) {
-      const analysis = AnalysisService.analyzeFeedback(review_text);
+      try {
+        analysis = AnalysisService.analyzeFeedback(review_text);
 
-      const { error: analErr } = await supabase
-        .from('analysis_results')
-        .insert({
-          feedback_id: feedback.feedback_id,
-          shop_id,
-          extracted_keywords: analysis.extracted_keywords,
-          detected_themes: analysis.detected_themes,
-          complaint_categories: analysis.complaint_categories,
-          compliment_categories: analysis.compliment_categories,
-          complaint_themes: analysis.complaint_themes,
-          compliment_themes: analysis.compliment_themes,
-          sentiment_score: analysis.sentiment_score,
-          sentiment_category: analysis.sentiment_category,
-        });
+        const { error: analErr } = await supabase
+          .from('analysis_results')
+          .insert({
+            feedback_id: feedback.feedback_id,
+            shop_id,
+            extracted_keywords: analysis.extracted_keywords,
+            detected_themes: analysis.detected_themes,
+            complaint_categories: analysis.complaint_categories,
+            compliment_categories: analysis.compliment_categories,
+            sentiment_score: analysis.sentiment_score,
+            sentiment_category: analysis.sentiment_category,
+            complaint_themes: analysis.complaint_themes,
+            compliment_themes: analysis.compliment_themes,
+          });
 
-      if (analErr) console.error('Analysis save error:', analErr);
+        if (analErr) console.error('Analysis save error:', analErr);
+      } catch (e) {
+        console.error('Analysis runtime error:', e);
+      }
     }
 
-    res.status(201).json({ success: true, feedback });
+    return res.status(201).json({ 
+      status: 'success', 
+      data: { ...feedback, analysis } 
+    });
   } catch (error: any) {
     console.error('Submit feedback error:', error);
-    res.status(500).json({ error: error.message || 'Failed to submit feedback' });
+    return res.status(500).json({ error: error.message || 'Failed to submit feedback' });
   }
 });
 
@@ -135,7 +234,9 @@ router.get('/insights', authMiddleware, roleMiddleware(['owner']), async (req: R
     const complimentThemes: Record<string, number> = {};
 
     results.forEach(r => {
-      sentimentCounts[r.sentiment_category]++;
+      if (r.sentiment_category && sentimentCounts.hasOwnProperty(r.sentiment_category)) {
+        sentimentCounts[r.sentiment_category]++;
+      }
       
       // Overall Themes
       if (r.detected_themes) {

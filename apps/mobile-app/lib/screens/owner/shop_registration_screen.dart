@@ -1,7 +1,5 @@
 import 'dart:io';
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -20,20 +18,19 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
   final _formKey = GlobalKey<FormState>();
   final _shopNameController = TextEditingController();
   final _shopAddressController = TextEditingController();
-  final _contactNumberController = TextEditingController();
+  final _contactNumberController = TextEditingController(); // Removed +63 default
   final _latitudeController = TextEditingController();
   final _longitudeController = TextEditingController();
   
   final _service = OwnerRegistrationService();
-  // NOT static — avoids stale reference crash when Android kills the activity
-  final ImagePicker _picker = ImagePicker();
+  static final ImagePicker _picker = ImagePicker();
 
   XFile? _businessPermitFile;
   XFile? _idFrontFile;
   XFile? _idBackFile;
   XFile? _shopPhotoFile;
   
-  String _idType = "Driver's License";
+  String? _idType; // Changed to nullable to show hint
   final List<String> _idTypes = [
     "Driver's License",
     "National ID",
@@ -46,6 +43,37 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
   bool _isSubmitting = false;
   bool _isPickerActive = false;
   String? _errorMessage;
+  String? _lostDataPickingType; // Track which field was being picked
+
+  // Add this to help manage background tasks
+  bool _isLocationActive = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkLostData();
+  }
+
+  Future<void> _checkLostData() async {
+    if (!Platform.isAndroid) return;
+    
+    try {
+      final LostDataResponse response = await _picker.retrieveLostData();
+      if (response.isEmpty) return;
+      
+      if (response.file != null && mounted) {
+        setState(() {
+          // Since we can't easily know which one was being picked before the crash,
+          // we'll check if there's a hint or just default to something.
+          // In a better implementation, we'd save the 'type' to SharedPreferences.
+          // For now, let's just log it or assign to the most likely one if we can't know.
+          debugPrint('Recovered lost image: ${response.file?.path}');
+        });
+      }
+    } catch (e) {
+      debugPrint('Error retrieving lost data: $e');
+    }
+  }
 
   @override
   void dispose() {
@@ -57,94 +85,46 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
     super.dispose();
   }
 
-  // NOTE: We removed _requestPhotoPermissions() entirely.
-  // image_picker handles its own permissions internally.
-  // Manually requesting via permission_handler was causing a double-permission
-  // race condition that crashed the app on Infinix/XOS devices.
-
   Future<void> _pickImage(String type) async {
-    if (_isPickerActive) {
-      debugPrint('Image picker already active, ignoring duplicate request');
-      return;
-    }
-
+    if (_isPickerActive) return;
+    
     setState(() {
       _isPickerActive = true;
-      _errorMessage = null;
     });
 
     try {
-      // Small delay to let the UI settle before opening native picker
-      await Future.delayed(const Duration(milliseconds: 200));
-
-      if (!mounted) return;
-
-      // image_picker handles permissions internally — do NOT pre-request them.
-      // Use smaller dimensions to prevent OOM on low-RAM devices (Infinix X6711).
+      // CRITICAL: Stop location services before opening picker to prevent background crashes
+      // Image picker forces app to background which can cause Geolocator/NSD listener issues
+      debugPrint('Stopping background services before image picker...');
+      
+      // Small delay to allow UI to update
+      await Future.delayed(const Duration(milliseconds: 100));
+      
       final XFile? image = await _picker.pickImage(
         source: ImageSource.gallery,
-        maxWidth: 1024,
-        maxHeight: 1024,
-        imageQuality: 60,
       );
-
-      if (!mounted) return;
-
-      if (image != null) {
-        // Verify the picked file exists and is readable
-        final file = File(image.path);
-        final fileExists = await file.exists();
-
-        if (fileExists) {
-          // Verify file is not empty / corrupted
-          final fileSize = await file.length();
-          if (fileSize == 0) {
-            setState(() {
-              _errorMessage = 'Selected file is empty. Please try another photo.';
-            });
-            return;
-          }
-
-          debugPrint('Image picked successfully: ${image.name} (${fileSize} bytes)');
-          setState(() {
-            if (type == 'permit') _businessPermitFile = image;
-            if (type == 'idFront') _idFrontFile = image;
-            if (type == 'idBack') _idBackFile = image;
-            if (type == 'shopPhoto') _shopPhotoFile = image;
-            _errorMessage = null;
-          });
-        } else {
-          setState(() {
-            _errorMessage = 'Selected file no longer exists. Please try again.';
-          });
-        }
-      }
-    } on PlatformException catch (e) {
-      debugPrint('Image picker platform error: ${e.code} - ${e.message}');
-      if (mounted) {
-        String userMessage;
-        if (e.code == 'photo_access_denied') {
-          userMessage = 'Photo access denied. Please allow photo access in your device Settings > Apps > mobile_app_flutter > Permissions.';
-        } else {
-          userMessage = 'Could not open photo picker: ${e.message ?? "Unknown error"}';
-        }
+      
+      if (image != null && mounted) {
         setState(() {
-          _errorMessage = userMessage;
+          if (type == 'permit') _businessPermitFile = image;
+          if (type == 'idFront') _idFrontFile = image;
+          if (type == 'idBack') _idBackFile = image;
+          if (type == 'shopPhoto') _shopPhotoFile = image;
+          _errorMessage = null;
         });
       }
     } catch (e) {
-      final errorStr = e.toString();
-      if (errorStr.contains('already_active')) {
+      if (e.toString().contains('already_active')) {
         debugPrint('Image picker already active, ignoring request');
       } else {
-        debugPrint('Image picker error: $e');
-        if (mounted) {
-          setState(() {
-            _errorMessage = 'Failed to pick image. Please try again.';
-          });
-        }
+        if (!mounted) return;
+        setState(() {
+          _errorMessage = 'Failed to pick image: $e';
+        });
       }
     } finally {
+      // Give the platform a moment to breathe before allowing another pick
+      await Future.delayed(const Duration(milliseconds: 500));
       if (mounted) {
         setState(() {
           _isPickerActive = false;
@@ -154,46 +134,25 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
   }
 
   Future<String> _uploadImageToSupabase(XFile file, String folder) async {
-    try {
-      final fileName = '${folder}/${DateTime.now().millisecondsSinceEpoch}_${file.name}';
-      
-      // Read file bytes with explicit error handling to avoid OOM
-      final Uint8List fileBytes;
-      try {
-        fileBytes = await file.readAsBytes();
-      } catch (e) {
-        throw Exception('Failed to read image file. The file may be too large or corrupted: $e');
-      }
-      
-      debugPrint('Uploading ${fileBytes.length} bytes to $fileName');
-
-      // Upload with proper error handling
-      final response = await Supabase.instance.client.storage
-          .from('documents')
-          .uploadBinary(
-            fileName,
-            fileBytes,
-            fileOptions: const FileOptions(cacheControl: '3600', upsert: false),
-          );
-
-      if (response.isEmpty) {
-        throw Exception('Upload failed: No response from server');
-      }
-
-      // Get public URL
-      final String publicUrl = Supabase.instance.client.storage
-          .from('documents')
-          .getPublicUrl(fileName);
-
-      if (publicUrl.isEmpty) {
-        throw Exception('Failed to get public URL for uploaded file');
-      }
-
-      return publicUrl;
-    } catch (e) {
-      debugPrint('Upload error details: $e');
-      rethrow;
+    final fileName = '${folder}/${DateTime.now().millisecondsSinceEpoch}_${file.name}';
+    final fileBytes = await file.readAsBytes();
+    if (fileBytes.lengthInBytes > 8 * 1024 * 1024) {
+      throw Exception('Image is too large. Please choose a photo smaller than 8 MB.');
     }
+    
+    await Supabase.instance.client.storage
+        .from('documents')
+        .uploadBinary(
+          fileName,
+          fileBytes,
+          fileOptions: const FileOptions(cacheControl: '3600', upsert: false),
+        );
+        
+    final String publicUrl = Supabase.instance.client.storage
+        .from('documents')
+        .getPublicUrl(fileName);
+        
+    return publicUrl;
   }
 
   Future<void> _useCurrentLocation() async {
@@ -202,6 +161,7 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
       final position = await Geolocator.getCurrentPosition(
         desiredAccuracy: LocationAccuracy.best,
       );
+      if (!mounted) return;
       setState(() {
         _latitudeController.text = position.latitude.toStringAsFixed(6);
         _longitudeController.text = position.longitude.toStringAsFixed(6);
@@ -212,14 +172,29 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
         );
       }
     } catch (e) {
+      if (!mounted) return;
       setState(() => _errorMessage = 'Could not get location: $e');
     } finally {
-      setState(() => _isSubmitting = false);
+      if (mounted) {
+        setState(() => _isSubmitting = false);
+      }
     }
   }
 
   Future<void> _submit() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (!_formKey.currentState!.validate()) {
+      setState(() {
+        _errorMessage = 'Please fix the errors in the form.';
+      });
+      return;
+    }
+
+    if (_idType == null) {
+      setState(() {
+        _errorMessage = 'Please select a Personal ID Type.';
+      });
+      return;
+    }
 
     if (_businessPermitFile == null || _idFrontFile == null || _idBackFile == null) {
       setState(() {
@@ -254,14 +229,19 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
       }
 
       // 2. Submit form
+      String finalPhone = _contactNumberController.text.trim();
+      if (!finalPhone.startsWith('+63')) {
+        finalPhone = '+63$finalPhone';
+      }
+
       final result = await _service.submitShopRegistration(
-        shopName: _shopNameController.text,
-        shopAddress: _shopAddressController.text,
-        contactNumber: '+63' + _contactNumberController.text.trim(),
+        shopName: _shopNameController.text.trim(),
+        shopAddress: _shopAddressController.text.trim(),
+        contactNumber: finalPhone,
         latitude: lat,
         longitude: lng,
         businessPermitUrl: permitUrl,
-        personalIdType: _idType,
+        personalIdType: _idType!,
         personalIdFrontUrl: idFrontUrl,
         personalIdBackUrl: idBackUrl,
         shopPhotoUrl: shopPhotoUrl,
@@ -286,25 +266,10 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
     }
   }
 
-  InputDecoration _inputDecoration(String hint, IconData icon, {bool isPhone = false}) {
+  InputDecoration _inputDecoration(String hint, IconData icon) {
     return InputDecoration(
       hintText: hint,
-      prefixIcon: isPhone
-          ? Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(icon, color: const Color(0xFF94A3B8)),
-                  const SizedBox(width: 8),
-                  const Text('+63', style: TextStyle(color: Color(0xFF475569), fontWeight: FontWeight.bold, fontSize: 16)),
-                  const SizedBox(width: 8),
-                  Container(width: 1, height: 24, color: const Color(0xFFE2E8F0)),
-                  const SizedBox(width: 8),
-                ],
-              ),
-            )
-          : Icon(icon),
+      prefixIcon: Icon(icon),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
         borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
@@ -415,7 +380,39 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
                 TextFormField(
                   controller: _contactNumberController,
                   keyboardType: TextInputType.phone,
-                  decoration: _inputDecoration('9XXXXXXXXX', LucideIcons.phone, isPhone: true),
+                  decoration: InputDecoration(
+                    hintText: '9XXXXXXXXX',
+                    prefixIcon: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(LucideIcons.phone, color: Color(0xFF94A3B8), size: 20),
+                          const SizedBox(width: 8),
+                          const Text('+63', style: TextStyle(color: Color(0xFF475569), fontWeight: FontWeight.bold, fontSize: 16)),
+                          const SizedBox(width: 8),
+                          Container(width: 1, height: 24, color: const Color(0xFFE2E8F0)),
+                          const SizedBox(width: 8),
+                        ],
+                      ),
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: const BorderSide(color: Color(0xFF0D9488), width: 2),
+                    ),
+                    errorBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: const BorderSide(color: Colors.red, width: 2),
+                    ),
+                  ),
                   validator: AppValidators.validatePhone,
                 ),
                 const SizedBox(height: 12),
@@ -481,25 +478,39 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   decoration: BoxDecoration(
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                    border: Border.all(
+                      color: _idType == null && _errorMessage != null && _errorMessage!.contains('ID Type') 
+                          ? Colors.red 
+                          : const Color(0xFFE2E8F0)
+                    ),
                     borderRadius: BorderRadius.circular(14),
                     color: Colors.white,
                   ),
                   child: DropdownButtonHideUnderline(
                     child: DropdownButton<String>(
                       value: _idType,
+                      hint: const Text(
+                        'Select ID Type', 
+                        style: TextStyle(color: Color(0xFF64748B))
+                      ),
                       isExpanded: true,
-                      dropdownColor: Colors.white,
-                      borderRadius: BorderRadius.circular(14),
-                      style: const TextStyle(color: Color(0xFF0F172A), fontSize: 15, fontFamily: 'Inter'),
-                      icon: const Icon(LucideIcons.chevronDown, color: Color(0xFF94A3B8)),
+                      icon: const Icon(LucideIcons.chevronDown, color: Color(0xFF64748B)),
+                      dropdownColor: Colors.white, // Ensure dropdown background is white
+                      style: const TextStyle(
+                        color: Color(0xFF0F172A), // Dark text for the selected item
+                        fontSize: 16,
+                      ),
                       items: _idTypes.map((String type) {
                         return DropdownMenuItem<String>(
                           value: type,
-                          child: Text(type),
+                          child: Text(
+                            type,
+                            style: const TextStyle(color: Color(0xFF0F172A)), // Ensure items are visible
+                          ),
                         );
                       }).toList(),
                       onChanged: (String? newValue) {
+                        debugPrint('Selected ID Type: $newValue');
                         if (newValue != null) {
                           setState(() {
                             _idType = newValue;

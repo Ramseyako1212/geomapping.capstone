@@ -99,7 +99,11 @@ router.post('/google-login', rateLimitGoogleLogin, async (req: Request, res: Res
       // Try verifying as ID token first
       ticket = await oauthClient.verifyIdToken({
         idToken: id_token,
-        audience: GOOGLE_CLIENT_ID,
+        audience: [
+          GOOGLE_CLIENT_ID,
+          '795576483722-kune07tc23bnps6p61d6rivcq1a8fime.apps.googleusercontent.com', // Web Client ID
+          '795576483722-g733gnnvaoi0lad56u2bb4vgco7ag4n4.apps.googleusercontent.com', // Android Client ID
+        ],
       });
       payload = ticket.getPayload();
     } catch (verifyError: any) {
@@ -1490,7 +1494,12 @@ router.put('/profile', authMiddleware, async (req: Request, res: Response) => {
 
     if (full_name !== undefined) updateData.full_name = full_name.trim();
     if (normalizedContactNumber !== undefined) updateData.contact_number = normalizedContactNumber;
-    if (profile_picture !== undefined) updateData.profile_picture = profile_picture;
+    
+    // Support multiple field names for profile images across different tables
+    const imageField = user.role === 'customer' ? 'profile_image_url' : 'profile_picture';
+    if (req.body.profile_picture !== undefined) updateData[imageField] = req.body.profile_picture;
+    if (req.body.photo_url !== undefined) updateData[imageField] = req.body.photo_url;
+    if (req.body.profile_image_url !== undefined) updateData[imageField] = req.body.profile_image_url;
 
     if (Object.keys(updateData).length === 0) {
       return res.status(400).json({ error: 'No fields to update' });
@@ -1543,6 +1552,10 @@ router.put('/profile', authMiddleware, async (req: Request, res: Response) => {
         return res.status(500).json({ error: 'Failed to create profile' });
       }
       updatedProfile = data;
+    }
+
+    if (updatedProfile) {
+      updatedProfile.photo_url = updatedProfile.profile_image_url || updatedProfile.profile_picture;
     }
 
     res.json({
@@ -1739,6 +1752,11 @@ router.get('/profile', authMiddleware, async (req: Request, res: Response) => {
       if (error && error.code !== 'PGRST116') throw error;
       profile = data;
 
+      if (profile) {
+        // Alias database fields to photo_url for mobile compatibility
+        profile.photo_url = profile.profile_image_url || profile.profile_picture;
+      }
+
       if (!profile) {
         const { data: newProfile, error: insertError } = await supabase
           .from('customer_profile')
@@ -1752,6 +1770,11 @@ router.get('/profile', authMiddleware, async (req: Request, res: Response) => {
       const { data, error } = await supabase.from('owner_profile').select('*').eq('user_id', user_id).maybeSingle();
       if (error && error.code !== 'PGRST116') throw error;
       profile = data;
+
+      if (profile) {
+        // Alias database fields to photo_url for mobile compatibility
+        profile.photo_url = profile.profile_image_url || profile.profile_picture;
+      }
 
       if (!profile) {
         const { data: newProfile, error: insertError } = await supabase

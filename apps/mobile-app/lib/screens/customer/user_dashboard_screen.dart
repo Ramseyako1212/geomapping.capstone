@@ -1,5 +1,8 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../services/auth_service.dart';
 import '../../services/rewards_service.dart';
 import '../../services/booking_service.dart';
@@ -239,7 +242,17 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                       height: 100,
                       color: const Color(0xFF0D9488),
                       child: _photoUrl.isNotEmpty 
-                        ? Image.network(_photoUrl, fit: BoxFit.cover)
+                        ? Image.network(
+                            _photoUrl,
+                            key: ValueKey(_photoUrl), // Add key to force refresh when URL changes
+                            fit: BoxFit.cover,
+                            errorBuilder: (context, error, stackTrace) => Center(
+                              child: Text(
+                                _userName.isNotEmpty ? _userName[0].toUpperCase() : 'U',
+                                style: const TextStyle(color: Colors.white, fontSize: 40, fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                          )
                         : Center(
                             child: Text(
                               _userName.isNotEmpty ? _userName[0].toUpperCase() : 'U',
@@ -272,9 +285,40 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
   Widget _buildStatsGrid() {
     return Row(
       children: [
-        _StatItem(title: 'WASHES', value: '$_washes', color: const Color(0xFFDDF4E6)),
-        const SizedBox(width: 12),
-        _StatItem(title: 'STAMPS', value: '$_points / 10', color: const Color(0xFFDCEBFF)),
+        Expanded(child: _StatItem(title: 'WASHES', value: '$_washes', color: const Color(0xFFDDF4E6))),
+        const SizedBox(width: 16),
+        Expanded(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF1E4FF),
+              borderRadius: BorderRadius.circular(24),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '$_points',
+                  style: const TextStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w900,
+                    color: Color(0xFF7C3AED),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'POINTS',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w900,
+                    color: Color(0xFF9F67FF),
+                    letterSpacing: 1,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ],
     );
   }
@@ -384,7 +428,14 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                     borderRadius: BorderRadius.circular(16),
                   ),
                   child: _photoUrl.isNotEmpty 
-                    ? ClipRRect(borderRadius: BorderRadius.circular(16), child: Image.network(_photoUrl, fit: BoxFit.cover))
+                    ? ClipRRect(
+                        borderRadius: BorderRadius.circular(16), 
+                        child: Image.network(
+                          _photoUrl, 
+                          key: ValueKey(_photoUrl),
+                          fit: BoxFit.cover
+                        )
+                      )
                     : Center(child: Text(_userName.isNotEmpty ? _userName[0].toUpperCase() : 'U', style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold))),
                 ),
                 const SizedBox(width: 16),
@@ -428,66 +479,139 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
 
   void _showEditProfileModal() {
     final nameCtrl = TextEditingController(text: _userName);
-    final photoCtrl = TextEditingController(text: _photoUrl);
+    XFile? pickedFile;
+    bool isUploading = false;
 
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => Container(
-        padding: EdgeInsets.only(left: 24, right: 24, top: 24, bottom: MediaQuery.of(ctx).viewInsets.bottom + 24),
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(32)),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('Edit Profile', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
-            const SizedBox(height: 24),
-            TextField(
-              controller: nameCtrl,
-              decoration: InputDecoration(
-                labelText: 'Full Name',
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
-              ),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: photoCtrl,
-              decoration: InputDecoration(
-                labelText: 'Photo URL',
-                hintText: 'Paste image link here',
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
-              ),
-            ),
-            const SizedBox(height: 24),
-            SizedBox(
-              width: double.infinity,
-              height: 56,
-              child: ElevatedButton(
-                onPressed: () async {
-                  final res = await _authService.updateUserProfile({
-                    'full_name': nameCtrl.text.trim(),
-                    'photo_url': photoCtrl.text.trim(),
-                  });
-                  if (res['status'] == 'success') {
-                    await _loadUserName();
-                    if (mounted) {
-                      Navigator.pop(ctx);
-                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Profile updated!'), backgroundColor: Color(0xFF0D9488)));
-                    }
-                  }
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF0D9488),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setModalState) => Container(
+          padding: EdgeInsets.only(left: 24, right: 24, top: 24, bottom: MediaQuery.of(ctx).viewInsets.bottom + 24),
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(32)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Edit Profile', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+              const SizedBox(height: 24),
+              
+              // Profile Photo Selector
+              Center(
+                child: Stack(
+                  children: [
+                    CircleAvatar(
+                      radius: 50,
+                      backgroundColor: const Color(0xFFF1F5F9),
+                      backgroundImage: pickedFile != null 
+                        ? FileImage(File(pickedFile!.path)) as ImageProvider
+                        : (_photoUrl != null && _photoUrl!.isNotEmpty 
+                            ? NetworkImage(_photoUrl!) 
+                            : null),
+                      key: ValueKey(pickedFile?.path ?? _photoUrl),
+                      child: (pickedFile == null && (_photoUrl == null || _photoUrl!.isEmpty))
+                        ? const Icon(LucideIcons.user, size: 40, color: Color(0xFF94A3B8))
+                        : null,
+                    ),
+                    Positioned(
+                      bottom: 0,
+                      right: 0,
+                      child: InkWell(
+                        onTap: () async {
+                          final ImagePicker picker = ImagePicker();
+                          final XFile? image = await picker.pickImage(
+                            source: ImageSource.gallery,
+                            // Removed maxWidth, maxHeight, and imageQuality to prevent
+                            // native Android crashes related to ExifInterface desugaring
+                          );
+                          if (image != null) {
+                            setModalState(() => pickedFile = image);
+                          }
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: const BoxDecoration(
+                            color: Color(0xFF0D9488),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(LucideIcons.camera, size: 20, color: Colors.white),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-                child: const Text('SAVE CHANGES', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900)),
               ),
-            ),
-          ],
+              const SizedBox(height: 24),
+
+              TextField(
+                controller: nameCtrl,
+                decoration: InputDecoration(
+                  labelText: 'Full Name',
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
+                  prefixIcon: const Icon(LucideIcons.user, size: 20),
+                ),
+              ),
+              const SizedBox(height: 24),
+              SizedBox(
+                width: double.infinity,
+                height: 56,
+                child: ElevatedButton(
+                  onPressed: isUploading ? null : () async {
+                    setModalState(() => isUploading = true);
+                    try {
+                      String? finalPhotoUrl = _photoUrl;
+
+                      // 1. Upload new photo if picked
+                      if (pickedFile != null) {
+                        final fileName = 'profiles/${DateTime.now().millisecondsSinceEpoch}_${pickedFile!.name}';
+                        final bytes = await pickedFile!.readAsBytes();
+                        
+                        await Supabase.instance.client.storage
+                            .from('documents') // Reusing documents bucket or change to 'profiles'
+                            .uploadBinary(fileName, bytes);
+                            
+                        finalPhotoUrl = Supabase.instance.client.storage
+                            .from('documents')
+                            .getPublicUrl(fileName);
+                      }
+
+                      // 2. Update Profile
+                      final res = await _authService.updateUserProfile({
+                        'full_name': nameCtrl.text.trim(),
+                        'photo_url': finalPhotoUrl,
+                        'profile_picture': finalPhotoUrl, // Ensure compatibility with backend field name
+                      });
+
+                      if (res['status'] == 'success') {
+                        await _loadUserName();
+                        if (mounted) {
+                          Navigator.pop(ctx);
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Profile updated!'), backgroundColor: Color(0xFF0D9488))
+                          );
+                        }
+                      }
+                    } catch (e) {
+                      debugPrint('Error updating profile: $e');
+                    } finally {
+                      if (mounted) setModalState(() => isUploading = false);
+                    }
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF0D9488),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                  ),
+                  child: isUploading 
+                    ? const CircularProgressIndicator(color: Colors.white)
+                    : const Text('SAVE CHANGES', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900)),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -583,14 +707,13 @@ class _StatItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 20),
-        decoration: BoxDecoration(
-          color: color.withOpacity(0.3),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: color),
-        ),
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 20),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.3),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: color),
+      ),
         child: Column(
           children: [
             Text(
@@ -613,7 +736,6 @@ class _StatItem extends StatelessWidget {
             ),
           ],
         ),
-      ),
     );
   }
 }

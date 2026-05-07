@@ -17,6 +17,18 @@ subprojects {
 }
 subprojects {
     project.evaluationDependsOn(":app")
+
+    plugins.withType<com.android.build.gradle.BasePlugin> {
+        val android = project.extensions.getByType(com.android.build.gradle.BaseExtension::class.java)
+        android.compileOptions {
+            isCoreLibraryDesugaringEnabled = true
+        }
+        android.defaultConfig.multiDexEnabled = true
+        project.dependencies.add(
+            "coreLibraryDesugaring",
+            "com.android.tools:desugar_jdk_libs:2.1.4"
+        )
+    }
 }
 
 tasks.register<Delete>("clean") {

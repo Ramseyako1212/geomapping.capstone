@@ -16,7 +16,12 @@ class BackendConfig {
 
   // Backend Server Configuration
   static String _currentIp = '192.168.1.4'; // PC backend IP (Update this if your WiFi changes)
-  static String get apiBaseUrl => 'http://$_currentIp:3001/api';
+  
+  // Use persistent Ngrok URL to avoid IP troubles
+  static const bool useNgrok = true;
+  static const String ngrokUrl = 'https://matcher-overbook-untwist.ngrok-free.dev';
+
+  static String get apiBaseUrl => useNgrok ? '$ngrokUrl/api' : 'http://$_currentIp:3001/api';
 
   static String get currentIp => _currentIp;
 

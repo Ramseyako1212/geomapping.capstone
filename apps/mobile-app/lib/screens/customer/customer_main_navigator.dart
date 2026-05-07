@@ -67,7 +67,7 @@ class _CustomerMainNavigatorState extends State<CustomerMainNavigator> {
                 ),
                 _NavBarItem(
                   icon: LucideIcons.award,
-                  label: 'Loyalty',
+                  label: 'Points',
                   isActive: _selectedIndex == 2,
                   onTap: () => _onItemTapped(2),
                 ),

@@ -3,7 +3,7 @@ class AppValidators {
     r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$',
   );
 
-  static final RegExp _phoneRegExp = RegExp(r'^9\d{9}$');
+  static final RegExp _phoneRegExp = RegExp(r'^(9\d{9}|\+639\d{9})$');
   
   static final RegExp _passwordRegExp = RegExp(
     r'^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]{8,}$',
@@ -26,7 +26,7 @@ class AppValidators {
       return 'This field is required';
     }
     if (!_phoneRegExp.hasMatch(value)) {
-      return 'Format must be 9XXXXXXXXX (10 digits)';
+      return 'Format must be 9XXXXXXXXX';
     }
     return null;
   }

@@ -28,11 +28,13 @@ class FeedbackService {
         }),
       );
 
-      final data = jsonDecode(response.body);
+      final body = jsonDecode(response.body);
       if (response.statusCode == 201) {
-        return {'status': 'success', 'data': data['feedback']};
+        // Backend wraps result in { status, data: { ...feedback, analysis } }
+        // Return inner data directly so callers get analysis at result['data']['analysis']
+        return {'status': 'success', 'data': body['data'] ?? body};
       } else {
-        return {'status': 'error', 'message': data['error'] ?? 'Submission failed'};
+        return {'status': 'error', 'message': body['error'] ?? 'Submission failed'};
       }
     } catch (e) {
       return {'status': 'error', 'message': e.toString()};

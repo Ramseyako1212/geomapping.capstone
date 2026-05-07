@@ -225,7 +225,10 @@ class _OperatingHoursScreenState extends State<OperatingHoursScreen> {
               ),
               Switch(
                 value: !day.isClosed,
-                activeColor: const Color(0xFF0D9488),
+                activeColor: Colors.white,
+                activeTrackColor: const Color(0xFF0D9488),
+                inactiveThumbColor: Colors.white,
+                inactiveTrackColor: const Color(0xFFE2E8F0),
                 onChanged: (v) => setState(() => day.isClosed = !v),
               ),
               IconButton(

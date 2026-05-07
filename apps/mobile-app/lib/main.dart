@@ -17,7 +17,11 @@ import 'config/backend_config.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await SupabaseService.initialize();
+  try {
+    await SupabaseService.initialize();
+  } catch (e) {
+    debugPrint('Supabase initialization failed, continuing app startup: $e');
+  }
   
   // Start backend discovery in the background
   // We don't 'await' it here to avoid blocking app startup

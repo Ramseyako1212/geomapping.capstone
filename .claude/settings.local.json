@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(Get-Content \"C:\\\\Users\\\\Ramsey\\\\AppData\\\\Local\\\\Temp\\\\claude\\\\c--Users-Ramsey-Desktop-CAPSTONE-PRODJECT-MAPPING\\\\88664dd5-ad44-47a1-ab4e-710206d1c873\\\\tasks\\\\b02y5osky.output\" -Wait)",
+      "Bash(Select-String --line-buffered -Pattern \"Running|Installing|Built|Error|FAILURE|Installed|Syncing|Connecting|flutter run|Compiling|✓|✗|warn|crash|exception\" -SimpleMatch)"
+    ]
+  }
+}

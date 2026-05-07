@@ -127,6 +127,8 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
   double _loadingProgress = 0.0;
   Timer? _loadingTimer;
   final NotificationService _notificationService = NotificationService();
+  final AuthService _authService = AuthService();
+  String? _userPhotoUrl;
   bool _hasUnreadNotifications = false;
   final Set<String> _seenNotificationIds = {};
 
@@ -158,15 +160,35 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
       }
     }
   }
+
+  Future<void> _loadUserPhoto() async {
+    try {
+      final profile = await _authService.getUserProfile();
+      if (mounted && profile['photo_url'] != null) {
+        setState(() {
+          _userPhotoUrl = profile['photo_url'];
+        });
+      }
+    } catch (e) {
+      debugPrint('Error loading user photo for map: $e');
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    _loadUserPhoto();
     _fetchMapData();
     _checkNotifications();
     _setupCompass();
     
     // Simulate premium loading progress
     _loadingTimer = Timer.periodic(const Duration(milliseconds: 50), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+
       setState(() {
         if (_loadingProgress < 1.0) {
           _loadingProgress += 0.02; // Smoothly fill in ~2.5 seconds
@@ -255,14 +277,13 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
       if (mounted) setState(() => _debugMessage = '📡 API Status: ${shopResponse.statusCode}');
 
       if (shopResponse.statusCode != 200) {
-        debugPrint('[Map] ❌ Shops fetch failed: ${shopResponse.body}');
+        debugPrint('[Map] ❌ Shops fetch failed (${shopResponse.statusCode}): ${shopResponse.body}');
         if (mounted) {
-           setState(() => _debugMessage = '❌ HTTP ${shopResponse.statusCode}');
-           ScaffoldMessenger.of(context).showSnackBar(
-             SnackBar(content: Text('Map sync error: ${shopResponse.statusCode}'), backgroundColor: Colors.red),
-           );
+          setState(() => _debugMessage = '❌ HTTP ${shopResponse.statusCode}');
         }
         _failCount++;
+      } else {
+        _failCount = 0;
       }
 
       // 2. Fetch Layers
@@ -1568,11 +1589,11 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                     
                     // Throttled state update for better performance
                     bool needsUpdate = false;
-                    if ((newZoom - _currentZoom).abs() > 0.4) { // Increased threshold to 0.4
+                    if ((newZoom - _currentZoom).abs() > 0.05) { 
                       _currentZoom = newZoom;
                       needsUpdate = true;
                     }
-                    if ((newRotation - _currentRotation).abs() > 5.0) { // Increased rotation threshold
+                    if ((newRotation - _currentRotation).abs() > 1.0) { 
                       _currentRotation = newRotation;
                       needsUpdate = true;
                     }
@@ -1793,6 +1814,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                         ),
                       ),
                       Container(
+                        key: ValueKey(_userPhotoUrl),
                         width: 44,
                         height: 44,
                         decoration: BoxDecoration(
@@ -1801,8 +1823,10 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                           boxShadow: [
                             BoxShadow(color: Colors.black.withOpacity(0.1), blurRadius: 10, offset: const Offset(0, 4)),
                           ],
-                          image: const DecorationImage(
-                            image: NetworkImage('https://i.pravatar.cc/150?u=juan'),
+                          image: DecorationImage(
+                            image: (_userPhotoUrl != null && _userPhotoUrl!.isNotEmpty)
+                                ? NetworkImage(_userPhotoUrl!)
+                                : const NetworkImage('https://i.pravatar.cc/150?u=placeholder'),
                             fit: BoxFit.cover,
                           ),
                         ),
@@ -2255,4 +2279,4 @@ class _UserLocationMarkerState extends State<_UserLocationMarker> with SingleTic
       ],
     );
   }
-}
+} // _UserLocationMarkerState
