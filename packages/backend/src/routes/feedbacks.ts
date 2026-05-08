@@ -309,6 +309,9 @@ router.get('/shop/:shop_id', async (req: Request, res: Response) => {
         submitted_at,
         customer_profile (
           user_id
+        ),
+        analysis_results (
+          sentiment_category
         )
       `)
       .eq('shop_id', shop_id)
@@ -316,7 +319,15 @@ router.get('/shop/:shop_id', async (req: Request, res: Response) => {
 
     if (error) throw error;
 
-    res.json({ success: true, reviews: data });
+    // Flatten sentiment_category onto each review for easy client consumption
+    const reviews = (data ?? []).map((r: any) => ({
+      ...r,
+      sentiment_category: r.analysis_results?.[0]?.sentiment_category
+        ?? r.analysis_results?.sentiment_category
+        ?? null,
+    }));
+
+    res.json({ success: true, reviews });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }

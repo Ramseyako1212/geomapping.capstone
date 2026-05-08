@@ -707,6 +707,11 @@ router.patch(
 
 
       if (queue_status === 'in_service' && employee_id) {
+        // Save employee_id to queue entry so it's available when marking 'served'
+        await supabase
+          .from('queue')
+          .update({ employee_id })
+          .eq('queue_id', queue_id);
         // Mark employee as busy with this task
         await supabase
           .from('employees')
@@ -795,10 +800,19 @@ router.patch(
 
         // ── Create service record ─────────────────────────────────────────
         let serviceRecordId: string | null = null;
-        let actualEmployeeId = employee_id;
+        // employee_id is stored on the queue entry when marking 'in_service'
+        let actualEmployeeId = employee_id || entry.employee_id || null;
+
+        // Fallback: use first active employee of shop if none tracked
         if (!actualEmployeeId) {
-           const { data: emp } = await supabase.from('employees').select('employee_id').eq('assigned_task', queue_id).maybeSingle();
-           actualEmployeeId = emp?.employee_id;
+          const { data: anyEmp } = await supabase
+            .from('employees')
+            .select('employee_id')
+            .eq('shop_id', shop_id)
+            .eq('is_active', true)
+            .limit(1)
+            .maybeSingle();
+          actualEmployeeId = anyEmp?.employee_id ?? null;
         }
 
         if (resolvedServiceId && actualEmployeeId) {

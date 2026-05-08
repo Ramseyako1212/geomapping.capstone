@@ -55,10 +55,11 @@ interface QueueContextType {
   togglePriority: (id: string) => void;
   assignWorker: (id: string, workerName: string) => void;
 
-  // Legacy aliases so existing components don't break
+  // Legacy aliases so existing components don't break.
+  // Note: markNoShow has been removed — no-shows are now detected automatically
+  // by the backend (5-minute grace period after the scheduled time).
   addWalkIn: (customer: any) => void;
   markArrived: (id: string) => void;
-  markNoShow: (id: string, reason: string) => void;
   startService: (id: string) => void;
   completeService: (id: string, pointsAwarded?: number) => void;
   toggleVIP: (id: string) => void;
@@ -352,9 +353,8 @@ export function QueueProvider({ children }: { children: ReactNode }) {
     updateStatus(id, 'called');
   }, [updateStatus]);
 
-  const markNoShow = useCallback((id: string, _reason: string) => {
-    updateStatus(id, 'abandoned');
-  }, [updateStatus]);
+  // markNoShow removed — backend auto-detects no-shows after the 5-minute
+  // grace period (see queue-worker.ts and owner-queue.ts grace-period cleanup).
 
   const startService = useCallback((id: string) => {
     updateStatus(id, 'in_service');
@@ -432,7 +432,6 @@ export function QueueProvider({ children }: { children: ReactNode }) {
       assignWorker,
       addWalkIn,
       markArrived,
-      markNoShow,
       startService,
       completeService,
       toggleVIP,

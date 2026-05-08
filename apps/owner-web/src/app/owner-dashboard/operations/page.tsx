@@ -64,13 +64,15 @@ export default function OperationsPage() {
   };
 
   const handleStatusChange = async (item: QueueItem, newUiStatus: string) => {
-    // Map UI select value to backend queue_status
+    // Map UI select value to backend queue_status.
+    // NOTE: 'no-show' (queue_status 'abandoned') is intentionally NOT included —
+    // no-shows are detected automatically by the backend after the 5-minute
+    // grace period. There is no manual "Mark as No-Show" UI control.
     const map: Record<string, QueueItem['queue_status']> = {
       'waiting': 'waiting',
       'on-site': 'called',
       'in-progress': 'in_service',
       'completed': 'served',
-      'no-show': 'abandoned',
     };
     const backendStatus = map[newUiStatus];
     if (!backendStatus || backendStatus === item.queue_status) return;
@@ -459,7 +461,6 @@ export default function OperationsPage() {
                   <option value="on-site">📍 Called</option>
                   <option value="in-progress">🔄 In Service</option>
                   <option value="completed">✅ Served</option>
-                  <option value="no-show">❌ Abandoned</option>
                 </select>
                 <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-slate-500">
                   <ChevronDown size={14} />

@@ -397,6 +397,11 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
     final name = _customerName(appt);
     final initial = name.isNotEmpty ? name[0].toUpperCase() : 'C';
     final statusColor = _statusColor(status);
+    final finalAmount = appt['final_amount_paid'];
+    final discountAmount = appt['discount_amount'];
+    final pointsRedeemed = appt['points_redeemed'];
+    final hasDiscount = discountAmount != null && (discountAmount as num) > 0;
+    final priceDisplay = finalAmount != null ? '₱$finalAmount' : _price(appt);
 
     return Container(
       decoration: BoxDecoration(
@@ -471,11 +476,35 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
         Padding(
           padding: const EdgeInsets.all(16),
           child: Column(children: [
-            _infoRow(LucideIcons.scissors, _serviceName(appt), trailing: _price(appt),
+            _infoRow(LucideIcons.scissors, _serviceName(appt),
+                trailing: hasDiscount ? null : priceDisplay,
                 trailingColor: const Color(0xFF0D9488)),
+            if (hasDiscount) ...[
+              const SizedBox(height: 4),
+              Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                Text(
+                  _price(appt),
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: Color(0xFF94A3B8),
+                    decoration: TextDecoration.lineThrough,
+                    decorationColor: Color(0xFF94A3B8),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  priceDisplay,
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: Color(0xFF0D9488)),
+                ),
+              ]),
+              const SizedBox(height: 4),
+              _infoRow(LucideIcons.tag, 'Loyalty discount (${pointsRedeemed} pts used)',
+                  trailing: '-₱$discountAmount',
+                  trailingColor: const Color(0xFF16A34A)),
+            ],
             const SizedBox(height: 10),
             _infoRow(LucideIcons.clock, _fmtDatetime(appt['scheduled_datetime']?.toString())),
-            if (vehicle != null || plate != null) ...[ 
+            if (vehicle != null || plate != null) ...[
               const SizedBox(height: 10),
               _infoRow(LucideIcons.car,
                   '${vehicle ?? ''} ${plate != null ? '• $plate' : ''}'.trim()),
@@ -527,11 +556,15 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
   Widget _buildActions(
       String id, String status, bool showPendingActions, bool showConfirmedActions,
       {bool inQueue = false, int? queuePosition}) {
-    // Status-driven action buttons — matches the backend transitions map exactly:
-    //   booked    → confirmed, cancelled, no_show
-    //   confirmed → in_progress, cancelled, no_show
-    //   in_progress → completed, cancelled
+    // Status-driven action buttons — matches the backend manual transitions map:
+    //   booked       → confirmed, cancelled
+    //   confirmed    → in_progress, cancelled
+    //   in_progress  → completed, cancelled
     //   completed / cancelled / no_show → (terminal, no actions)
+    //
+    // NOTE: `no_show` is NOT a manual transition. It is set automatically by the
+    // backend QueueWorker 5 minutes after the scheduled time, or by the queue's
+    // grace-period expiry after a customer is "called". See queue-worker.ts.
 
     if (status == 'in_progress') {
       // Car is being serviced → Complete or Cancel only
@@ -560,62 +593,38 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
 
     if (status == 'confirmed') {
       if (inQueue) {
-        // Already in the live queue — show queue position badge + No Show
-        return Row(children: [
-          Expanded(
-            flex: 2,
-            child: Container(
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF0FDF4),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: const Color(0xFFBBF7D0)),
-              ),
-              child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                const Icon(LucideIcons.users, size: 15, color: Color(0xFF16A34A)),
-                const SizedBox(width: 6),
-                Text(
-                  queuePosition != null ? 'In Queue · #$queuePosition' : 'In Queue',
-                  style: const TextStyle(color: Color(0xFF16A34A), fontWeight: FontWeight.w900, fontSize: 13),
-                ),
-              ]),
-            ),
+        // Already in the live queue — show queue position badge (full width).
+        // No-shows are auto-detected by the backend; no manual button here.
+        return Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF0FDF4),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: const Color(0xFFBBF7D0)),
           ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: _actionBtn(
-              label: 'No Show',
-              icon: LucideIcons.userX,
-              color: const Color(0xFFD97706),
-              outlined: true,
-              onTap: () => _updateStatus(id, 'no_show', 'No Show'),
+          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            const Icon(LucideIcons.users, size: 15, color: Color(0xFF16A34A)),
+            const SizedBox(width: 6),
+            Text(
+              queuePosition != null ? 'In Queue · #$queuePosition' : 'In Queue',
+              style: const TextStyle(color: Color(0xFF16A34A), fontWeight: FontWeight.w900, fontSize: 13),
             ),
-          ),
-        ]);
+          ]),
+        );
       }
 
-      // Not yet in queue — show Check In button
-      return Row(children: [
-        Expanded(
-          flex: 2,
-          child: _actionBtn(
-            label: 'Check In',
-            icon: LucideIcons.userPlus,
-            color: const Color(0xFF0D9488),
-            onTap: () => _checkIn(id),
-          ),
+      // Not yet in queue — full-width Check In button.
+      // No-show is auto-detected by the backend after the 5-minute grace period.
+      return SizedBox(
+        width: double.infinity,
+        child: _actionBtn(
+          label: 'Check In',
+          icon: LucideIcons.userPlus,
+          color: const Color(0xFF0D9488),
+          onTap: () => _checkIn(id),
         ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: _actionBtn(
-            label: 'No Show',
-            icon: LucideIcons.userX,
-            color: const Color(0xFFD97706),
-            outlined: true,
-            onTap: () => _updateStatus(id, 'no_show', 'No Show'),
-          ),
-        ),
-      ]);
+      );
     }
 
     if (status == 'booked' && showPendingActions) {

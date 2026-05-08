@@ -1,8 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
-import 'package:geolocator/geolocator.dart';
 import '../../services/owner_dashboard_service.dart';
-import 'customer_location_map_screen.dart';
 
 class QueueManagementScreen extends StatefulWidget {
   const QueueManagementScreen({super.key});
@@ -472,23 +470,20 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
   @override
   Widget build(BuildContext context) {
     final active = _stats['active'] as Map<String, dynamic>? ?? {};
-    final activeQueue = _queue.where((e) => ['waiting', 'called', 'in_service'].contains(e['queue_status'])).toList();
-    
-    // Find current and next
-    final inService = activeQueue.where((e) => e['queue_status'] == 'in_service').toList();
-    // A person is only "Next Up" if they haven't been highlighted in "In Service" yet
-    final nextCandidate = activeQueue.where((e) => e['queue_status'] == 'called' || e['queue_status'] == 'waiting').toList();
-    
-    // Logic: If someone is in service, the "Next" is the first person waiting. 
-    // If no one is in service, the "Next" is still just the first person in line.
-    final nextUp = (nextCandidate.isNotEmpty) ? [nextCandidate.first] : [];
-
-    // CUSTOMERS ACTUALLY IN THE LIST BELOW (Excluding the ones featured at the top)
-    final listQueue = activeQueue.where((entry) {
-      if (inService.isNotEmpty && entry['queue_id'] == inService.first['queue_id']) return false;
-      if (nextUp.isNotEmpty && entry['queue_id'] == nextUp.first['queue_id']) return false;
-      return true;
-    }).toList();
+    final activeQueue = _queue.where((e) => ['waiting', 'called', 'in_service'].contains(e['queue_status'])).toList()
+      ..sort((a, b) {
+        // Sort by scheduled appointment time; walk-ins fall back to joined_at
+        String? rawA = a['appointments']?['scheduled_datetime']?.toString()
+            ?? a['walk_ins']?['created_at']?.toString()
+            ?? a['joined_at']?.toString();
+        String? rawB = b['appointments']?['scheduled_datetime']?.toString()
+            ?? b['walk_ins']?['created_at']?.toString()
+            ?? b['joined_at']?.toString();
+        final tA = DateTime.tryParse(rawA ?? '')?.millisecondsSinceEpoch ?? 0;
+        final tB = DateTime.tryParse(rawB ?? '')?.millisecondsSinceEpoch ?? 0;
+        return tA.compareTo(tB);
+      });
+    final listQueue = activeQueue;
 
     return Scaffold(
       backgroundColor: const Color(0xFFF1F5F9), // Subtle grey-blue background for professionalism
@@ -551,14 +546,6 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                   _buildStatsGrid(active),
                   const SizedBox(height: 32),
 
-                  // ── FEATURED: CURRENT & NEXT ──
-                  if (activeQueue.isNotEmpty) ...[
-                    const Text('ACTIVE TRACKING', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF94A3B8), letterSpacing: 1.5)),
-                    const SizedBox(height: 12),
-                    _buildFeaturedSection(inService, nextUp),
-                    const SizedBox(height: 32),
-                  ],
-
                   // ── FULL QUEUE LIST ──
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -573,25 +560,8 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                   ),
                   const SizedBox(height: 16),
 
-                  if (listQueue.isEmpty && activeQueue.isEmpty)
+                  if (listQueue.isEmpty)
                     _buildEmptyState()
-                  else if (listQueue.isEmpty)
-                    Container(
-                      padding: const EdgeInsets.all(24),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
-                      ),
-                      child: const Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(LucideIcons.arrowUp, size: 16, color: Color(0xFF0D9488)),
-                          SizedBox(width: 8),
-                          Text('All queue members shown above', style: TextStyle(color: Color(0xFF64748B), fontSize: 13, fontWeight: FontWeight.w500)),
-                        ],
-                      ),
-                    )
                   else
                     ...listQueue.map((entry) => _buildQueueCard(entry)),
                   
@@ -939,36 +909,6 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                         ),
                       ],
                       
-                      if (!isWalkin) ...[
-                        const SizedBox(height: 16),
-                        SizedBox(
-                          width: double.infinity,
-                          child: ElevatedButton.icon(
-                            icon: const Icon(LucideIcons.navigation, size: 14),
-                            label: const Text('TRACK LIVE LOCATION', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 0.5)),
-                            onPressed: () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (context) => CustomerLocationMapScreen(
-                                    queueId: entry['queue_id'],
-                                    customerName: name,
-                                  ),
-                                ),
-                              );
-                            },
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: Colors.white,
-                              foregroundColor: const Color(0xFF8B5CF6),
-                              elevation: 0,
-                              side: const BorderSide(color: Color(0xFF8B5CF6), width: 1.5),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                              padding: const EdgeInsets.symmetric(vertical: 12),
-                            ),
-                          ),
-                        ),
-                      ],
-                      
                       const SizedBox(height: 16),
                       
                       // Bottom Action Button with PopupMenu Selection
@@ -1002,11 +942,11 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                                   const PopupMenuItem(value: 'served', child: _ActionItem(LucideIcons.checkCircle, 'Complete Service')),
                                   const PopupMenuItem(value: 'called', child: _ActionItem(LucideIcons.megaphone, 'Back to Called')),
                                 ],
+                                // No-shows are detected automatically by the backend
+                                // (5-minute grace period after the scheduled time, or
+                                // 5-minute grace after the customer is "called"). No
+                                // manual "Mark as No-Show" action is exposed here.
                                 const PopupMenuDivider(),
-                                const PopupMenuItem(
-                                  value: 'abandoned',
-                                  child: _ActionItem(LucideIcons.userX, 'Mark as No-Show', color: Colors.orange),
-                                ),
                                 const PopupMenuItem(
                                   value: 'remove',
                                   child: _ActionItem(LucideIcons.trash2, 'Remove from Queue', color: Colors.red),
@@ -1156,9 +1096,9 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
             style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
           content: StatefulBuilder(
             builder: (context, setDialogState) {
-              final discountPercent = pointsToRedeem / 10.0;
-              final discountAmount = price * (discountPercent / 100.0);
-              final finalPrice = price - discountAmount;
+              final double discountPercent = pointsToRedeem / 10.0;
+              final double discountAmount = price * (discountPercent / 100.0);
+              final double calculatedFinalPrice = price - discountAmount;
 
               return SingleChildScrollView(
                 child: Column(
@@ -1233,7 +1173,7 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           const Text('Total to Collect', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E293B))),
-                          Text('₱${finalPrice.toStringAsFixed(2)}', 
+                          Text('₱${calculatedFinalPrice.toStringAsFixed(2)}', 
                             style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 20, color: Color(0xFF0D9488))),
                         ],
                       ),

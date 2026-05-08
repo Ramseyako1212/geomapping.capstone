@@ -457,7 +457,7 @@ router.get(
           if (queueId) {
             const { data } = await supabase
               .from('service_records')
-              .select('service_record_id, final_amount_paid')
+              .select('service_record_id, final_amount_paid, discount_amount, points_redeemed')
               .eq('queue_id', queueId)
               .maybeSingle();
             svcRec = data;
@@ -467,7 +467,7 @@ router.get(
           if (!svcRec) {
             const { data } = await supabase
               .from('service_records')
-              .select('service_record_id, final_amount_paid')
+              .select('service_record_id, final_amount_paid, discount_amount, points_redeemed')
               .eq('customer_id', customer_id)
               .eq('service_id', appt.services?.service_id)
               .order('service_end_time', { ascending: false })
@@ -481,24 +481,28 @@ router.get(
           if (svcRec) {
             appt.service_record_id = svcRec.service_record_id;
             appt.final_amount_paid = svcRec.final_amount_paid;
+            appt.discount_amount = svcRec.discount_amount ?? 0;
+            appt.points_redeemed = svcRec.points_redeemed ?? 0;
 
-            // Primary check: feedback linked by service_record_id
+            // Only check feedback linked directly to this service record.
+            // No time-window fallback — that causes cross-booking false positives
+            // when multiple bookings exist at the same shop on the same day.
             const { data: fb } = await supabase
               .from('feedbacks')
               .select('feedback_id')
               .eq('service_record_id', svcRec.service_record_id)
               .maybeSingle();
 
-            // Only trust a direct service_record_id match — broad fallbacks cause false positives
             appt.has_feedback = !!fb;
           } else {
             appt.service_record_id = `pending_${appt.appointment_id}`;
             appt.final_amount_paid = appt.services?.price;
 
-            // Match feedback by time window: must be submitted within 24h of this appointment
+            // No service record yet — use a tight 2-hour window so we don't
+            // accidentally match reviews submitted for other same-day bookings.
             if (shopId && appt.scheduled_datetime) {
               const apptTime = new Date(appt.scheduled_datetime).getTime();
-              const windowEnd = new Date(apptTime + 24 * 60 * 60 * 1000).toISOString();
+              const windowEnd = new Date(apptTime + 2 * 60 * 60 * 1000).toISOString();
               const { data: fb } = await supabase
                 .from('feedbacks')
                 .select('feedback_id')
@@ -510,6 +514,8 @@ router.get(
                 .limit(1)
                 .maybeSingle();
               appt.has_feedback = !!fb;
+            } else {
+              appt.has_feedback = false;
             }
           }
         }
@@ -571,7 +577,7 @@ router.delete(
 
       // Handle Point Refund
       if (existing.status !== 'cancelled') {
-        await refundPoints(appointment_id);
+        await refundPoints(appointment_id as string);
       }
 
       res.json({ success: true, message: 'Booking cancelled', appointment: data });
@@ -701,9 +707,9 @@ router.get(
           .in('queue_status', ['waiting', 'called', 'in_service'])
           .maybeSingle();
 
-        appt.in_queue = !!inQueue;
-        appt.queue_status = inQueue?.queue_status ?? null;
-        appt.queue_position = inQueue?.queue_position ?? null;
+        (appt as any).in_queue = !!inQueue;
+        (appt as any).queue_status = inQueue?.queue_status ?? null;
+        (appt as any).queue_position = inQueue?.queue_position ?? null;
         confirmed.push(appt); // show all confirmed, let UI decide what to display
       }
       
@@ -745,9 +751,33 @@ router.get(
         services: w.services
       }));
 
-      const history = [...apptHistory, ...transformedWalkins].sort((a, b) => 
+      const history = [...apptHistory, ...transformedWalkins].sort((a, b) =>
         new Date(b.scheduled_datetime).getTime() - new Date(a.scheduled_datetime).getTime()
       );
+
+      // Enrich appointment history with final_amount_paid / discount info from service_records
+      for (const appt of history) {
+        if ((appt as any).is_walkin) continue;
+        const { data: queueEntry } = await supabase
+          .from('queue')
+          .select('queue_id')
+          .eq('appointment_id', appt.appointment_id)
+          .order('joined_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (queueEntry?.queue_id) {
+          const { data: svcRec } = await supabase
+            .from('service_records')
+            .select('final_amount_paid, discount_amount, points_redeemed')
+            .eq('queue_id', queueEntry.queue_id)
+            .maybeSingle();
+          if (svcRec) {
+            (appt as any).final_amount_paid = svcRec.final_amount_paid;
+            (appt as any).discount_amount = svcRec.discount_amount ?? 0;
+            (appt as any).points_redeemed = svcRec.points_redeemed ?? 0;
+          }
+        }
+      }
 
       res.json({
         shop_id,
@@ -771,8 +801,18 @@ router.get(
 
 // ───────────────────────────────────────────────────────────────────────────
 // PATCH /api/bookings/:appointment_id/status
-// Owner updates booking status
-// Body: { status: 'confirmed' | 'in_progress' | 'completed' | 'cancelled' | 'no_show' }
+// Owner updates booking status.
+// Body: { status: 'confirmed' | 'in_progress' | 'completed' | 'cancelled' }
+//
+// NOTE: 'no_show' is intentionally NOT a manual transition. No-shows are
+// detected automatically by the backend QueueWorker (see queue-worker.ts):
+//   • 5 minutes after the scheduled time if the customer has not been
+//     checked in / added to the queue.
+//   • 5 minutes after a queue entry is "called" if the customer never
+//     transitions to in_service (see owner-queue.ts grace-period cleanup).
+// Both auto-paths bypass this route and update the appointments table
+// directly, so removing 'no_show' from the manual contract here does not
+// affect automatic detection.
 // ───────────────────────────────────────────────────────────────────────────
 router.patch(
   '/:appointment_id/status',
@@ -788,10 +828,11 @@ router.patch(
       const { appointment_id } = req.params;
       const { status } = req.body;
 
-      const validStatuses = ['confirmed', 'in_progress', 'completed', 'cancelled', 'no_show'];
+      const validStatuses = ['confirmed', 'in_progress', 'completed', 'cancelled'];
       if (!status || !validStatuses.includes(status)) {
         return res.status(400).json({
-          error: `status must be one of: ${validStatuses.join(', ')}`,
+          error: `status must be one of: ${validStatuses.join(', ')}. ` +
+                 `Note: no_show is set automatically by the system, not manually.`,
         });
       }
 
@@ -807,10 +848,12 @@ router.patch(
         return res.status(404).json({ error: 'Booking not found' });
       }
 
-      // Enforce valid status transitions
+      // Enforce valid status transitions.
+      // 'no_show' is reachable only via the auto-detection paths, never via
+      // this route — so it appears as a terminal state but never as a target.
       const transitions: Record<string, string[]> = {
-        booked: ['confirmed', 'cancelled', 'no_show'],
-        confirmed: ['in_progress', 'cancelled', 'no_show'],
+        booked: ['confirmed', 'cancelled'],
+        confirmed: ['in_progress', 'cancelled'],
         in_progress: ['completed', 'cancelled'],
         completed: [],
         cancelled: [],
@@ -847,7 +890,7 @@ router.patch(
 
       // ── Handle Point Refund ──
       if (status === 'cancelled' && existing.status !== 'cancelled') {
-        await refundPoints(appointment_id);
+        await refundPoints(appointment_id as string);
       }
 
       // ── Auto-add to Queue when Confirmed ──────────────────────────────────
