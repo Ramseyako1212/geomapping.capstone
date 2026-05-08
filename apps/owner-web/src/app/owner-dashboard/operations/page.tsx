@@ -458,9 +458,9 @@ export default function OperationsPage() {
                   className="w-full text-xs border border-slate-700 rounded-xl px-4 py-3 bg-slate-800/50 font-bold text-slate-200 appearance-none disabled:opacity-50 uppercase tracking-wider focus:ring-2 focus:ring-teal-500/50 focus:border-teal-500/50 outline-none transition-all"
                 >
                   <option value="waiting">⏳ Waiting</option>
-                  <option value="on-site">📍 Called</option>
+                  <option value="on-site">📍 On Site</option>
                   <option value="in-progress">🔄 In Service</option>
-                  <option value="completed">✅ Served</option>
+                  <option value="completed">✅ Service Complete</option>
                 </select>
                 <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-slate-500">
                   <ChevronDown size={14} />

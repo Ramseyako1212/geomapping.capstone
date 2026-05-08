@@ -195,6 +195,9 @@ CREATE TABLE appointments (
     service_id UUID NOT NULL REFERENCES services(service_id) ON DELETE RESTRICT,
     scheduled_datetime TIMESTAMP WITH TIME ZONE NOT NULL,
     status TEXT NOT NULL DEFAULT 'booked' CHECK (status IN ('booked', 'confirmed', 'in_progress', 'completed', 'cancelled', 'no_show')),
+    -- Customer-locked partial-discount redemption (10 pts = 1%, max 100 pts = 10%).
+    -- Deducted from rewards only when the queue transitions to 'served'.
+    points_to_redeem INTEGER NOT NULL DEFAULT 0,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
@@ -235,6 +238,7 @@ CREATE TABLE queue (
     grace_period_ends_at TIMESTAMP WITH TIME ZONE,
     left_queue_at TIMESTAMP WITH TIME ZONE,
     employee_id UUID REFERENCES employees(employee_id) ON DELETE SET NULL,
+    assigned_staff_ids jsonb NOT NULL DEFAULT '[]'::jsonb,
     CONSTRAINT exactly_one_reference CHECK (
         (appointment_id IS NOT NULL AND walkin_id IS NULL)
         OR (appointment_id IS NULL AND walkin_id IS NOT NULL)

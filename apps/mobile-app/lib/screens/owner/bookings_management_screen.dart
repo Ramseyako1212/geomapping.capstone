@@ -195,6 +195,20 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
     return 'Service';
   }
 
+  /// Returns the (possibly null) services row attached to an appointment or
+  /// transformed walk-in. Centralizes the array-vs-map handling Supabase
+  /// returns so callers can read fields like `price` and `reward_points`
+  /// without re-implementing the unwrap each time.
+  Map<String, dynamic>? _serviceMap(dynamic a) {
+    final svc = a['services'];
+    if (svc is List && svc.isNotEmpty) {
+      final first = svc[0];
+      return first is Map ? Map<String, dynamic>.from(first) : null;
+    }
+    if (svc is Map) return Map<String, dynamic>.from(svc);
+    return null;
+  }
+
   String _price(dynamic a) {
     final svc = a['services'];
     dynamic p;
@@ -397,11 +411,48 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
     final name = _customerName(appt);
     final initial = name.isNotEmpty ? name[0].toUpperCase() : 'C';
     final statusColor = _statusColor(status);
-    final finalAmount = appt['final_amount_paid'];
-    final discountAmount = appt['discount_amount'];
-    final pointsRedeemed = appt['points_redeemed'];
-    final hasDiscount = discountAmount != null && (discountAmount as num) > 0;
-    final priceDisplay = finalAmount != null ? '₱$finalAmount' : _price(appt);
+    final isWalkin = appt['is_walkin'] == true;
+    final isHistoryRow = ['completed', 'done', 'cancelled', 'no_show'].contains(status);
+    final isCompletedRow = ['completed', 'done'].contains(status);
+
+    // ── Service Summary fields ────────────────────────────────────────────
+    // Preferred source: service_records (persisted on completion). For
+    // bookings that were marked completed via the legacy direct PATCH path
+    // — before service_record creation was added there — these fields can
+    // be null. We then fall back to the customer-locked redemption choice
+    // saved on the appointment (`points_to_redeem`) so the receipt still
+    // reflects the discount the customer agreed to at booking time.
+    final svcMap     = _serviceMap(appt);
+    final basePrice  = (svcMap?['price'] as num?)?.toDouble()
+                     ?? (appt['original_price'] is num ? (appt['original_price'] as num).toDouble() : null);
+    final fallbackRedeem = (appt['points_to_redeem'] is num)
+        ? (appt['points_to_redeem'] as num).toInt()
+        : 0;
+    final fallbackDiscount = (basePrice != null && fallbackRedeem > 0)
+        ? basePrice * (fallbackRedeem / 1000.0)
+        : 0.0;
+    final fallbackFinal = (basePrice != null)
+        ? (basePrice - fallbackDiscount).clamp(0, double.infinity)
+        : null;
+    final fallbackGrantedRaw = svcMap?['reward_points'];
+    final fallbackGranted = (fallbackGrantedRaw is num && fallbackGrantedRaw > 0)
+        ? fallbackGrantedRaw.toInt()
+        : 1;
+
+    final originalPrice  = appt['original_price'] ?? svcMap?['price'];
+    final finalAmount    = appt['final_amount_paid']
+        ?? (isCompletedRow ? fallbackFinal : null);
+    final discountAmount = appt['discount_amount']
+        ?? (isCompletedRow && fallbackRedeem > 0 ? fallbackDiscount : null);
+    final pointsRedeemed = appt['points_redeemed']
+        ?? (isCompletedRow ? fallbackRedeem : null);
+    final pointsGranted  = appt['points_granted']
+        ?? (isCompletedRow && !isWalkin ? fallbackGranted : null);
+    final hasDiscount    = discountAmount != null && (discountAmount as num) > 0;
+    final priceDisplay   = finalAmount != null ? '₱$finalAmount' : _price(appt);
+    // History rows (completed / cancelled / no_show) get the full receipt block
+    // instead of the inline strikethrough; everything else keeps the compact view.
+    final showReceipt  = isHistoryRow && finalAmount != null;
 
     return Container(
       decoration: BoxDecoration(
@@ -477,9 +528,22 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
           padding: const EdgeInsets.all(16),
           child: Column(children: [
             _infoRow(LucideIcons.scissors, _serviceName(appt),
-                trailing: hasDiscount ? null : priceDisplay,
+                trailing: (showReceipt || hasDiscount) ? null : priceDisplay,
                 trailingColor: const Color(0xFF0D9488)),
-            if (hasDiscount) ...[
+
+            // ── Full Service Summary (history rows only) ────────────────
+            if (showReceipt) ...[
+              const SizedBox(height: 12),
+              _serviceSummaryCard(
+                originalPrice:  originalPrice,
+                discountAmount: hasDiscount ? discountAmount : null,
+                pointsRedeemed: hasDiscount ? pointsRedeemed : null,
+                finalAmount:    finalAmount,
+                pointsGranted:  (pointsGranted is num && pointsGranted > 0) ? pointsGranted : null,
+              ),
+            ]
+            // ── Active row with discount applied (rare) ─────────────────
+            else if (hasDiscount) ...[
               const SizedBox(height: 4),
               Row(mainAxisAlignment: MainAxisAlignment.end, children: [
                 Text(
@@ -528,6 +592,29 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
             ),
           ),
         ],
+
+        // ── History rows: View Details sheet (mirrors queue's design) ─────
+        if (isHistoryRow) ...[
+          const Divider(color: Color(0xFFF1F5F9), height: 1, indent: 16, endIndent: 16),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+            child: SizedBox(
+              width: double.infinity,
+              height: 44,
+              child: OutlinedButton.icon(
+                onPressed: () => _showHistoryDetailsSheet(appt),
+                icon: const Icon(LucideIcons.fileText, size: 16),
+                label: const Text('View Details'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF0D9488),
+                  side: const BorderSide(color: Color(0xFF0D9488)),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
+                ),
+              ),
+            ),
+          ),
+        ],
       ]),
     );
   }
@@ -551,6 +638,472 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
                 fontWeight: FontWeight.w800,
                 color: trailingColor ?? const Color(0xFF0F172A))),
     ]);
+  }
+
+  // ── History Details Sheet ───────────────────────────────────────────────
+  // Mirrors the design of the queue's customer details sheet but is anchored
+  // on a finished booking: full Service Summary breakdown (with fallback when
+  // service_records was not persisted), customer + vehicle info, and any
+  // loyalty / payment context. Read-only — completed bookings are terminal.
+  Future<void> _showHistoryDetailsSheet(Map<String, dynamic> appt) async {
+    final isWalkin   = appt['is_walkin'] == true;
+    final status     = (appt['status'] ?? 'completed').toString();
+    final svcMap     = _serviceMap(appt);
+    final name       = _customerName(appt);
+    final phone      = _customerPhone(appt);
+    final scheduled  = appt['scheduled_datetime']?.toString();
+    final plate      = (appt['plate_number'] ?? 'No plate').toString();
+    final vehicleType = (appt['vehicle_type'] ?? '—').toString();
+    final notes      = (appt['notes'] ?? '').toString();
+
+    final basePrice  = (svcMap?['price'] is num)
+        ? (svcMap!['price'] as num).toDouble()
+        : 0.0;
+    final duration   = svcMap?['estimated_duration_minutes'] ?? 60;
+    final rawReward  = svcMap?['reward_points'];
+    final servicePoints = (rawReward is num && rawReward > 0)
+        ? rawReward.toInt()
+        : (rawReward is String ? (int.tryParse(rawReward) ?? 1) : 1);
+
+    final paymentMethod = (appt['payment_method'] ?? 'cash').toString();
+    final pointsSpent   = (appt['points_spent'] is num)
+        ? (appt['points_spent'] as num).toInt()
+        : 0;
+    final paidWithPoints = paymentMethod == 'points' && pointsSpent > 0;
+
+    // Resolve the financial breakdown — prefer persisted, fall back to lock.
+    final lockedRedeem = (appt['points_to_redeem'] is num)
+        ? (appt['points_to_redeem'] as num).toInt()
+        : 0;
+    final fallbackDiscount = (lockedRedeem > 0) ? basePrice * (lockedRedeem / 1000.0) : 0.0;
+    final fallbackFinal    = (basePrice - fallbackDiscount).clamp(0, double.infinity);
+
+    final originalPrice   = (appt['original_price'] is num)
+        ? (appt['original_price'] as num).toDouble()
+        : basePrice;
+    final discountAmount  = (appt['discount_amount'] is num)
+        ? (appt['discount_amount'] as num).toDouble()
+        : fallbackDiscount;
+    final pointsRedeemed  = (appt['points_redeemed'] is num)
+        ? (appt['points_redeemed'] as num).toInt()
+        : lockedRedeem;
+    final finalAmount     = (appt['final_amount_paid'] is num)
+        ? (appt['final_amount_paid'] as num).toDouble()
+        : fallbackFinal.toDouble();
+    final pointsGranted   = (appt['points_granted'] is num)
+        ? (appt['points_granted'] as num).toInt()
+        : (status == 'completed' && !isWalkin ? servicePoints : 0);
+
+    String fmtScheduled() {
+      if (scheduled == null) return '—';
+      final dt = DateTime.tryParse(scheduled);
+      if (dt == null) return scheduled;
+      final l = dt.toLocal();
+      const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+      final h = l.hour == 0 ? 12 : (l.hour > 12 ? l.hour - 12 : l.hour);
+      final mm = l.minute.toString().padLeft(2, '0');
+      final ampm = l.hour >= 12 ? 'PM' : 'AM';
+      return '${months[l.month - 1]} ${l.day}, ${l.year} • $h:$mm $ampm';
+    }
+
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) => DraggableScrollableSheet(
+        initialChildSize: 0.85,
+        minChildSize: 0.5,
+        maxChildSize: 0.95,
+        expand: false,
+        builder: (_, scrollCtl) => Container(
+          decoration: const BoxDecoration(
+            color: Color(0xFFF8FAFC),
+            borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+          ),
+          child: ListView(
+            controller: scrollCtl,
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+            children: [
+              Center(
+                child: Container(
+                  width: 40, height: 4,
+                  margin: const EdgeInsets.only(bottom: 16),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFCBD5E1),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              _detailsHeader(
+                name: name,
+                isWalkin: isWalkin,
+                status: status,
+              ),
+              const SizedBox(height: 16),
+
+              // Receipt-style Service Summary at the very top — this is the
+              // primary thing owners come here to see.
+              _detailsSection(
+                title: 'SERVICE SUMMARY',
+                icon: LucideIcons.receipt,
+                rows: [
+                  _detailKv('Base Price', '₱${originalPrice.toStringAsFixed(2)}'),
+                  if (discountAmount > 0) ...[
+                    _detailKv(
+                      'Loyalty Discount${pointsRedeemed > 0 ? ' ($pointsRedeemed pts)' : ''}',
+                      '-₱${discountAmount.toStringAsFixed(2)}',
+                      valueColor: const Color(0xFF16A34A),
+                    ),
+                  ],
+                  _detailKv(
+                    paidWithPoints ? 'Paid With' : 'Total Collected',
+                    paidWithPoints ? '$pointsSpent pts' : '₱${finalAmount.toStringAsFixed(2)}',
+                    valueColor: const Color(0xFF0D9488),
+                    weight: FontWeight.w900,
+                  ),
+                  if (pointsGranted > 0)
+                    _detailKv(
+                      'Points Awarded',
+                      '+$pointsGranted ${pointsGranted == 1 ? 'pt' : 'pts'}',
+                      valueColor: const Color(0xFFF59E0B),
+                    ),
+                ],
+              ),
+
+              _detailsSection(
+                title: 'CUSTOMER',
+                icon: LucideIcons.user,
+                rows: [
+                  _detailKv('Name', name),
+                  _detailKv('Contact', phone.isEmpty ? 'No contact' : phone),
+                  _detailKv('Source', isWalkin ? 'Walk-in' : 'Appointment'),
+                ],
+              ),
+
+              _detailsSection(
+                title: 'VEHICLE',
+                icon: LucideIcons.car,
+                rows: [
+                  _detailKv('Type', vehicleType),
+                  _detailKv('Plate Number', plate),
+                ],
+              ),
+
+              if (!isWalkin)
+                _detailsSection(
+                  title: 'BOOKING',
+                  icon: LucideIcons.calendar,
+                  rows: [
+                    _detailKv('Scheduled', fmtScheduled()),
+                    _detailKv('Final Status', _statusLabel(status).toUpperCase()),
+                    if (notes.isNotEmpty) _detailKv('Notes', notes),
+                  ],
+                ),
+
+              _detailsSection(
+                title: 'SERVICE',
+                icon: LucideIcons.settings,
+                rows: [
+                  _detailKv('Service', svcMap?['service_name']?.toString() ?? '—'),
+                  _detailKv('Base Price', '₱${basePrice.toStringAsFixed(2)}'),
+                  _detailKv('Duration', '$duration min'),
+                  _detailKv(
+                    'Earns on Completion',
+                    '+$servicePoints ${servicePoints == 1 ? 'pt' : 'pts'}',
+                    valueColor: const Color(0xFF0D9488),
+                  ),
+                ],
+              ),
+
+              if (paidWithPoints)
+                _detailsSection(
+                  title: 'PAYMENT',
+                  icon: LucideIcons.creditCard,
+                  rows: [
+                    _detailKv('Method', 'Pay with Points', valueColor: const Color(0xFF0D9488)),
+                    _detailKv('Points Spent', '$pointsSpent pts'),
+                    _detailKv('Cash Collected', '₱0.00', valueColor: const Color(0xFF0D9488)),
+                  ],
+                )
+              else
+                _detailsSection(
+                  title: 'PAYMENT',
+                  icon: LucideIcons.creditCard,
+                  rows: [
+                    _detailKv('Method', 'Cash'),
+                    _detailKv('Base Price', '₱${basePrice.toStringAsFixed(2)}'),
+                    if (discountAmount > 0)
+                      _detailKv('Loyalty Discount', '-₱${discountAmount.toStringAsFixed(2)}',
+                          valueColor: const Color(0xFF0D9488)),
+                    _detailKv('Total Collected', '₱${finalAmount.toStringAsFixed(2)}',
+                        valueColor: const Color(0xFF0D9488), weight: FontWeight.w900),
+                  ],
+                ),
+
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: () => Navigator.pop(sheetCtx),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF0F172A),
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    elevation: 0,
+                  ),
+                  child: const Text(
+                    'Close',
+                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, letterSpacing: 0.5),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _detailsHeader({
+    required String name,
+    required bool isWalkin,
+    required String status,
+  }) {
+    final color = _statusColor(status);
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Row(
+        children: [
+          CircleAvatar(
+            radius: 26,
+            backgroundColor: color.withOpacity(0.12),
+            child: Icon(
+              isWalkin ? LucideIcons.userPlus : LucideIcons.user,
+              size: 24,
+              color: color,
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  name,
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w900,
+                    color: Color(0xFF0F172A),
+                    letterSpacing: -0.4,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: color,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    _statusLabel(status).toUpperCase(),
+                    style: const TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w900,
+                      color: Colors.white,
+                      letterSpacing: 0.6,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _detailsSection({
+    required String title,
+    required IconData icon,
+    required List<Widget> rows,
+  }) {
+    return Container(
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 14, color: const Color(0xFF0D9488)),
+              const SizedBox(width: 6),
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.8,
+                  color: Color(0xFF0D9488),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          ...rows,
+          const SizedBox(height: 4),
+        ],
+      ),
+    );
+  }
+
+  Widget _detailKv(String label, String value,
+      {Color? valueColor, FontWeight? weight}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            flex: 4,
+            child: Text(
+              label,
+              style: const TextStyle(
+                  fontSize: 12, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+            ),
+          ),
+          Expanded(
+            flex: 6,
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: weight ?? FontWeight.w700,
+                color: valueColor ?? const Color(0xFF0F172A),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Compact "Service Summary" receipt block for the owner-side history card.
+  /// Mirrors what the customer sees and what was persisted to service_records
+  /// when the wash ended (base price, loyalty discount, total collected,
+  /// and points granted to the customer).
+  Widget _serviceSummaryCard({
+    required dynamic originalPrice,
+    required dynamic discountAmount,
+    required dynamic pointsRedeemed,
+    required dynamic finalAmount,
+    required dynamic pointsGranted,
+  }) {
+    String peso(dynamic v) {
+      if (v == null) return '—';
+      final n = v is num ? v : num.tryParse(v.toString());
+      if (n == null) return '—';
+      return '₱${n.toStringAsFixed(n.truncateToDouble() == n ? 0 : 2)}';
+    }
+
+    final hasDiscount = discountAmount != null;
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const Text(
+          'SERVICE SUMMARY',
+          style: TextStyle(
+            fontSize: 9.5,
+            fontWeight: FontWeight.w900,
+            color: Color(0xFF0D9488),
+            letterSpacing: 1.2,
+          ),
+        ),
+        const SizedBox(height: 8),
+        _summaryLine('Base Price', peso(originalPrice)),
+        if (hasDiscount) ...[
+          const SizedBox(height: 4),
+          _summaryLine(
+            'Loyalty Discount${pointsRedeemed != null ? ' ($pointsRedeemed pts)' : ''}',
+            '-${peso(discountAmount)}',
+            valueColor: const Color(0xFF16A34A),
+          ),
+        ],
+        const SizedBox(height: 8),
+        const Divider(height: 1, color: Color(0xFFE2E8F0)),
+        const SizedBox(height: 8),
+        _summaryLine(
+          'Total Collected',
+          peso(finalAmount),
+          labelBold: true,
+          valueColor: const Color(0xFF0D9488),
+          valueSize: 15,
+        ),
+        if (pointsGranted != null) ...[
+          const SizedBox(height: 6),
+          Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+            const Icon(LucideIcons.award, size: 12, color: Color(0xFFF59E0B)),
+            const SizedBox(width: 4),
+            Text(
+              '+$pointsGranted pts awarded',
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+                color: Color(0xFFF59E0B),
+              ),
+            ),
+          ]),
+        ],
+      ]),
+    );
+  }
+
+  Widget _summaryLine(
+    String label,
+    String value, {
+    bool labelBold = false,
+    Color? valueColor,
+    double valueSize = 12,
+  }) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: labelBold ? FontWeight.w900 : FontWeight.w600,
+            color: const Color(0xFF475569),
+          ),
+        ),
+        Text(
+          value,
+          style: TextStyle(
+            fontSize: valueSize,
+            fontWeight: FontWeight.w900,
+            color: valueColor ?? const Color(0xFF0F172A),
+          ),
+        ),
+      ],
+    );
   }
 
   Widget _buildActions(

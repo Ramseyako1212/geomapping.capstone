@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../services/booking_service.dart';
+import '../../services/rewards_service.dart';
 
 class BookingFormScreen extends StatefulWidget {
   final String shopId;
@@ -30,6 +31,16 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
   List<Map<String, dynamic>> _localServices = [];
   List<dynamic> _availableSlots = [];
   final BookingService _bookingService = BookingService();
+  final RewardsService _rewardsService = RewardsService();
+
+  // ── Loyalty redemption (customer-locked at booking submission) ──
+  // Off by default — the user must explicitly opt in (toggle ON) before
+  // the slider becomes interactive. 10 pts = 1% discount, capped at 100
+  // pts (10%) regardless of balance. Points are only deducted at Service
+  // Complete; cancelled / no-show bookings never burn points.
+  int _pointsBalance = 0;
+  bool _redeemEnabled = false;
+  int _pointsToRedeem = 0;
 
   @override
   void initState() {
@@ -41,6 +52,37 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
       _fetchServices();
     }
     _fetchSlots();
+    _fetchPointsBalance();
+    // Re-render when vehicle fields change so the Confirm button enables
+    // as soon as both required fields have content.
+    _vehicleTypeController.addListener(_onVehicleFieldChanged);
+    _plateController.addListener(_onVehicleFieldChanged);
+  }
+
+  void _onVehicleFieldChanged() {
+    if (mounted) setState(() {});
+  }
+
+  bool get _vehicleInfoComplete =>
+      _vehicleTypeController.text.trim().length >= 2 &&
+      _plateController.text.trim().length >= 3;
+
+  Future<void> _fetchPointsBalance() async {
+    final res = await _rewardsService.getMyRewards();
+    if (!mounted) return;
+    if (res['status'] == 'success') {
+      final rewards = res['rewards'] as Map<String, dynamic>? ?? {};
+      final balance = (rewards['current_balance'] ?? 0);
+      setState(() {
+        _pointsBalance = (balance is num) ? balance.toInt() : 0;
+      });
+    }
+  }
+
+  /// Maximum redeemable points for the current balance (multiple of 10, ≤ 100).
+  int get _maxRedeemable {
+    final cap = _pointsBalance > 100 ? 100 : _pointsBalance;
+    return (cap ~/ 10) * 10;
   }
 
   Future<void> _fetchSlots() async {
@@ -76,6 +118,8 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
 
   @override
   void dispose() {
+    _vehicleTypeController.removeListener(_onVehicleFieldChanged);
+    _plateController.removeListener(_onVehicleFieldChanged);
     _vehicleTypeController.dispose();
     _plateController.dispose();
     super.dispose();
@@ -114,13 +158,37 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
     if (_selectedService == null) { _err('Please select a service'); return; }
     if (_scheduled == null) { _err('Please select a time slot'); return; }
     if (_scheduled!.isBefore(DateTime.now())) { _err('Please select a future time'); return; }
+
+    // Vehicle info is now required — the owner needs it to identify the
+    // car at the wash bay. Validate before hitting the backend.
+    final vehicleType = _vehicleTypeController.text.trim();
+    final plateNumber = _plateController.text.trim();
+    if (vehicleType.isEmpty) {
+      _err('Vehicle type is required (e.g. Sedan, SUV, Pickup)');
+      return;
+    }
+    if (vehicleType.length < 2) {
+      _err('Vehicle type is too short');
+      return;
+    }
+    if (plateNumber.isEmpty) {
+      _err('Plate number is required');
+      return;
+    }
+    if (plateNumber.length < 3) {
+      _err('Plate number looks too short');
+      return;
+    }
+
     setState(() => _isLoading = true);
+    final pointsToRedeem = _redeemEnabled ? _pointsToRedeem : 0;
     final res = await _bookingService.createBooking(
       shopId: widget.shopId,
       serviceId: _selectedService!['service_id'].toString(),
       scheduledDatetime: _scheduled!,
-      vehicleType: _vehicleTypeController.text.trim(),
-      plateNumber: _plateController.text.trim(),
+      vehicleType: vehicleType,
+      plateNumber: plateNumber,
+      pointsToRedeem: pointsToRedeem,
     );
     if (!mounted) return;
     setState(() => _isLoading = false);
@@ -290,6 +358,15 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
             )),
 
 
+          // ── Loyalty Redemption (off by default) ─────────────────────
+          // Only shown when the customer has at least 10 pts (the minimum
+          // useful redemption — 10 pts = 1% off). The decision is yours;
+          // the owner sees a read-only summary at Service Complete.
+          if (_selectedService != null && _maxRedeemable >= 10) ...[
+            const SizedBox(height: 24),
+            _buildLoyaltyCard(),
+          ],
+
           const SizedBox(height: 24),
           // Date & Time
           _label('Select Date'),
@@ -312,8 +389,44 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
             _buildSlotGrid(),
 
           const SizedBox(height: 24),
-          // Vehicle Info
-          _label('Vehicle Info (Optional)'),
+          // Vehicle Info — both fields are required so the owner can
+          // identify the vehicle at the wash bay.
+          Row(
+            children: [
+              _label('Vehicle Info'),
+              const SizedBox(width: 6),
+              const Text(
+                '*',
+                style: TextStyle(
+                  color: Color(0xFFEF4444),
+                  fontSize: 14,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFEE2E2),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: const Text(
+                  'REQUIRED',
+                  style: TextStyle(
+                    color: Color(0xFFB91C1C),
+                    fontSize: 9,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.6,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'Helps the carwash identify your vehicle at the bay.',
+            style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+          ),
           const SizedBox(height: 12),
           Row(children: [
             Expanded(child: _field(ctrl: _vehicleTypeController, hint: 'e.g. Sedan', label: 'Vehicle Type', icon: LucideIcons.car)),
@@ -351,7 +464,9 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
           SizedBox(
             width: double.infinity, height: 56,
             child: ElevatedButton(
-              onPressed: _isLoading || _selectedService == null ? null : _confirm,
+              onPressed: (_isLoading || _selectedService == null || !_vehicleInfoComplete)
+                  ? null
+                  : _confirm,
               style: ElevatedButton.styleFrom(
                 backgroundColor: const Color(0xFF0D9488),
                 disabledBackgroundColor: const Color(0xFF94A3B8),
@@ -360,12 +475,165 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
               child: _isLoading
                 ? const SizedBox(width: 24, height: 24,
                     child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5))
-                : const Text('Confirm Appointment',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white)),
+                : Text(
+                    _vehicleInfoComplete ? 'Confirm Appointment' : 'Add Vehicle Info to Continue',
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
+                  ),
             ),
           ),
           const SizedBox(height: 24),
         ]),
+      ),
+    );
+  }
+
+  Widget _buildLoyaltyCard() {
+    final servicePrice = double.tryParse(_selectedService?['price']?.toString() ?? '0') ?? 0.0;
+    final discountPercent = _redeemEnabled ? (_pointsToRedeem / 10.0) : 0.0;
+    final discountAmount = servicePrice * (discountPercent / 100.0);
+    final maxPts = _maxRedeemable;
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0D9488).withOpacity(0.1),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(LucideIcons.gift, size: 18, color: Color(0xFF0D9488)),
+              ),
+              const SizedBox(width: 12),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'LOYALTY POINTS',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 0.8,
+                        color: Color(0xFF0D9488),
+                      ),
+                    ),
+                    SizedBox(height: 2),
+                    Text(
+                      'Use my points for a discount',
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
+                    ),
+                  ],
+                ),
+              ),
+              Switch(
+                value: _redeemEnabled,
+                activeColor: const Color(0xFF0D9488),
+                onChanged: (v) {
+                  setState(() {
+                    _redeemEnabled = v;
+                    if (!v) {
+                      _pointsToRedeem = 0;
+                    } else if (_pointsToRedeem == 0) {
+                      // Start at the minimum useful redemption when first enabled.
+                      _pointsToRedeem = 10;
+                    }
+                  });
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              const Icon(LucideIcons.wallet, size: 12, color: Color(0xFF94A3B8)),
+              const SizedBox(width: 6),
+              Text(
+                'You have $_pointsBalance pts',
+                style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+              ),
+            ],
+          ),
+          if (_redeemEnabled) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: SliderTheme(
+                      data: SliderTheme.of(context).copyWith(
+                        trackHeight: 4,
+                        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 8),
+                      ),
+                      child: Slider(
+                        value: _pointsToRedeem.clamp(0, maxPts).toDouble(),
+                        min: 0,
+                        max: maxPts.toDouble(),
+                        divisions: (maxPts ~/ 10) == 0 ? 1 : (maxPts ~/ 10),
+                        activeColor: const Color(0xFF0D9488),
+                        inactiveColor: const Color(0xFFE2E8F0),
+                        onChanged: (val) {
+                          setState(() => _pointsToRedeem = val.toInt());
+                        },
+                      ),
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0D9488).withOpacity(0.1),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      '$_pointsToRedeem pts',
+                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12, color: Color(0xFF0D9488)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            if (_pointsToRedeem > 0)
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Discount: ${discountPercent.toStringAsFixed(1)}%',
+                    style: const TextStyle(fontSize: 12, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                  ),
+                  Text(
+                    'You save -₱${discountAmount.toStringAsFixed(2)}',
+                    style: const TextStyle(fontSize: 12, color: Color(0xFF0D9488), fontWeight: FontWeight.w900),
+                  ),
+                ],
+              )
+            else
+              const Text(
+                'Slide to choose how many points to redeem.',
+                style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8), fontStyle: FontStyle.italic),
+              ),
+            const SizedBox(height: 4),
+            const Text(
+              '10 pts = 1% off, up to 100 pts (10%). Points are deducted when the wash is completed.',
+              style: TextStyle(fontSize: 10, color: Color(0xFF94A3B8)),
+            ),
+          ],
+        ],
       ),
     );
   }

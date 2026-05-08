@@ -49,6 +49,7 @@ class BookingService {
     String? vehicleType,
     String? plateNumber,
     String? notes,
+    int pointsToRedeem = 0,
   }) async {
     try {
       final headers = await _authHeaders();
@@ -61,6 +62,7 @@ class BookingService {
           if (vehicleType != null && vehicleType.isNotEmpty) 'vehicle_type': vehicleType,
           if (plateNumber != null && plateNumber.isNotEmpty) 'plate_number': plateNumber,
           if (notes != null && notes.isNotEmpty) 'notes': notes,
+          if (pointsToRedeem > 0) 'points_to_redeem': pointsToRedeem,
         }),
       );
       final body = jsonDecode(response.body) as Map<String, dynamic>;

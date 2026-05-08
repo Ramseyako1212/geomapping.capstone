@@ -20,24 +20,36 @@ class CustomerLocationMapScreen extends StatefulWidget {
   State<CustomerLocationMapScreen> createState() => _CustomerLocationMapScreenState();
 }
 
-class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen> {
+class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
+    with SingleTickerProviderStateMixin {
+  static const Color _shopColor = Color(0xFF0D9488); // teal
+  static const Color _customerColor = Color(0xFF8B5CF6); // violet
+
   final OwnerDashboardService _service = OwnerDashboardService();
   final SupabaseClient _sb = Supabase.instance.client;
-  
+
   LatLng? _shopLocation;
   LatLng? _customerLocation;
   double? _distance;
   bool _isLoading = true;
   RealtimeChannel? _channel;
 
+  // Pulse animation for the live customer marker.
+  late final AnimationController _pulseCtrl;
+
   @override
   void initState() {
     super.initState();
+    _pulseCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1600),
+    )..repeat();
     _fetchInitialData();
   }
 
   @override
   void dispose() {
+    _pulseCtrl.dispose();
     if (_channel != null) {
       _sb.removeChannel(_channel!);
     }
@@ -135,15 +147,19 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen> {
                         if (_shopLocation != null)
                           Marker(
                             point: _shopLocation!,
-                            width: 60,
-                            height: 60,
-                            child: const Icon(LucideIcons.mapPin, color: Color(0xFF0D9488), size: 40),
+                            width: 76,
+                            height: 92,
+                            // Pin tip is at the bottom of the widget, so the
+                            // bottom-center anchors to the precise coordinate.
+                            alignment: Alignment.bottomCenter,
+                            child: _buildShopMarker(),
                           ),
                         if (_customerLocation != null)
                           Marker(
                             point: _customerLocation!,
-                            width: 60,
-                            height: 60,
+                            width: 96,
+                            height: 108,
+                            alignment: Alignment.bottomCenter,
                             child: _buildCustomerMarker(),
                           ),
                       ],
@@ -162,51 +178,197 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen> {
     );
   }
 
+  /// Shop marker — teardrop pin with the shop's brand color and a droplet
+  /// glyph (a "wash" cue) inside a white inner circle. Drop shadow gives it
+  /// proper lift off the map tiles.
+  Widget _buildShopMarker() {
+    return _buildPin(
+      color: _shopColor,
+      glyph: LucideIcons.droplets,
+      label: 'SHOP',
+    );
+  }
+
+  /// Customer marker — animated pulse ring (live feedback) wrapped around a
+  /// teardrop pin in the customer accent color, with a person glyph inside.
   Widget _buildCustomerMarker() {
-    return Column(
+    return Stack(
+      alignment: Alignment.bottomCenter,
       children: [
-        Container(
-          padding: const EdgeInsets.all(4),
-          decoration: BoxDecoration(
-            color: const Color(0xFF8B5CF6),
-            borderRadius: BorderRadius.circular(8),
-            boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 4)],
+        // Pulsing halo centered on the pin tip (bottom of widget).
+        Positioned(
+          bottom: 0,
+          child: AnimatedBuilder(
+            animation: _pulseCtrl,
+            builder: (context, _) {
+              final t = _pulseCtrl.value;
+              final size = 14 + (32 * t);
+              final opacity = (1.0 - t).clamp(0.0, 1.0) * 0.45;
+              return Container(
+                width: size,
+                height: size,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: _customerColor.withOpacity(opacity),
+                ),
+              );
+            },
           ),
-          child: const Icon(LucideIcons.car, color: Colors.white, size: 20),
         ),
-        const Icon(Icons.arrow_drop_down, color: Color(0xFF8B5CF6), size: 20),
+        _buildPin(
+          color: _customerColor,
+          glyph: LucideIcons.user,
+          label: 'LIVE',
+        ),
+      ],
+    );
+  }
+
+  /// Reusable teardrop pin layout (caption above, pin below). The pin tip
+  /// sits at the bottom of the widget so the marker's `Alignment.bottomCenter`
+  /// anchors the tip to the precise geographic location.
+  Widget _buildPin({
+    required Color color,
+    required IconData glyph,
+    required String label,
+  }) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // Caption pill — instant role hint above the pin head.
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: color, width: 1.2),
+            boxShadow: const [
+              BoxShadow(color: Color(0x22000000), blurRadius: 4, offset: Offset(0, 2)),
+            ],
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 9,
+              fontWeight: FontWeight.w900,
+              color: color,
+              letterSpacing: 0.8,
+            ),
+          ),
+        ),
+        const SizedBox(height: 2),
+        // Teardrop pin with a white inner disc holding the brand glyph.
+        SizedBox(
+          width: 64,
+          height: 64,
+          child: Stack(
+            alignment: Alignment.topCenter,
+            children: [
+              Icon(
+                Icons.location_on,
+                size: 64,
+                color: color,
+                shadows: const [
+                  Shadow(color: Color(0x55000000), blurRadius: 6, offset: Offset(0, 3)),
+                ],
+              ),
+              Positioned(
+                top: 9,
+                child: Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    shape: BoxShape.circle,
+                    boxShadow: const [
+                      BoxShadow(color: Color(0x22000000), blurRadius: 2, offset: Offset(0, 1)),
+                    ],
+                  ),
+                  child: Icon(glyph, size: 16, color: color),
+                ),
+              ),
+            ],
+          ),
+        ),
       ],
     );
   }
 
   Widget _buildInfoCard() {
-    final distText = _distance != null 
-        ? (_distance! > 1000 
-            ? '${(_distance! / 1000).toStringAsFixed(1)} km' 
+    final distText = _distance != null
+        ? (_distance! > 1000
+            ? '${(_distance! / 1000).toStringAsFixed(1)} km'
             : '${_distance!.round()} m')
         : '---';
 
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
-        boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 10, offset: Offset(0, 4))],
+        boxShadow: const [
+          BoxShadow(color: Color(0x14000000), blurRadius: 14, offset: Offset(0, 6)),
+        ],
       ),
       child: Row(
         children: [
-          const Icon(LucideIcons.navigation, color: Color(0xFF8B5CF6), size: 24),
-          const SizedBox(width: 16),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: _customerColor.withOpacity(0.12),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(LucideIcons.navigation, color: _customerColor, size: 18),
+          ),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  'Distance to Shop: $distText',
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                Row(
+                  children: [
+                    Text(
+                      distText,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 16,
+                        color: Color(0xFF0F172A),
+                        letterSpacing: -0.3,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    const Text(
+                      'to shop',
+                      style: TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                    ),
+                  ],
                 ),
-                const Text('Live update from customer device', style: TextStyle(fontSize: 11, color: Colors.grey)),
+                const SizedBox(height: 2),
+                Row(
+                  children: [
+                    AnimatedBuilder(
+                      animation: _pulseCtrl,
+                      builder: (context, _) {
+                        final t = _pulseCtrl.value;
+                        final scale = 0.6 + (0.4 * (1 - (t - 0.5).abs() * 2));
+                        return Container(
+                          width: 8 * scale,
+                          height: 8 * scale,
+                          decoration: const BoxDecoration(
+                            color: Color(0xFF10B981),
+                            shape: BoxShape.circle,
+                          ),
+                        );
+                      },
+                    ),
+                    const SizedBox(width: 6),
+                    const Text(
+                      'Live update from customer device',
+                      style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B)),
+                    ),
+                  ],
+                ),
               ],
             ),
           ),

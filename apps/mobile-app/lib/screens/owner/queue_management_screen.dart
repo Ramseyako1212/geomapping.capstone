@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../services/owner_dashboard_service.dart';
+import 'customer_location_map_screen.dart';
 
 class QueueManagementScreen extends StatefulWidget {
   const QueueManagementScreen({super.key});
@@ -68,7 +69,7 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
   IconData _statusIcon(String status) {
     switch (status) {
       case 'waiting': return LucideIcons.clock;
-      case 'called': return LucideIcons.megaphone;
+      case 'called': return LucideIcons.mapPin;
       case 'in_service': return LucideIcons.wrench;
       case 'served': return LucideIcons.checkCircle;
       case 'abandoned': return LucideIcons.xCircle;
@@ -77,10 +78,15 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
   }
 
   String _nextAction(String status) {
+    // Maps the entry's current queue_status to the label of the NEXT action
+    // the owner can take. The new vocabulary is:
+    //   waiting     → "On Site"          (customer arrived; backend stays 'called')
+    //   called      → "In Service"       (start the wash; backend → 'in_service')
+    //   in_service  → "Service Complete" (finish the wash; backend → 'served')
     switch (status) {
-      case 'waiting': return 'Call';
-      case 'called': return 'Start Service';
-      case 'in_service': return 'Complete';
+      case 'waiting': return 'On Site';
+      case 'called': return 'In Service';
+      case 'in_service': return 'Service Complete';
       default: return '';
     }
   }
@@ -102,30 +108,55 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
     }
   }
 
+  List<String> _staffIdsFromEntry(Map<String, dynamic> entry) {
+    final raw = entry['assigned_staff_ids'];
+    if (raw is List) {
+      return raw.map((e) => e.toString()).where((s) => s.isNotEmpty).toList();
+    }
+    final staff = entry['assigned_staff'];
+    if (staff is List) {
+      return staff
+          .map((m) => (m as Map)['employee_id']?.toString())
+          .whereType<String>()
+          .toList();
+    }
+    return [];
+  }
+
   Future<void> _updateStatus(Map<String, dynamic> entry, String targetStatus) async {
     if (targetStatus.isEmpty) return;
 
     String? employeeId;
 
-    // Staff Assignment Logic: Mandatory for starting (in_service)
+    // On Site (called): just mark the customer present. Staff is assigned
+    // separately via the dedicated "ASSIGN STAFF" button that appears once
+    // the entry is in `called` state — no popup here.
+
+    // In Service: use first on-site assignee as primary when available; otherwise pick one.
     if (targetStatus == 'in_service') {
-      final selected = await _showStaffSelectionDialog();
-      if (selected == null) return; // Owner cancelled selection
-      employeeId = selected['employee_id'];
+      final pre = _staffIdsFromEntry(entry);
+      if (pre.isNotEmpty) {
+        employeeId = pre.first;
+      } else {
+        final selected = await _showStaffSelectionDialog();
+        if (selected == null) return;
+        employeeId = selected['employee_id'];
+      }
     }
 
-    int pointsToRedeem = 0;
+    // Service Complete: read-only review of the customer-locked redemption
+    // (set on the booking form). Owner cannot change `points_to_redeem` —
+    // the backend reads it from `appointments.points_to_redeem` regardless
+    // of what the client sends.
     if (targetStatus == 'served') {
-      final summary = await _showCompletionSummaryDialog(entry);
-      if (summary == null) return; // User cancelled the summary dialog
-      pointsToRedeem = summary['points_to_redeem'] ?? 0;
+      final confirmed = await _showCompletionSummaryDialog(entry);
+      if (confirmed == null) return;
     }
 
     final result = await _service.updateQueueStatus(
-      entry['queue_id'], 
-      targetStatus, 
+      entry['queue_id'],
+      targetStatus,
       employeeId: employeeId,
-      pointsToRedeem: pointsToRedeem,
     );
     if (result['status'] == 'success') {
       _loadData();
@@ -203,6 +234,140 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
         ],
       ),
     );
+  }
+
+  static const int _maxStaffPerService = 5;
+
+  /// Multi-select up to [_maxStaffPerService] active employees. Returns `null` if cancelled.
+  Future<List<String>?> _showMultiStaffAssignmentDialog({List<String>? initialIds}) async {
+    final staffRes = await _service.getStaff(activeOnly: true);
+    if (!mounted) return null;
+
+    if (staffRes['status'] != 'success') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not load staff list')),
+      );
+      return null;
+    }
+
+    final List<dynamic> staffList = staffRes['data']['employees'] ?? [];
+    if (staffList.isEmpty) {
+      if (!mounted) return null;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No active staff members found. Please add staff first.')),
+      );
+      return null;
+    }
+
+    final initial = <String>{...(initialIds ?? [])};
+
+    return showDialog<List<String>>(
+      context: context,
+      builder: (ctx) {
+        final selected = <String>{...initial};
+        return StatefulBuilder(
+          builder: (ctx, setLocal) {
+            return AlertDialog(
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+              backgroundColor: Colors.white,
+              surfaceTintColor: Colors.white,
+              title: const Text(
+                'Assign staff',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: Color(0xFF0F172A)),
+              ),
+              content: SizedBox(
+                width: double.maxFinite,
+                height: 360,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Select up to $_maxStaffPerService team members for this service (${selected.length}/$_maxStaffPerService)',
+                      style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                    ),
+                    const SizedBox(height: 12),
+                    Expanded(
+                      child: ListView.builder(
+                        itemCount: staffList.length,
+                        itemBuilder: (context, index) {
+                          final s = staffList[index] as Map<String, dynamic>;
+                          final id = s['employee_id']?.toString() ?? '';
+                          if (id.isEmpty) return const SizedBox.shrink();
+                          final on = selected.contains(id);
+                          return CheckboxListTile(
+                            value: on,
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                            activeColor: const Color(0xFF0D9488),
+                            title: Text(
+                              s['full_name']?.toString() ?? 'Unknown',
+                              style: const TextStyle(fontWeight: FontWeight.w700, color: Color(0xFF1E293B)),
+                            ),
+                            subtitle: Text(
+                              (s['position']?.toString() ?? 'STAFF').toUpperCase(),
+                              style: const TextStyle(fontSize: 10, color: Color(0xFF64748B), fontWeight: FontWeight.bold),
+                            ),
+                            onChanged: (v) {
+                              setLocal(() {
+                                if (v == true) {
+                                  if (selected.length >= _maxStaffPerService) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text('You can assign at most $_maxStaffPerService staff per service.'),
+                                        behavior: SnackBarBehavior.floating,
+                                      ),
+                                    );
+                                    return;
+                                  }
+                                  selected.add(id);
+                                } else {
+                                  selected.remove(id);
+                                }
+                              });
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Cancel', style: TextStyle(color: Color(0xFF64748B), fontWeight: FontWeight.bold)),
+                ),
+                ElevatedButton(
+                  onPressed: () => Navigator.pop(ctx, selected.toList()),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF0D9488),
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  child: const Text('Save', style: TextStyle(fontWeight: FontWeight.bold)),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _openAssignStaffForEntry(Map<String, dynamic> entry) async {
+    final chosen = await _showMultiStaffAssignmentDialog(initialIds: _staffIdsFromEntry(entry));
+    if (chosen == null || !mounted) return;
+    final result = await _service.updateAssignedStaff(entry['queue_id'].toString(), chosen);
+    if (!mounted) return;
+    if (result['status'] == 'success') {
+      await _loadData();
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(result['message'] ?? 'Failed to update staff'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
   }
 
   Future<void> _removeEntry(String queueId) async {
@@ -855,8 +1020,32 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
-                          if (!isWalkin && entry['appointments']?['customer_profile'] != null)
-                            _buildDistanceBadge(entry['appointments']['customer_profile']),
+                          const SizedBox(width: 8),
+                          // ── View Details ─────────────────────────────────
+                          // Compact secondary action that opens a full-detail
+                          // sheet with customer info, loyalty balance, locked
+                          // redemption, payment summary, and queue status.
+                          OutlinedButton.icon(
+                            onPressed: () => _showCustomerDetailsSheet(entry),
+                            icon: const Icon(LucideIcons.info, size: 14, color: Color(0xFF0D9488)),
+                            label: const Text(
+                              'Details',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF0D9488),
+                                letterSpacing: 0.3,
+                              ),
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              side: const BorderSide(color: Color(0xFF99F6E4), width: 1.2),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                              backgroundColor: const Color(0xFFF0FDFA),
+                            ),
+                          ),
                         ],
                       ),
                       const SizedBox(height: 16),
@@ -872,7 +1061,58 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                         ],
                       ),
                       
-                      // Show assigned worker if in_service
+                      // On Site: assign up to 5 staff from shop records
+                      if (status == 'called') ...[
+                        const SizedBox(height: 16),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            onPressed: () => _openAssignStaffForEntry(entry),
+                            icon: const Icon(LucideIcons.users, size: 18, color: Color(0xFF0D9488)),
+                            label: const Text(
+                              'ASSIGN STAFF',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: 0.6,
+                                color: Color(0xFF0D9488),
+                              ),
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(vertical: 14),
+                              side: const BorderSide(color: Color(0xFF0D9488), width: 1.5),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                            ),
+                          ),
+                        ),
+                        if (entry['assigned_staff'] is List && (entry['assigned_staff'] as List).isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                for (final m in (entry['assigned_staff'] as List))
+                                  Chip(
+                                    avatar: const CircleAvatar(
+                                      backgroundColor: Color(0xFF0D9488),
+                                      radius: 12,
+                                      child: Icon(LucideIcons.user, size: 14, color: Colors.white),
+                                    ),
+                                    label: Text(
+                                      ((m as Map)['full_name'] ?? 'Staff').toString(),
+                                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+                                    ),
+                                    backgroundColor: const Color(0xFFF0FDFA),
+                                    side: const BorderSide(color: Color(0xFF99F6E4)),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
+
+                      // Show assigned worker if in_service (primary + optional team)
                       if (status == 'in_service' && entry['employees'] != null) ...[
                         const SizedBox(height: 16),
                         Container(
@@ -909,6 +1149,46 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                         ),
                       ],
                       
+                      // ── Track Live Location ──────────────────────────────────
+                      // Available for booked customers (not walk-ins) up until
+                      // they start service. Opens the live shop+customer map
+                      // (CustomerLocationMapScreen) which subscribes to the
+                      // customer's broadcast channel for real-time updates.
+                      if (!isWalkin && (status == 'waiting' || status == 'called')) ...[
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            onPressed: () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (context) => CustomerLocationMapScreen(
+                                    queueId: entry['queue_id'].toString(),
+                                    customerName: name,
+                                  ),
+                                ),
+                              );
+                            },
+                            icon: const Icon(LucideIcons.navigation, size: 16, color: Color(0xFF3B82F6)),
+                            label: const Text(
+                              'TRACK LIVE LOCATION',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: 0.6,
+                                fontSize: 12,
+                                color: Color(0xFF3B82F6),
+                              ),
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              side: const BorderSide(color: Color(0xFF3B82F6), width: 1.5),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                            ),
+                          ),
+                        ),
+                      ],
+
                       const SizedBox(height: 16),
                       
                       // Bottom Action Button with PopupMenu Selection
@@ -929,18 +1209,24 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                               },
                               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                               itemBuilder: (context) => [
+                                // ── Status flow ──────────────────────────────────────────
+                                //   waiting  → On Site (called) → In Service → Service Complete
+                                //
+                                // The old "Call Customer" / "Re-Call Customer" actions were
+                                // removed — the owner now directly marks the customer as
+                                // physically present ("On Site") when they arrive.
                                 if (status == 'waiting') ...[
-                                  const PopupMenuItem(value: 'called', child: _ActionItem(LucideIcons.megaphone, 'Call Customer')),
-                                  const PopupMenuItem(value: 'in_service', child: _ActionItem(LucideIcons.wrench, 'Start Service')),
+                                  const PopupMenuItem(value: 'called',     child: _ActionItem(LucideIcons.mapPin,       'On Site')),
+                                  const PopupMenuItem(value: 'in_service', child: _ActionItem(LucideIcons.wrench,       'In Service')),
                                 ],
                                 if (status == 'called') ...[
-                                  const PopupMenuItem(value: 'in_service', child: _ActionItem(LucideIcons.wrench, 'Start Service')),
-                                  const PopupMenuItem(value: 'called', child: _ActionItem(LucideIcons.megaphone, 'Re-Call Customer')),
-                                  const PopupMenuItem(value: 'waiting', child: _ActionItem(LucideIcons.clock, 'Back to Waiting')),
+                                  const PopupMenuItem(value: 'in_service', child: _ActionItem(LucideIcons.wrench,       'In Service')),
+                                  const PopupMenuItem(value: 'served',     child: _ActionItem(LucideIcons.checkCircle,  'Service Complete')),
+                                  const PopupMenuItem(value: 'waiting',    child: _ActionItem(LucideIcons.clock,        'Back to Waiting')),
                                 ],
                                 if (status == 'in_service') ...[
-                                  const PopupMenuItem(value: 'served', child: _ActionItem(LucideIcons.checkCircle, 'Complete Service')),
-                                  const PopupMenuItem(value: 'called', child: _ActionItem(LucideIcons.megaphone, 'Back to Called')),
+                                  const PopupMenuItem(value: 'served',     child: _ActionItem(LucideIcons.checkCircle,  'Service Complete')),
+                                  const PopupMenuItem(value: 'called',     child: _ActionItem(LucideIcons.mapPin,       'Back to On Site')),
                                 ],
                                 // No-shows are detected automatically by the backend
                                 // (5-minute grace period after the scheduled time, or
@@ -969,13 +1255,13 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
                                     Icon(
-                                      status == 'waiting' ? LucideIcons.megaphone : LucideIcons.refreshCcw,
+                                      status == 'waiting' ? LucideIcons.mapPin : LucideIcons.refreshCcw,
                                       color: Colors.white,
                                       size: 18
                                     ),
                                     const SizedBox(width: 10),
                                     Text(
-                                      status == 'waiting' ? 'CALL CUSTOMER' : 'UPDATE STATUS',
+                                      status == 'waiting' ? 'MARK ON SITE' : 'UPDATE STATUS',
                                       style: const TextStyle(
                                         color: Colors.white,
                                         fontWeight: FontWeight.w900,
@@ -1065,25 +1351,35 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
     );
   }
 
+  /// Read-only Service Complete summary.
+  ///
+  /// Redemption is decided by the customer on the booking form and stored on
+  /// `appointments.points_to_redeem`. The owner cannot edit that value here —
+  /// this dialog just shows the locked breakdown so they know what to collect,
+  /// then asks them to confirm. The backend reads the same value at the
+  /// `served` transition regardless of what the client sends.
   Future<Map<String, dynamic>?> _showCompletionSummaryDialog(Map<String, dynamic> entry) async {
     final appt = entry['appointments'];
     final walkin = entry['walk_ins'];
     final service = appt?['services'] ?? walkin?['services'];
     final price = double.tryParse(service?['price']?.toString() ?? '0.0') ?? 0.0;
-    final customerId = appt?['customer_id'];
     final customerName = appt?['customer_profile']?['full_name'] ?? walkin?['customer_name'] ?? 'Walk-in';
 
-    int pointsToRedeem = 0;
-    int maxRedeemable = 0;
-    if (customerId != null) {
-      final rewardData = await _service.getCustomerRewards(customerId);
-      if (rewardData['status'] == 'success' && rewardData['data'] != null) {
-        final balance = (rewardData['data']['rewards']['current_balance'] ?? 0) as int;
-        maxRedeemable = balance > 100 ? 100 : balance; // Cap at 100 pts (10%)
-        // Auto-select max redeemable (multiples of 10)
-        pointsToRedeem = (maxRedeemable ~/ 10) * 10;
-      }
+    final lockedPtsRaw = appt?['points_to_redeem'];
+    int lockedPts = 0;
+    if (lockedPtsRaw is num) {
+      lockedPts = lockedPtsRaw.toInt();
+    } else if (lockedPtsRaw is String) {
+      lockedPts = int.tryParse(lockedPtsRaw) ?? 0;
     }
+    // Mirror the backend cap so the displayed math matches what will be deducted.
+    if (lockedPts < 0) lockedPts = 0;
+    if (lockedPts > 100) lockedPts = 100;
+
+    final double discountPercent = lockedPts / 10.0;
+    final double discountAmount = price * (discountPercent / 100.0);
+    final double finalPrice = price - discountAmount;
+    final bool isWalkin = appt == null;
 
     return showDialog<Map<String, dynamic>>(
       context: context,
@@ -1092,100 +1388,63 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
           backgroundColor: Colors.white,
           surfaceTintColor: Colors.white,
-          title: const Text('Service Summary', 
+          title: const Text('Service Summary',
             style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
-          content: StatefulBuilder(
-            builder: (context, setDialogState) {
-              final double discountPercent = pointsToRedeem / 10.0;
-              final double discountAmount = price * (discountPercent / 100.0);
-              final double calculatedFinalPrice = price - discountAmount;
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _summaryRow('Customer', customerName),
+                _summaryRow('Service', service?['service_name'] ?? 'Unknown'),
+                _summaryRow('Base Price', '₱${price.toStringAsFixed(2)}'),
+                const Divider(height: 32),
 
-              return SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _summaryRow('Customer', customerName),
-                    _summaryRow('Service', service?['service_name'] ?? 'Unknown'),
-                    _summaryRow('Base Price', '₱${price.toStringAsFixed(2)}'),
-                    const Divider(height: 32),
-                    if (maxRedeemable >= 10) ...[
-                      const Text('REDEEM LOYALTY POINTS', 
-                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Color(0xFF0D9488), letterSpacing: 0.5)),
-                      const SizedBox(height: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF8FAFC),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: const Color(0xFFE2E8F0)),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Slider(
-                                value: pointsToRedeem.toDouble(),
-                                min: 0,
-                                max: (maxRedeemable ~/ 10 * 10).toDouble(),
-                                divisions: (maxRedeemable ~/ 10) == 0 ? 1 : (maxRedeemable ~/ 10),
-                                activeColor: const Color(0xFF0D9488),
-                                inactiveColor: const Color(0xFFE2E8F0),
-                                onChanged: (val) {
-                                  setDialogState(() => pointsToRedeem = val.toInt());
-                                },
-                              ),
-                            ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFF0D9488).withOpacity(0.1),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text('$pointsToRedeem pts', 
-                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0D9488))),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'Will apply a ${discountPercent.toStringAsFixed(1)}% discount.',
-                        style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontStyle: FontStyle.italic),
-                      ),
-                      const SizedBox(height: 8),
-                    ] else if (customerId != null) ...[
-                      const Text(
-                        'Customer has insufficient points for a discount.',
-                        style: TextStyle(fontSize: 11, color: Colors.orange, fontStyle: FontStyle.italic),
-                      ),
-                      const SizedBox(height: 8),
+                if (lockedPts > 0) ...[
+                  const Text('LOYALTY REDEMPTION (CUSTOMER-LOCKED)',
+                    style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Color(0xFF0D9488), letterSpacing: 0.5)),
+                  const SizedBox(height: 8),
+                  _summaryRow('Points Redeemed', '$lockedPts pts'),
+                  _summaryRow(
+                    'Loyalty Discount (${discountPercent.toStringAsFixed(0)}%)',
+                    '-₱${discountAmount.toStringAsFixed(2)}',
+                    color: Colors.teal.shade700,
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'The customer chose this on the booking form.',
+                    style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8), fontStyle: FontStyle.italic),
+                  ),
+                  const Divider(height: 32),
+                ] else if (!isWalkin) ...[
+                  const Text(
+                    'Customer chose not to redeem points for this booking.',
+                    style: TextStyle(fontSize: 11, color: Color(0xFF64748B), fontStyle: FontStyle.italic),
+                  ),
+                  const Divider(height: 32),
+                ],
+
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF1F5F9),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text('Total to Collect', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E293B))),
+                      Text('₱${finalPrice.toStringAsFixed(2)}',
+                        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 20, color: Color(0xFF0D9488))),
                     ],
-                    if (pointsToRedeem > 0)
-                      _summaryRow('Loyalty Discount (${discountPercent.toStringAsFixed(0)}%)', '-₱${discountAmount.toStringAsFixed(2)}', color: Colors.teal.shade700),
-                    const Divider(height: 32),
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF1F5F9),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Text('Total to Collect', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E293B))),
-                          Text('₱${calculatedFinalPrice.toStringAsFixed(2)}', 
-                            style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 20, color: Color(0xFF0D9488))),
-                        ],
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
-              );
-            },
+              ],
+            ),
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(context), 
+              onPressed: () => Navigator.pop(context),
               child: const Text('Cancel', style: TextStyle(color: Color(0xFF64748B), fontWeight: FontWeight.bold))
             ),
             ElevatedButton(
@@ -1195,11 +1454,8 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                 padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
               ),
-              onPressed: () => Navigator.pop(context, {
-                'confirmed': true,
-                'points_to_redeem': pointsToRedeem,
-              }), 
-              child: const Text('Complete Service', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+              onPressed: () => Navigator.pop(context, {'confirmed': true}),
+              child: const Text('Service Complete', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
             ),
           ],
         );
@@ -1218,6 +1474,479 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
         ],
       ),
     );
+  }
+
+  // ══════════════════════════════════════════════════════════════════════
+  //  Customer Details Sheet
+  //
+  //  Opens a scrollable bottom sheet that shows everything the owner needs
+  //  about a queue entry at a glance:
+  //    • Customer profile (name, contact, vehicle)
+  //    • Booking metadata (position, scheduled time, source)
+  //    • Service (name, base price, estimated duration)
+  //    • Loyalty (current balance + customer-locked redemption)
+  //    • Payment (method, projected total to collect, points to be granted)
+  //    • Queue status with a colored badge
+  // ══════════════════════════════════════════════════════════════════════
+  Future<void> _showCustomerDetailsSheet(Map<String, dynamic> entry) async {
+    final isWalkin = entry['entry_type'] == 'walkin';
+    final appt = entry['appointments'] as Map<String, dynamic>?;
+    final walkin = entry['walk_ins'] as Map<String, dynamic>?;
+    final service = (appt?['services'] ?? walkin?['services']) as Map<String, dynamic>?;
+    final customerId = appt?['customer_id'] as String?;
+    final customerName = appt?['customer_profile']?['full_name']
+        ?? walkin?['customer_name']
+        ?? 'Unknown';
+    final phone = appt?['customer_profile']?['contact_number']
+        ?? walkin?['customer_contact']
+        ?? 'No contact';
+    final plate = appt?['plate_number'] ?? walkin?['plate_number'] ?? 'No plate';
+    final vehicleType = appt?['vehicle_type'] ?? walkin?['vehicle_type'] ?? '—';
+    final scheduled = appt?['scheduled_datetime'];
+    final status = (entry['queue_status'] ?? 'waiting').toString();
+    final position = entry['queue_position']?.toString() ?? '?';
+
+    final price = double.tryParse(service?['price']?.toString() ?? '0') ?? 0.0;
+    final duration = service?['estimated_duration_minutes'] ?? 60;
+    // Mirror backend behavior: services.reward_points defaults to 1, and the
+    // served handler also coerces 0/null to 1 (services schema default). So
+    // an unset value still grants the customer 1 pt at completion.
+    final rawReward = service?['reward_points'];
+    int rewardPoints;
+    if (rawReward is num && rawReward > 0) {
+      rewardPoints = rawReward.toInt();
+    } else if (rawReward is String) {
+      final parsed = int.tryParse(rawReward);
+      rewardPoints = (parsed != null && parsed > 0) ? parsed : 1;
+    } else {
+      rewardPoints = 1;
+    }
+
+    int lockedPts = 0;
+    final raw = appt?['points_to_redeem'];
+    if (raw is num) lockedPts = raw.toInt();
+    if (raw is String) lockedPts = int.tryParse(raw) ?? 0;
+    if (lockedPts < 0) lockedPts = 0;
+    if (lockedPts > 100) lockedPts = 100;
+    final discountPercent = lockedPts / 10.0;
+    final discountAmount = price * (discountPercent / 100.0);
+    final totalToCollect = price - discountAmount;
+
+    final paymentMethodRaw = (appt?['payment_method'] ?? 'cash').toString();
+    final pointsSpent = (appt?['points_spent'] as num?)?.toInt() ?? 0;
+    final paidWithPoints = paymentMethodRaw == 'points' && pointsSpent > 0;
+
+    // Show the sheet immediately, then refresh balance asynchronously.
+    int? currentBalance;
+    bool fetchingBalance = customerId != null;
+    String? balanceError;
+
+    Future<void> loadBalance(StateSetter setSheetState) async {
+      if (customerId == null) return;
+      final res = await _service.getCustomerRewards(customerId);
+      if (res['status'] == 'success' && res['data']?['rewards'] != null) {
+        final bal = res['data']['rewards']['current_balance'];
+        if (bal is num) {
+          currentBalance = bal.toInt();
+        } else if (bal is String) {
+          currentBalance = int.tryParse(bal);
+        }
+      } else {
+        balanceError = res['message']?.toString() ?? 'Could not load balance';
+      }
+      fetchingBalance = false;
+      setSheetState(() {});
+    }
+
+    String fmtScheduled() {
+      if (scheduled == null) return '—';
+      try {
+        final dt = DateTime.parse(scheduled.toString()).toLocal();
+        const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        final hr = dt.hour == 0 ? 12 : (dt.hour > 12 ? dt.hour - 12 : dt.hour);
+        final mm = dt.minute.toString().padLeft(2, '0');
+        final ampm = dt.hour >= 12 ? 'PM' : 'AM';
+        return '${months[dt.month - 1]} ${dt.day}, ${dt.year} • $hr:$mm $ampm';
+      } catch (_) {
+        return scheduled.toString();
+      }
+    }
+
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            // Kick off the balance fetch on first build.
+            if (fetchingBalance && currentBalance == null && balanceError == null) {
+              loadBalance(setSheetState);
+            }
+
+            return DraggableScrollableSheet(
+              initialChildSize: 0.85,
+              minChildSize: 0.5,
+              maxChildSize: 0.95,
+              expand: false,
+              builder: (_, scrollCtl) => Container(
+                decoration: const BoxDecoration(
+                  color: Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+                ),
+                child: ListView(
+                  controller: scrollCtl,
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+                  children: [
+                    // Drag handle
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        margin: const EdgeInsets.only(bottom: 16),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFCBD5E1),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+
+                    // Header — avatar + name + status pill
+                    _detailsHeader(
+                      name: customerName,
+                      isWalkin: isWalkin,
+                      status: status,
+                      position: position,
+                    ),
+                    const SizedBox(height: 16),
+
+                    _detailsSection(
+                      title: 'CUSTOMER',
+                      icon: LucideIcons.user,
+                      rows: [
+                        _detailKv('Name', customerName),
+                        _detailKv('Contact', phone),
+                        _detailKv('Source', isWalkin ? 'Walk-in' : 'Appointment'),
+                      ],
+                    ),
+
+                    _detailsSection(
+                      title: 'VEHICLE',
+                      icon: LucideIcons.car,
+                      rows: [
+                        _detailKv('Type', vehicleType.toString()),
+                        _detailKv('Plate Number', plate.toString()),
+                      ],
+                    ),
+
+                    if (!isWalkin)
+                      _detailsSection(
+                        title: 'BOOKING',
+                        icon: LucideIcons.calendar,
+                        rows: [
+                          _detailKv('Scheduled', fmtScheduled()),
+                          _detailKv('Queue Position', '#$position'),
+                        ],
+                      ),
+
+                    _detailsSection(
+                      title: 'SERVICE',
+                      icon: LucideIcons.settings,
+                      rows: [
+                        _detailKv('Service', service?['service_name']?.toString() ?? '—'),
+                        _detailKv('Base Price', '₱${price.toStringAsFixed(2)}'),
+                        _detailKv('Duration', '$duration min'),
+                        _detailKv(
+                          'Earns on Completion',
+                          '+$rewardPoints ${rewardPoints == 1 ? 'pt' : 'pts'}',
+                          valueColor: const Color(0xFF0D9488),
+                        ),
+                      ],
+                    ),
+
+                    // Loyalty (only meaningful for appointments — walk-ins
+                    // have no customer record and cannot redeem).
+                    if (!isWalkin) _loyaltySection(
+                      currentBalance: currentBalance,
+                      fetching: fetchingBalance,
+                      error: balanceError,
+                      lockedPts: lockedPts,
+                      discountPercent: discountPercent,
+                      discountAmount: discountAmount,
+                    ),
+
+                    _paymentSection(
+                      paidWithPoints: paidWithPoints,
+                      pointsSpent: pointsSpent,
+                      basePrice: price,
+                      discountAmount: discountAmount,
+                      totalToCollect: totalToCollect,
+                      lockedPts: lockedPts,
+                    ),
+
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF0F172A),
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                          elevation: 0,
+                        ),
+                        child: const Text(
+                          'Close',
+                          style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900, letterSpacing: 0.5),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _detailsHeader({
+    required String name,
+    required bool isWalkin,
+    required String status,
+    required String position,
+  }) {
+    final color = _statusColor(status);
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Row(
+        children: [
+          CircleAvatar(
+            radius: 26,
+            backgroundColor: color.withOpacity(0.12),
+            child: Icon(
+              isWalkin ? LucideIcons.userPlus : LucideIcons.user,
+              size: 24,
+              color: color,
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  name,
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w900,
+                    color: Color(0xFF0F172A),
+                    letterSpacing: -0.4,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: color.withOpacity(0.12),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(LucideIcons.ticket, size: 11, color: color),
+                          const SizedBox(width: 4),
+                          Text(
+                            'POS #$position',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w900,
+                              color: color,
+                              letterSpacing: 0.4,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: color,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        _statusLabel(status),
+                        style: const TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w900,
+                          color: Colors.white,
+                          letterSpacing: 0.6,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _detailsSection({
+    required String title,
+    required IconData icon,
+    required List<Widget> rows,
+  }) {
+    return Container(
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 14, color: const Color(0xFF0D9488)),
+              const SizedBox(width: 6),
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.8,
+                  color: Color(0xFF0D9488),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          ...rows,
+          const SizedBox(height: 4),
+        ],
+      ),
+    );
+  }
+
+  Widget _detailKv(String label, String value, {Color? valueColor, FontWeight? weight}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            flex: 4,
+            child: Text(
+              label,
+              style: const TextStyle(fontSize: 12, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+            ),
+          ),
+          Expanded(
+            flex: 6,
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: weight ?? FontWeight.w700,
+                color: valueColor ?? const Color(0xFF0F172A),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _loyaltySection({
+    required int? currentBalance,
+    required bool fetching,
+    required String? error,
+    required int lockedPts,
+    required double discountPercent,
+    required double discountAmount,
+  }) {
+    final balanceText = error != null
+        ? 'Unavailable'
+        : (fetching ? 'Loading…' : (currentBalance != null ? '$currentBalance pts' : '—'));
+
+    return _detailsSection(
+      title: 'LOYALTY',
+      icon: LucideIcons.gift,
+      rows: [
+        _detailKv('Available Balance', balanceText,
+          valueColor: error != null ? Colors.orange.shade700 : null),
+        if (lockedPts > 0) ...[
+          _detailKv('Customer Redemption', '$lockedPts pts'),
+          _detailKv('Discount', '${discountPercent.toStringAsFixed(0)}% (-₱${discountAmount.toStringAsFixed(2)})',
+            valueColor: const Color(0xFF0D9488)),
+        ] else
+          _detailKv('Customer Redemption', 'Not used',
+            valueColor: const Color(0xFF94A3B8), weight: FontWeight.w600),
+      ],
+    );
+  }
+
+  Widget _paymentSection({
+    required bool paidWithPoints,
+    required int pointsSpent,
+    required double basePrice,
+    required double discountAmount,
+    required double totalToCollect,
+    required int lockedPts,
+  }) {
+    if (paidWithPoints) {
+      return _detailsSection(
+        title: 'PAYMENT',
+        icon: LucideIcons.creditCard,
+        rows: [
+          _detailKv('Method', 'Pay with Points', valueColor: const Color(0xFF0D9488)),
+          _detailKv('Points Spent', '$pointsSpent pts'),
+          _detailKv('Total to Collect', '₱0.00', valueColor: const Color(0xFF0D9488)),
+        ],
+      );
+    }
+
+    return _detailsSection(
+      title: 'PAYMENT',
+      icon: LucideIcons.creditCard,
+      rows: [
+        _detailKv('Method', 'Cash'),
+        _detailKv('Base Price', '₱${basePrice.toStringAsFixed(2)}'),
+        if (lockedPts > 0)
+          _detailKv('Loyalty Discount', '-₱${discountAmount.toStringAsFixed(2)}',
+            valueColor: const Color(0xFF0D9488)),
+        _detailKv('Total to Collect', '₱${totalToCollect.toStringAsFixed(2)}',
+          valueColor: const Color(0xFF0D9488)),
+      ],
+    );
+  }
+
+  String _statusLabel(String s) {
+    switch (s) {
+      case 'waiting': return 'WAITING';
+      case 'called': return 'ON SITE';
+      case 'in_service': return 'IN SERVICE';
+      case 'served': return 'COMPLETED';
+      case 'abandoned': return 'NO SHOW';
+      default: return s.toUpperCase();
+    }
   }
 }
 

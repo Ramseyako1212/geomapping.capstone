@@ -150,10 +150,53 @@ router.post(
         return res.status(404).json({ error: 'Customer profile not found' });
       }
 
-      const { shop_id, service_id, scheduled_datetime, vehicle_type, plate_number, notes, payment_method } = req.body;
+      const {
+        shop_id,
+        service_id,
+        scheduled_datetime,
+        vehicle_type,
+        plate_number,
+        notes,
+        payment_method,
+        points_to_redeem: rawPointsToRedeem,
+      } = req.body;
 
       if (!shop_id || !service_id || !scheduled_datetime) {
         return res.status(400).json({ error: 'shop_id, service_id, and scheduled_datetime are required' });
+      }
+
+      // ── Customer-locked partial-discount redemption ─────────────────────
+      // Distinct from `payment_method='points'` (full pay-with-points). The
+      // value is stored on the appointment and consumed by owner-queue.ts
+      // when the wash transitions to "Service Complete". Points are NOT
+      // deducted here, so cancelled / no-show bookings never burn points.
+      let pointsToRedeemPartial = Number(rawPointsToRedeem ?? 0);
+      if (!Number.isFinite(pointsToRedeemPartial)) pointsToRedeemPartial = 0;
+      if (payment_method === 'points') {
+        // Conflict with full pay-with-points -> ignore the partial value.
+        pointsToRedeemPartial = 0;
+      } else if (pointsToRedeemPartial > 0) {
+        if (
+          !Number.isInteger(pointsToRedeemPartial) ||
+          pointsToRedeemPartial < 0 ||
+          pointsToRedeemPartial > 100 ||
+          pointsToRedeemPartial % 10 !== 0
+        ) {
+          return res.status(400).json({
+            error: 'points_to_redeem must be a non-negative multiple of 10 between 0 and 100',
+          });
+        }
+        const { data: balanceRow } = await supabase
+          .from('rewards')
+          .select('current_balance')
+          .eq('customer_id', customer_id)
+          .maybeSingle();
+        const currentBalance = Number(balanceRow?.current_balance ?? 0);
+        if (pointsToRedeemPartial > currentBalance) {
+          return res.status(400).json({
+            error: `Insufficient points. You chose ${pointsToRedeemPartial}, but only have ${currentBalance}.`,
+          });
+        }
       }
 
       // Validate the shop exists and is active
@@ -333,12 +376,15 @@ router.post(
           shop_id,
           service_id,
           scheduled_datetime: scheduledDate.toISOString(),
-          vehicle_type: vehicle_type?.trim() || null,
-          plate_number: plate_number?.trim() || null,
+          // BookingSchema enforces non-empty trimmed strings; the schema
+          // also uppercases plate_number for storage consistency.
+          vehicle_type: vehicle_type,
+          plate_number: plate_number,
           notes: notes ? `${notes.trim()} (${bookingLabel})` : bookingLabel,
           status: 'confirmed', // Changed from 'booked' to 'confirmed' for auto-accept
           payment_method: payment_method || 'cash',
-          points_spent: pointsToRedeem
+          points_spent: pointsToRedeem,
+          points_to_redeem: pointsToRedeemPartial,
         })
         .select(`
           appointment_id,
@@ -350,6 +396,7 @@ router.post(
           created_at,
           payment_method,
           points_spent,
+          points_to_redeem,
           shop_profiles ( shop_id, shop_name, shop_address, contact_number ),
           services ( service_id, service_name, price, estimated_duration_minutes )
         `)
@@ -422,8 +469,11 @@ router.get(
           notes,
           created_at,
           updated_at,
+          payment_method,
+          points_spent,
+          points_to_redeem,
           shop_profiles ( shop_id, shop_name, shop_address, contact_number, latitude, longitude ),
-          services ( service_id, service_name, price, estimated_duration_minutes ),
+          services ( service_id, service_name, price, estimated_duration_minutes, reward_points ),
           queue ( queue_id, queue_position, queue_status, joined_at )
         `)
         .eq('customer_id', customer_id)
@@ -457,7 +507,7 @@ router.get(
           if (queueId) {
             const { data } = await supabase
               .from('service_records')
-              .select('service_record_id, final_amount_paid, discount_amount, points_redeemed')
+              .select('service_record_id, final_amount_paid, discount_amount, points_redeemed, original_price, points_granted, service_end_time')
               .eq('queue_id', queueId)
               .maybeSingle();
             svcRec = data;
@@ -467,7 +517,7 @@ router.get(
           if (!svcRec) {
             const { data } = await supabase
               .from('service_records')
-              .select('service_record_id, final_amount_paid, discount_amount, points_redeemed')
+              .select('service_record_id, final_amount_paid, discount_amount, points_redeemed, original_price, points_granted, service_end_time')
               .eq('customer_id', customer_id)
               .eq('service_id', appt.services?.service_id)
               .order('service_end_time', { ascending: false })
@@ -483,6 +533,10 @@ router.get(
             appt.final_amount_paid = svcRec.final_amount_paid;
             appt.discount_amount = svcRec.discount_amount ?? 0;
             appt.points_redeemed = svcRec.points_redeemed ?? 0;
+            // Full Service Summary breakdown for the history card
+            appt.original_price = svcRec.original_price ?? appt.services?.price ?? null;
+            appt.points_granted = svcRec.points_granted ?? 0;
+            appt.service_end_time = svcRec.service_end_time ?? null;
 
             // Only check feedback linked directly to this service record.
             // No time-window fallback — that causes cross-booking false positives
@@ -663,13 +717,16 @@ router.get(
           notes,
           created_at,
           updated_at,
+          payment_method,
+          points_spent,
+          points_to_redeem,
           customer_profile (
             customer_id,
             full_name,
             contact_number,
             profile_image_url
           ),
-          services ( service_id, service_name, price, estimated_duration_minutes )
+          services ( service_id, service_name, price, estimated_duration_minutes, reward_points )
         `)
 
         .eq('shop_id', shop_id)
@@ -725,7 +782,7 @@ router.get(
           plate_number,
           vehicle_type,
           notes,
-          services ( service_id, service_name, price, estimated_duration_minutes )
+          services ( service_id, service_name, price, estimated_duration_minutes, reward_points )
         `)
         .eq('shop_id', shop_id)
         .in('status', ['completed', 'cancelled', 'no_show'])
@@ -755,7 +812,10 @@ router.get(
         new Date(b.scheduled_datetime).getTime() - new Date(a.scheduled_datetime).getTime()
       );
 
-      // Enrich appointment history with final_amount_paid / discount info from service_records
+      // Enrich appointment history with the full Service Summary breakdown
+      // (base price, discount, points redeemed, points granted, total paid).
+      // These are the same numbers the owner saw on the "Service Complete"
+      // confirmation dialog, persisted to service_records when the wash ended.
       for (const appt of history) {
         if ((appt as any).is_walkin) continue;
         const { data: queueEntry } = await supabase
@@ -768,13 +828,17 @@ router.get(
         if (queueEntry?.queue_id) {
           const { data: svcRec } = await supabase
             .from('service_records')
-            .select('final_amount_paid, discount_amount, points_redeemed')
+            .select('service_record_id, final_amount_paid, discount_amount, points_redeemed, original_price, points_granted, service_end_time')
             .eq('queue_id', queueEntry.queue_id)
             .maybeSingle();
           if (svcRec) {
+            (appt as any).service_record_id = svcRec.service_record_id;
             (appt as any).final_amount_paid = svcRec.final_amount_paid;
-            (appt as any).discount_amount = svcRec.discount_amount ?? 0;
-            (appt as any).points_redeemed = svcRec.points_redeemed ?? 0;
+            (appt as any).discount_amount   = svcRec.discount_amount ?? 0;
+            (appt as any).points_redeemed   = svcRec.points_redeemed ?? 0;
+            (appt as any).original_price    = svcRec.original_price ?? (appt as any).services?.price ?? null;
+            (appt as any).points_granted    = svcRec.points_granted ?? 0;
+            (appt as any).service_end_time  = svcRec.service_end_time ?? null;
           }
         }
       }
@@ -929,6 +993,167 @@ router.patch(
           }
         } catch (qErr) {
           console.error('Auto-queue insert error (non-fatal):', qErr);
+        }
+      }
+
+      // ── On Direct Completion: ensure a service_record + loyalty points ──
+      // The "Complete" button on the bookings list (BookingsManagement) flows
+      // through this PATCH. Without the queue's served handler, we lose the
+      // financial breakdown (discount / final amount) and never deduct/grant
+      // loyalty points — so the customer's history would be missing the
+      // Service Summary entirely. Mirror the served-handler logic here so
+      // both completion paths produce identical receipts.
+      if (status === 'completed' && existing.status !== 'completed') {
+        try {
+          const { data: apptFull } = await supabase
+            .from('appointments')
+            .select(`
+              appointment_id, customer_id, service_id, points_to_redeem,
+              services ( service_id, price, reward_points )
+            `)
+            .eq('appointment_id', appointment_id)
+            .single();
+
+          if (apptFull) {
+            const customerId = apptFull.customer_id as string | null;
+            const serviceId  = apptFull.service_id  as string | null;
+            const service: any = Array.isArray((apptFull as any).services)
+              ? (apptFull as any).services[0]
+              : (apptFull as any).services;
+
+            const originalPrice = Number(service?.price) || 0;
+            const servicePoints = Number(service?.reward_points) || 1;
+            let pointsRedeemed  = Number((apptFull as any).points_to_redeem) || 0;
+
+            const { data: shopSettings } = await supabase
+              .from('shop_profiles')
+              .select('grants_reward_points, accepts_point_redemption')
+              .eq('shop_id', shop_id)
+              .maybeSingle();
+
+            const pointsGranted = (shopSettings?.grants_reward_points === false) ? 0 : servicePoints;
+            let discountAmount  = 0;
+
+            // Lock-in the customer's redemption (10 pts = 1%, capped at 100 pts / 10%)
+            if (shopSettings?.accepts_point_redemption !== false && customerId && pointsRedeemed > 0) {
+              const { data: rewards } = await supabase
+                .from('rewards')
+                .select('current_balance')
+                .eq('customer_id', customerId)
+                .maybeSingle();
+              const balance = Number(rewards?.current_balance) || 0;
+              const finalRedeem = Math.min(balance, pointsRedeemed, 100);
+              discountAmount = originalPrice * (finalRedeem / 1000);
+              pointsRedeemed = finalRedeem;
+            } else {
+              pointsRedeemed = 0;
+            }
+            const finalPaid = Math.max(0, originalPrice - discountAmount);
+
+            // Re-use the latest queue entry (if any) so the service_record links
+            // back to the same wash and the Today/Productivity panels stay correct.
+            const { data: queueEntry } = await supabase
+              .from('queue')
+              .select('queue_id, queue_status, joined_at, employee_id, assigned_staff_ids')
+              .eq('appointment_id', appointment_id)
+              .order('joined_at', { ascending: false })
+              .limit(1)
+              .maybeSingle();
+
+            // Pick an employee to credit (primary → first on-site → any active)
+            let actualEmployeeId: string | null = (queueEntry as any)?.employee_id ?? null;
+            const assigned = (queueEntry as any)?.assigned_staff_ids;
+            if (!actualEmployeeId && Array.isArray(assigned) && assigned.length > 0) {
+              actualEmployeeId = String(assigned[0]);
+            }
+            if (!actualEmployeeId) {
+              const { data: anyEmp } = await supabase
+                .from('employees')
+                .select('employee_id')
+                .eq('shop_id', shop_id)
+                .eq('is_active', true)
+                .limit(1)
+                .maybeSingle();
+              actualEmployeeId = (anyEmp as any)?.employee_id ?? null;
+            }
+
+            // Idempotency: if the queue's served handler already created a
+            // service_record for this wash, don't insert a duplicate.
+            let svcRecordExists = false;
+            if (queueEntry?.queue_id) {
+              const { data: existingSvc } = await supabase
+                .from('service_records')
+                .select('service_record_id')
+                .eq('queue_id', queueEntry.queue_id)
+                .maybeSingle();
+              svcRecordExists = !!existingSvc;
+            }
+
+            if (!svcRecordExists && serviceId && actualEmployeeId) {
+              await supabase
+                .from('service_records')
+                .insert({
+                  queue_id: queueEntry?.queue_id ?? null,
+                  shop_id,
+                  customer_id: customerId,
+                  walkin_id: null,
+                  service_id: serviceId,
+                  employee_id: actualEmployeeId,
+                  service_start_time: queueEntry?.joined_at ?? new Date().toISOString(),
+                  service_end_time: new Date().toISOString(),
+                  final_status: 'completed',
+                  points_granted: pointsGranted,
+                  original_price: originalPrice,
+                  points_redeemed: pointsRedeemed,
+                  discount_amount: discountAmount,
+                  final_amount_paid: finalPaid,
+                });
+
+              // Sync the customer's reward balance (deduct redeemed, add granted)
+              if (customerId && (pointsRedeemed > 0 || pointsGranted > 0)) {
+                const { data: existingRewards } = await supabase
+                  .from('rewards')
+                  .select('reward_id, current_balance, total_points_earned, total_points_redeemed')
+                  .eq('customer_id', customerId)
+                  .maybeSingle();
+
+                if (existingRewards) {
+                  await supabase
+                    .from('rewards')
+                    .update({
+                      current_balance: Math.max(0,
+                        (existingRewards.current_balance ?? 0) - pointsRedeemed + pointsGranted),
+                      total_points_earned: (existingRewards.total_points_earned ?? 0) + pointsGranted,
+                      total_points_redeemed: (existingRewards.total_points_redeemed ?? 0) + pointsRedeemed,
+                      last_updated: new Date().toISOString(),
+                    })
+                    .eq('reward_id', existingRewards.reward_id);
+                } else if (pointsGranted > 0) {
+                  await supabase
+                    .from('rewards')
+                    .insert({
+                      customer_id: customerId,
+                      current_balance: pointsGranted,
+                      total_points_earned: pointsGranted,
+                      total_points_redeemed: 0,
+                    });
+                }
+              }
+            }
+
+            // Keep the queue entry consistent with the appointment terminal state.
+            if (queueEntry?.queue_id && queueEntry.queue_status !== 'served') {
+              await supabase
+                .from('queue')
+                .update({
+                  queue_status: 'served',
+                  left_queue_at: new Date().toISOString(),
+                })
+                .eq('queue_id', queueEntry.queue_id);
+            }
+          }
+        } catch (compErr) {
+          console.error('Direct completion enrichment error (non-fatal):', compErr);
         }
       }
 

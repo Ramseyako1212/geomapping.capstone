@@ -36,42 +36,97 @@ async function getOwnerShopId(user_id: string): Promise<string | null> {
   return shop?.shop_id ?? null;
 }
 
-// ── Helper: cleanup expired "called" entries ──
+const MAX_ASSIGNED_STAFF_PER_QUEUE = 5;
+
+/** Normalize and validate employee UUIDs against this shop's active staff. */
+async function validateAssignedStaffIds(
+  shop_id: string,
+  ids: unknown
+): Promise<{ ok: true; ids: string[] } | { ok: false; error: string }> {
+  if (ids === undefined || ids === null) {
+    return { ok: true, ids: [] };
+  }
+  if (!Array.isArray(ids)) {
+    return { ok: false, error: 'assigned_staff_ids must be an array of employee UUIDs' };
+  }
+  const raw = [...new Set(ids.map((x) => String(x).trim()).filter(Boolean))];
+  if (raw.length > MAX_ASSIGNED_STAFF_PER_QUEUE) {
+    return {
+      ok: false,
+      error: `At most ${MAX_ASSIGNED_STAFF_PER_QUEUE} staff members may be assigned per service`,
+    };
+  }
+  if (raw.length === 0) {
+    return { ok: true, ids: [] };
+  }
+  const { data: emps, error } = await supabase
+    .from('employees')
+    .select('employee_id')
+    .eq('shop_id', shop_id)
+    .eq('is_active', true)
+    .in('employee_id', raw);
+  if (error) return { ok: false, error: error.message };
+  const valid = new Set((emps ?? []).map((e: { employee_id: string }) => e.employee_id));
+  for (const id of raw) {
+    if (!valid.has(id)) {
+      return { ok: false, error: `Invalid or inactive employee for this shop: ${id}` };
+    }
+  }
+  return { ok: true, ids: raw };
+}
+
+function parseStaffIdsFromRow(row: { assigned_staff_ids?: unknown }): string[] {
+  const v = row.assigned_staff_ids;
+  if (Array.isArray(v)) return v.map(String);
+  if (typeof v === 'string') {
+    try {
+      const p = JSON.parse(v);
+      return Array.isArray(p) ? p.map(String) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+/** Attach `assigned_staff` (id, full_name, position) in queue order for each row. */
+async function enrichQueueAssignedStaff(shop_id: string, rows: any[] | null): Promise<void> {
+  if (!rows?.length) return;
+  for (const row of rows) {
+    const ids = parseStaffIdsFromRow(row);
+    row.assigned_staff = [];
+    if (!ids.length) continue;
+    const { data: emps, error } = await supabase
+      .from('employees')
+      .select('employee_id, full_name, position')
+      .eq('shop_id', shop_id)
+      .in('employee_id', ids);
+    if (error) {
+      console.warn('enrichQueueAssignedStaff:', error.message);
+      continue;
+    }
+    const byId = new Map((emps ?? []).map((e: any) => [e.employee_id, e]));
+    row.assigned_staff = ids.map((id) => byId.get(id)).filter(Boolean);
+  }
+}
+
+// ── Helper: cleanup expired queue entries ──
+//
+// NOTE: The previous implementation had a "called → grace period → abandoned"
+// cleanup that auto-marked any entry stuck in 'called' for 5+ minutes as a
+// no-show. That logic was removed when 'called' was repurposed to mean
+// "On Site" (customer is physically present at the shop). A customer who has
+// already arrived should NEVER be auto-abandoned just because the owner takes
+// a few extra minutes to start the wash.
+//
+// The remaining cleanup below ("ghost appointments") only handles
+// appointments that were never checked in at all — i.e. the customer never
+// showed up. That mechanism is correct and stays.
 async function cleanupExpiredQueueEntries(shop_id: string): Promise<void> {
   try {
     const now = new Date().toISOString();
-    
-    // 1. CLEANUP CALLED ENTRIES (GRACE PERIOD)
-    // Find called entries that have passed their grace period
-    const { data: expiredEntries } = await supabase
-      .from('queue')
-      .select('queue_id, appointment_id, walkin_id')
-      .eq('shop_id', shop_id)
-      .eq('queue_status', 'called')
-      .lt('grace_period_ends_at', now);
 
-    if (expiredEntries && expiredEntries.length > 0) {
-      const expiredIds = expiredEntries.map(e => e.queue_id);
-
-      // Mark queue entries as abandoned
-      await supabase
-        .from('queue')
-        .update({ queue_status: 'abandoned', left_queue_at: now })
-        .in('queue_id', expiredIds);
-
-      // Mark linked records as no_show
-      for (const entry of expiredEntries) {
-        if (entry.appointment_id) {
-          await supabase.from('appointments').update({ status: 'no_show', updated_at: now }).eq('appointment_id', entry.appointment_id);
-        }
-        if (entry.walkin_id) {
-          await supabase.from('walk_ins').update({ status: 'no_show' }).eq('walkin_id', entry.walkin_id);
-        }
-      }
-      console.log(`🧹 Cleaned up ${expiredIds.length} expired "called" entries for shop ${shop_id}`);
-    }
-
-    // 2. AUTO-CANCEL GHOST APPOINTMENTS
+    // AUTO-CANCEL GHOST APPOINTMENTS
     // Find upcoming appointments that are past their start time + 15 mins grace and NEVER CHECKED IN
     // Note: This logic assumes if they aren't in the 'queue' table, they haven't checked in.
     const fifteenMinsAgo = new Date(Date.now() - 15 * 60 * 1000).toISOString();
@@ -154,11 +209,17 @@ router.get(
             status,
             customer_id,
             service_id,
+            vehicle_type,
+            plate_number,
+            payment_method,
+            points_spent,
+            points_to_redeem,
+            notes,
             customer_profile (
               full_name,
               contact_number
             ),
-            services ( service_name, price, estimated_duration_minutes )
+            services ( service_name, price, estimated_duration_minutes, reward_points )
           ),
           walk_ins (
             walkin_id,
@@ -169,7 +230,7 @@ router.get(
             status,
             notes,
             service_id,
-            services ( service_name, price, estimated_duration_minutes )
+            services ( service_name, price, estimated_duration_minutes, reward_points )
           )
         `)
 
@@ -182,6 +243,8 @@ router.get(
 
       const { data, error } = await query;
       if (error) throw error;
+
+      await enrichQueueAssignedStaff(shop_id, data);
 
       // ── Also fetch PENDING appointments (booked status) ──────────────────
       const { data: pending, error: pendingErr } = await supabase
@@ -514,11 +577,82 @@ router.post(
 
 
 // ═══════════════════════════════════════════════════════════════════════════
+// PATCH /api/owner/queue/:queue_id/assigned-staff
+// Update on-site staff (up to 5 employees) while queue_status is 'called'.
+// Does not change queue_status.
+// ═══════════════════════════════════════════════════════════════════════════
+router.patch(
+  '/:queue_id/assigned-staff',
+  authMiddleware,
+  roleMiddleware(['owner']),
+  async (req: Request, res: Response) => {
+    try {
+      const shop_id = await getOwnerShopId(req.user!.user_id);
+      if (!shop_id) return res.status(404).json({ error: 'No approved shop found' });
+
+      const { queue_id } = req.params;
+      const { assigned_staff_ids } = req.body;
+
+      const { data: entry, error: fetchErr } = await supabase
+        .from('queue')
+        .select('*')
+        .eq('queue_id', queue_id)
+        .eq('shop_id', shop_id)
+        .maybeSingle();
+
+      if (fetchErr) throw fetchErr;
+      if (!entry) return res.status(404).json({ error: 'Queue entry not found' });
+      if (entry.queue_status !== 'called') {
+        return res.status(400).json({
+          error: 'Staff can only be assigned while the customer is On Site (called)',
+        });
+      }
+
+      const v = await validateAssignedStaffIds(shop_id, assigned_staff_ids);
+      if (!v.ok) return res.status(400).json({ error: v.error });
+
+      const { data: updated, error: updateErr } = await supabase
+        .from('queue')
+        .update({ assigned_staff_ids: v.ids })
+        .eq('queue_id', queue_id)
+        .select()
+        .single();
+
+      if (updateErr) throw updateErr;
+
+      await enrichQueueAssignedStaff(shop_id, [updated]);
+
+      res.json({ success: true, queue_entry: updated });
+    } catch (error: any) {
+      console.error('Update assigned staff error:', error);
+      res.status(500).json({ error: error.message || 'Failed to update assigned staff' });
+    }
+  }
+);
+
+
+// ═══════════════════════════════════════════════════════════════════════════
 // PATCH /api/owner/queue/:queue_id/status  — update queue entry status
-// Allowed transitions:
-//   waiting  → called
-//   called   → in_service | abandoned
-//   in_service → served | abandoned
+//
+// Status vocabulary (DB column: queue.queue_status):
+//   waiting     — customer is in the queue but hasn't arrived yet
+//   called      — "On Site": customer has physically arrived at the shop
+//   in_service  — wash has started
+//   served      — "Service Complete": wash is finished
+//   abandoned   — customer never showed up (set ONLY by the auto no-show
+//                 worker, never via this route)
+//
+// Allowed manual transitions (owner-driven via the mobile / web UI):
+//   waiting     → called (On Site) | in_service (skip On Site, go straight to wash)
+//   called      → in_service | served | waiting (undo)
+//   in_service  → served | called (undo)
+//
+// Optional body when transitioning to `called`:
+//   assigned_staff_ids: string[]  — up to 5 active employee UUIDs for this shop
+//
+// NOT allowed manually: 'abandoned'. No-shows are detected automatically by
+// the queue-worker (5-minute grace period after the scheduled appointment
+// time). See packages/backend/src/services/queue-worker.ts.
 // ═══════════════════════════════════════════════════════════════════════════
 router.patch(
   '/:queue_id/status',
@@ -530,15 +664,27 @@ router.patch(
       if (!shop_id) return res.status(404).json({ error: 'No approved shop found' });
 
       const { queue_id } = req.params;
-      const { queue_status, employee_id, points_to_redeem } = req.body;
+      // Note: `points_to_redeem` is intentionally NOT consumed from the body.
+      // The customer locks the redemption amount on the booking form, and we
+      // read it from `appointments.points_to_redeem` below at the `served`
+      // branch. Even if a stale client sends the field, it is ignored — the
+      // owner has no influence over the redemption amount.
+      const { queue_status, employee_id, assigned_staff_ids } = req.body;
 
       if (!queue_status) {
         return res.status(400).json({ error: 'queue_status is required' });
       }
 
-      const validStatuses = ['waiting', 'called', 'in_service', 'served', 'abandoned'];
+      // Manual API contract: only "On Site" / "In Service" / "Service Complete"
+      // (and the corresponding undo transitions) are allowed via this route.
+      // 'abandoned' is reachable ONLY through the auto no-show worker and is
+      // intentionally NOT accepted here.
+      const validStatuses = ['waiting', 'called', 'in_service', 'served'];
       if (!validStatuses.includes(queue_status)) {
-        return res.status(400).json({ error: `Invalid status. Must be one of: ${validStatuses.join(', ')}` });
+        return res.status(400).json({
+          error: `Invalid status. Must be one of: ${validStatuses.join(', ')}. ` +
+                 `Note: 'abandoned' is set automatically by the system, not manually.`,
+        });
       }
 
       // Fetch current entry
@@ -552,11 +698,11 @@ router.patch(
       if (fetchErr) throw fetchErr;
       if (!entry) return res.status(404).json({ error: 'Queue entry not found' });
 
-      // Validate transitions
+      // Validate transitions for the new "On Site / In Service / Service Complete" flow.
       const allowedTransitions: Record<string, string[]> = {
-        waiting: ['called', 'in_service', 'abandoned'],
-        called: ['waiting', 'in_service', 'abandoned'],
-        in_service: ['called', 'served', 'abandoned'],
+        waiting:    ['called', 'in_service'],            // mark On Site, or skip straight to In Service
+        called:     ['in_service', 'served', 'waiting'], // start wash, complete, or undo back to waiting
+        in_service: ['served', 'called'],                // complete wash, or undo to On Site
       };
 
       const allowed = allowedTransitions[entry.queue_status];
@@ -566,17 +712,32 @@ router.patch(
         });
       }
 
+      const onSiteStaffIds = parseStaffIdsFromRow(entry);
+      const effEmployeeForInService =
+        queue_status === 'in_service'
+          ? (employee_id || onSiteStaffIds[0] || null)
+          : null;
+
       const updates: any = { queue_status };
 
-      if (queue_status === 'served' || queue_status === 'abandoned') {
+      // Stamp left_queue_at only on terminal "Service Complete" transitions.
+      if (queue_status === 'served') {
         updates.left_queue_at = new Date().toISOString();
       }
-      if (queue_status === 'called') {
-        // Give a 5-minute grace period
-        const grace = new Date();
-        grace.setMinutes(grace.getMinutes() + 5);
-        updates.grace_period_ends_at = grace.toISOString();
+
+      // Persist on-site team when marking On Site, or clear when undoing to waiting.
+      if (queue_status === 'called' && Object.prototype.hasOwnProperty.call(req.body, 'assigned_staff_ids')) {
+        const v = await validateAssignedStaffIds(shop_id, assigned_staff_ids);
+        if (!v.ok) return res.status(400).json({ error: v.error });
+        updates.assigned_staff_ids = v.ids;
       }
+      if (queue_status === 'waiting' && entry.queue_status === 'called') {
+        updates.assigned_staff_ids = [];
+      }
+
+      // Note: we intentionally do NOT set grace_period_ends_at when transitioning
+      // to 'called'. With the new vocabulary, 'called' means "On Site" — the
+      // customer is physically present, so there is no grace timer to start.
 
       const { data: updated, error: updateErr } = await supabase
         .from('queue')
@@ -629,8 +790,8 @@ router.patch(
             const shopName = (appt?.shop_profiles as any)?.shop_name || 'The Car Wash';
             createNotification(
               userId,
-              'It\'s Your Turn! 📣',
-              `Please head to the service bay at ${shopName}. We are ready for you!`,
+              'You\'re Checked In! ✅',
+              `Welcome to ${shopName}! You\'ve been marked as on-site. Your service will start shortly.`,
               'queue'
             );
           }
@@ -706,33 +867,38 @@ router.patch(
       }
 
 
-      if (queue_status === 'in_service' && employee_id) {
-        // Save employee_id to queue entry so it's available when marking 'served'
+      if (queue_status === 'in_service' && effEmployeeForInService) {
+        // Save primary employee on queue for service_records / productivity
         await supabase
           .from('queue')
-          .update({ employee_id })
+          .update({ employee_id: effEmployeeForInService })
           .eq('queue_id', queue_id);
-        // Mark employee as busy with this task
+        // Mark primary employee as busy with this task
         await supabase
           .from('employees')
           .update({ assigned_task: queue_id })
-          .eq('employee_id', employee_id);
+          .eq('employee_id', effEmployeeForInService);
       }
 
       // If served, create a service record and grant reward points
       if (queue_status === 'served') {
-        // ── Resolve service_id and customer_id ───────────────────────────
+        // ── Resolve service_id, customer_id, and customer-locked redemption ──
         let resolvedServiceId: string | null = null;
         let resolvedCustomerId: string | null = null;
+        // Customer-driven redemption: the only source of truth is the
+        // appointment row, which the customer set on the booking form.
+        // Walk-ins (no appointment) cannot redeem.
+        let pointsRedeemed = 0;
 
         if (entry.appointment_id) {
           const { data: appt } = await supabase
             .from('appointments')
-            .select('service_id, customer_id')
+            .select('service_id, customer_id, points_to_redeem')
             .eq('appointment_id', entry.appointment_id)
             .single();
           resolvedServiceId = appt?.service_id ?? null;
           resolvedCustomerId = appt?.customer_id ?? null;
+          pointsRedeemed = Number(appt?.points_to_redeem) || 0;
         } else if (entry.walkin_id) {
           const { data: walkin } = await supabase
             .from('walk_ins')
@@ -747,7 +913,6 @@ router.patch(
         let pointsAmount = 0;
         let originalPrice = 0;
         let discountAmount = 0;
-        let pointsRedeemed = Number(points_to_redeem) || 0;
 
         if (resolvedServiceId) {
           const { data: serviceData } = await supabase
@@ -801,7 +966,9 @@ router.patch(
         // ── Create service record ─────────────────────────────────────────
         let serviceRecordId: string | null = null;
         // employee_id is stored on the queue entry when marking 'in_service'
-        let actualEmployeeId = employee_id || entry.employee_id || null;
+        // (primary = explicit body, else first on-site assignee from assigned_staff_ids)
+        let actualEmployeeId =
+          employee_id || (entry as any).employee_id || onSiteStaffIds[0] || null;
 
         // Fallback: use first active employee of shop if none tracked
         if (!actualEmployeeId) {
@@ -903,8 +1070,14 @@ router.patch(
         }
 
         // ── Update Employee Productivity ──────────────────────────────────
-        if (employee_id) {
-          updateEmployeeProductivity(employee_id);
+        const productivityIds = [...new Set([
+          ...((entry as any).employee_id ? [(entry as any).employee_id as string] : []),
+          ...onSiteStaffIds,
+        ])].filter(Boolean);
+        if (productivityIds.length) {
+          for (const eid of productivityIds) {
+            await updateEmployeeProductivity(eid);
+          }
         }
 
         // ── Customer Notifications ────────────────────────────────────────
@@ -962,6 +1135,8 @@ router.patch(
           .update({ assigned_task: null })
           .eq('assigned_task', queue_id);
       }
+
+      await enrichQueueAssignedStaff(shop_id, [updated]);
 
       res.json({ success: true, queue_entry: updated });
 

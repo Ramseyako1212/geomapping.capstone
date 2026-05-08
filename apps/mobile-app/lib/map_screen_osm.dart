@@ -1004,8 +1004,12 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                                   _buildRatingBar('😐', 'Fair', reviews.where((r) => r['emoji_rating'] == 'Fair').length, reviews.length, const Color(0xFFF59E0B)),
                                   _buildRatingBar('☹️', 'Poor', reviews.where((r) => r['emoji_rating'] == 'Poor').length, reviews.length, const Color(0xFFF97316)),
                                   _buildRatingBar('😡', 'Very Poor', reviews.where((r) => r['emoji_rating'] == 'Very Poor').length, reviews.length, const Color(0xFFEF4444)),
-                                  
+
                                   if (reviews.isNotEmpty) ...[
+                                    const SizedBox(height: 20),
+                                    const Text('SENTIMENT ANALYSIS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF94A3B8), letterSpacing: 1.2)),
+                                    const SizedBox(height: 12),
+                                    _buildSentimentSummary(reviews),
                                     const SizedBox(height: 20),
                                     const Text('RECENT REVIEWS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF94A3B8), letterSpacing: 1.2)),
                                     const SizedBox(height: 12),
@@ -1481,6 +1485,51 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
       default: return {'emoji': '✨', 'label': rating};
     }
 
+  }
+
+  Widget _buildSentimentSummary(List reviews) {
+    // Use backend sentiment_category when available; fall back to emoji_rating mapping
+    int positive = 0, neutral = 0, negative = 0;
+    for (final r in reviews) {
+      final cat = r['sentiment_category']?.toString();
+      if (cat != null) {
+        if (cat == 'positive' || cat == 'very_positive') positive++;
+        else if (cat == 'neutral') neutral++;
+        else negative++;
+      } else {
+        // fallback from emoji_rating
+        final emoji = r['emoji_rating']?.toString() ?? '';
+        if (emoji == 'Excellent' || emoji == 'Good') positive++;
+        else if (emoji == 'Fair') neutral++;
+        else negative++;
+      }
+    }
+    final total = reviews.length;
+
+    return Row(
+      children: [
+        Expanded(child: _sentimentPill('😊', 'Positive', positive, total, const Color(0xFF10B981), const Color(0xFFDDF4E6))),
+        const SizedBox(width: 8),
+        Expanded(child: _sentimentPill('😐', 'Neutral', neutral, total, const Color(0xFFF59E0B), const Color(0xFFFFF7ED))),
+        const SizedBox(width: 8),
+        Expanded(child: _sentimentPill('😠', 'Negative', negative, total, const Color(0xFFEF4444), const Color(0xFFFFEEEE))),
+      ],
+    );
+  }
+
+  Widget _sentimentPill(String emoji, String label, int count, int total, Color color, Color bg) {
+    final pct = total > 0 ? (count / total * 100).round() : 0;
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(14)),
+      child: Column(children: [
+        Text(emoji, style: const TextStyle(fontSize: 20)),
+        const SizedBox(height: 4),
+        Text('$count', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: color)),
+        Text(label, style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: color)),
+        Text('$pct%', style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8))),
+      ]),
+    );
   }
 
   Widget _buildReviewItem(Map<String, dynamic> review) {

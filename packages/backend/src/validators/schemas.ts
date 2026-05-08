@@ -62,10 +62,33 @@ export const UpdateShopLocationSchema = z.object({
 export const BookingSchema = z.object({
   shop_id: z.string().uuid(),
   service_id: z.string().uuid(),
-  vehicle_type: z.string().optional().nullable(),
-  plate_number: z.string().optional().nullable(),
+  // Vehicle info is REQUIRED so the owner can identify the car at the wash
+  // bay. Trim and enforce sane minimum lengths.
+  vehicle_type: z.preprocess(
+    (val) => (typeof val === 'string' ? val.trim() : val),
+    z.string()
+      .min(2, 'Vehicle type is required (e.g. Sedan, SUV)')
+      .max(40, 'Vehicle type is too long')
+  ),
+  plate_number: z.preprocess(
+    (val) => (typeof val === 'string' ? val.trim().toUpperCase() : val),
+    z.string()
+      .min(3, 'Plate number is required')
+      .max(15, 'Plate number is too long')
+  ),
   scheduled_datetime: z.string()
     .refine((s) => !isNaN(Date.parse(s)), { message: "Invalid date format, expected ISO 8601" })
     .refine((s) => new Date(s) > new Date(), { message: "Scheduled date must be in the future" }),
   payment_method: z.enum(['cash', 'points']).optional().default('cash'),
+  // Customer-locked partial-discount redemption (10 pts = 1%, max 100 pts = 10%).
+  // Must be a non-negative multiple of 10 ≤ 100. Server still enforces the
+  // balance check (must be ≤ rewards.current_balance for the customer).
+  points_to_redeem: z.preprocess(
+    (val) => (val === undefined || val === null || val === '' ? 0 : Number(val)),
+    z.number()
+      .int('points_to_redeem must be a whole number')
+      .min(0, 'points_to_redeem cannot be negative')
+      .max(100, 'points_to_redeem cannot exceed 100')
+      .refine((n) => n % 10 === 0, { message: 'points_to_redeem must be a multiple of 10' })
+  ).optional().default(0),
 });

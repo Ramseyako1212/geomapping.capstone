@@ -98,11 +98,30 @@ class OwnerDashboardService {
       _request('POST', '/owner/queue/checkin', body: {'appointment_id': appointmentId});
 
 
-  Future<Map<String, dynamic>> updateQueueStatus(String queueId, String status, {String? employeeId, int? pointsToRedeem}) =>
+  /// Update a queue entry's status.
+  ///
+  /// `pointsToRedeem` is kept on the signature for backwards compatibility,
+  /// but the backend now ignores it: the redemption amount is locked by the
+  /// customer on the booking form (`appointments.points_to_redeem`) and read
+  /// from there at the `served` transition. New callers should not pass it.
+  Future<Map<String, dynamic>> updateQueueStatus(
+    String queueId,
+    String status, {
+    String? employeeId,
+    @Deprecated('Customer-locked at booking; backend ignores this field.')
+    int? pointsToRedeem,
+    List<String>? assignedStaffIds,
+  }) =>
       _request('PATCH', '/owner/queue/$queueId/status', body: {
         'queue_status': status,
         if (employeeId != null) 'employee_id': employeeId,
-        if (pointsToRedeem != null) 'points_to_redeem': pointsToRedeem,
+        if (assignedStaffIds != null) 'assigned_staff_ids': assignedStaffIds,
+      });
+
+  /// Update on-site staff (max 5) while queue entry is `called` (On Site).
+  Future<Map<String, dynamic>> updateAssignedStaff(String queueId, List<String> employeeIds) =>
+      _request('PATCH', '/owner/queue/$queueId/assigned-staff', body: {
+        'assigned_staff_ids': employeeIds,
       });
 
   Future<Map<String, dynamic>> removeFromQueue(String queueId) =>
