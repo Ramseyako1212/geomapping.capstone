@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
 import '../customer/user_dashboard_screen.dart';
 import '../customer/bookings_screen.dart';
 import '../customer/loyalty_screen.dart';

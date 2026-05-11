@@ -6,11 +6,11 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  google_maps_flutter: ^2.5.3
+  # NOTE: google_maps_flutter, firebase_core, firebase_auth, cloud_firestore
+  # were unused in lib/ and dragged in web-incompatible code that broke
+  # `flutter build web`. Removed for the PWA build. Re-add only when actually
+  # used — and only with web-compatible versions.
   persistent_bottom_nav_bar: ^5.0.2
-  firebase_core: ^2.24.2
-  firebase_auth: ^4.15.3
-  cloud_firestore: ^4.13.2
   fl_chart: ^0.66.0
   lucide_icons: ^0.257.0
   flutter_map: ^8.3.0

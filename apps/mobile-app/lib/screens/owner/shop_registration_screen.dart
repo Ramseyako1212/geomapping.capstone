@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:image_picker/image_picker.dart';
@@ -55,7 +55,8 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
   }
 
   Future<void> _checkLostData() async {
-    if (!Platform.isAndroid) return;
+    // image_picker.retrieveLostData() is Android-only; safe no-op elsewhere.
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
     
     try {
       final LostDataResponse response = await _picker.retrieveLostData();

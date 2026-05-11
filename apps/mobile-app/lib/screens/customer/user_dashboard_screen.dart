@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:image_picker/image_picker.dart';
@@ -480,6 +480,7 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
   void _showEditProfileModal() {
     final nameCtrl = TextEditingController(text: _userName);
     XFile? pickedFile;
+    Uint8List? pickedBytes; // web-safe preview source
     bool isUploading = false;
 
     showModalBottomSheet(
@@ -507,10 +508,10 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                     CircleAvatar(
                       radius: 50,
                       backgroundColor: const Color(0xFFF1F5F9),
-                      backgroundImage: pickedFile != null 
-                        ? FileImage(File(pickedFile!.path)) as ImageProvider
-                        : (_photoUrl != null && _photoUrl!.isNotEmpty 
-                            ? NetworkImage(_photoUrl!) 
+                      backgroundImage: pickedBytes != null
+                        ? MemoryImage(pickedBytes!) as ImageProvider
+                        : (_photoUrl != null && _photoUrl!.isNotEmpty
+                            ? NetworkImage(_photoUrl!)
                             : null),
                       key: ValueKey(pickedFile?.path ?? _photoUrl),
                       child: (pickedFile == null && (_photoUrl == null || _photoUrl!.isEmpty))
@@ -529,7 +530,12 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                             // native Android crashes related to ExifInterface desugaring
                           );
                           if (image != null) {
-                            setModalState(() => pickedFile = image);
+                            // Pre-load bytes so the preview works on Web (no dart:io).
+                            final bytes = await image.readAsBytes();
+                            setModalState(() {
+                              pickedFile = image;
+                              pickedBytes = bytes;
+                            });
                           }
                         },
                         child: Container(

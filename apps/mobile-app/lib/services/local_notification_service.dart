@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:permission_handler/permission_handler.dart';
 
@@ -11,9 +12,14 @@ class LocalNotificationService {
   bool _initialized = false;
 
   Future<void> init() async {
+    // flutter_local_notifications + permission_handler have no web implementation.
+    // In-app banners/SnackBars are the user-feedback channel on PWA.
+    if (kIsWeb) {
+      _initialized = true;
+      return;
+    }
     if (_initialized) return;
 
-    // Request permissions
     await Permission.notification.request();
 
     const AndroidInitializationSettings initializationSettingsAndroid =
@@ -26,7 +32,6 @@ class LocalNotificationService {
     await flutterLocalNotificationsPlugin.initialize(
       settings: initializationSettings,
       onDidReceiveNotificationResponse: (NotificationResponse response) {
-        // Handle notification tap if needed
       },
     );
 
@@ -34,12 +39,14 @@ class LocalNotificationService {
   }
 
   Future<void> showNotification({required int id, required String title, required String body}) async {
+    if (kIsWeb) return;
+
     await init();
 
     const AndroidNotificationDetails androidPlatformChannelSpecifics =
         AndroidNotificationDetails(
-      'capstone_notifications', // channel id
-      'System Notifications', // channel name
+      'capstone_notifications',
+      'System Notifications',
       channelDescription: 'Notifications for bookings and shop updates',
       importance: Importance.max,
       priority: Priority.high,

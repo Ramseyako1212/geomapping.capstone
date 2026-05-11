@@ -1,11 +1,12 @@
 {
-    "name": "mobile_app_flutter",
-    "short_name": "mobile_app_flutter",
+    "name": "WashQueue",
+    "short_name": "WashQueue",
     "start_url": ".",
+    "scope": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#0F172A",
+    "theme_color": "#0D9488",
+    "description": "WashQueue — book a car wash, manage your queue, and run your shop from the web.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

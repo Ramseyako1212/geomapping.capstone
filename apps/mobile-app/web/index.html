@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
   <!--
     If you are serving your web app in a path other than the root, change the
@@ -18,21 +18,73 @@
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="A new Flutter project.">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="WashQueue — book a car wash, manage your queue, and run your shop from the web.">
+  <meta name="theme-color" content="#0D9488">
 
-  <!-- iOS meta tags & icons -->
+  <!-- iOS / iPadOS "Add to Home Screen" meta -->
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="mobile_app_flutter">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="WashQueue">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
 
-  <title>mobile_app_flutter</title>
+  <title>WashQueue</title>
   <link rel="manifest" href="manifest.json">
+
+  <style>
+    /* Initial splash so users don't see a blank white screen while Flutter loads */
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: #0F172A;
+      color: #FFFFFF;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    }
+    #initial-loader {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      background: #0F172A;
+      z-index: 9999;
+    }
+    #initial-loader .brand {
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: 2px;
+      color: #0D9488;
+    }
+    #initial-loader .sub {
+      font-size: 13px;
+      color: #94A3B8;
+    }
+    .spinner {
+      width: 28px;
+      height: 28px;
+      border: 3px solid rgba(13, 148, 136, 0.25);
+      border-top-color: #0D9488;
+      border-radius: 50%;
+      animation: spin 0.9s linear infinite;
+    }
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+  </style>
 </head>
 <body>
+  <div id="initial-loader">
+    <div class="brand">WASHQUEUE</div>
+    <div class="spinner"></div>
+    <div class="sub">Loading…</div>
+  </div>
   <!--
     You can customize the "flutter_bootstrap.js" script.
     This is useful to provide a custom configuration to the Flutter loader
@@ -42,5 +94,12 @@
     * https://docs.flutter.dev/platform-integration/web/initialization
   -->
   <script src="flutter_bootstrap.js" async></script>
+  <script>
+    // Remove the initial splash once Flutter is up.
+    window.addEventListener('flutter-first-frame', function () {
+      var loader = document.getElementById('initial-loader');
+      if (loader && loader.parentNode) loader.parentNode.removeChild(loader);
+    });
+  </script>
 </body>
 </html>
