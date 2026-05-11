@@ -8,13 +8,12 @@ import 'package:geolocator/geolocator.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'config/backend_config.dart';
 import 'package:flutter_compass/flutter_compass.dart';
 import 'screens/common/notification_screen.dart';
 import 'services/notification_service.dart';
 import 'services/local_notification_service.dart';
-import 'screens/common/notification_screen.dart';
-import 'services/notification_service.dart';
 import 'services/auth_service.dart';
 
 class _BackendShopMarker {
@@ -122,10 +121,24 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
   String _debugMessage = 'Initializing...';
   String _apiUrl = '';
   int _failCount = 0;
-  bool _isMapReady = false; // Flag to show loading overlay
   String _mapStyle = 'satellite'; // 'satellite' or 'street'
-  double _loadingProgress = 0.0;
-  Timer? _loadingTimer;
+  // Used to snap-on-first-fix only; subsequent location updates just refresh
+  // the marker without yanking the camera around.
+  bool _didInitialSnap = false;
+  // Throttle for camera-event setStates so panning/zooming doesn't rebuild
+  // the screen 60 times per second.
+  Timer? _camThrottle;
+  // Cached filtered marker lists so MarkerLayer doesn't re-filter on every
+  // camera event. Repopulated only when source lists or filters change.
+  List<Marker> _visibleMarkers = const [];
+  // Persisted last-known location keys (shared_preferences).
+  static const String _kLastLatPref = 'map_last_lat';
+  static const String _kLastLngPref = 'map_last_lng';
+  // The center used by FlutterMap on first build. Filled synchronously in
+  // initState from prefs (if available) so the map opens already framed on
+  // the user's previous location instead of a hard-coded default.
+  LatLng _initialCenter = const LatLng(10.3157, 122.9922);
+  double _initialZoom = 9.0;
   final NotificationService _notificationService = NotificationService();
   final AuthService _authService = AuthService();
   String? _userPhotoUrl;
@@ -177,48 +190,55 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
   @override
   void initState() {
     super.initState();
+    // Hydrate the map's initial center from the last persisted fix BEFORE
+    // FlutterMap is built. Reads SharedPreferences synchronously after the
+    // first frame; if it's already initialized in another part of the app
+    // the value lands before the user can perceive a jump.
+    _restoreLastLocation();
     _loadUserPhoto();
     _fetchMapData();
     _checkNotifications();
     _setupCompass();
-    
-    // Simulate premium loading progress
-    _loadingTimer = Timer.periodic(const Duration(milliseconds: 50), (timer) {
-      if (!mounted) {
-        timer.cancel();
-        return;
-      }
 
-      setState(() {
-        if (_loadingProgress < 1.0) {
-          _loadingProgress += 0.02; // Smoothly fill in ~2.5 seconds
-        } else {
-          _loadingTimer?.cancel();
-          Future.delayed(const Duration(milliseconds: 800), () {
-            if (mounted) {
-              setState(() {
-                _isMapReady = true;
-              });
-              // Give the map another 1.5 seconds to "settle" and render tiles 
-              // before auto-locating to prevent laggy jumps
-              Future.delayed(const Duration(milliseconds: 1500), () {
-                if (mounted) _startLocationTracking();
-              });
-            }
-          });
-        }
-      });
-    });
+    // Start GPS immediately — no fake loader, no artificial delays. The
+    // first fix triggers a single instant snap (see _startLocationTracking).
+    _startLocationTracking();
 
-    _syncTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+    // Background sync. 30s is plenty for shop list / notifications and
+    // halves the rebuild churn vs the previous 15s cadence.
+    _syncTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       _fetchMapData();
       _checkNotifications();
     });
-    
+
     _navigationAnimationController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 6), // Slower, more luxury glide
     );
+  }
+
+  Future<void> _restoreLastLocation() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final lat = prefs.getDouble(_kLastLatPref);
+      final lng = prefs.getDouble(_kLastLngPref);
+      if (lat == null || lng == null) return;
+      if (!lat.isFinite || !lng.isFinite) return;
+      if (!mounted) return;
+      // The map is already built with the default center; move it instantly
+      // to the cached location so the user opens the screen already framed
+      // on the area they last saw, with no animation.
+      _mapController.move(LatLng(lat, lng), 15.5);
+      setState(() {
+        _initialCenter = LatLng(lat, lng);
+        _initialZoom = 15.5;
+        // Pre-fill so the user marker can render immediately while the
+        // first real GPS fix is in-flight.
+        _currentLocation = LatLng(lat, lng);
+      });
+    } catch (_) {
+      // Pref read failure is non-fatal; fall back to default center.
+    }
   }
 
   void _setupCompass() {
@@ -233,7 +253,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
 
   @override
   void dispose() {
-    _loadingTimer?.cancel();
+    _camThrottle?.cancel();
     _syncTimer?.cancel();
     _navigationAnimationController?.dispose();
     _compassSubscription?.cancel();
@@ -249,22 +269,25 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
   }
 
   Future<void> _performMapSync() async {
+    // We collect everything we want to commit and call setState exactly
+    // ONCE at the end. The previous version did 4–5 setStates per sync
+    // which caused a perceptible jank pulse every 15s on the map.
+    String nextDebug = _debugMessage;
+    final List<_BackendShopMarker> shops = [];
+    final List<_AddOnLayerMarker> layers = [];
+    int nextFailCount = _failCount;
+    bool dataChanged = false;
+
     try {
       final shopsUrl = BackendConfig.getApiUrl(path: '/maps/shops');
       final layersUrl = BackendConfig.getApiUrl(path: '/maps/layers');
-      
+
       final token = await AuthService().getAuthToken();
       final headers = {
         'Content-Type': 'application/json',
         if (token != null) 'Authorization': 'Bearer $token',
       };
 
-      if (mounted) {
-        setState(() {
-          _apiUrl = shopsUrl;
-          _debugMessage = '🔄 Syncing: $shopsUrl';
-        });
-      }
       debugPrint('[Map] 🔄 Syncing shops from $shopsUrl');
 
       // 1. Fetch Shops
@@ -274,16 +297,13 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
       ).timeout(const Duration(seconds: 10));
 
       debugPrint('[Map] Shops response: ${shopResponse.statusCode}');
-      if (mounted) setState(() => _debugMessage = '📡 API Status: ${shopResponse.statusCode}');
 
       if (shopResponse.statusCode != 200) {
         debugPrint('[Map] ❌ Shops fetch failed (${shopResponse.statusCode}): ${shopResponse.body}');
-        if (mounted) {
-          setState(() => _debugMessage = '❌ HTTP ${shopResponse.statusCode}');
-        }
-        _failCount++;
+        nextDebug = '❌ HTTP ${shopResponse.statusCode}';
+        nextFailCount++;
       } else {
-        _failCount = 0;
+        nextFailCount = 0;
       }
 
       // 2. Fetch Layers
@@ -294,11 +314,10 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
 
       debugPrint('[Map] Layers response: ${layerResponse.statusCode}');
 
-      final List<_BackendShopMarker> shops = [];
       if (shopResponse.statusCode == 200) {
         final body = jsonDecode(shopResponse.body);
         final markers = (body['markers'] as List<dynamic>? ?? []);
-        
+
         debugPrint('[Map] Received ${markers.length} raw markers from backend');
 
         for (final s in markers) {
@@ -318,22 +337,17 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
             queueCapacity: s['queue_capacity'] ?? 0,
             shopPhotoUrl: s['shop_photo_url'],
             avgRating: s['avg_rating'] ?? 'Good',
-            isOpen: s['is_open'] ?? true, // Capture live status
+            isOpen: s['is_open'] ?? true,
             createdAt: s['created_at'] != null ? DateTime.parse(s['created_at']) : DateTime.now(),
             isSaved: s['is_saved'] ?? false,
           ));
         }
 
         debugPrint('[Map] ✅ Processed ${shops.length} valid carwash markers');
-        if (mounted) {
-          setState(() {
-            _debugMessage = '✅ ${shops.length} shops loaded';
-            _showCarWash = true;
-          });
-        }
+        nextDebug = '✅ ${shops.length} shops loaded';
+        dataChanged = true;
       }
 
-      final List<_AddOnLayerMarker> layers = [];
       if (layerResponse.statusCode == 200) {
         final body = jsonDecode(layerResponse.body);
         final markers = (body['markers'] as List<dynamic>? ?? []);
@@ -351,15 +365,25 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
             notes: item['notes']?.toString() ?? '',
           ));
         }
+        dataChanged = true;
       }
 
       if (!mounted) return;
       setState(() {
-        _shopMarkers.clear();
-        _shopMarkers.addAll(shops);
-        _layerMarkers.clear();
-        _layerMarkers.addAll(layers);
-        _failCount = 0;
+        _apiUrl = shopsUrl;
+        _debugMessage = nextDebug;
+        _failCount = nextFailCount;
+        if (dataChanged) {
+          _shopMarkers
+            ..clear()
+            ..addAll(shops);
+          _layerMarkers
+            ..clear()
+            ..addAll(layers);
+          // Source data changed — invalidate the memoized marker list.
+          _rebuildVisibleMarkers();
+        }
+        if (shops.isNotEmpty) _showCarWash = true;
       });
     } catch (e) {
       _failCount++;
@@ -370,6 +394,41 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
     } finally {
       _isSyncing = false;
     }
+  }
+
+  /// Re-derives `_visibleMarkers` from the source lists + the current
+  /// filter / toggle state. Called only when something that affects
+  /// marker membership changes — NOT on every camera pan.
+  void _rebuildVisibleMarkers() {
+    final List<Marker> next = [];
+
+    if (_showCarWash) {
+      for (final m in _shopMarkers) {
+        if (_activeFilter == 'Open now' && !m.isOpen) continue;
+        if (_activeFilter == 'New') {
+          final sevenDaysAgo = DateTime.now().subtract(const Duration(days: 7));
+          if (!m.createdAt.isAfter(sevenDaysAgo)) continue;
+        }
+        if (_activeFilter == 'Saved' && !m.isSaved) continue;
+        next.add(_buildShopMarker(m));
+      }
+    }
+
+    if (_showPeeStations) {
+      for (final l in _layerMarkers) {
+        if (l.type != 'public_restroom') continue;
+        next.add(_buildLayerMarker(l));
+      }
+    }
+
+    if (_showPisonet) {
+      for (final l in _layerMarkers) {
+        if (l.type != 'peso_vendo') continue;
+        next.add(_buildLayerMarker(l));
+      }
+    }
+
+    _visibleMarkers = next;
   }
 
 
@@ -514,13 +573,15 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
         point: LatLng(m.latitude, m.longitude),
         width: 12,
         height: 12,
-        child: GestureDetector(
-          onTap: () => _showShopPreview(context, m),
-          child: Container(
-            decoration: BoxDecoration(
-              color: m.loadColor,
-              shape: BoxShape.circle,
-              border: Border.all(color: Colors.white, width: 1.5),
+        child: RepaintBoundary(
+          child: GestureDetector(
+            onTap: () => _showShopPreview(context, m),
+            child: Container(
+              decoration: BoxDecoration(
+                color: m.loadColor,
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white, width: 1.5),
+              ),
             ),
           ),
         ),
@@ -531,17 +592,19 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
         point: LatLng(m.latitude, m.longitude),
         width: 44,
         height: 44,
-        child: GestureDetector(
-          onTap: () => _showShopPreview(context, m),
-          child: Container(
-            decoration: BoxDecoration(
-              color: Colors.white,
-              shape: BoxShape.circle,
-              border: Border.all(color: m.loadColor, width: 2.5),
-              boxShadow: [BoxShadow(color: m.loadColor.withOpacity(0.3), blurRadius: 10, spreadRadius: 1)],
+        child: RepaintBoundary(
+          child: GestureDetector(
+            onTap: () => _showShopPreview(context, m),
+            child: Container(
+              decoration: BoxDecoration(
+                color: Colors.white,
+                shape: BoxShape.circle,
+                border: Border.all(color: m.loadColor, width: 2.5),
+                boxShadow: [BoxShadow(color: m.loadColor.withOpacity(0.3), blurRadius: 10, spreadRadius: 1)],
+              ),
+              padding: const EdgeInsets.all(8),
+              child: Icon(LucideIcons.droplets, color: m.loadColor, size: 20),
             ),
-            padding: const EdgeInsets.all(8),
-            child: Icon(LucideIcons.droplets, color: m.loadColor, size: 20),
           ),
         ),
       );
@@ -551,7 +614,8 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
         point: LatLng(m.latitude, m.longitude),
         width: 140,
         height: 100,
-        child: GestureDetector(
+        child: RepaintBoundary(
+          child: GestureDetector(
           onTap: () => _showShopPreview(context, m),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -613,6 +677,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
             ],
           ),
         ),
+        ),
       );
     }
   }
@@ -627,13 +692,15 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
         point: LatLng(l.latitude, l.longitude),
         width: 10,
         height: 10,
-        child: GestureDetector(
-          onTap: () => _showLayerPreview(context, l),
-          child: Container(
-            decoration: BoxDecoration(
-              color: color.withOpacity(0.8),
-              shape: BoxShape.circle,
-              border: Border.all(color: Colors.white, width: 1),
+        child: RepaintBoundary(
+          child: GestureDetector(
+            onTap: () => _showLayerPreview(context, l),
+            child: Container(
+              decoration: BoxDecoration(
+                color: color.withOpacity(0.8),
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white, width: 1),
+              ),
             ),
           ),
         ),
@@ -643,17 +710,19 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
         point: LatLng(l.latitude, l.longitude),
         width: 44,
         height: 44,
-        child: GestureDetector(
-          onTap: () => _showLayerPreview(context, l),
-          child: Container(
-            decoration: BoxDecoration(
-              color: Colors.white,
-              shape: BoxShape.circle,
-              border: Border.all(color: color, width: 2.5),
-              boxShadow: [BoxShadow(color: color.withOpacity(0.3), blurRadius: 10, spreadRadius: 1)],
+        child: RepaintBoundary(
+          child: GestureDetector(
+            onTap: () => _showLayerPreview(context, l),
+            child: Container(
+              decoration: BoxDecoration(
+                color: Colors.white,
+                shape: BoxShape.circle,
+                border: Border.all(color: color, width: 2.5),
+                boxShadow: [BoxShadow(color: color.withOpacity(0.3), blurRadius: 10, spreadRadius: 1)],
+              ),
+              padding: const EdgeInsets.all(8),
+              child: Icon(l.iconData, color: color, size: 20),
             ),
-            padding: const EdgeInsets.all(8),
-            child: Icon(l.iconData, color: color, size: 20),
           ),
         ),
       );
@@ -662,7 +731,8 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
         point: LatLng(l.latitude, l.longitude),
         width: 130,
         height: 90,
-        child: GestureDetector(
+        child: RepaintBoundary(
+          child: GestureDetector(
           onTap: () => _showLayerPreview(context, l),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -694,6 +764,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
               ),
             ],
           ),
+        ),
         ),
       );
     }
@@ -732,36 +803,102 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
     _animatedMapMove(center, destZoom);
   }
 
+  /// Cinematic glide between two camera states. Used by the GPS FAB and the
+  /// route-fit helper. Kept short (1.8s) and softly curved so it feels
+  /// responsive instead of laggy — the previous 3s "fastLinearToSlowEaseIn"
+  /// felt sluggish on the open path.
   void _animatedMapMove(LatLng destLocation, double destZoom) {
     try {
       final latTween = Tween<double>(begin: _mapController.camera.center.latitude, end: destLocation.latitude);
       final lngTween = Tween<double>(begin: _mapController.camera.center.longitude, end: destLocation.longitude);
       final zoomTween = Tween<double>(begin: _mapController.camera.zoom, end: destZoom);
 
-    // Luxury Glide move (3000ms) to allow satellite tiles to render smoothly
-    final duration = const Duration(milliseconds: 3000);
-    final controller = AnimationController(duration: duration, vsync: this);
-    final Animation<double> animation = CurvedAnimation(parent: controller, curve: Curves.fastLinearToSlowEaseIn);
+      const duration = Duration(milliseconds: 1800);
+      final controller = AnimationController(duration: duration, vsync: this);
+      final Animation<double> animation =
+          CurvedAnimation(parent: controller, curve: Curves.easeInOutCubic);
 
-    controller.addListener(() {
-      _mapController.move(
-        LatLng(latTween.evaluate(animation), lngTween.evaluate(animation)),
-        zoomTween.evaluate(animation),
-      );
-    });
+      controller.addListener(() {
+        _mapController.move(
+          LatLng(latTween.evaluate(animation), lngTween.evaluate(animation)),
+          zoomTween.evaluate(animation),
+        );
+      });
 
-    animation.addStatusListener((status) {
-      if (status == AnimationStatus.completed) {
-        controller.dispose();
-      } else if (status == AnimationStatus.dismissed) {
-        controller.dispose();
-      }
-    });
+      animation.addStatusListener((status) {
+        if (status == AnimationStatus.completed ||
+            status == AnimationStatus.dismissed) {
+          controller.dispose();
+        }
+      });
 
-    controller.forward();
+      controller.forward();
     } catch (e) {
-      print('Could not animate map: $e');
+      debugPrint('Could not animate map: $e');
     }
+  }
+
+  /// Instant, animation-free recenter. Used on the **first** GPS fix and on
+  /// app open from a saved location — animating those paths is what made
+  /// the map feel laggy when it first appeared.
+  void _snapToLocation(LatLng dest, double zoom) {
+    if (!mounted) return;
+    _mapController.move(dest, zoom);
+  }
+
+  /// Map-event handler. Updates `_currentZoom` / `_currentRotation`
+  /// immediately (cheap field writes — these are read by the build code
+  /// for the compass button and marker scaling) but defers any `setState`
+  /// to a throttled timer. The previous version called `setState` via a
+  /// microtask on every map event, which forced the whole 400+ line
+  /// `build()` to re-run dozens of times per second while panning.
+  void _handleMapEvent(MapEvent event) {
+    if (event is! MapEventMove &&
+        event is! MapEventScrollWheelZoom &&
+        event is! MapEventRotate &&
+        event is! MapEventDoubleTapZoom &&
+        event is! MapEventFlingAnimation) {
+      return;
+    }
+
+    final newZoom = _mapController.camera.zoom;
+    final newRotation = _mapController.camera.rotation;
+    final prevZoom = _currentZoom;
+    final prevRotation = _currentRotation;
+
+    final zoomChanged = (newZoom - prevZoom).abs() > 0.05;
+    final rotChanged = (newRotation - prevRotation).abs() > 1.0;
+    if (!zoomChanged && !rotChanged) return;
+
+    _currentZoom = newZoom;
+    _currentRotation = newRotation;
+
+    // If zoom crossed a marker-bucket boundary, the dot/icon/badge variant
+    // changes — recompute the memoized list NOW (cheap) so the next paint
+    // shows the right size.
+    if (zoomChanged && _markerZoomBucket(prevZoom) != _markerZoomBucket(newZoom)) {
+      _rebuildVisibleMarkers();
+    }
+
+    // Coalesce setStates: one update at most every ~120ms while the user
+    // is interacting. The compass button needs setState to show/hide and
+    // the markers may have rebuilt above.
+    _camThrottle?.cancel();
+    _camThrottle = Timer(const Duration(milliseconds: 120), () {
+      if (!mounted) return;
+      setState(() {});
+    });
+  }
+
+  /// Maps a zoom level to a coarse bucket so we only rebuild markers when
+  /// the dot/icon/badge variant actually changes. Crossing 11.5, 12.5, and
+  /// 14.5 are the boundaries used inside `_buildShopMarker` /
+  /// `_buildLayerMarker`.
+  int _markerZoomBucket(double zoom) {
+    if (zoom < 11.5) return 0;
+    if (zoom < 12.5) return 1;
+    if (zoom < 14.5) return 2;
+    return 3;
   }
 
   Future<void> _startLocationTracking() async {
@@ -779,42 +916,67 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
 
     if (permission == LocationPermission.deniedForever) return;
 
+    // .high (~10m) is plenty for a customer-facing map and avoids the
+    // battery / rebuild churn of LocationAccuracy.best. distanceFilter
+    // bumped from 2m → 5m for the same reason.
     const settings = LocationSettings(
-      accuracy: LocationAccuracy.best,
-      distanceFilter: 2, // Update every 2 meters
+      accuracy: LocationAccuracy.high,
+      distanceFilter: 5,
     );
 
     _positionSubscription?.cancel();
-    _positionSubscription = Geolocator.getPositionStream(locationSettings: settings)
-        .listen((Position position) {
-      if (mounted) {
-        setState(() {
-          _currentLocation = LatLng(position.latitude, position.longitude);
-        });
-
-        // Update backend with current location
-        _syncLocationToBackend(position.latitude, position.longitude);
-      }
+    _positionSubscription =
+        Geolocator.getPositionStream(locationSettings: settings)
+            .listen((Position position) {
+      if (!mounted) return;
+      final fix = LatLng(position.latitude, position.longitude);
+      setState(() {
+        _currentLocation = fix;
+      });
+      _persistLastLocation(fix);
+      _syncLocationToBackend(position.latitude, position.longitude);
     });
 
-    // Also get initial position immediately
+    // Get an initial position fix immediately (faster than waiting for the
+    // stream's first emission). On the **first** fix we snap with no
+    // animation so the user sees themselves immediately on open. After
+    // that, the stream just updates the marker — the camera doesn't move
+    // unless the user explicitly taps the GPS button.
     try {
       final initialPosition = await Geolocator.getCurrentPosition(
-        desiredAccuracy: LocationAccuracy.best,
+        desiredAccuracy: LocationAccuracy.high,
       );
-      if (mounted) {
-        setState(() {
-          _currentLocation = LatLng(initialPosition.latitude, initialPosition.longitude);
-        });
-        _animatedMapMove(_currentLocation!, 15.5);
+      if (!mounted) return;
+      final fix = LatLng(initialPosition.latitude, initialPosition.longitude);
+      setState(() {
+        _currentLocation = fix;
+      });
+      _persistLastLocation(fix);
+      if (!_didInitialSnap) {
+        _didInitialSnap = true;
+        _snapToLocation(fix, 15.5);
       }
     } catch (e) {
       debugPrint('Error getting initial location: $e');
     }
   }
 
+  Future<void> _persistLastLocation(LatLng loc) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setDouble(_kLastLatPref, loc.latitude);
+      await prefs.setDouble(_kLastLngPref, loc.longitude);
+    } catch (_) {
+      // Persistence is best-effort.
+    }
+  }
+
   Future<void> _getCurrentLocation() async {
-    await _startLocationTracking();
+    // FAB tap path. We deliberately keep the smooth glide here — that's
+    // the soft animation the user explicitly asked to preserve.
+    if (_currentLocation == null) {
+      await _startLocationTracking();
+    }
     if (_currentLocation != null) {
       _animatedMapMove(_currentLocation!, 15.5);
     }
@@ -1627,50 +1789,45 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
             child: FlutterMap(
               mapController: _mapController,
               options: MapOptions(
-                initialCenter: const LatLng(10.3157, 122.9922),
-                initialZoom: 9.0,
+                // Hydrated synchronously from SharedPreferences in initState
+                // when a previous fix exists. On first-ever launch this falls
+                // back to the regional default.
+                initialCenter: _initialCenter,
+                initialZoom: _initialZoom,
                 minZoom: 2.0,
                 maxZoom: 18.0,
-                onMapEvent: (event) {
-                  if (event is MapEventMove || event is MapEventScrollWheelZoom || event is MapEventRotate) {
-                    final newZoom = _mapController.camera.zoom;
-                    final newRotation = _mapController.camera.rotation;
-                    
-                    // Throttled state update for better performance
-                    bool needsUpdate = false;
-                    if ((newZoom - _currentZoom).abs() > 0.05) { 
-                      _currentZoom = newZoom;
-                      needsUpdate = true;
-                    }
-                    if ((newRotation - _currentRotation).abs() > 1.0) { 
-                      _currentRotation = newRotation;
-                      needsUpdate = true;
-                    }
-                    
-                    if (needsUpdate && mounted) {
-                      // Use a microtask to ensure we don't call setState during a build
-                      Future.microtask(() {
-                        if (mounted) setState(() {});
-                      });
-                    }
-                  }
-                },
+                onMapEvent: _handleMapEvent,
                 interactionOptions: const InteractionOptions(
                   flags: InteractiveFlag.all,
                 ),
               ),
               children: [
                 TileLayer(
-                  urlTemplate: _mapStyle == 'satellite' 
+                  urlTemplate: _mapStyle == 'satellite'
                       ? 'https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}'
                       : 'https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
                   userAgentPackageName: 'com.example.mobile_app_flutter',
-                  tileDisplay: const TileDisplay.fadeIn(duration: Duration(milliseconds: 600)),
-                  keepBuffer: 6,
+                  // Snappy fade — 600ms felt visibly laggy when scrolling
+                  // a region that was already partially cached.
+                  tileDisplay: const TileDisplay.fadeIn(
+                    duration: Duration(milliseconds: 150),
+                  ),
+                  // 6 was overkill: kept too many off-screen tiles in the
+                  // raster cache and pushed memory + GPU work. 2 is the
+                  // flutter_map default and what Google/Shopee-feel maps
+                  // typically use.
+                  keepBuffer: 2,
+                  panBuffer: 1,
                   retinaMode: false,
-                  tileBuilder: (context, widget, tile) {
-                    return widget;
-                  },
+                  // Use flutter_map 8.2+'s built-in disk cache. Tiles
+                  // already viewed render instantly on next session.
+                  tileProvider: NetworkTileProvider(
+                    cachingProvider:
+                        BuiltInMapCachingProvider.getOrCreateInstance(
+                      maxCacheSize: 200 * 1024 * 1024, // 200 MB
+                      overrideFreshAge: const Duration(days: 14),
+                    ),
+                  ),
                 ),
 
                 // Base route line (static, soft)
@@ -1708,94 +1865,20 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                       ),
                     ],
                   ),
-                  RepaintBoundary(
-                    child: MarkerLayer(
-                      markers: [
-                        if (_showCarWash)
-                          ..._shopMarkers.where((m) {
-                            if (_activeFilter == 'All') return true;
-                            if (_activeFilter == 'Open now') return m.isOpen;
-                            if (_activeFilter == 'New') {
-                              final sevenDaysAgo = DateTime.now().subtract(const Duration(days: 7));
-                              return m.createdAt.isAfter(sevenDaysAgo);
-                            }
-                            if (_activeFilter == 'Saved') return m.isSaved;
-                            return true;
-                          }).map((m) => _buildShopMarker(m)),
-
-                        if (_showPeeStations)
-                          ..._layerMarkers.where((l) => l.type == 'public_restroom').map((l) => _buildLayerMarker(l)),
-
-                        if (_showPisonet)
-                          ..._layerMarkers.where((l) => l.type == 'peso_vendo').map((l) => _buildLayerMarker(l)),
-                      ],
-                      rotate: false,
-                    ),
+                RepaintBoundary(
+                  child: MarkerLayer(
+                    // Use the memoized list so panning/zooming doesn't
+                    // re-filter `_shopMarkers` and `_layerMarkers` 60×/sec.
+                    // The list is only rebuilt when source data, filters,
+                    // or zoom buckets change (see _handleMapEvent).
+                    markers: _visibleMarkers,
+                    rotate: false,
                   ),
+                ),
 
               ],
             ),
           ),
-
-          // 7. EXECUTIVE LOADING OVERLAY (Must be LAST in Stack to cover everything)
-          if (!_isMapReady)
-            Positioned.fill(
-              child: Container(
-                color: const Color(0xFF0F172A), // Solid Obsidian Black
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    // Minimalist Logo
-                    const Text(
-                      'WASHQUEUE',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 32,
-                        fontWeight: FontWeight.w100,
-                        letterSpacing: 8, // Fixed spacing
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Container(
-                      width: 40,
-                      height: 1,
-                      color: const Color(0xFF0D9488),
-                    ),
-                    const SizedBox(height: 60),
-                    
-                    // Razor-Thin Progress Line
-                    SizedBox(
-                      width: 200,
-                      child: Column(
-                        children: [
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(2),
-                            child: LinearProgressIndicator(
-                              value: _loadingProgress,
-                              minHeight: 2,
-                              backgroundColor: Colors.white.withOpacity(0.05),
-                              valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF0D9488)),
-                            ),
-                          ),
-                          const SizedBox(height: 16),
-                          Text(
-                            'ENCRYPTING MAP TILES...',
-                            style: TextStyle(
-                              color: Colors.white.withOpacity(0.2),
-                              fontSize: 9,
-                              fontWeight: FontWeight.w600,
-                              letterSpacing: 2,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-
-
 
           // Floating Top UI Overlay
           Positioned(
@@ -2091,7 +2174,10 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                       value: _showCarWash,
                       onChanged: (val) {
                         setModalState(() => _showCarWash = val);
-                        setState(() => _showCarWash = val);
+                        setState(() {
+                          _showCarWash = val;
+                          _rebuildVisibleMarkers();
+                        });
                       },
                     ),
                     _LayerToggle(
@@ -2101,7 +2187,10 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                       value: _showPeeStations,
                       onChanged: (val) {
                         setModalState(() => _showPeeStations = val);
-                        setState(() => _showPeeStations = val);
+                        setState(() {
+                          _showPeeStations = val;
+                          _rebuildVisibleMarkers();
+                        });
                       },
                     ),
                     _LayerToggle(
@@ -2111,7 +2200,10 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                       value: _showPisonet,
                       onChanged: (val) {
                         setModalState(() => _showPisonet = val);
-                        setState(() => _showPisonet = val);
+                        setState(() {
+                          _showPisonet = val;
+                          _rebuildVisibleMarkers();
+                        });
                       },
                     ),
                     const SizedBox(height: 24),

@@ -1,7 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ShieldCheck, CheckCircle2, XCircle, MapPin, Loader2, AlertCircle, ChevronRight, Activity, Zap, ExternalLink, FileText, Image as ImageIcon } from "lucide-react";
+import {
+  ShieldCheck, CheckCircle2, XCircle, MapPin, Loader2, AlertCircle,
+  ChevronRight, Activity, Zap, ExternalLink, FileText,
+  Image as ImageIcon, History as HistoryIcon, Search, Calendar,
+  ChevronDown, ChevronUp, RefreshCw, User as UserIcon
+} from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 
 type ApprovalItem = {
@@ -30,6 +35,11 @@ type ApprovalItem = {
   };
 };
 
+type HistoryItem = ApprovalItem & {
+  decided_at: string | null;
+  decided_by: { user_id: string; full_name: string | null; email: string | null } | null;
+};
+
 type ApprovalPayload = {
   success: boolean;
   stats: {
@@ -40,8 +50,28 @@ type ApprovalPayload = {
   approvals: ApprovalItem[];
 };
 
+type HistoryPayload = {
+  success: boolean;
+  total: number;
+  limit: number;
+  offset: number;
+  stats: { page_approved: number; page_rejected: number };
+  items: HistoryItem[];
+};
+
+const formatDate = (iso: string | null) => {
+  if (!iso) return "—";
+  return new Date(iso).toLocaleString(undefined, {
+    year: "numeric", month: "short", day: "numeric",
+    hour: "2-digit", minute: "2-digit",
+  });
+};
+
 export default function ApprovalsPage() {
   const { token } = useAuth();
+  const [activeTab, setActiveTab] = useState<"pending" | "history">("pending");
+
+  // Pending tab
   const [isLoading, setIsLoading] = useState(true);
   const [isMutating, setIsMutating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -49,55 +79,92 @@ export default function ApprovalsPage() {
   const [expandedDocs, setExpandedDocs] = useState<Record<string, boolean>>({});
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
 
-  const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api";
+  // History tab
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [history, setHistory] = useState<HistoryPayload | null>(null);
+  const [historyStatus, setHistoryStatus] = useState<"all" | "approved" | "rejected">("all");
+  const [historySearch, setHistorySearch] = useState("");
+  const [historyDateFrom, setHistoryDateFrom] = useState("");
+  const [historyDateTo, setHistoryDateTo] = useState("");
+  const [historyPage, setHistoryPage] = useState(0);
+  const [historyPageSize, setHistoryPageSize] = useState(25);
+  const [expandedRow, setExpandedRow] = useState<string | null>(null);
 
   const fetchApprovals = useCallback(async () => {
+    const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api";
     if (!token) return;
     setIsLoading(true);
     setError(null);
     try {
       const response = await fetch(`${API_URL}/admin/approvals?status=all`, {
         cache: "no-store",
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
+        headers: { Authorization: `Bearer ${token}` },
       });
       const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || "Data sync failed");
-      }
+      if (!response.ok) throw new Error(data.error || "Data sync failed");
       setPayload(data);
     } catch (err: any) {
       setError(err.message || "Network synchronization offline");
     } finally {
       setIsLoading(false);
     }
-  }, [token, API_URL]);
+  }, [token]);
 
-  useEffect(() => {
-    fetchApprovals();
-  }, [fetchApprovals]);
+  const fetchHistory = useCallback(async () => {
+    const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api";
+    if (!token) return;
+    setHistoryLoading(true);
+    setHistoryError(null);
+    try {
+      const params = new URLSearchParams();
+      params.set("status", historyStatus);
+      params.set("limit", String(historyPageSize));
+      params.set("offset", String(historyPage * historyPageSize));
+      if (historySearch.trim()) params.set("q", historySearch.trim());
+      if (historyDateFrom) params.set("date_from", new Date(historyDateFrom).toISOString());
+      if (historyDateTo) {
+        const end = new Date(historyDateTo);
+        end.setHours(23, 59, 59, 999);
+        params.set("date_to", end.toISOString());
+      }
+      const response = await fetch(`${API_URL}/admin/approvals/history?${params.toString()}`, {
+        cache: "no-store",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "History sync failed");
+      setHistory(data);
+    } catch (err: any) {
+      setHistoryError(err.message || "Failed to load history");
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, [token, historyStatus, historySearch, historyDateFrom, historyDateTo, historyPage, historyPageSize]);
 
-  const pendingApprovals = useMemo(() => {
-    return (payload?.approvals || []).filter((item) => item.status === "pending" || item.status === "under_review");
-  }, [payload]);
+  useEffect(() => { fetchApprovals(); }, [fetchApprovals]);
+  useEffect(() => { if (activeTab === "history") fetchHistory(); }, [activeTab, fetchHistory]);
+
+  const pendingApprovals = useMemo(
+    () => (payload?.approvals || []).filter(item => item.status === "pending" || item.status === "under_review"),
+    [payload]
+  );
 
   const handleDecision = async (pendingId: string, decision: "approve" | "reject") => {
+    const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api";
     try {
       setIsMutating(true);
       setError(null);
       const response = await fetch(`${API_URL}/admin/approvals/${pendingId}/${decision}`, {
         method: "POST",
-        headers: { 
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${token}`
-        },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({
           review_notes: decision === "approve" ? "Verified and authorized via Admin Command" : "Authorization rejected",
         }),
       });
       if (!response.ok) throw new Error(`Protocol ${decision} failed`);
       await fetchApprovals();
+      if (activeTab === "history") void fetchHistory();
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -112,6 +179,16 @@ export default function ApprovalsPage() {
     { label: "NETWORK UPTIME", value: "99.9%", icon: Zap, color: "text-teal-500" },
   ];
 
+  const totalHistoryPages = history ? Math.max(1, Math.ceil(history.total / historyPageSize)) : 1;
+
+  const clearHistoryFilters = () => {
+    setHistoryStatus("all");
+    setHistorySearch("");
+    setHistoryDateFrom("");
+    setHistoryDateTo("");
+    setHistoryPage(0);
+  };
+
   return (
     <div className="p-10 space-y-12 animate-in">
       {/* Page Heading */}
@@ -122,272 +199,368 @@ export default function ApprovalsPage() {
             <span className="text-[10px] font-black tracking-[0.4em] uppercase">Security Protocol Active</span>
           </div>
           <h1 className="text-5xl font-black italic tracking-tighter uppercase leading-none">Shop Approvals</h1>
-          <p className="text-white/40 text-xs font-bold tracking-widest uppercase">Validate and Initialize New Service Points</p>
+          <p className="text-white/40 text-xs font-bold tracking-widest uppercase">
+            Validate · Authorize · Audit
+          </p>
         </div>
       </div>
 
-      {error && (
-        <div className="glass-card bg-red-500/10 border-red-500/20 p-6 flex items-center gap-4 text-red-400">
-          <AlertCircle size={24} />
-          <div className="text-sm font-bold uppercase tracking-widest">{error}</div>
-        </div>
-      )}
+      {/* Tabs */}
+      <div className="flex items-center gap-2 border-b border-white/5">
+        <button
+          type="button"
+          onClick={() => setActiveTab("pending")}
+          className={`px-6 py-3 -mb-px border-b-2 text-[11px] font-black tracking-[0.25em] uppercase transition-all ${
+            activeTab === "pending"
+              ? "border-teal-400 text-teal-300"
+              : "border-transparent text-white/40 hover:text-white/70"
+          }`}
+        >
+          <span className="inline-flex items-center gap-2">
+            <Activity size={14} /> Pending Queue
+            {pendingApprovals.length > 0 && (
+              <span className="ml-1 px-2 py-0.5 rounded-full bg-teal-500 text-teal-950 text-[10px]">
+                {pendingApprovals.length}
+              </span>
+            )}
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("history")}
+          className={`px-6 py-3 -mb-px border-b-2 text-[11px] font-black tracking-[0.25em] uppercase transition-all ${
+            activeTab === "history"
+              ? "border-teal-400 text-teal-300"
+              : "border-transparent text-white/40 hover:text-white/70"
+          }`}
+        >
+          <span className="inline-flex items-center gap-2">
+            <HistoryIcon size={14} /> Decision History
+          </span>
+        </button>
+      </div>
 
-      {/* Stats Cluster */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8">
-        {statsMatrix.map((stat, i) => (
-          <div key={i} className="glass-card p-8 group hover:bg-white/5 transition-all">
-            <div className="flex items-center justify-between mb-8">
-              <div className="w-12 h-12 rounded-xl bg-white/5 flex items-center justify-center">
-                <stat.icon className={`w-6 h-6 ${stat.color}`} />
+      {/* PENDING TAB */}
+      {activeTab === "pending" && (
+        <>
+          {error && (
+            <div className="glass-card bg-red-500/10 border-red-500/20 p-6 flex items-center gap-4 text-red-400">
+              <AlertCircle size={24} />
+              <div className="text-sm font-bold uppercase tracking-widest">{error}</div>
+            </div>
+          )}
+
+          {/* Stats Cluster */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8">
+            {statsMatrix.map((stat, i) => (
+              <div key={i} className="glass-card p-8 group hover:bg-white/5 transition-all">
+                <div className="flex items-center justify-between mb-8">
+                  <div className="w-12 h-12 rounded-xl bg-white/5 flex items-center justify-center">
+                    <stat.icon className={`w-6 h-6 ${stat.color}`} />
+                  </div>
+                  <span className="text-[9px] font-black text-white/20 tracking-widest uppercase">REAL-TIME</span>
+                </div>
+                <div className="text-4xl font-black tracking-tighter mb-1 leading-none">{stat.value}</div>
+                <div className="text-[10px] font-black text-white/30 tracking-[0.2em] uppercase">{stat.label}</div>
               </div>
-              <span className="text-[9px] font-black text-white/20 tracking-widest uppercase">REAL-TIME</span>
-            </div>
-            <div className="text-4xl font-black tracking-tighter mb-1 leading-none">{stat.value}</div>
-            <div className="text-[10px] font-black text-white/30 tracking-[0.2em] uppercase">{stat.label}</div>
+            ))}
           </div>
-        ))}
-      </div>
 
-      {/* Main Approval Queue */}
-      <div className="space-y-6">
-        <h2 className="text-[10px] font-black text-white/30 tracking-[0.4em] uppercase pl-2">Pending Authorization Queue</h2>
-        
-        <div className="glass-card overflow-hidden">
-          {isLoading ? (
-            <div className="p-24 flex flex-col items-center justify-center gap-6">
-              <Loader2 className="w-12 h-12 animate-spin text-teal-500" />
-              <span className="text-[10px] font-black tracking-[0.3em] uppercase opacity-40">Syncing Matrix...</span>
-            </div>
-          ) : pendingApprovals.length === 0 ? (
-            <div className="p-24 text-center space-y-4 opacity-40">
-              <CheckCircle2 size={64} className="mx-auto text-teal-500/50" />
-              <div className="text-[10px] font-black tracking-[0.4em] uppercase">Queue Fully Authorized</div>
-            </div>
-          ) : (
-            <div className="divide-y divide-white/5">
-              {pendingApprovals.map((req) => (
-                <div key={req.pending_id} className="p-8 hover:bg-white/5 transition-all group">
-                    <div className="flex flex-col xl:flex-row xl:items-start justify-between gap-10">
-                      <div className="space-y-8 flex-1">
-                        {/* Header Info */}
-                        <div>
-                          <h3 className="text-3xl font-black italic tracking-tighter uppercase mb-3 group-hover:text-teal-400 transition-colors">
-                            {req.shop.shop_name}
-                          </h3>
-                          <div className="flex flex-wrap gap-2">
-                            <span className="px-3 py-1 bg-white/5 border border-white/5 rounded-lg text-[9px] font-black tracking-widest uppercase">
-                              ID: {req.pending_id.substring(0, 8)}
-                            </span>
-                            <span className="px-3 py-1 bg-teal-500 text-white rounded-lg text-[9px] font-black tracking-widest uppercase">
-                              {req.owner.full_name}
-                            </span>
-                          </div>
-                        </div>
+          {/* Main Approval Queue */}
+          <div className="space-y-6">
+            <h2 className="text-[10px] font-black text-white/30 tracking-[0.4em] uppercase pl-2">
+              Pending Authorization Queue
+            </h2>
 
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                          {/* Contact Info */}
-                          <div className="space-y-2">
-                            <div className="text-[9px] font-black text-white/20 uppercase tracking-widest">Communication Channel</div>
-                            <div className="text-sm font-bold text-white/80">{req.owner.email}</div>
-                            <div className="text-[10px] font-black text-teal-500/60 uppercase">{req.owner.contact_number}</div>
-                          </div>
-
-                          {/* Location Info */}
-                          <div className="space-y-2">
-                            <div className="text-[9px] font-black text-white/20 uppercase tracking-widest">Node Location</div>
-                            <div className="text-sm font-bold text-white/80 truncate">{req.shop.shop_address}</div>
-                            <a
-                              href={`https://www.google.com/maps?q=${req.shop.latitude},${req.shop.longitude}`}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-2 text-[10px] font-black text-teal-400 hover:text-teal-300 transition-colors uppercase tracking-widest mt-1"
-                            >
-                              <MapPin size={12} />
-                              Verify Map Coordinates
-                              <ExternalLink size={10} />
-                            </a>
-                          </div>
-                        </div>
-
-                        {/* Document Verification Section — Collapsible */}
-                        <div className="pt-4 border-t border-white/5">
-                          <button
-                            onClick={() => setExpandedDocs(prev => ({ ...prev, [req.pending_id]: !prev[req.pending_id] }))}
-                            className="w-full flex items-center justify-between py-2 group cursor-pointer"
-                          >
-                            <div className="flex items-center gap-2">
-                              <FileText size={14} className="text-white/30" />
-                              <span className="text-[10px] font-black text-white/30 uppercase tracking-widest group-hover:text-white/50 transition-colors">Verification Documents</span>
-                              <span className="text-[9px] text-teal-400/60 font-medium">({[req.shop.shop_photo_url, req.shop.business_permit_url, req.shop.personal_id_front_url, req.shop.personal_id_back_url].filter(Boolean).length}/4)</span>
+            <div className="glass-card overflow-hidden">
+              {isLoading ? (
+                <div className="p-24 flex flex-col items-center justify-center gap-6">
+                  <Loader2 className="w-12 h-12 animate-spin text-teal-500" />
+                  <span className="text-[10px] font-black tracking-[0.3em] uppercase opacity-40">Syncing Matrix...</span>
+                </div>
+              ) : pendingApprovals.length === 0 ? (
+                <div className="p-24 text-center space-y-4 opacity-40">
+                  <CheckCircle2 size={64} className="mx-auto text-teal-500/50" />
+                  <div className="text-[10px] font-black tracking-[0.4em] uppercase">Queue Fully Authorized</div>
+                </div>
+              ) : (
+                <div className="divide-y divide-white/5">
+                  {pendingApprovals.map((req) => (
+                    <div key={req.pending_id} className="p-8 hover:bg-white/5 transition-all group">
+                      <div className="flex flex-col xl:flex-row xl:items-start justify-between gap-10">
+                        <div className="space-y-8 flex-1">
+                          <div>
+                            <h3 className="text-3xl font-black italic tracking-tighter uppercase mb-3 group-hover:text-teal-400 transition-colors">
+                              {req.shop.shop_name}
+                            </h3>
+                            <div className="flex flex-wrap gap-2">
+                              <span className="px-3 py-1 bg-white/5 border border-white/5 rounded-lg text-[9px] font-black tracking-widest uppercase">
+                                ID: {req.pending_id.substring(0, 8)}
+                              </span>
+                              <span className="px-3 py-1 bg-teal-500 text-white rounded-lg text-[9px] font-black tracking-widest uppercase">
+                                {req.owner.full_name}
+                              </span>
                             </div>
-                            <ChevronRight 
-                              size={14} 
-                              className={`text-white/20 transition-transform duration-300 ${expandedDocs[req.pending_id] ? 'rotate-90' : ''}`} 
-                            />
-                          </button>
-                          <div 
-                            className={`grid transition-all duration-300 ease-in-out ${expandedDocs[req.pending_id] ? 'grid-rows-[1fr] opacity-100 mt-3' : 'grid-rows-[0fr] opacity-0'}`}
-                          >
-                            <div className="overflow-hidden">
-                              <div className="max-w-2xl mx-auto">
-                                <div className="grid grid-cols-2 gap-4">
-                                  {/* Shop Photo */}
-                                  <div className="p-3 bg-white/5 rounded-xl border border-white/5 group/doc">
-                                    <div className="flex items-center gap-1.5 text-white/40 mb-3">
-                                      <ImageIcon size={12} />
-                                      <span className="text-[9px] font-black uppercase tracking-widest">Shop Photo</span>
-                                    </div>
-                                    {req.shop.shop_photo_url ? (
-                                      <div 
-                                        onClick={() => setSelectedImage(req.shop.shop_photo_url)}
-                                        className="relative aspect-square w-full rounded-lg overflow-hidden bg-black/20 border border-white/5 cursor-zoom-in group-hover/doc:border-teal-500/30 transition-all"
-                                      >
-                                        <img 
-                                          src={req.shop.shop_photo_url} 
-                                          alt="Shop" 
-                                          className="w-full h-full object-cover opacity-80 group-hover/doc:opacity-100 transition-opacity" 
-                                        />
-                                        <div className="absolute inset-0 bg-teal-500/5 opacity-0 group-hover/doc:opacity-100 transition-opacity" />
-                                      </div>
-                                    ) : (
-                                      <div className="aspect-square w-full rounded-lg bg-black/20 border border-white/5 flex items-center justify-center">
-                                        <span className="text-[10px] text-white/20 italic">No photo</span>
-                                      </div>
-                                    )}
-                                  </div>
+                          </div>
 
-                                  {/* Business Permit */}
-                                  <div className="p-3 bg-white/5 rounded-xl border border-white/5 group/doc">
-                                    <div className="flex items-center gap-1.5 text-white/40 mb-3">
-                                      <FileText size={12} />
-                                      <span className="text-[9px] font-black uppercase tracking-widest">Permit</span>
-                                    </div>
-                                    {req.shop.business_permit_url ? (
-                                      <div 
-                                        onClick={() => setSelectedImage(req.shop.business_permit_url)}
-                                        className="relative aspect-square w-full rounded-lg overflow-hidden bg-black/20 border border-white/5 cursor-zoom-in group-hover/doc:border-teal-500/30 transition-all"
-                                      >
-                                        <img 
-                                          src={req.shop.business_permit_url} 
-                                          alt="Permit" 
-                                          className="w-full h-full object-cover opacity-80 group-hover/doc:opacity-100 transition-opacity" 
-                                        />
-                                        <div className="absolute inset-0 bg-teal-500/5 opacity-0 group-hover/doc:opacity-100 transition-opacity" />
-                                      </div>
-                                    ) : (
-                                      <div className="aspect-square w-full rounded-lg bg-black/20 border border-white/5 flex items-center justify-center">
-                                        <span className="text-[10px] text-red-400 italic font-bold">Missing</span>
-                                      </div>
-                                    )}
-                                  </div>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                            <div className="space-y-2">
+                              <div className="text-[9px] font-black text-white/20 uppercase tracking-widest">Communication Channel</div>
+                              <div className="text-sm font-bold text-white/80">{req.owner.email}</div>
+                              <div className="text-[10px] font-black text-teal-500/60 uppercase">{req.owner.contact_number}</div>
+                            </div>
+                            <div className="space-y-2">
+                              <div className="text-[9px] font-black text-white/20 uppercase tracking-widest">Node Location</div>
+                              <div className="text-sm font-bold text-white/80 truncate">{req.shop.shop_address}</div>
+                              <a
+                                href={`https://www.google.com/maps?q=${req.shop.latitude},${req.shop.longitude}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-2 text-[10px] font-black text-teal-400 hover:text-teal-300 transition-colors uppercase tracking-widest mt-1"
+                              >
+                                <MapPin size={12} />
+                                Verify Map Coordinates
+                                <ExternalLink size={10} />
+                              </a>
+                            </div>
+                          </div>
 
-                                  {/* ID Front */}
-                                  <div className="p-3 bg-white/5 rounded-xl border border-white/5 group/doc">
-                                    <div className="flex items-center gap-1.5 text-white/40 mb-3">
-                                      <ImageIcon size={12} />
-                                      <span className="text-[9px] font-black uppercase tracking-widest truncate">{req.shop.personal_id_type || 'ID'} (F)</span>
-                                    </div>
-                                    {req.shop.personal_id_front_url ? (
-                                      <div 
-                                        onClick={() => setSelectedImage(req.shop.personal_id_front_url)}
-                                        className="relative aspect-square w-full rounded-lg overflow-hidden bg-black/20 border border-white/5 cursor-zoom-in group-hover/doc:border-teal-500/30 transition-all"
-                                      >
-                                        <img 
-                                          src={req.shop.personal_id_front_url} 
-                                          alt="ID Front" 
-                                          className="w-full h-full object-cover opacity-80 group-hover/doc:opacity-100 transition-opacity" 
-                                        />
-                                        <div className="absolute inset-0 bg-teal-500/5 opacity-0 group-hover/doc:opacity-100 transition-opacity" />
-                                      </div>
-                                    ) : (
-                                      <div className="aspect-square w-full rounded-lg bg-black/20 border border-white/5 flex items-center justify-center">
-                                        <span className="text-[10px] text-red-400 italic font-bold">Missing</span>
-                                      </div>
-                                    )}
-                                  </div>
-
-                                  {/* ID Back */}
-                                  <div className="p-3 bg-white/5 rounded-xl border border-white/5 group/doc">
-                                    <div className="flex items-center gap-1.5 text-white/40 mb-3">
-                                      <ImageIcon size={12} />
-                                      <span className="text-[9px] font-black uppercase tracking-widest truncate">{req.shop.personal_id_type || 'ID'} (B)</span>
-                                    </div>
-                                    {req.shop.personal_id_back_url ? (
-                                      <div 
-                                        onClick={() => setSelectedImage(req.shop.personal_id_back_url)}
-                                        className="relative aspect-square w-full rounded-lg overflow-hidden bg-black/20 border border-white/5 cursor-zoom-in group-hover/doc:border-teal-500/30 transition-all"
-                                      >
-                                        <img 
-                                          src={req.shop.personal_id_back_url} 
-                                          alt="ID Back" 
-                                          className="w-full h-full object-cover opacity-80 group-hover/doc:opacity-100 transition-opacity" 
-                                        />
-                                        <div className="absolute inset-0 bg-teal-500/5 opacity-0 group-hover/doc:opacity-100 transition-opacity" />
-                                      </div>
-                                    ) : (
-                                      <div className="aspect-square w-full rounded-lg bg-black/20 border border-white/5 flex items-center justify-center">
-                                        <span className="text-[10px] text-red-400 italic font-bold">Missing</span>
-                                      </div>
-                                    )}
-                                  </div>
+                          <div className="pt-4 border-t border-white/5">
+                            <button
+                              onClick={() => setExpandedDocs(prev => ({ ...prev, [req.pending_id]: !prev[req.pending_id] }))}
+                              className="w-full flex items-center justify-between py-2 group cursor-pointer"
+                            >
+                              <div className="flex items-center gap-2">
+                                <FileText size={14} className="text-white/30" />
+                                <span className="text-[10px] font-black text-white/30 uppercase tracking-widest group-hover:text-white/50 transition-colors">Verification Documents</span>
+                                <span className="text-[9px] text-teal-400/60 font-medium">
+                                  ({[req.shop.shop_photo_url, req.shop.business_permit_url, req.shop.personal_id_front_url, req.shop.personal_id_back_url].filter(Boolean).length}/4)
+                                </span>
+                              </div>
+                              <ChevronRight
+                                size={14}
+                                className={`text-white/20 transition-transform duration-300 ${expandedDocs[req.pending_id] ? "rotate-90" : ""}`}
+                              />
+                            </button>
+                            <div
+                              className={`grid transition-all duration-300 ease-in-out ${expandedDocs[req.pending_id] ? "grid-rows-[1fr] opacity-100 mt-3" : "grid-rows-[0fr] opacity-0"}`}
+                            >
+                              <div className="overflow-hidden">
+                                <div className="max-w-2xl mx-auto">
+                                  <DocsGrid req={req} setSelectedImage={setSelectedImage} />
                                 </div>
                               </div>
                             </div>
                           </div>
                         </div>
-                      </div>
 
-                      <div className="flex flex-row xl:flex-col gap-3 justify-end mt-4 xl:mt-0 border-t xl:border-t-0 border-white/5 pt-6 xl:pt-0">
-                        <button
-                          disabled={isMutating}
-                          onClick={() => handleDecision(req.pending_id, "approve")}
-                          className="flex-1 xl:flex-none w-auto xl:w-20 h-16 xl:h-20 rounded-2xl xl:rounded-[32px] bg-white text-[#065F46] flex items-center justify-center hover:scale-105 xl:hover:scale-110 active:scale-95 transition-all shadow-xl shadow-teal-500/20 disabled:opacity-50"
-                          title="Authorize Node"
-                        >
-                          {isMutating ? <Loader2 className="w-8 h-8 animate-spin" /> : <CheckCircle2 size={32} />}
-                          <span className="xl:hidden ml-2 font-bold uppercase tracking-wider">Approve</span>
-                        </button>
-                        <button
-                          disabled={isMutating}
-                          onClick={() => handleDecision(req.pending_id, "reject")}
-                          className="flex-1 xl:flex-none w-auto xl:w-20 h-16 xl:h-20 rounded-2xl xl:rounded-[32px] bg-white/5 border border-white/10 text-white/40 flex items-center justify-center hover:bg-red-500/20 hover:text-red-400 transition-all active:scale-95 disabled:opacity-50"
-                          title="Reject Access"
-                        >
-                          <XCircle size={32} />
-                          <span className="xl:hidden ml-2 font-bold uppercase tracking-wider">Reject</span>
-                        </button>
+                        <div className="flex flex-row xl:flex-col gap-3 justify-end mt-4 xl:mt-0 border-t xl:border-t-0 border-white/5 pt-6 xl:pt-0">
+                          <button
+                            disabled={isMutating}
+                            onClick={() => handleDecision(req.pending_id, "approve")}
+                            className="flex-1 xl:flex-none w-auto xl:w-20 h-16 xl:h-20 rounded-2xl xl:rounded-[32px] bg-white text-[#065F46] flex items-center justify-center hover:scale-105 xl:hover:scale-110 active:scale-95 transition-all shadow-xl shadow-teal-500/20 disabled:opacity-50"
+                            title="Authorize Node"
+                          >
+                            {isMutating ? <Loader2 className="w-8 h-8 animate-spin" /> : <CheckCircle2 size={32} />}
+                            <span className="xl:hidden ml-2 font-bold uppercase tracking-wider">Approve</span>
+                          </button>
+                          <button
+                            disabled={isMutating}
+                            onClick={() => handleDecision(req.pending_id, "reject")}
+                            className="flex-1 xl:flex-none w-auto xl:w-20 h-16 xl:h-20 rounded-2xl xl:rounded-[32px] bg-white/5 border border-white/10 text-white/40 flex items-center justify-center hover:bg-red-500/20 hover:text-red-400 transition-all active:scale-95 disabled:opacity-50"
+                            title="Reject Access"
+                          >
+                            <XCircle size={32} />
+                            <span className="xl:hidden ml-2 font-bold uppercase tracking-wider">Reject</span>
+                          </button>
+                        </div>
                       </div>
                     </div>
+                  ))}
                 </div>
-              ))}
+              )}
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* HISTORY TAB */}
+      {activeTab === "history" && (
+        <div className="space-y-6">
+          {historyError && (
+            <div className="glass-card bg-red-500/10 border-red-500/20 p-6 flex items-center gap-4 text-red-400">
+              <AlertCircle size={24} />
+              <div className="text-sm font-bold uppercase tracking-widest">{historyError}</div>
             </div>
           )}
-        </div>
-      </div>
 
-      {/* Security Footer */}
-      <div className="glass-card p-12 relative overflow-hidden bg-white/5 border-teal-500/10">
-        <div className="absolute right-0 top-1/2 -translate-y-1/2 opacity-5 pointer-events-none">
-          <ShieldCheck size={400} />
-        </div>
-        <div className="relative z-10 max-w-3xl space-y-4">
-          <div className="w-16 h-16 rounded-2xl bg-teal-500/20 flex items-center justify-center mb-6">
-            <ShieldCheck size={32} className="text-teal-400" />
+          {/* Filters */}
+          <div className="glass-card p-6 space-y-4">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <h2 className="text-[10px] font-black text-white/40 tracking-[0.4em] uppercase">
+                Decision History
+              </h2>
+              <button
+                type="button"
+                onClick={() => fetchHistory()}
+                className="flex items-center gap-2 px-4 py-2 bg-white/5 hover:bg-white/10 rounded-xl text-[10px] font-black tracking-widest uppercase transition-all"
+              >
+                <RefreshCw size={12} className={historyLoading ? "animate-spin" : ""} />
+                Refresh
+              </button>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3">
+              <div className="lg:col-span-2 relative">
+                <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-white/30" />
+                <input
+                  type="text"
+                  value={historySearch}
+                  onChange={e => { setHistorySearch(e.target.value); setHistoryPage(0); }}
+                  placeholder="Search shop or owner name..."
+                  className="w-full bg-white/5 border border-white/10 rounded-xl pl-11 pr-4 py-3 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-teal-500/40"
+                />
+              </div>
+              <select
+                value={historyStatus}
+                onChange={e => { setHistoryStatus(e.target.value as any); setHistoryPage(0); }}
+                className="bg-white/5 border border-white/10 rounded-xl px-3 py-3 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-teal-500/40 [&>option]:bg-[#0F172A]"
+              >
+                <option value="all">All decisions</option>
+                <option value="approved">Approved only</option>
+                <option value="rejected">Rejected only</option>
+              </select>
+              <div className="relative">
+                <Calendar className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-white/30 pointer-events-none" />
+                <input
+                  type="date"
+                  value={historyDateFrom}
+                  onChange={e => { setHistoryDateFrom(e.target.value); setHistoryPage(0); }}
+                  className="w-full bg-white/5 border border-white/10 rounded-xl pl-11 pr-3 py-3 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-teal-500/40"
+                  title="From submission date"
+                />
+              </div>
+              <div className="relative">
+                <Calendar className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-white/30 pointer-events-none" />
+                <input
+                  type="date"
+                  value={historyDateTo}
+                  onChange={e => { setHistoryDateTo(e.target.value); setHistoryPage(0); }}
+                  className="w-full bg-white/5 border border-white/10 rounded-xl pl-11 pr-3 py-3 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-teal-500/40"
+                  title="To submission date"
+                />
+              </div>
+            </div>
+            {(historySearch || historyStatus !== "all" || historyDateFrom || historyDateTo) && (
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-black tracking-widest uppercase text-white/40">
+                  {history?.total ?? 0} matching records
+                </span>
+                <button
+                  type="button"
+                  onClick={clearHistoryFilters}
+                  className="flex items-center gap-1.5 text-[10px] font-black tracking-widest uppercase text-teal-400 hover:text-teal-300"
+                >
+                  <XCircle size={12} /> Clear
+                </button>
+              </div>
+            )}
           </div>
-          <h3 className="text-3xl font-black italic tracking-tighter uppercase">Protocol Alpha Authorized</h3>
-          <p className="text-white/40 font-bold uppercase tracking-widest text-[11px] leading-loose">
-            Validation of a service point initializes a global network broadcast. The shop profile will be indexed into the regional directory with 99.9% replication stability across all connected client nodes.
-          </p>
-          <div className="inline-flex px-6 py-3 bg-white/5 rounded-xl border border-white/5 text-[9px] font-black uppercase tracking-[0.3em] text-teal-400">
-            Secure Pipeline Enabled
+
+          {/* History table */}
+          <div className="glass-card rounded-[28px] overflow-hidden border border-white/10">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse min-w-[920px]">
+                <thead>
+                  <tr className="bg-white/5 border-b border-white/5">
+                    <th className="px-6 py-5 text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Status</th>
+                    <th className="px-6 py-5 text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Shop</th>
+                    <th className="px-6 py-5 text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Owner</th>
+                    <th className="px-6 py-5 text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Submitted</th>
+                    <th className="px-6 py-5 text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Decided</th>
+                    <th className="px-6 py-5 text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Decided by</th>
+                    <th className="px-6 py-5 text-[10px] font-black text-white/30 uppercase tracking-[0.2em] text-right">Detail</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/5">
+                  {historyLoading ? (
+                    <tr>
+                      <td colSpan={7} className="px-8 py-20 text-center">
+                        <div className="flex flex-col items-center gap-4">
+                          <Loader2 className="w-10 h-10 animate-spin text-teal-500" />
+                          <span className="text-white/40 font-bold tracking-widest text-xs uppercase">
+                            Loading decision history...
+                          </span>
+                        </div>
+                      </td>
+                    </tr>
+                  ) : !history || history.items.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="px-8 py-20 text-center">
+                        <div className="flex flex-col items-center gap-4 opacity-30">
+                          <HistoryIcon className="w-12 h-12" />
+                          <span className="text-sm font-bold tracking-widest uppercase">No decisions match these filters</span>
+                        </div>
+                      </td>
+                    </tr>
+                  ) : (
+                    history.items.map(item => (
+                      <HistoryRow
+                        key={item.pending_id}
+                        item={item}
+                        expanded={expandedRow === item.pending_id}
+                        onToggle={() => setExpandedRow(expandedRow === item.pending_id ? null : item.pending_id)}
+                        onSelectImage={setSelectedImage}
+                      />
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {history && history.items.length > 0 && (
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 px-6 py-4 border-t border-white/5 bg-black/20">
+                <div className="text-[10px] font-black tracking-widest uppercase text-white/40">
+                  {historyPage * historyPageSize + 1}–{Math.min((historyPage + 1) * historyPageSize, history.total)} of {history.total}
+                  <span className="ml-3 text-teal-400/70">{history.stats.page_approved} approved</span>
+                  <span className="ml-2 text-red-400/70">{history.stats.page_rejected} rejected</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <select
+                    value={historyPageSize}
+                    onChange={e => { setHistoryPageSize(Number(e.target.value)); setHistoryPage(0); }}
+                    className="bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-[11px] font-bold [&>option]:bg-[#0F172A]"
+                  >
+                    {[25, 50, 100].map(n => <option key={n} value={n}>{n}/page</option>)}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={historyPage === 0}
+                    onClick={() => setHistoryPage(p => Math.max(0, p - 1))}
+                    className="px-4 py-2 bg-white/5 hover:bg-white/10 rounded-lg text-[11px] font-black tracking-widest uppercase disabled:opacity-30 disabled:pointer-events-none"
+                  >
+                    Prev
+                  </button>
+                  <span className="text-[11px] font-bold text-white/60 px-2">
+                    {historyPage + 1} / {totalHistoryPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={historyPage >= totalHistoryPages - 1}
+                    onClick={() => setHistoryPage(p => Math.min(totalHistoryPages - 1, p + 1))}
+                    className="px-4 py-2 bg-white/5 hover:bg-white/10 rounded-lg text-[11px] font-black tracking-widest uppercase disabled:opacity-30 disabled:pointer-events-none"
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
-      </div>
+      )}
 
       {/* Image Lightbox Modal */}
       {selectedImage && (
-        <div 
+        <div
           className="fixed inset-0 z-[100] flex items-center justify-center p-8 bg-black/90 backdrop-blur-md animate-in fade-in duration-300"
           onClick={() => setSelectedImage(null)}
         >
@@ -395,17 +568,178 @@ export default function ApprovalsPage() {
             <XCircle size={40} />
           </div>
           <div className="relative max-w-5xl max-h-full rounded-2xl overflow-hidden border border-white/10 shadow-2xl animate-in zoom-in-95 duration-300">
-            <img 
-              src={selectedImage} 
-              alt="Verification Document" 
-              className="w-full h-full object-contain" 
-            />
+            <img src={selectedImage} alt="Verification Document" className="w-full h-full object-contain" />
           </div>
           <div className="absolute bottom-8 left-1/2 -translate-x-1/2 text-[10px] font-black text-white/20 uppercase tracking-[0.4em]">
             Click anywhere to exit
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+/* ───────────────────────────── Subcomponents ───────────────────────────── */
+
+function HistoryRow({
+  item,
+  expanded,
+  onToggle,
+  onSelectImage,
+}: {
+  item: HistoryItem;
+  expanded: boolean;
+  onToggle: () => void;
+  onSelectImage: (url: string) => void;
+}) {
+  const isApproved = item.status === "approved";
+  return (
+    <>
+      <tr
+        className={`hover:bg-white/5 transition-colors cursor-pointer ${expanded ? "bg-white/5" : ""}`}
+        onClick={onToggle}
+      >
+        <td className="px-6 py-5 align-top">
+          <div className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[9px] font-black uppercase tracking-widest ${
+            isApproved
+              ? "text-teal-400 bg-teal-500/10 border-teal-500/30"
+              : "text-red-400 bg-red-500/10 border-red-500/30"
+          }`}>
+            {isApproved ? <CheckCircle2 className="w-3.5 h-3.5" /> : <XCircle className="w-3.5 h-3.5" />}
+            {item.status}
+          </div>
+        </td>
+        <td className="px-6 py-5 align-top">
+          <div className="text-sm font-bold tracking-tight text-white/90">{item.shop.shop_name}</div>
+          <div className="text-[10px] text-white/40 truncate max-w-[260px]">{item.shop.shop_address}</div>
+        </td>
+        <td className="px-6 py-5 align-top">
+          <div className="text-[12px] font-bold text-white/80">{item.owner.full_name}</div>
+          <div className="text-[10px] text-white/40">{item.owner.email || "—"}</div>
+        </td>
+        <td className="px-6 py-5 align-top text-[11px] text-white/70 font-mono">
+          {formatDate(item.submitted_at)}
+        </td>
+        <td className="px-6 py-5 align-top text-[11px] text-white/70 font-mono">
+          {formatDate(item.decided_at)}
+        </td>
+        <td className="px-6 py-5 align-top">
+          {item.decided_by ? (
+            <div className="flex items-center gap-2">
+              <div className="w-7 h-7 rounded-lg bg-white/5 border border-white/5 flex items-center justify-center">
+                <UserIcon className="w-3.5 h-3.5 text-white/40" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-[11px] font-bold text-white/80 truncate max-w-[140px]">
+                  {item.decided_by.full_name || "Admin"}
+                </div>
+                <div className="text-[9px] text-red-400 font-black uppercase tracking-widest">admin</div>
+              </div>
+            </div>
+          ) : (
+            <span className="text-[10px] text-white/20">—</span>
+          )}
+        </td>
+        <td className="px-6 py-5 align-top text-right">
+          <button className="p-2 hover:bg-white/10 rounded-lg transition-colors">
+            {expanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+          </button>
+        </td>
+      </tr>
+      {expanded && (
+        <tr>
+          <td colSpan={7} className="px-6 py-0 bg-black/30">
+            <div className="py-6 grid lg:grid-cols-2 gap-4">
+              <div className="bg-white/5 rounded-2xl p-5 border border-white/5 space-y-3 text-[11px]">
+                <div className="text-[10px] text-white/30 font-black uppercase tracking-widest mb-2">
+                  Decision context
+                </div>
+                <Kv label="Pending ID" value={item.pending_id} mono />
+                <Kv label="Owner contact" value={item.owner.contact_number || "—"} />
+                <Kv label="Owner email" value={item.owner.email || "—"} />
+                <Kv label="Coordinates"
+                    value={`${item.shop.latitude}, ${item.shop.longitude}`}
+                    href={`https://www.google.com/maps?q=${item.shop.latitude},${item.shop.longitude}`} />
+                <Kv label="Notes" value={item.review_notes || "—"} multiline />
+              </div>
+              <div className="bg-white/5 rounded-2xl p-5 border border-white/5">
+                <div className="text-[10px] text-white/30 font-black uppercase tracking-widest mb-3">
+                  Submitted documents
+                </div>
+                <DocsGrid req={item} setSelectedImage={onSelectImage} compact />
+              </div>
+            </div>
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
+function Kv({
+  label, value, mono, multiline, href,
+}: { label: string; value: string; mono?: boolean; multiline?: boolean; href?: string }) {
+  const inner = (
+    <span className={`text-white/80 ${mono ? "font-mono text-[10px]" : "font-bold"} ${multiline ? "" : "truncate"}`}>
+      {value}
+    </span>
+  );
+  return (
+    <div className={`flex ${multiline ? "flex-col" : "items-start justify-between gap-3"}`}>
+      <span className="text-[9px] text-white/30 font-black uppercase tracking-widest pt-0.5 shrink-0">
+        {label}
+      </span>
+      {href ? (
+        <a href={href} target="_blank" rel="noreferrer" className="text-teal-400 hover:text-teal-300 break-all text-right">
+          {value}
+        </a>
+      ) : (
+        <div className={`${multiline ? "mt-1 text-[11px] text-white/70 italic" : "text-right"} break-all`}>{inner}</div>
+      )}
+    </div>
+  );
+}
+
+function DocsGrid({
+  req,
+  setSelectedImage,
+  compact,
+}: {
+  req: ApprovalItem;
+  setSelectedImage: (url: string) => void;
+  compact?: boolean;
+}) {
+  const tiles: { key: string; label: string; icon: any; url: string | null }[] = [
+    { key: "photo", label: "Shop Photo", icon: ImageIcon, url: req.shop.shop_photo_url },
+    { key: "permit", label: "Permit", icon: FileText, url: req.shop.business_permit_url },
+    { key: "id_front", label: `${req.shop.personal_id_type || "ID"} (F)`, icon: ImageIcon, url: req.shop.personal_id_front_url },
+    { key: "id_back", label: `${req.shop.personal_id_type || "ID"} (B)`, icon: ImageIcon, url: req.shop.personal_id_back_url },
+  ];
+  return (
+    <div className={`grid ${compact ? "grid-cols-4 gap-3" : "grid-cols-2 gap-4"}`}>
+      {tiles.map(t => (
+        <div key={t.key} className="p-3 bg-white/5 rounded-xl border border-white/5 group/doc">
+          <div className="flex items-center gap-1.5 text-white/40 mb-3">
+            <t.icon size={12} />
+            <span className="text-[9px] font-black uppercase tracking-widest truncate">{t.label}</span>
+          </div>
+          {t.url ? (
+            <div
+              onClick={() => setSelectedImage(t.url!)}
+              className="relative aspect-square w-full rounded-lg overflow-hidden bg-black/20 border border-white/5 cursor-zoom-in group-hover/doc:border-teal-500/30 transition-all"
+            >
+              <img src={t.url} alt={t.label} className="w-full h-full object-cover opacity-80 group-hover/doc:opacity-100 transition-opacity" />
+              <div className="absolute inset-0 bg-teal-500/5 opacity-0 group-hover/doc:opacity-100 transition-opacity" />
+            </div>
+          ) : (
+            <div className="aspect-square w-full rounded-lg bg-black/20 border border-white/5 flex items-center justify-center">
+              <span className={`text-[10px] italic ${t.key === "photo" ? "text-white/20" : "text-red-400 font-bold"}`}>
+                {t.key === "photo" ? "No photo" : "Missing"}
+              </span>
+            </div>
+          )}
+        </div>
+      ))}
     </div>
   );
 }

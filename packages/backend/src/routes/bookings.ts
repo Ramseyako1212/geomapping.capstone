@@ -5,6 +5,7 @@ import { validateRequest } from '../middleware/validation';
 import { BookingSchema } from '../validators/schemas';
 import { createNotification } from './notifications';
 import { getAvailableSlots } from '../utils/booking-discovery';
+import { AuditService } from '../services/audit';
 
 const router = Router();
 
@@ -432,6 +433,21 @@ router.post(
         // as the booking itself is already saved.
       }
 
+      void AuditService.log({
+        action_type: 'BOOKING_CREATED',
+        actor_id: req.user!.user_id,
+        actor_role: 'customer',
+        target_id: appointment.appointment_id,
+        target_type: 'appointments',
+        details: {
+          shop_id,
+          service_id,
+          scheduled_datetime: appointment.scheduled_datetime,
+          points_to_redeem: pointsToRedeem,
+        },
+        severity: 'info',
+      });
+
       res.status(201).json({ success: true, appointment, points_redeemed: pointsToRedeem });
     } catch (error: any) {
       console.error('Create booking error:', error);
@@ -550,7 +566,23 @@ router.get(
             appt.has_feedback = !!fb;
           } else {
             appt.service_record_id = `pending_${appt.appointment_id}`;
-            appt.final_amount_paid = appt.services?.price;
+
+            // No service_records row yet (e.g. legacy completion or insert
+            // skipped because no active employee was available). Compute the
+            // full receipt from the customer-locked points_to_redeem so the
+            // Service Summary stays internally consistent (Base − Discount =
+            // Total). Without this, the UI would show the un-discounted base
+            // price as Total Paid and a discount line that doesn't subtract.
+            const basePrice = Number(appt.services?.price) || 0;
+            const lockedRedeem = Math.min(Number(appt.points_to_redeem) || 0, 100);
+            const fallbackDiscount = basePrice * (lockedRedeem / 1000);
+            const grantedPoints = Number(appt.services?.reward_points) || 1;
+
+            appt.original_price    = basePrice;
+            appt.discount_amount   = fallbackDiscount;
+            appt.points_redeemed   = lockedRedeem;
+            appt.points_granted    = grantedPoints;
+            appt.final_amount_paid = Math.max(0, basePrice - fallbackDiscount);
 
             // No service record yet — use a tight 2-hour window so we don't
             // accidentally match reviews submitted for other same-day bookings.
@@ -607,7 +639,7 @@ router.delete(
       // Verify ownership and status
       const { data: existing } = await supabase
         .from('appointments')
-        .select('appointment_id, status')
+        .select('appointment_id, status, shop_id')
         .eq('appointment_id', appointment_id)
         .eq('customer_id', customer_id)
         .maybeSingle();
@@ -633,6 +665,16 @@ router.delete(
       if (existing.status !== 'cancelled') {
         await refundPoints(appointment_id as string);
       }
+
+      void AuditService.log({
+        action_type: 'BOOKING_CANCELLED',
+        actor_id: req.user!.user_id,
+        actor_role: 'customer',
+        target_id: appointment_id as string,
+        target_type: 'appointments',
+        details: { previous_status: existing.status, shop_id: existing.shop_id ?? null },
+        severity: 'info',
+      });
 
       res.json({ success: true, message: 'Booking cancelled', appointment: data });
     } catch (error: any) {
@@ -825,21 +867,41 @@ router.get(
           .order('joined_at', { ascending: false })
           .limit(1)
           .maybeSingle();
+
+        let svcRec: any = null;
         if (queueEntry?.queue_id) {
-          const { data: svcRec } = await supabase
+          const { data } = await supabase
             .from('service_records')
             .select('service_record_id, final_amount_paid, discount_amount, points_redeemed, original_price, points_granted, service_end_time')
             .eq('queue_id', queueEntry.queue_id)
             .maybeSingle();
-          if (svcRec) {
-            (appt as any).service_record_id = svcRec.service_record_id;
-            (appt as any).final_amount_paid = svcRec.final_amount_paid;
-            (appt as any).discount_amount   = svcRec.discount_amount ?? 0;
-            (appt as any).points_redeemed   = svcRec.points_redeemed ?? 0;
-            (appt as any).original_price    = svcRec.original_price ?? (appt as any).services?.price ?? null;
-            (appt as any).points_granted    = svcRec.points_granted ?? 0;
-            (appt as any).service_end_time  = svcRec.service_end_time ?? null;
-          }
+          svcRec = data;
+        }
+
+        if (svcRec) {
+          (appt as any).service_record_id = svcRec.service_record_id;
+          (appt as any).final_amount_paid = svcRec.final_amount_paid;
+          (appt as any).discount_amount   = svcRec.discount_amount ?? 0;
+          (appt as any).points_redeemed   = svcRec.points_redeemed ?? 0;
+          (appt as any).original_price    = svcRec.original_price ?? (appt as any).services?.price ?? null;
+          (appt as any).points_granted    = svcRec.points_granted ?? 0;
+          (appt as any).service_end_time  = svcRec.service_end_time ?? null;
+        } else if (appt.status === 'completed') {
+          // No service_records row (e.g. legacy completion or insert skipped
+          // because no active employee was available). Compute a self-
+          // consistent receipt from the customer-locked points_to_redeem so
+          // the owner's "Total Collected" matches Base − Discount.
+          const basePrice = Number((appt as any).services?.price) || 0;
+          const lockedRedeem = Math.min(Number((appt as any).points_to_redeem) || 0, 100);
+          const fallbackDiscount = basePrice * (lockedRedeem / 1000);
+          const grantedPoints = Number((appt as any).services?.reward_points) || 1;
+
+          (appt as any).service_record_id = `pending_${appt.appointment_id}`;
+          (appt as any).original_price    = basePrice;
+          (appt as any).discount_amount   = fallbackDiscount;
+          (appt as any).points_redeemed   = lockedRedeem;
+          (appt as any).points_granted    = grantedPoints;
+          (appt as any).final_amount_paid = Math.max(0, basePrice - fallbackDiscount);
         }
       }
 
@@ -1178,6 +1240,29 @@ router.patch(
         if (title) {
           createNotification(customerUserId, title, body, 'appointment');
         }
+      }
+
+      // ── Audit log: terminal status transitions worth tracking
+      if (status === 'completed' && existing.status !== 'completed') {
+        void AuditService.log({
+          action_type: 'BOOKING_COMPLETED',
+          actor_id: req.user!.user_id,
+          actor_role: 'owner',
+          target_id: appointment_id as string,
+          target_type: 'appointments',
+          details: { shop_id, previous_status: existing.status },
+          severity: 'info',
+        });
+      } else if (status === 'cancelled' && existing.status !== 'cancelled') {
+        void AuditService.log({
+          action_type: 'BOOKING_CANCELLED',
+          actor_id: req.user!.user_id,
+          actor_role: 'owner',
+          target_id: appointment_id as string,
+          target_type: 'appointments',
+          details: { shop_id, previous_status: existing.status, by: 'owner' },
+          severity: 'info',
+        });
       }
 
       res.json({ success: true, appointment: data });

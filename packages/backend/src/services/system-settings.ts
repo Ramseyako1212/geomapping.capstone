@@ -1,4 +1,3 @@
-
 import { supabase } from '../config/supabase';
 
 export interface MaintenanceStatus {
@@ -6,84 +5,134 @@ export interface MaintenanceStatus {
   message: string;
 }
 
+const MAINTENANCE_KEY = 'maintenance_mode';
+
+function parseMaintenanceValue(raw: unknown): MaintenanceStatus {
+  let v = raw;
+  if (typeof v === 'string') {
+    try {
+      v = JSON.parse(v);
+    } catch {
+      return { enabled: false, message: '' };
+    }
+  }
+  if (!v || typeof v !== 'object') {
+    return { enabled: false, message: '' };
+  }
+  const o = v as Record<string, unknown>;
+  const enabledRaw = o.enabled ?? o.Enabled;
+  const messageRaw = o.message ?? o.Message ?? '';
+  const enabled =
+    enabledRaw === true ||
+    enabledRaw === 'true' ||
+    enabledRaw === 1 ||
+    enabledRaw === '1';
+  const message = typeof messageRaw === 'string' ? messageRaw : String(messageRaw ?? '');
+  return { enabled, message };
+}
+
 export class SystemSettingsService {
-  private static cache: { [key: string]: { value: any, expiry: number } } = {};
-  private static CACHE_TTL = 1000; // 1 second (reduced for debugging)
+  private static cache: { [key: string]: { value: MaintenanceStatus; expiry: number } } = {};
+  private static CACHE_TTL = 2000;
 
   static async getMaintenanceStatus(): Promise<MaintenanceStatus> {
-    const cacheKey = 'maintenance_mode';
+    const cacheKey = MAINTENANCE_KEY;
     const now = Date.now();
 
     if (this.cache[cacheKey] && this.cache[cacheKey].expiry > now) {
-      console.log('📡 [SystemSettingsService] HIT cache:', JSON.stringify(this.cache[cacheKey].value));
       return this.cache[cacheKey].value;
     }
 
     try {
-      console.log('📡 [SystemSettingsService] MISS cache, fetching from DB...');
       const { data, error } = await supabase
         .from('system_settings')
         .select('value')
-        .eq('key', 'maintenance_mode')
-        .single();
+        .eq('key', MAINTENANCE_KEY)
+        .maybeSingle();
 
       if (error) {
         console.error('❌ [SystemSettingsService] Query error:', error);
         throw error;
       }
 
-      console.log('📡 [SystemSettingsService] Raw DB data:', JSON.stringify(data));
-
       if (!data) {
-        console.log('📡 [SystemSettingsService] No record found, using default OFF');
-        return { enabled: false, message: '' };
+        console.log('📡 [SystemSettingsService] No maintenance row — seeding default OFF');
+        const defaultStatus: MaintenanceStatus = {
+          enabled: false,
+          message: 'System is currently undergoing maintenance. Please try again later.',
+        };
+        const { error: seedErr } = await supabase.from('system_settings').upsert(
+          { key: MAINTENANCE_KEY, value: defaultStatus },
+          { onConflict: 'key' }
+        );
+        if (seedErr) {
+          console.error('❌ [SystemSettingsService] Failed to seed maintenance row:', seedErr);
+          return { enabled: false, message: '' };
+        }
+        const { data: seeded, error: readAgainErr } = await supabase
+          .from('system_settings')
+          .select('value')
+          .eq('key', MAINTENANCE_KEY)
+          .maybeSingle();
+        if (readAgainErr || !seeded) {
+          this.cache[cacheKey] = { value: defaultStatus, expiry: now + this.CACHE_TTL };
+          return defaultStatus;
+        }
+        const status = parseMaintenanceValue(seeded.value);
+        this.cache[cacheKey] = { value: status, expiry: now + this.CACHE_TTL };
+        return status;
       }
 
-      const status = data.value as MaintenanceStatus;
-      console.log('📡 [SystemSettingsService] Parsed status:', JSON.stringify(status));
-      
-      // Update cache
+      const status = parseMaintenanceValue(data.value);
       this.cache[cacheKey] = {
         value: status,
-        expiry: now + this.CACHE_TTL
+        expiry: now + this.CACHE_TTL,
       };
 
       return status;
     } catch (err) {
       console.error('❌ [SystemSettingsService] CRITICAL FETCH ERROR:', err);
-      // Fallback to safe state (OFF)
       return { enabled: false, message: 'System error: Maintenance status unreachable.' };
     }
   }
 
   static async updateMaintenanceStatus(status: MaintenanceStatus): Promise<boolean> {
     try {
-      console.log('💾 [SystemSettingsService] FORCING database sync...');
-      
-      // Use upsert to handle both insert and update in one call
-      // We also try to detect if updated_at exists, but to be safe we'll just use what we know works
-      const payload: any = { 
-        key: 'maintenance_mode', 
-        value: status 
+      const payload = {
+        key: MAINTENANCE_KEY,
+        value: { enabled: !!status.enabled, message: status.message || '' },
       };
 
-      // Try to include updated_at if we can, but don't fail if it doesn't exist
-      // Actually, it's safer to just let the database handle it if there's a default, 
-      // or just omit it if we are unsure about the schema.
-      // Given the user's report, omitting it is the safest "fix" for now.
-      
-      const { error: upsertError } = await supabase
+      const { data: existing, error: readErr } = await supabase
         .from('system_settings')
-        .upsert(payload, { onConflict: 'key' });
+        .select('key')
+        .eq('key', MAINTENANCE_KEY)
+        .maybeSingle();
 
-      if (upsertError) {
-        console.error('⚠️ Upsert failed:', upsertError.message);
-        throw upsertError;
+      if (readErr) {
+        console.error('⚠️ Read before write failed:', readErr.message);
+        throw readErr;
       }
 
-      // Force clear cache immediately
+      if (existing) {
+        const { error: updErr } = await supabase
+          .from('system_settings')
+          .update({ value: payload.value })
+          .eq('key', MAINTENANCE_KEY);
+        if (updErr) {
+          console.error('⚠️ Update failed:', updErr.message);
+          throw updErr;
+        }
+      } else {
+        const { error: insErr } = await supabase.from('system_settings').insert(payload);
+        if (insErr) {
+          console.error('⚠️ Insert failed:', insErr.message);
+          throw insErr;
+        }
+      }
+
       this.cache = {};
-      console.log('✅ [SystemSettingsService] GLOBAL SYNC SUCCESSFUL');
+      console.log('✅ [SystemSettingsService] Maintenance persisted:', JSON.stringify(payload.value));
       return true;
     } catch (err) {
       console.error('❌ [SystemSettingsService] FATAL SYNC ERROR:', err);

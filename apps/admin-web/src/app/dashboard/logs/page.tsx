@@ -1,199 +1,507 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { 
-  History, 
-  Search, 
-  Filter, 
-  ChevronDown, 
-  ChevronUp, 
-  ShieldCheck, 
-  ShieldAlert, 
-  Info,
-  Clock,
-  User as UserIcon,
-  Activity
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  History, Search, ChevronDown, ChevronUp,
+  ShieldCheck, ShieldAlert, AlertTriangle, Info,
+  Clock, User as UserIcon, Activity,
+  RefreshCw, Download, Filter, X
 } from "lucide-react";
+import { useAuth } from "@/contexts/AuthContext";
+
+type Severity = 'info' | 'warning' | 'critical';
+type ActorRole = 'admin' | 'owner' | 'customer' | 'system';
 
 interface AuditLog {
   log_id: string;
   action_type: string;
-  actor_id: string;
-  actor_role: string;
-  target_id?: string;
-  target_type?: string;
+  actor_id: string | null;
+  actor_role: ActorRole | string;
+  actor_name?: string | null;
+  actor_email?: string | null;
+  target_id?: string | null;
+  target_type?: string | null;
   details: any;
-  severity: 'info' | 'warning' | 'critical';
+  severity: Severity;
+  ip_address?: string | null;
   created_at: string;
 }
 
+interface LogsStats {
+  last24h: { total: number; info: number; warning: number; critical: number };
+  last7d:  { total: number; info: number; warning: number; critical: number };
+  topActions: { action_type: string; count: number }[];
+  actionTypes: string[];
+  total: number;
+}
+
+const ACTION_LABELS: Record<string, string> = {
+  // Auth
+  LOGIN_SUCCESS: 'Login success',
+  LOGIN_FAILED: 'Login failed',
+  PASSWORD_RESET_REQUESTED: 'Password reset requested',
+  PASSWORD_RESET_COMPLETED: 'Password reset completed',
+  // Users
+  USER_STATUS_TOGGLE: 'User status changed',
+  USER_DELETED: 'User deleted',
+  // Shops
+  SHOP_REGISTRATION_SUBMITTED: 'Shop registration submitted',
+  SHOP_APPROVED: 'Shop approved',
+  SHOP_REJECTED: 'Shop rejected',
+  SHOP_PROFILE_UPDATED: 'Shop profile updated',
+  // Bookings
+  BOOKING_CREATED: 'Booking created',
+  BOOKING_CANCELLED: 'Booking cancelled',
+  BOOKING_COMPLETED: 'Booking completed',
+  BOOKING_NO_SHOW: 'Auto no-show',
+  WALKIN_ADDED: 'Walk-in added',
+  // System / Admin
+  MAINTENANCE_TOGGLE: 'Maintenance toggled',
+  ANNOUNCEMENT_BROADCAST: 'Announcement broadcast',
+  MAP_LAYER_ADDED: 'Map layer added',
+  MAP_LAYER_REMOVED: 'Map layer removed',
+};
+
+const prettyAction = (a: string) =>
+  ACTION_LABELS[a] || a.replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
+
+const severityClass = (s: Severity) =>
+  s === 'critical'
+    ? 'text-red-400 bg-red-500/10 border-red-500/30'
+    : s === 'warning'
+      ? 'text-amber-400 bg-amber-500/10 border-amber-500/30'
+      : 'text-teal-400 bg-teal-500/10 border-teal-500/30';
+
+const SeverityIcon = ({ s }: { s: Severity }) =>
+  s === 'critical' ? <ShieldAlert className="w-3.5 h-3.5" />
+    : s === 'warning' ? <AlertTriangle className="w-3.5 h-3.5" />
+      : <ShieldCheck className="w-3.5 h-3.5" />;
+
+const roleColor = (r: string) =>
+  r === 'admin' ? 'text-red-400'
+    : r === 'owner' ? 'text-amber-400'
+      : r === 'customer' ? 'text-blue-400'
+        : 'text-white/40';
+
+const formatDate = (iso: string) => {
+  const d = new Date(iso);
+  return d.toLocaleString(undefined, {
+    year: 'numeric', month: 'short', day: 'numeric',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+  });
+};
+
 export default function SystemLogsPage() {
+  const { token } = useAuth();
   const [logs, setLogs] = useState<AuditLog[]>([]);
+  const [stats, setStats] = useState<LogsStats | null>(null);
+  const [total, setTotal] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [expandedLog, setExpandedLog] = useState<string | null>(null);
-  const [filterType, setFilterType] = useState<string>("all");
+
+  // Filters
   const [searchTerm, setSearchTerm] = useState("");
+  const [severity, setSeverity] = useState<string>("");
+  const [actorRole, setActorRole] = useState<string>("");
+  const [actionType, setActionType] = useState<string>("");
+  const [dateFrom, setDateFrom] = useState<string>("");
+  const [dateTo, setDateTo] = useState<string>("");
 
-  useEffect(() => {
-    fetchLogs();
-  }, []);
+  // Pagination
+  const [pageSize, setPageSize] = useState(50);
+  const [page, setPage] = useState(0);
 
-  const fetchLogs = async () => {
-    setIsLoading(true);
+  // Auto-refresh
+  const [autoRefresh, setAutoRefresh] = useState(false);
+  const refreshRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const fetchLogs = useCallback(async () => {
+    const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api";
+    if (!token) return;
+    setError(null);
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/admin/logs`, {
-        headers: {
-          'Authorization': `Bearer ${localStorage.getItem('token')}`
-        }
-      });
-      const data = await response.json();
-      if (data.success) {
-        setLogs(data.data);
+      const params = new URLSearchParams();
+      params.set("limit", String(pageSize));
+      params.set("offset", String(page * pageSize));
+      if (searchTerm.trim()) params.set("q", searchTerm.trim());
+      if (severity) params.set("severity", severity);
+      if (actorRole) params.set("actor_role", actorRole);
+      if (actionType) params.set("action_type", actionType);
+      if (dateFrom) params.set("date_from", new Date(dateFrom).toISOString());
+      if (dateTo) {
+        const end = new Date(dateTo);
+        end.setHours(23, 59, 59, 999);
+        params.set("date_to", end.toISOString());
       }
-    } catch (error) {
-      console.error("Failed to fetch logs:", error);
+
+      const res = await fetch(`${apiUrl}/admin/logs?${params.toString()}`, {
+        cache: "no-store",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        setError(typeof data.error === "string" ? data.error : `Server error (${res.status})`);
+        return;
+      }
+      setLogs(data.data || []);
+      setTotal(data.total || 0);
+    } catch (err) {
+      console.error("Fetch logs error:", err);
+      setError("Network error while loading logs.");
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [token, pageSize, page, searchTerm, severity, actorRole, actionType, dateFrom, dateTo]);
 
-  const getSeverityColor = (severity: string) => {
-    switch (severity) {
-      case 'critical': return 'text-red-400 bg-red-500/10 border-red-500/20';
-      case 'warning': return 'text-amber-400 bg-amber-500/10 border-amber-500/20';
-      default: return 'text-teal-400 bg-teal-500/10 border-teal-500/20';
+  const fetchStats = useCallback(async () => {
+    const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api";
+    if (!token) return;
+    try {
+      const res = await fetch(`${apiUrl}/admin/logs/stats`, {
+        cache: "no-store",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
+        setStats(data.stats);
+      }
+    } catch (err) {
+      console.error("Fetch stats error:", err);
     }
-  };
+  }, [token]);
 
-  const getSeverityIcon = (severity: string) => {
-    switch (severity) {
-      case 'critical': return <ShieldAlert className="w-4 h-4" />;
-      case 'warning': return <Activity className="w-4 h-4" />;
-      default: return <ShieldCheck className="w-4 h-4" />;
+  useEffect(() => {
+    setIsLoading(true);
+    void fetchLogs();
+  }, [fetchLogs]);
+
+  useEffect(() => {
+    void fetchStats();
+  }, [fetchStats, page, severity, actorRole, actionType]);
+
+  useEffect(() => {
+    if (refreshRef.current) {
+      clearInterval(refreshRef.current);
+      refreshRef.current = null;
     }
+    if (autoRefresh) {
+      refreshRef.current = setInterval(() => {
+        void fetchLogs();
+        void fetchStats();
+      }, 15000);
+    }
+    return () => {
+      if (refreshRef.current) clearInterval(refreshRef.current);
+    };
+  }, [autoRefresh, fetchLogs, fetchStats]);
+
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+
+  const clearFilters = () => {
+    setSearchTerm("");
+    setSeverity("");
+    setActorRole("");
+    setActionType("");
+    setDateFrom("");
+    setDateTo("");
+    setPage(0);
   };
 
-  const filteredLogs = logs.filter(log => {
-    const matchesSearch = log.action_type.toLowerCase().includes(searchTerm.toLowerCase()) || 
-                          log.actor_id.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesFilter = filterType === "all" || log.severity === filterType;
-    return matchesSearch && matchesFilter;
-  });
+  const exportCsv = () => {
+    if (logs.length === 0) return;
+    const header = ["timestamp", "severity", "action_type", "actor_role", "actor_name", "actor_id", "target_type", "target_id", "ip_address", "details"];
+    const rows = logs.map(l => [
+      l.created_at,
+      l.severity,
+      l.action_type,
+      l.actor_role,
+      l.actor_name ?? "",
+      l.actor_id ?? "",
+      l.target_type ?? "",
+      l.target_id ?? "",
+      l.ip_address ?? "",
+      JSON.stringify(l.details ?? {}),
+    ].map(v => `"${String(v).replace(/"/g, '""')}"`).join(","));
+    const csv = [header.join(","), ...rows].join("\n");
+    const blob = new Blob([csv], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `system-logs-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const hasActiveFilter = !!(searchTerm || severity || actorRole || actionType || dateFrom || dateTo);
+
+  const statCards = useMemo(() => {
+    const s = stats?.last24h ?? { total: 0, info: 0, warning: 0, critical: 0 };
+    return [
+      { label: "EVENTS · LAST 24H", value: s.total, color: "text-white" },
+      { label: "INFORMATIONAL", value: s.info, color: "text-teal-400" },
+      { label: "WARNINGS", value: s.warning, color: "text-amber-400" },
+      { label: "CRITICAL", value: s.critical, color: "text-red-400" },
+    ];
+  }, [stats]);
 
   return (
-    <div className="p-10 space-y-8 animate-in fade-in duration-700">
-      {/* Header Section */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-        <div>
-          <div className="flex items-center gap-3 mb-2">
-            <div className="w-12 h-12 bg-teal-500 rounded-2xl flex items-center justify-center shadow-lg shadow-teal-500/20">
-              <History className="w-6 h-6 text-white" />
-            </div>
-            <h1 className="text-4xl font-black tracking-tight italic">SYSTEM AUDIT</h1>
+    <div className="p-10 space-y-10 animate-in fade-in duration-500">
+      {/* Header */}
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 border-b border-white/5 pb-8">
+        <div className="space-y-2">
+          <div className="flex items-center gap-3 text-teal-400">
+            <Activity size={16} className="animate-pulse" />
+            <span className="text-[10px] font-black tracking-[0.4em] uppercase">Audit Trail Active</span>
           </div>
-          <p className="text-white/40 text-sm font-medium tracking-wide">
-            MONITORING GLOBAL EVENT STREAM & ADMINISTRATIVE ACTIONS
+          <h1 className="text-5xl font-black italic tracking-tighter uppercase leading-none flex items-center gap-4">
+            <History className="w-10 h-10 text-teal-400" />
+            System Logs
+          </h1>
+          <p className="text-white/40 text-xs font-bold tracking-widest uppercase">
+            Authentication · Approvals · Loyalty · Maintenance · Operations
           </p>
         </div>
 
-        <div className="flex items-center gap-4">
-          <div className="relative group">
-            <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-white/30 group-focus-within:text-teal-500 transition-colors" />
-            <input 
-              type="text" 
-              placeholder="Filter actions..."
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => { void fetchLogs(); void fetchStats(); }}
+            className="flex items-center gap-2 px-4 py-3 bg-white/5 hover:bg-white/10 rounded-2xl text-[10px] font-black tracking-widest uppercase transition-all"
+            title="Refresh"
+          >
+            <RefreshCw size={14} className={isLoading ? 'animate-spin' : ''} />
+            Refresh
+          </button>
+          <label className="flex items-center gap-2 px-4 py-3 bg-white/5 rounded-2xl text-[10px] font-black tracking-widest uppercase cursor-pointer">
+            <input
+              type="checkbox"
+              checked={autoRefresh}
+              onChange={e => setAutoRefresh(e.target.checked)}
+              className="accent-teal-500"
+            />
+            Auto · 15s
+          </label>
+          <button
+            type="button"
+            onClick={exportCsv}
+            disabled={logs.length === 0}
+            className="flex items-center gap-2 px-4 py-3 bg-teal-500/15 hover:bg-teal-500/25 text-teal-300 rounded-2xl text-[10px] font-black tracking-widest uppercase transition-all disabled:opacity-40 disabled:pointer-events-none"
+          >
+            <Download size={14} />
+            Export CSV
+          </button>
+        </div>
+      </div>
+
+      {/* Stats */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
+        {statCards.map((c, i) => (
+          <div key={i} className="glass-card p-6 border-l-4 border-l-teal-500/40">
+            <div className="text-[10px] font-black text-white/40 tracking-[0.2em] uppercase mb-2">{c.label}</div>
+            <div className={`text-4xl font-black tracking-tighter ${c.color}`}>{c.value}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* Top actions (24h) */}
+      {stats && stats.topActions.length > 0 && (
+        <div className="glass-card p-6">
+          <div className="flex items-center gap-2 mb-4">
+            <Filter size={14} className="text-teal-400" />
+            <span className="text-[10px] font-black tracking-[0.2em] uppercase text-white/60">
+              Top events · last 24 hours
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {stats.topActions.map(a => (
+              <button
+                key={a.action_type}
+                type="button"
+                onClick={() => { setActionType(a.action_type); setPage(0); }}
+                className={`px-3 py-2 rounded-xl border text-[11px] font-bold transition-all ${
+                  actionType === a.action_type
+                    ? 'bg-teal-500 text-teal-950 border-teal-500'
+                    : 'bg-white/5 border-white/10 text-white/70 hover:bg-white/10'
+                }`}
+              >
+                {prettyAction(a.action_type)} · <span className="opacity-70">{a.count}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Filters */}
+      <div className="glass-card p-6 space-y-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-3">
+          <div className="lg:col-span-2 relative">
+            <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-white/30" />
+            <input
+              type="text"
               value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="bg-white/5 border border-white/10 rounded-2xl pl-12 pr-6 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/50 w-64 transition-all"
+              onChange={e => { setSearchTerm(e.target.value); setPage(0); }}
+              placeholder="Search action type..."
+              className="w-full bg-white/5 border border-white/10 rounded-xl pl-11 pr-4 py-3 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-teal-500/40"
             />
           </div>
-          <select 
-            value={filterType}
-            onChange={(e) => setFilterType(e.target.value)}
-            className="bg-white/5 border border-white/10 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/50 transition-all appearance-none cursor-pointer text-white [&>option]:bg-[#0F172A] [&>option]:text-white"
+          <select
+            value={severity}
+            onChange={e => { setSeverity(e.target.value); setPage(0); }}
+            className="bg-white/5 border border-white/10 rounded-xl px-3 py-3 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-teal-500/40 [&>option]:bg-[#0F172A]"
           >
-            <option value="all">All Severities</option>
+            <option value="">All severities</option>
             <option value="info">Info</option>
             <option value="warning">Warning</option>
             <option value="critical">Critical</option>
           </select>
+          <select
+            value={actorRole}
+            onChange={e => { setActorRole(e.target.value); setPage(0); }}
+            className="bg-white/5 border border-white/10 rounded-xl px-3 py-3 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-teal-500/40 [&>option]:bg-[#0F172A]"
+          >
+            <option value="">All actors</option>
+            <option value="admin">Admin</option>
+            <option value="owner">Owner</option>
+            <option value="customer">Customer</option>
+            <option value="system">System</option>
+          </select>
+          <select
+            value={actionType}
+            onChange={e => { setActionType(e.target.value); setPage(0); }}
+            className="bg-white/5 border border-white/10 rounded-xl px-3 py-3 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-teal-500/40 [&>option]:bg-[#0F172A]"
+          >
+            <option value="">All events</option>
+            {(stats?.actionTypes ?? []).map(a => (
+              <option key={a} value={a}>{prettyAction(a)}</option>
+            ))}
+          </select>
+          <input
+            type="date"
+            value={dateFrom}
+            onChange={e => { setDateFrom(e.target.value); setPage(0); }}
+            className="bg-white/5 border border-white/10 rounded-xl px-3 py-3 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-teal-500/40"
+          />
+          <input
+            type="date"
+            value={dateTo}
+            onChange={e => { setDateTo(e.target.value); setPage(0); }}
+            className="bg-white/5 border border-white/10 rounded-xl px-3 py-3 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-teal-500/40"
+          />
         </div>
+        {hasActiveFilter && (
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] font-black tracking-widest uppercase text-white/40">
+              Filters active · {total} matching events
+            </span>
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="flex items-center gap-1.5 text-[10px] font-black tracking-widest uppercase text-teal-400 hover:text-teal-300"
+            >
+              <X size={12} /> Clear
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* Logs Table Area */}
-      <div className="glass-card rounded-[32px] overflow-hidden border border-white/10">
+      {/* Error */}
+      {error && (
+        <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs font-bold uppercase tracking-widest flex items-center gap-2">
+          <ShieldAlert size={14} /> {error}
+        </div>
+      )}
+
+      {/* Table */}
+      <div className="glass-card rounded-[28px] overflow-hidden border border-white/10">
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
+          <table className="w-full text-left border-collapse min-w-[920px]">
             <thead>
               <tr className="bg-white/5 border-b border-white/5">
-                <th className="px-8 py-5 text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Timestamp</th>
-                <th className="px-8 py-5 text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Action Type</th>
-                <th className="px-8 py-5 text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Actor</th>
-                <th className="px-8 py-5 text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Severity</th>
-                <th className="px-8 py-5 text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Details</th>
+                <th className="px-6 py-5 text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Timestamp</th>
+                <th className="px-6 py-5 text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Severity</th>
+                <th className="px-6 py-5 text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Event</th>
+                <th className="px-6 py-5 text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Actor</th>
+                <th className="px-6 py-5 text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Target</th>
+                <th className="px-6 py-5 text-[10px] font-black text-white/30 uppercase tracking-[0.2em] text-right">Details</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/5">
               {isLoading ? (
                 <tr>
-                  <td colSpan={5} className="px-8 py-20 text-center">
+                  <td colSpan={6} className="px-8 py-20 text-center">
                     <div className="flex flex-col items-center gap-4">
                       <div className="w-10 h-10 border-4 border-teal-500/30 border-t-teal-500 rounded-full animate-spin" />
-                      <span className="text-white/40 font-bold tracking-widest text-xs uppercase">Synchronizing Logs...</span>
+                      <span className="text-white/40 font-bold tracking-widest text-xs uppercase">Loading audit trail...</span>
                     </div>
                   </td>
                 </tr>
-              ) : filteredLogs.length === 0 ? (
+              ) : logs.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-8 py-20 text-center">
+                  <td colSpan={6} className="px-8 py-20 text-center">
                     <div className="flex flex-col items-center gap-4 opacity-30">
                       <Info className="w-12 h-12" />
-                      <span className="text-sm font-bold tracking-widest uppercase">No matching audit logs found</span>
+                      <span className="text-sm font-bold tracking-widest uppercase">No audit logs match these filters</span>
                     </div>
                   </td>
                 </tr>
               ) : (
-                filteredLogs.map((log) => (
+                logs.map(log => (
                   <React.Fragment key={log.log_id}>
-                    <tr 
+                    <tr
                       className={`hover:bg-white/5 transition-colors cursor-pointer ${expandedLog === log.log_id ? 'bg-white/5' : ''}`}
                       onClick={() => setExpandedLog(expandedLog === log.log_id ? null : log.log_id)}
                     >
-                      <td className="px-8 py-6">
-                        <div className="flex items-center gap-3">
-                          <Clock className="w-4 h-4 text-white/20" />
-                          <span className="text-sm text-white/60 font-medium">
-                            {new Date(log.created_at).toLocaleString()}
+                      <td className="px-6 py-5 align-top">
+                        <div className="flex items-start gap-2.5">
+                          <Clock className="w-3.5 h-3.5 text-white/20 mt-0.5" />
+                          <span className="text-[12px] text-white/70 font-medium font-mono">
+                            {formatDate(log.created_at)}
                           </span>
                         </div>
                       </td>
-                      <td className="px-8 py-6">
-                        <span className="text-sm font-bold tracking-tight text-white/90">
-                          {log.action_type.replace(/_/g, ' ')}
-                        </span>
+                      <td className="px-6 py-5 align-top">
+                        <div className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[9px] font-black uppercase tracking-widest ${severityClass(log.severity)}`}>
+                          <SeverityIcon s={log.severity} />
+                          {log.severity}
+                        </div>
                       </td>
-                      <td className="px-8 py-6">
+                      <td className="px-6 py-5 align-top">
+                        <div className="text-sm font-bold tracking-tight text-white/90">
+                          {prettyAction(log.action_type)}
+                        </div>
+                        <div className="text-[9px] text-white/30 font-mono mt-0.5">{log.action_type}</div>
+                      </td>
+                      <td className="px-6 py-5 align-top">
                         <div className="flex items-center gap-3">
-                          <div className="w-8 h-8 bg-white/5 rounded-lg flex items-center justify-center">
+                          <div className="w-8 h-8 bg-white/5 rounded-lg flex items-center justify-center border border-white/5">
                             <UserIcon className="w-4 h-4 text-white/40" />
                           </div>
-                          <div>
-                            <div className="text-xs font-bold text-white/80 tracking-tight">
-                              {log.actor_id.substring(0, 8)}...
+                          <div className="min-w-0">
+                            <div className="text-[12px] font-bold text-white/80 tracking-tight truncate max-w-[160px]">
+                              {log.actor_name || (log.actor_id ? log.actor_id.slice(0, 8) + '…' : 'System')}
                             </div>
-                            <div className="text-[10px] text-teal-500 font-black uppercase tracking-widest">
+                            <div className={`text-[9px] font-black uppercase tracking-widest ${roleColor(log.actor_role)}`}>
                               {log.actor_role}
                             </div>
                           </div>
                         </div>
                       </td>
-                      <td className="px-8 py-6">
-                        <div className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full border text-[10px] font-bold uppercase tracking-widest ${getSeverityColor(log.severity)}`}>
-                          {getSeverityIcon(log.severity)}
-                          {log.severity}
-                        </div>
+                      <td className="px-6 py-5 align-top">
+                        {log.target_type ? (
+                          <div className="space-y-0.5">
+                            <div className="text-[11px] font-bold text-white/70">{log.target_type}</div>
+                            {log.target_id && (
+                              <div className="text-[9px] text-white/30 font-mono truncate max-w-[160px]">
+                                {log.target_id}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-[10px] text-white/20">—</span>
+                        )}
                       </td>
-                      <td className="px-8 py-6">
+                      <td className="px-6 py-5 align-top text-right">
                         <button className="p-2 hover:bg-white/10 rounded-lg transition-colors">
                           {expandedLog === log.log_id ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                         </button>
@@ -201,11 +509,23 @@ export default function SystemLogsPage() {
                     </tr>
                     {expandedLog === log.log_id && (
                       <tr>
-                        <td colSpan={5} className="px-8 py-0 bg-black/20">
-                          <div className="py-8 animate-in slide-in-from-top-4 duration-300">
-                            <div className="bg-white/5 rounded-2xl p-6 border border-white/5">
-                              <div className="text-[10px] text-white/30 font-black uppercase tracking-widest mb-4">Payload Details</div>
-                              <pre className="text-xs text-teal-400/80 font-mono overflow-x-auto leading-relaxed">
+                        <td colSpan={6} className="px-6 py-0 bg-black/30">
+                          <div className="py-6 grid md:grid-cols-2 gap-4">
+                            <div className="bg-white/5 rounded-2xl p-5 border border-white/5">
+                              <div className="text-[10px] text-white/30 font-black uppercase tracking-widest mb-3">Context</div>
+                              <dl className="space-y-1.5 text-[11px] font-medium">
+                                <DetailKv label="Actor" value={log.actor_name || '—'} />
+                                <DetailKv label="Email" value={log.actor_email || '—'} />
+                                <DetailKv label="Actor ID" value={log.actor_id || '—'} mono />
+                                <DetailKv label="Role" value={log.actor_role} />
+                                <DetailKv label="IP" value={log.ip_address || '—'} mono />
+                                <DetailKv label="Target" value={log.target_type || '—'} />
+                                <DetailKv label="Target ID" value={log.target_id || '—'} mono />
+                              </dl>
+                            </div>
+                            <div className="bg-white/5 rounded-2xl p-5 border border-white/5">
+                              <div className="text-[10px] text-white/30 font-black uppercase tracking-widest mb-3">Payload</div>
+                              <pre className="text-[11px] text-teal-400/80 font-mono overflow-x-auto leading-relaxed whitespace-pre-wrap break-all">
                                 {JSON.stringify(log.details, null, 2)}
                               </pre>
                             </div>
@@ -219,7 +539,53 @@ export default function SystemLogsPage() {
             </tbody>
           </table>
         </div>
+
+        {/* Pagination */}
+        {!isLoading && logs.length > 0 && (
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 px-6 py-4 border-t border-white/5 bg-black/20">
+            <div className="text-[10px] font-black tracking-widest uppercase text-white/40">
+              {page * pageSize + 1}–{Math.min((page + 1) * pageSize, total)} of {total}
+            </div>
+            <div className="flex items-center gap-2">
+              <select
+                value={pageSize}
+                onChange={e => { setPageSize(Number(e.target.value)); setPage(0); }}
+                className="bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-[11px] font-bold focus:outline-none [&>option]:bg-[#0F172A]"
+              >
+                {[25, 50, 100, 200].map(n => <option key={n} value={n}>{n}/page</option>)}
+              </select>
+              <button
+                type="button"
+                disabled={page === 0}
+                onClick={() => setPage(p => Math.max(0, p - 1))}
+                className="px-4 py-2 bg-white/5 hover:bg-white/10 rounded-lg text-[11px] font-black tracking-widest uppercase disabled:opacity-30 disabled:pointer-events-none"
+              >
+                Prev
+              </button>
+              <span className="text-[11px] font-bold text-white/60 px-2">
+                {page + 1} / {totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={page >= totalPages - 1}
+                onClick={() => setPage(p => Math.min(totalPages - 1, p + 1))}
+                className="px-4 py-2 bg-white/5 hover:bg-white/10 rounded-lg text-[11px] font-black tracking-widest uppercase disabled:opacity-30 disabled:pointer-events-none"
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        )}
       </div>
+    </div>
+  );
+}
+
+function DetailKv({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
+  return (
+    <div className="flex items-start justify-between gap-3">
+      <dt className="text-[9px] text-white/30 font-black uppercase tracking-widest pt-0.5">{label}</dt>
+      <dd className={`text-right text-white/80 break-all ${mono ? 'font-mono text-[10px]' : 'font-bold'}`}>{value}</dd>
     </div>
   );
 }

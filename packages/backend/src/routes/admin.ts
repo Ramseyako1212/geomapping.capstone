@@ -3,6 +3,7 @@ import supabase from '../config/supabase';
 import { authMiddleware, roleMiddleware } from '../middleware/auth';
 import { SystemSettingsService } from '../services/system-settings';
 import { AuditService } from '../services/audit';
+import { hashPassword, verifyPassword, validatePassword } from '../utils/auth';
 
 const router = Router();
 
@@ -202,6 +203,234 @@ router.get('/approvals', authMiddleware, roleMiddleware(['admin']), async (req: 
     console.error('Full stack:', error.stack);
     console.error('=================================');
     res.status(500).json({ error: error.message || 'Failed to fetch approvals', details: error.details });
+  }
+});
+
+/**
+ * GET /api/admin/approvals/history
+ * Returns the history of approval decisions (approved + rejected) with:
+ *  - Decision date (approval_date for approved, system_logs.created_at for rejected)
+ *  - Decided-by admin name + email
+ *  - Owner name + email + contact
+ *  - Shop info including supporting documents
+ *
+ * Query params:
+ *   status      'approved' | 'rejected' | 'all'  (default 'all')
+ *   q           substring search on shop_name / owner full_name (case-insensitive)
+ *   date_from   ISO date (filters on submission_date)
+ *   date_to     ISO date (filters on submission_date)
+ *   limit, offset  pagination (defaults 50/0)
+ */
+router.get('/approvals/history', authMiddleware, roleMiddleware(['admin']), async (req: Request, res: Response) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+
+    const statusFilter = String(req.query.status || 'all').toLowerCase();
+    const allowedStatuses = ['approved', 'rejected'];
+    const statuses = statusFilter === 'all'
+      ? allowedStatuses
+      : allowedStatuses.includes(statusFilter) ? [statusFilter] : allowedStatuses;
+
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const dateFrom = typeof req.query.date_from === 'string' ? req.query.date_from : undefined;
+    const dateTo = typeof req.query.date_to === 'string' ? req.query.date_to : undefined;
+    const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200);
+    const offset = Math.max(Number(req.query.offset) || 0, 0);
+
+    let query = supabase
+      .from('pending_shop_registrations')
+      .select('*', { count: 'exact' })
+      .in('status', statuses);
+
+    if (dateFrom) query = query.gte('submission_date', dateFrom);
+    if (dateTo) query = query.lte('submission_date', dateTo);
+    if (q) query = query.ilike('shop_name', `%${q}%`);
+
+    const { data: rows, count, error } = await query
+      .order('submission_date', { ascending: false })
+      .range(offset, offset + limit - 1);
+
+    if (error) throw error;
+
+    const list = rows || [];
+    const pendingIds = list.map(r => r.pending_id);
+    const ownerIds = Array.from(new Set(list.map(r => r.owner_id)));
+
+    // Pull approval records for the approved ones
+    const approvedIds = list.filter(r => r.status === 'approved').map(r => r.pending_id);
+    const rejectedIds = list.filter(r => r.status === 'rejected').map(r => r.pending_id);
+
+    const [approvalsRes, rejectionLogsRes, ownersRes] = await Promise.all([
+      approvedIds.length > 0
+        ? supabase
+            .from('approved_business_records')
+            .select('pending_id, business_id, approval_date, admin_id')
+            .in('pending_id', approvedIds)
+        : Promise.resolve({ data: [] as any[], error: null as any }),
+      rejectedIds.length > 0
+        ? supabase
+            .from('system_logs')
+            .select('actor_id, created_at, target_id, details')
+            .eq('action_type', 'SHOP_REJECTED')
+            .in('target_id', rejectedIds)
+            .order('created_at', { ascending: false })
+        : Promise.resolve({ data: [] as any[], error: null as any }),
+      ownerIds.length > 0
+        ? supabase
+            .from('owner_profile')
+            .select('owner_id, user_id, full_name, contact_number')
+            .in('owner_id', ownerIds)
+        : Promise.resolve({ data: [] as any[], error: null as any }),
+    ]);
+
+    if (approvalsRes.error) throw approvalsRes.error;
+    if (rejectionLogsRes.error) throw rejectionLogsRes.error;
+    if (ownersRes.error) throw ownersRes.error;
+
+    const owners = ownersRes.data || [];
+    const ownerById = new Map(owners.map(o => [o.owner_id, o]));
+    const ownerUserIds = Array.from(new Set(owners.map(o => o.user_id).filter(Boolean)));
+
+    const approvalRows = approvalsRes.data || [];
+    const adminIds = Array.from(new Set(approvalRows.map(a => a.admin_id).filter(Boolean)));
+    const rejectionRows = rejectionLogsRes.data || [];
+    const rejectAdminUserIds = Array.from(new Set(rejectionRows.map(r => r.actor_id).filter(Boolean)));
+
+    const [adminsRes, adminUsersRes, ownerUsersRes] = await Promise.all([
+      adminIds.length > 0
+        ? supabase
+            .from('admin_profile')
+            .select('admin_id, user_id, full_name')
+            .in('admin_id', adminIds)
+        : Promise.resolve({ data: [] as any[], error: null as any }),
+      rejectAdminUserIds.length > 0
+        ? supabase
+            .from('admin_profile')
+            .select('admin_id, user_id, full_name')
+            .in('user_id', rejectAdminUserIds)
+        : Promise.resolve({ data: [] as any[], error: null as any }),
+      ownerUserIds.length > 0
+        ? supabase
+            .from('users')
+            .select('user_id, email')
+            .in('user_id', ownerUserIds)
+        : Promise.resolve({ data: [] as any[], error: null as any }),
+    ]);
+
+    if (adminsRes.error) throw adminsRes.error;
+    if (adminUsersRes.error) throw adminUsersRes.error;
+    if (ownerUsersRes.error) throw ownerUsersRes.error;
+
+    const adminByAdminId = new Map((adminsRes.data || []).map(a => [a.admin_id, a]));
+    const adminUserIds = Array.from(new Set([
+      ...(adminsRes.data || []).map(a => a.user_id),
+      ...(adminUsersRes.data || []).map(a => a.user_id),
+    ].filter(Boolean)));
+
+    const adminEmailRes = adminUserIds.length > 0
+      ? await supabase.from('users').select('user_id, email').in('user_id', adminUserIds)
+      : { data: [] as any[], error: null as any };
+    if (adminEmailRes.error) throw adminEmailRes.error;
+    const emailByUserId = new Map<string, string>();
+    for (const u of (adminEmailRes.data || [])) emailByUserId.set(u.user_id, u.email);
+    for (const u of (ownerUsersRes.data || [])) emailByUserId.set(u.user_id, u.email);
+
+    const adminByUserId = new Map((adminUsersRes.data || []).map(a => [a.user_id, a]));
+    const approvalByPending = new Map(approvalRows.map(a => [a.pending_id, a]));
+    // Use the most recent rejection log per pending_id
+    const rejectionByPending = new Map<string, any>();
+    for (const r of rejectionRows) {
+      if (!rejectionByPending.has(r.target_id)) rejectionByPending.set(r.target_id, r);
+    }
+
+    const items = list.map(row => {
+      const owner = ownerById.get(row.owner_id);
+      const ownerUserId = owner?.user_id ?? null;
+      const ownerEmail = ownerUserId ? emailByUserId.get(ownerUserId) ?? null : null;
+
+      let decidedAt: string | null = null;
+      let decidedByName: string | null = null;
+      let decidedByEmail: string | null = null;
+      let decidedByUserId: string | null = null;
+
+      if (row.status === 'approved') {
+        const ap = approvalByPending.get(row.pending_id);
+        decidedAt = ap?.approval_date ?? null;
+        const admin = ap?.admin_id ? adminByAdminId.get(ap.admin_id) : null;
+        if (admin) {
+          decidedByName = admin.full_name ?? null;
+          decidedByUserId = admin.user_id ?? null;
+          if (admin.user_id) decidedByEmail = emailByUserId.get(admin.user_id) ?? null;
+        }
+      } else if (row.status === 'rejected') {
+        const rej = rejectionByPending.get(row.pending_id);
+        decidedAt = rej?.created_at ?? null;
+        if (rej?.actor_id) {
+          decidedByUserId = rej.actor_id;
+          const admin = adminByUserId.get(rej.actor_id);
+          if (admin) decidedByName = admin.full_name ?? null;
+          decidedByEmail = emailByUserId.get(rej.actor_id) ?? null;
+        }
+      }
+
+      return {
+        pending_id: row.pending_id,
+        status: row.status,
+        review_notes: row.review_notes,
+        submitted_at: row.submission_date,
+        decided_at: decidedAt,
+        decided_by: decidedByUserId
+          ? { user_id: decidedByUserId, full_name: decidedByName, email: decidedByEmail }
+          : null,
+        owner: {
+          owner_id: owner?.owner_id ?? null,
+          user_id: ownerUserId,
+          full_name: owner?.full_name || 'Unknown Owner',
+          contact_number: owner?.contact_number ?? null,
+          email: ownerEmail,
+        },
+        shop: {
+          shop_name: row.shop_name,
+          shop_address: row.shop_address,
+          contact_number: row.contact_number,
+          latitude: row.latitude,
+          longitude: row.longitude,
+          business_permit_url: row.business_permit_url,
+          personal_id_type: row.personal_id_type,
+          personal_id_front_url: row.personal_id_front_url,
+          personal_id_back_url: row.personal_id_back_url,
+          shop_photo_url: row.shop_photo_url,
+        },
+      };
+    });
+
+    // Optional q filter on owner name (server-side)
+    const filtered = q
+      ? items.filter(it =>
+          (it.shop.shop_name || '').toLowerCase().includes(q.toLowerCase()) ||
+          (it.owner.full_name || '').toLowerCase().includes(q.toLowerCase())
+        )
+      : items;
+
+    // Aggregate counts (over the whole result set scoped by date filter, not paginated)
+    const approvedCount = list.filter(r => r.status === 'approved').length;
+    const rejectedCount = list.filter(r => r.status === 'rejected').length;
+
+    res.json({
+      success: true,
+      total: count || 0,
+      limit,
+      offset,
+      stats: {
+        page_approved: approvedCount,
+        page_rejected: rejectedCount,
+      },
+      items: filtered,
+      _debug: { pending_ids_returned: pendingIds.length },
+    });
+  } catch (error: any) {
+    console.error('Approvals history error:', error);
+    res.status(500).json({ error: error.message || 'Failed to fetch approval history' });
   }
 });
 
@@ -704,6 +933,206 @@ router.patch('/users/:id/status', authMiddleware, roleMiddleware(['admin']), asy
 });
 
 /**
+ * GET /api/admin/users/:id
+ * Fetch a single user with role-specific profile, linked shops (for owners),
+ * pending registrations, rewards (for customers), and lightweight aggregates
+ * (staff/service counts per shop, appointment status counts).
+ */
+router.get('/users/:id', authMiddleware, roleMiddleware(['admin']), async (req: Request, res: Response) => {
+  try {
+    const id = String(req.params.id || '');
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!uuidRe.test(id)) {
+      return res.status(400).json({ error: 'Invalid user id' });
+    }
+
+    const { data: userRow, error: userErr } = await supabase
+      .from('users')
+      .select('user_id, email, role, is_active, created_at, is_email_verified, google_id, password_hash, updated_at')
+      .eq('user_id', id)
+      .maybeSingle();
+
+    if (userErr) throw userErr;
+    if (!userRow) return res.status(404).json({ error: 'User not found' });
+
+    const user = {
+      user_id: userRow.user_id,
+      email: userRow.email,
+      role: userRow.role,
+      is_active: userRow.is_active,
+      created_at: userRow.created_at,
+      updated_at: userRow.updated_at,
+      is_email_verified: userRow.is_email_verified,
+      has_google: !!userRow.google_id,
+      has_password: !!userRow.password_hash,
+    };
+
+    type Detail = {
+      user: typeof user;
+      profile: any | null;
+      shops?: any[];
+      pending_shops?: any[];
+      rewards?: any | null;
+      appointment_stats?: Record<string, number>;
+    };
+    const detail: Detail = { user, profile: null };
+
+    if (userRow.role === 'owner') {
+      const { data: ownerProfile, error: ownerErr } = await supabase
+        .from('owner_profile')
+        .select('owner_id, full_name, contact_number, government_id_type, government_id_number, registration_status, date_registered')
+        .eq('user_id', id)
+        .maybeSingle();
+      if (ownerErr) throw ownerErr;
+      detail.profile = ownerProfile || null;
+
+      if (ownerProfile?.owner_id) {
+        const [approvedRes, pendingRes] = await Promise.all([
+          supabase
+            .from('approved_business_records')
+            .select('business_id, approval_date')
+            .eq('owner_id', ownerProfile.owner_id),
+          supabase
+            .from('pending_shop_registrations')
+            .select('pending_id, shop_name, shop_address, contact_number, status, submission_date, review_notes, queue_capacity')
+            .eq('owner_id', ownerProfile.owner_id)
+            .order('submission_date', { ascending: false }),
+        ]);
+
+        if (approvedRes.error) throw approvedRes.error;
+        if (pendingRes.error) throw pendingRes.error;
+
+        detail.pending_shops = pendingRes.data || [];
+
+        const approvalByBusinessId = new Map<string, string>();
+        const businessIds = (approvedRes.data || []).map(b => {
+          approvalByBusinessId.set(b.business_id, b.approval_date);
+          return b.business_id;
+        });
+
+        if (businessIds.length === 0) {
+          detail.shops = [];
+        } else {
+          const { data: shops, error: shopsErr } = await supabase
+            .from('shop_profiles')
+            .select(
+              'shop_id, business_id, shop_name, shop_description, shop_address, latitude, longitude, contact_number, queue_capacity, rules_description, grants_reward_points, accepts_point_redemption, min_points_for_redemption, reward_type, reward_value, shop_photo_url, created_at, updated_at'
+            )
+            .in('business_id', businessIds)
+            .order('created_at', { ascending: false });
+          if (shopsErr) throw shopsErr;
+
+          const shopIds = (shops || []).map(s => s.shop_id);
+          let serviceCountByShop = new Map<string, number>();
+          let staffCountByShop = new Map<string, number>();
+
+          if (shopIds.length > 0) {
+            const [servicesRes, employeesRes] = await Promise.all([
+              supabase.from('services').select('shop_id').in('shop_id', shopIds),
+              supabase.from('employees').select('shop_id, is_active').in('shop_id', shopIds),
+            ]);
+            if (servicesRes.error) throw servicesRes.error;
+            if (employeesRes.error) throw employeesRes.error;
+
+            for (const row of servicesRes.data || []) {
+              serviceCountByShop.set(row.shop_id, (serviceCountByShop.get(row.shop_id) || 0) + 1);
+            }
+            for (const row of employeesRes.data || []) {
+              if (row.is_active === false) continue;
+              staffCountByShop.set(row.shop_id, (staffCountByShop.get(row.shop_id) || 0) + 1);
+            }
+          }
+
+          detail.shops = (shops || []).map(s => ({
+            ...s,
+            approval_date: approvalByBusinessId.get(s.business_id) || null,
+            service_count: serviceCountByShop.get(s.shop_id) || 0,
+            staff_count: staffCountByShop.get(s.shop_id) || 0,
+          }));
+        }
+      } else {
+        detail.shops = [];
+        detail.pending_shops = [];
+      }
+    } else if (userRow.role === 'customer') {
+      // Defensive read: if `location_updated_at` is missing on the live DB
+      // (PostgreSQL error 42703 — undefined column), fall back to the
+      // minimal known-safe column list so the rest of the customer drawer
+      // (rewards, booking activity, etc.) still renders.
+      const fullSelect = 'customer_id, full_name, contact_number, profile_image_url, current_latitude, current_longitude, location_updated_at, date_registered';
+      const safeSelect = 'customer_id, full_name, contact_number, profile_image_url, current_latitude, current_longitude, date_registered';
+
+      let customerProfile: any = null;
+      const firstAttempt = await supabase
+        .from('customer_profile')
+        .select(fullSelect)
+        .eq('user_id', id)
+        .maybeSingle();
+
+      if (firstAttempt.error && firstAttempt.error.code === '42703') {
+        console.warn('[Admin] customer_profile.location_updated_at missing on live DB; retrying without it. Run packages/backend/sql/add_customer_location_updated_at.sql to fix.');
+        const fallback = await supabase
+          .from('customer_profile')
+          .select(safeSelect)
+          .eq('user_id', id)
+          .maybeSingle();
+        if (fallback.error) throw fallback.error;
+        customerProfile = fallback.data ? { ...fallback.data, location_updated_at: null } : null;
+      } else if (firstAttempt.error) {
+        throw firstAttempt.error;
+      } else {
+        customerProfile = firstAttempt.data;
+      }
+
+      detail.profile = customerProfile || null;
+
+      if (customerProfile?.customer_id) {
+        const [rewardsRes, apptsRes] = await Promise.all([
+          supabase
+            .from('rewards')
+            .select('reward_id, total_points_earned, total_points_redeemed, current_balance, last_updated')
+            .eq('customer_id', customerProfile.customer_id)
+            .maybeSingle(),
+          supabase
+            .from('appointments')
+            .select('status')
+            .eq('customer_id', customerProfile.customer_id),
+        ]);
+        if (rewardsRes.error) throw rewardsRes.error;
+        if (apptsRes.error) throw apptsRes.error;
+
+        detail.rewards = rewardsRes.data || null;
+
+        const stats: Record<string, number> = {
+          total: 0, booked: 0, confirmed: 0, in_progress: 0, completed: 0, cancelled: 0, no_show: 0,
+        };
+        for (const row of apptsRes.data || []) {
+          stats.total += 1;
+          if (row.status && stats[row.status] !== undefined) stats[row.status] += 1;
+        }
+        detail.appointment_stats = stats;
+      } else {
+        detail.rewards = null;
+        detail.appointment_stats = { total: 0, booked: 0, confirmed: 0, in_progress: 0, completed: 0, cancelled: 0, no_show: 0 };
+      }
+    } else if (userRow.role === 'admin') {
+      const { data: adminProfile, error: adminErr } = await supabase
+        .from('admin_profile')
+        .select('admin_id, full_name, contact_number, date_assigned')
+        .eq('user_id', id)
+        .maybeSingle();
+      if (adminErr) throw adminErr;
+      detail.profile = adminProfile || null;
+    }
+
+    res.json({ success: true, data: detail });
+  } catch (error: any) {
+    console.error('Admin fetch user detail error:', error);
+    res.status(500).json({ error: error.message || 'Failed to fetch user detail' });
+  }
+});
+
+/**
  * POST /api/admin/announcements/broadcast
  * Send a global announcement to targeted users
  */
@@ -754,6 +1183,12 @@ router.post('/announcements/broadcast', authMiddleware, roleMiddleware(['admin']
 
     if (insertError) throw insertError;
 
+    await AuditService.logAdminAction(req.user!.user_id, 'ANNOUNCEMENT_BROADCAST', undefined, {
+      target_audience,
+      title,
+      recipients: notifications.length,
+    });
+
     res.json({
       success: true,
       message: `Broadcast successfully sent to ${notifications.length} users.`,
@@ -771,6 +1206,9 @@ router.post('/announcements/broadcast', authMiddleware, roleMiddleware(['admin']
  */
 router.get('/maintenance', authMiddleware, roleMiddleware(['admin']), async (_req: Request, res: Response) => {
   try {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
     const status = await SystemSettingsService.getMaintenanceStatus();
     console.log('📡 [AdminAPI] Sending status to UI:', JSON.stringify(status));
     res.json({ success: true, status });
@@ -786,12 +1224,25 @@ router.get('/maintenance', authMiddleware, roleMiddleware(['admin']), async (_re
  */
 router.post('/maintenance', authMiddleware, roleMiddleware(['admin']), async (req: Request, res: Response) => {
   try {
-    const { enabled, message } = req.body;
-    console.log(`🛡️ [Maintenance] Attempting update: enabled=${enabled}, message="${message}"`);
-    
-    if (typeof enabled !== 'boolean') {
+    const raw = req.body?.enabled;
+    const message =
+      typeof req.body?.message === 'string'
+        ? req.body.message
+        : req.body?.message != null
+          ? String(req.body.message)
+          : '';
+
+    if (raw === undefined || raw === null) {
       return res.status(400).json({ error: 'Invalid payload: enabled status missing' });
     }
+
+    const enabled =
+      raw === true ||
+      raw === 'true' ||
+      raw === 1 ||
+      raw === '1';
+
+    console.log(`🛡️ [Maintenance] Attempting update: enabled=${enabled}, message="${message}"`);
 
     const success = await SystemSettingsService.updateMaintenanceStatus({ enabled, message: message || '' });
     
@@ -814,11 +1265,28 @@ router.post('/maintenance', authMiddleware, roleMiddleware(['admin']), async (re
 
 /**
  * GET /api/admin/logs
- * Fetch system audit logs for administrative monitoring
+ * Fetch system audit logs with rich filters and resolved actor names.
+ *
+ * Query params (all optional):
+ *   limit, offset            pagination
+ *   action_type              exact match
+ *   severity                 'info' | 'warning' | 'critical'
+ *   actor_role               'admin' | 'owner' | 'customer' | 'system'
+ *   date_from, date_to       ISO date strings
+ *   q                        substring against action_type
  */
 router.get('/logs', authMiddleware, roleMiddleware(['admin']), async (req: Request, res: Response) => {
   try {
-    const { limit = 50, offset = 0, action_type, severity } = req.query;
+    res.setHeader('Cache-Control', 'no-store');
+
+    const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200);
+    const offset = Math.max(Number(req.query.offset) || 0, 0);
+    const action_type = typeof req.query.action_type === 'string' ? req.query.action_type : undefined;
+    const severity = typeof req.query.severity === 'string' ? req.query.severity : undefined;
+    const actor_role = typeof req.query.actor_role === 'string' ? req.query.actor_role : undefined;
+    const date_from = typeof req.query.date_from === 'string' ? req.query.date_from : undefined;
+    const date_to = typeof req.query.date_to === 'string' ? req.query.date_to : undefined;
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
 
     let query = supabase
       .from('system_logs')
@@ -826,21 +1294,371 @@ router.get('/logs', authMiddleware, roleMiddleware(['admin']), async (req: Reque
 
     if (action_type) query = query.eq('action_type', action_type);
     if (severity) query = query.eq('severity', severity);
+    if (actor_role) query = query.eq('actor_role', actor_role);
+    if (date_from) query = query.gte('created_at', date_from);
+    if (date_to) query = query.lte('created_at', date_to);
+    if (q) query = query.ilike('action_type', `%${q}%`);
 
     const { data, count, error } = await query
       .order('created_at', { ascending: false })
-      .range(Number(offset), Number(offset) + Number(limit) - 1);
+      .range(offset, offset + limit - 1);
 
     if (error) throw error;
 
+    const logs = data || [];
+
+    // Resolve actor display names (one parallel batch)
+    const actorIds = Array.from(new Set(logs.map(l => l.actor_id).filter(Boolean)));
+    const actorMap = new Map<string, { name: string; email: string | null }>();
+
+    if (actorIds.length > 0) {
+      const [usersRes, custRes, ownerRes, adminRes] = await Promise.all([
+        supabase.from('users').select('user_id, email').in('user_id', actorIds),
+        supabase.from('customer_profile').select('user_id, full_name').in('user_id', actorIds),
+        supabase.from('owner_profile').select('user_id, full_name').in('user_id', actorIds),
+        supabase.from('admin_profile').select('user_id, full_name').in('user_id', actorIds),
+      ]);
+
+      const emailByUser = new Map<string, string>();
+      for (const u of usersRes.data || []) emailByUser.set(u.user_id, u.email);
+
+      const nameByUser = new Map<string, string>();
+      for (const p of [...(custRes.data || []), ...(ownerRes.data || []), ...(adminRes.data || [])]) {
+        if (p.full_name && !nameByUser.has(p.user_id)) nameByUser.set(p.user_id, p.full_name);
+      }
+
+      for (const id of actorIds) {
+        actorMap.set(id, {
+          name: nameByUser.get(id) || 'Unknown',
+          email: emailByUser.get(id) || null,
+        });
+      }
+    }
+
+    const enriched = logs.map(l => ({
+      ...l,
+      actor_name: l.actor_id ? actorMap.get(l.actor_id)?.name ?? null : null,
+      actor_email: l.actor_id ? actorMap.get(l.actor_id)?.email ?? null : null,
+    }));
+
     res.json({
       success: true,
-      data: data || [],
-      total: count || 0
+      data: enriched,
+      total: count || 0,
+      limit,
+      offset,
     });
   } catch (error: any) {
     console.error('Admin fetch logs error:', error);
     res.status(500).json({ error: error.message || 'Failed to fetch logs' });
+  }
+});
+
+/**
+ * GET /api/admin/logs/stats
+ * Lightweight aggregates for the System Logs dashboard header.
+ * Returns severity counts (24h + 7d), top action types, distinct action_types
+ * for the filter dropdown, and totals.
+ */
+router.get('/logs/stats', authMiddleware, roleMiddleware(['admin']), async (_req: Request, res: Response) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const now = new Date();
+    const day = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
+    const week = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
+
+    const [recent, weekly, allTimeTotalRes] = await Promise.all([
+      supabase
+        .from('system_logs')
+        .select('severity, action_type')
+        .gte('created_at', day),
+      supabase
+        .from('system_logs')
+        .select('severity')
+        .gte('created_at', week),
+      supabase.from('system_logs').select('action_type', { count: 'exact', head: true }),
+    ]);
+
+    const recentRows = recent.data || [];
+    const weeklyRows = weekly.data || [];
+
+    const last24h = {
+      total: recentRows.length,
+      info: recentRows.filter(r => r.severity === 'info').length,
+      warning: recentRows.filter(r => r.severity === 'warning').length,
+      critical: recentRows.filter(r => r.severity === 'critical').length,
+    };
+
+    const last7d = {
+      total: weeklyRows.length,
+      info: weeklyRows.filter(r => r.severity === 'info').length,
+      warning: weeklyRows.filter(r => r.severity === 'warning').length,
+      critical: weeklyRows.filter(r => r.severity === 'critical').length,
+    };
+
+    const counts = new Map<string, number>();
+    for (const row of recentRows) {
+      counts.set(row.action_type, (counts.get(row.action_type) || 0) + 1);
+    }
+    const topActions = [...counts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5)
+      .map(([action_type, count]) => ({ action_type, count }));
+
+    // Distinct action_types for filter dropdown (last 30 days, capped 1000 rows)
+    const since = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString();
+    const { data: distinctRows } = await supabase
+      .from('system_logs')
+      .select('action_type')
+      .gte('created_at', since)
+      .limit(1000);
+    const actionTypes = Array.from(new Set((distinctRows || []).map(r => r.action_type).filter(Boolean))).sort();
+
+    res.json({
+      success: true,
+      stats: {
+        last24h,
+        last7d,
+        topActions,
+        actionTypes,
+        total: allTimeTotalRes.count || 0,
+      },
+    });
+  } catch (error: any) {
+    console.error('Admin logs stats error:', error);
+    res.status(500).json({ error: error.message || 'Failed to load log stats' });
+  }
+});
+
+/* ──────────────────────────────────────────────────────────────────────────
+ * ADMIN ACCOUNT & SETTINGS HUB
+ * The endpoints below back the admin "Settings" page.
+ * ────────────────────────────────────────────────────────────────────────*/
+
+/**
+ * GET /api/admin/profile/overview
+ * Returns the signed-in admin's profile, last login, active session count,
+ * and a snapshot of platform totals to render in the Settings hub.
+ */
+router.get('/profile/overview', authMiddleware, roleMiddleware(['admin']), async (req: Request, res: Response) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const userId = req.user!.user_id;
+
+    const [userRes, profileRes, sessionRes, lastLoginRes, totalsUsers, totalsShops, totalsAppts, maintenance] = await Promise.all([
+      supabase
+        .from('users')
+        .select('user_id, email, role, is_email_verified, is_active, created_at, updated_at, password_hash, google_id')
+        .eq('user_id', userId)
+        .maybeSingle(),
+      supabase
+        .from('admin_profile')
+        .select('admin_id, full_name, date_assigned')
+        .eq('user_id', userId)
+        .maybeSingle(),
+      supabase
+        .from('refresh_tokens')
+        .select('refresh_token_id', { count: 'exact', head: true })
+        .eq('user_id', userId)
+        .is('revoked_at', null)
+        .gt('expires_at', new Date().toISOString()),
+      supabase
+        .from('system_logs')
+        .select('created_at, ip_address, details')
+        .eq('actor_id', userId)
+        .eq('action_type', 'LOGIN_SUCCESS')
+        .order('created_at', { ascending: false })
+        .limit(1),
+      supabase.from('users').select('user_id', { count: 'exact', head: true }),
+      supabase.from('shop_profiles').select('shop_id', { count: 'exact', head: true }),
+      supabase.from('appointments').select('appointment_id', { count: 'exact', head: true }),
+      SystemSettingsService.getMaintenanceStatus().catch(() => ({ enabled: false, message: '' })),
+    ]);
+
+    if (userRes.error) throw userRes.error;
+    if (profileRes.error) throw profileRes.error;
+    if (sessionRes.error) throw sessionRes.error;
+    if (lastLoginRes.error) throw lastLoginRes.error;
+    if (totalsUsers.error) throw totalsUsers.error;
+    if (totalsShops.error) throw totalsShops.error;
+    if (totalsAppts.error) throw totalsAppts.error;
+
+    const user = userRes.data;
+    if (!user) return res.status(404).json({ error: 'Admin user not found' });
+
+    const lastLogin = (lastLoginRes.data || [])[0] || null;
+
+    res.json({
+      success: true,
+      profile: {
+        user_id: user.user_id,
+        email: user.email,
+        role: user.role,
+        is_email_verified: !!user.is_email_verified,
+        is_active: !!user.is_active,
+        created_at: user.created_at,
+        full_name: profileRes.data?.full_name || null,
+        admin_id: profileRes.data?.admin_id || null,
+        date_assigned: profileRes.data?.date_assigned || null,
+        has_password: !!user.password_hash,
+        has_google: !!user.google_id,
+      },
+      security: {
+        active_sessions: sessionRes.count || 0,
+        last_login_at: lastLogin?.created_at || null,
+        last_login_ip: lastLogin?.ip_address || null,
+      },
+      platform: {
+        total_users: totalsUsers.count || 0,
+        total_shops: totalsShops.count || 0,
+        total_appointments: totalsAppts.count || 0,
+      },
+      maintenance,
+    });
+  } catch (error: any) {
+    console.error('Admin profile overview error:', error);
+    res.status(500).json({ error: error.message || 'Failed to load profile overview' });
+  }
+});
+
+/**
+ * PATCH /api/admin/profile
+ * Update the admin's display (full_name).
+ */
+router.patch('/profile', authMiddleware, roleMiddleware(['admin']), async (req: Request, res: Response) => {
+  try {
+    const userId = req.user!.user_id;
+    const fullName = typeof req.body?.full_name === 'string' ? req.body.full_name.trim() : '';
+    if (!fullName || fullName.length < 2 || fullName.length > 80) {
+      return res.status(400).json({ error: 'Full name must be 2–80 characters' });
+    }
+
+    const { data: existingProfile } = await supabase
+      .from('admin_profile')
+      .select('admin_id')
+      .eq('user_id', userId)
+      .maybeSingle();
+
+    if (existingProfile) {
+      const { error } = await supabase
+        .from('admin_profile')
+        .update({ full_name: fullName })
+        .eq('admin_id', existingProfile.admin_id);
+      if (error) throw error;
+    } else {
+      const { error } = await supabase
+        .from('admin_profile')
+        .insert([{ user_id: userId, full_name: fullName, date_assigned: new Date().toISOString() }]);
+      if (error) throw error;
+    }
+
+    void AuditService.logAdminAction(userId, 'ADMIN_PROFILE_UPDATED', userId, { full_name: fullName });
+
+    res.json({ success: true, full_name: fullName });
+  } catch (error: any) {
+    console.error('Admin profile update error:', error);
+    res.status(500).json({ error: error.message || 'Failed to update profile' });
+  }
+});
+
+/**
+ * POST /api/admin/profile/password
+ * Change the admin's own password. Requires the current password and revokes
+ * all other refresh tokens for safety.
+ */
+router.post('/profile/password', authMiddleware, roleMiddleware(['admin']), async (req: Request, res: Response) => {
+  try {
+    const userId = req.user!.user_id;
+    const { current_password, new_password, confirm_password } = req.body || {};
+
+    if (!current_password || !new_password || !confirm_password) {
+      return res.status(400).json({ error: 'All password fields are required' });
+    }
+    if (new_password !== confirm_password) {
+      return res.status(400).json({ error: 'New password and confirmation do not match' });
+    }
+    const validation = validatePassword(new_password);
+    if (!validation.valid) {
+      return res.status(400).json({ error: validation.error || 'Password does not meet requirements' });
+    }
+
+    const { data: user, error: userErr } = await supabase
+      .from('users')
+      .select('password_hash')
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (userErr) throw userErr;
+    if (!user || !user.password_hash) {
+      return res.status(400).json({ error: 'Account does not have a password set' });
+    }
+
+    const ok = await verifyPassword(current_password, user.password_hash);
+    if (!ok) {
+      void AuditService.log({
+        action_type: 'PASSWORD_CHANGE_FAILED',
+        actor_id: userId,
+        actor_role: 'admin',
+        details: { reason: 'wrong_current_password' },
+        severity: 'warning',
+      });
+      return res.status(401).json({ error: 'Current password is incorrect' });
+    }
+
+    const newHash = await hashPassword(new_password);
+    const { error: updateErr } = await supabase
+      .from('users')
+      .update({ password_hash: newHash, updated_at: new Date().toISOString() })
+      .eq('user_id', userId);
+    if (updateErr) throw updateErr;
+
+    // Revoke all refresh tokens for this admin (forces re-login on other devices).
+    await supabase
+      .from('refresh_tokens')
+      .update({ revoked_at: new Date().toISOString() })
+      .eq('user_id', userId)
+      .is('revoked_at', null);
+
+    void AuditService.log({
+      action_type: 'PASSWORD_CHANGED',
+      actor_id: userId,
+      actor_role: 'admin',
+      details: { reason: 'self_service' },
+      severity: 'critical',
+    });
+
+    res.json({ success: true });
+  } catch (error: any) {
+    console.error('Admin password change error:', error);
+    res.status(500).json({ error: error.message || 'Failed to change password' });
+  }
+});
+
+/**
+ * POST /api/admin/profile/sign-out-others
+ * Revokes all refresh tokens for the current admin to terminate other
+ * active sessions. Current Bearer token (access token) keeps working until
+ * it naturally expires.
+ */
+router.post('/profile/sign-out-others', authMiddleware, roleMiddleware(['admin']), async (req: Request, res: Response) => {
+  try {
+    const userId = req.user!.user_id;
+
+    const { error } = await supabase
+      .from('refresh_tokens')
+      .update({ revoked_at: new Date().toISOString() })
+      .eq('user_id', userId)
+      .is('revoked_at', null);
+
+    if (error) throw error;
+
+    void AuditService.logAdminAction(userId, 'ADMIN_SESSIONS_REVOKED', userId, {
+      reason: 'self_service_sign_out_others',
+    });
+
+    res.json({ success: true });
+  } catch (error: any) {
+    console.error('Admin revoke sessions error:', error);
+    res.status(500).json({ error: error.message || 'Failed to revoke sessions' });
   }
 });
 

@@ -3,6 +3,7 @@ import supabase from '../config/supabase';
 import { authMiddleware } from '../middleware/auth';
 import { validateRequest } from '../middleware/validation';
 import { OwnerProfileSchema, ShopRegistrationSchema, UpdateShopLocationSchema } from '../validators/schemas';
+import { AuditService } from '../services/audit';
 
 const router = Router();
 
@@ -224,6 +225,20 @@ router.post('/shop-registration', authMiddleware, validateRequest(ShopRegistrati
       .from('owner_profile')
       .update({ registration_status: 'pending' })
       .eq('owner_id', ownerProfile.owner_id);
+
+    void AuditService.log({
+      action_type: 'SHOP_REGISTRATION_SUBMITTED',
+      actor_id: req.user!.user_id,
+      actor_role: 'owner',
+      target_id: pendingRegistration?.pending_id ?? null,
+      target_type: 'pending_shop_registrations',
+      details: {
+        shop_name: pendingRegistration?.shop_name,
+        shop_address: pendingRegistration?.shop_address,
+        was_resubmission: !!existingPending,
+      },
+      severity: 'info',
+    });
 
     res.status(existingPending ? 200 : 201).json({
       success: true,

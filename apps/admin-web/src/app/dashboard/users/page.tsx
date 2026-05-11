@@ -1,22 +1,105 @@
 "use client";
 
 import { useEffect, useState, useMemo } from "react";
-import { 
-  Users, UserCog, ShieldAlert, Search, LayoutGrid, 
-  User, CheckCircle2, XCircle, MoreVertical, X,
-  Shield, Mail, Calendar, Activity, Zap
+import {
+  UserCog, ShieldAlert, Search, LayoutGrid,
+  User, CheckCircle2, XCircle, X,
+  Shield, Mail, Calendar, Activity, Zap,
+  Store, MapPin, Phone, Award, Coins, Hash, FileBadge,
+  ClipboardList, Inbox, BadgeCheck, KeyRound
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
+
+type Role = 'customer' | 'owner' | 'admin';
 
 type PlatformUser = {
   user_id: string;
   email: string;
-  role: 'customer' | 'owner' | 'admin';
+  role: Role;
   is_active: boolean;
   created_at: string;
   is_email_verified: boolean;
   full_name: string;
   contact_number: string | null;
+};
+
+type UserDetail = {
+  user: {
+    user_id: string;
+    email: string;
+    role: Role;
+    is_active: boolean;
+    is_email_verified: boolean;
+    has_google: boolean;
+    has_password: boolean;
+    created_at: string;
+    updated_at: string | null;
+  };
+  profile: any | null;
+  shops?: ShopDetail[];
+  pending_shops?: PendingShopDetail[];
+  rewards?: RewardsDetail | null;
+  appointment_stats?: Record<string, number>;
+};
+
+type ShopDetail = {
+  shop_id: string;
+  business_id: string;
+  shop_name: string;
+  shop_description: string | null;
+  shop_address: string;
+  latitude: number;
+  longitude: number;
+  contact_number: string;
+  queue_capacity: number | null;
+  rules_description: string | null;
+  grants_reward_points: boolean;
+  accepts_point_redemption: boolean;
+  min_points_for_redemption: number | null;
+  reward_type: 'points' | 'percent' | string;
+  reward_value: number | null;
+  shop_photo_url: string | null;
+  created_at: string;
+  updated_at: string | null;
+  approval_date: string | null;
+  service_count: number;
+  staff_count: number;
+};
+
+type PendingShopDetail = {
+  pending_id: string;
+  shop_name: string;
+  shop_address: string;
+  contact_number: string | null;
+  status: 'pending' | 'under_review' | 'approved' | 'rejected' | string;
+  submission_date: string;
+  review_notes: string | null;
+  queue_capacity: number | null;
+};
+
+type RewardsDetail = {
+  reward_id: string;
+  total_points_earned: number;
+  total_points_redeemed: number;
+  current_balance: number;
+  last_updated: string;
+};
+
+const formatDate = (iso: string | null | undefined, withTime = false) => {
+  if (!iso) return "—";
+  try {
+    return new Date(iso).toLocaleString(undefined, withTime
+      ? { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }
+      : { year: 'numeric', month: 'short', day: 'numeric' });
+  } catch {
+    return iso;
+  }
+};
+
+const maskGovId = (val: string | null | undefined) => {
+  if (!val) return "—";
+  if (val.length <= 4) return val;
+  return `•••• ${val.slice(-4)}`;
 };
 
 export default function PlatformUsersPage() {
@@ -25,8 +108,12 @@ export default function PlatformUsersPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [activeTab, setActiveTab] = useState<string>("all");
-  
+
   const [selectedUser, setSelectedUser] = useState<PlatformUser | null>(null);
+  const [detail, setDetail] = useState<UserDetail | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [revealedIdFor, setRevealedIdFor] = useState<string | null>(null);
 
   const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
 
@@ -51,6 +138,37 @@ export default function PlatformUsersPage() {
     if (token) fetchUsers();
   }, [token]);
 
+  const openDetails = async (user: PlatformUser) => {
+    setSelectedUser(user);
+    setDetail(null);
+    setDetailError(null);
+    setDetailLoading(true);
+    setRevealedIdFor(null);
+    try {
+      const response = await fetch(`${API_URL}/admin/users/${user.user_id}`, {
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      const data = await response.json();
+      if (data.success) {
+        setDetail(data.data);
+      } else {
+        setDetailError(data.error || 'Failed to load user detail.');
+      }
+    } catch (err) {
+      console.error('Failed to load user detail', err);
+      setDetailError('Network error while loading user detail.');
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  const closeDetails = () => {
+    setSelectedUser(null);
+    setDetail(null);
+    setDetailError(null);
+    setRevealedIdFor(null);
+  };
+
   const toggleUserStatus = async (user_id: string, currentStatus: boolean) => {
     try {
       const response = await fetch(`${API_URL}/admin/users/${user_id}/status`, {
@@ -66,6 +184,9 @@ export default function PlatformUsersPage() {
         setUsers(users.map(u => u.user_id === user_id ? { ...u, is_active: !currentStatus } : u));
         if (selectedUser?.user_id === user_id) {
           setSelectedUser({ ...selectedUser, is_active: !currentStatus });
+        }
+        if (detail?.user?.user_id === user_id) {
+          setDetail({ ...detail, user: { ...detail.user, is_active: !currentStatus } });
         }
       }
     } catch (err) {
@@ -222,7 +343,7 @@ export default function PlatformUsersPage() {
                     </td>
                     <td className="p-6 text-right">
                       <button 
-                        onClick={() => setSelectedUser(user)}
+                        onClick={() => openDetails(user)}
                         className="px-4 py-2 bg-white/5 hover:bg-white text-white/50 hover:text-teal-900 rounded-xl text-[10px] font-black tracking-widest uppercase transition-all"
                       >
                         Details
@@ -241,13 +362,13 @@ export default function PlatformUsersPage() {
         )}
       </div>
 
-      {/* Details Modal */}
+      {/* Details Drawer */}
       {selectedUser && (
-        <div className="fixed inset-0 z-[2000] flex items-center justify-end p-0 md:p-6 bg-teal-950/80 backdrop-blur-sm transition-all duration-500">
-          <div className="absolute inset-0" onClick={() => setSelectedUser(null)} />
-          <div className="relative glass-card w-full h-full md:h-auto md:w-[450px] overflow-hidden animate-in slide-in-from-right duration-300 flex flex-col md:rounded-3xl border-r-0 md:border-r">
-            
-            {/* Modal Header */}
+        <div className="fixed inset-0 z-[2000] flex items-stretch justify-end bg-teal-950/80 backdrop-blur-sm transition-all duration-500">
+          <div className="absolute inset-0" onClick={closeDetails} />
+          <div className="relative glass-card w-full md:w-[560px] overflow-hidden animate-in slide-in-from-right duration-300 flex flex-col md:rounded-l-3xl border-r-0">
+
+            {/* Drawer Header */}
             <div className="p-8 border-b border-white/5 flex items-start justify-between bg-white/5">
               <div className="flex items-center gap-4">
                 <div className="w-16 h-16 rounded-2xl bg-teal-500 flex items-center justify-center text-white font-black text-2xl shadow-xl shadow-teal-500/20">
@@ -264,72 +385,370 @@ export default function PlatformUsersPage() {
                   </span>
                 </div>
               </div>
-              <button onClick={() => setSelectedUser(null)} className="text-white/20 hover:text-white transition-colors bg-white/5 hover:bg-white/20 p-2 rounded-xl">
+              <button onClick={closeDetails} className="text-white/20 hover:text-white transition-colors bg-white/5 hover:bg-white/20 p-2 rounded-xl">
                 <X size={20} />
               </button>
             </div>
 
-            {/* Modal Body */}
+            {/* Drawer Body */}
             <div className="p-8 space-y-8 overflow-y-auto flex-1">
-              
-              {/* Identity Data */}
-              <div className="space-y-4">
-                <h3 className="text-[10px] font-black text-white/30 tracking-[0.2em] uppercase border-b border-white/5 pb-2">Identity Matrix</h3>
-                
-                <div className="glass-card p-4 flex items-center gap-4 border-white/5">
-                  <Mail className="text-white/20" size={16} />
-                  <div>
-                    <div className="text-[9px] text-white/40 font-black tracking-widest uppercase">Email Link</div>
-                    <div className="text-sm font-bold mt-0.5">{selectedUser.email}</div>
-                  </div>
-                  {selectedUser.is_email_verified ? 
-                    <CheckCircle2 className="text-green-500 ml-auto" size={16} /> : 
-                    <XCircle className="text-red-500 ml-auto" size={16} />
-                  }
+              {detailLoading && (
+                <div className="flex flex-col items-center justify-center gap-4 py-20 opacity-50">
+                  <Activity className="w-10 h-10 animate-pulse text-teal-500" />
+                  <span className="text-[10px] font-black tracking-[0.3em] uppercase">Loading dossier...</span>
                 </div>
+              )}
 
-                <div className="glass-card p-4 flex items-center gap-4 border-white/5">
-                  <Activity className="text-white/20" size={16} />
-                  <div>
-                    <div className="text-[9px] text-white/40 font-black tracking-widest uppercase">Contact Num</div>
-                    <div className="text-sm font-bold mt-0.5">{selectedUser.contact_number || "UNASSIGNED"}</div>
-                  </div>
+              {!detailLoading && detailError && (
+                <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs font-bold uppercase tracking-widest flex items-center gap-2">
+                  <ShieldAlert size={14} /> {detailError}
                 </div>
+              )}
 
-                <div className="glass-card p-4 flex items-center gap-4 border-white/5">
-                  <Calendar className="text-white/20" size={16} />
-                  <div>
-                    <div className="text-[9px] text-white/40 font-black tracking-widest uppercase">Initial Sync</div>
-                    <div className="text-sm font-bold mt-0.5">{new Date(selectedUser.created_at).toLocaleString()}</div>
-                  </div>
-                </div>
-              </div>
+              {!detailLoading && !detailError && detail && (
+                <>
+                  {/* Identity Matrix */}
+                  <DetailSection icon={Shield} label="Identity Matrix">
+                    <DetailRow icon={Mail} label="Email" value={detail.user.email}
+                      trailing={detail.user.is_email_verified
+                        ? <CheckCircle2 className="text-green-500" size={16} />
+                        : <XCircle className="text-red-500" size={16} />
+                      } />
+                    <DetailRow icon={Phone} label="Contact"
+                      value={selectedUser.contact_number || detail.profile?.contact_number || 'Unassigned'} />
+                    <DetailRow icon={KeyRound} label="Auth Method"
+                      value={
+                        detail.user.has_google && detail.user.has_password ? 'Google + Password' :
+                        detail.user.has_google ? 'Google OAuth' :
+                        detail.user.has_password ? 'Email + Password' : 'Unknown'
+                      } />
+                    <DetailRow icon={Calendar} label="Joined"
+                      value={formatDate(detail.user.created_at, true)} />
+                    <DetailRow icon={Hash} label="User ID"
+                      value={<span className="font-mono text-[10px] break-all">{detail.user.user_id}</span>} />
+                  </DetailSection>
 
-              {/* Status Control */}
-              <div className="space-y-4">
-                <h3 className="text-[10px] font-black text-white/30 tracking-[0.2em] uppercase border-b border-white/5 pb-2">Network Control</h3>
-                <div className="glass-card p-6 border-white/5 flex items-center justify-between">
-                  <div>
-                    <div className="text-sm font-black uppercase">Account Status</div>
-                    <div className="text-[10px] text-white/40 font-bold mt-1">Suspend access instantly</div>
-                  </div>
-                  <label className="flex items-center gap-3 cursor-pointer group/toggle">
-                    <div className={`w-12 h-6 rounded-full p-1 transition-all ${selectedUser.is_active ? 'bg-green-500/50' : 'bg-red-500/50'}`}>
-                      <div className={`w-4 h-4 rounded-full bg-white shadow-sm transition-all ${selectedUser.is_active ? 'translate-x-6' : 'translate-x-0'}`} />
+                  {/* Owner-specific */}
+                  {detail.user.role === 'owner' && (
+                    <>
+                      <DetailSection icon={BadgeCheck} label="Owner Verification">
+                        <DetailRow icon={Activity} label="Registration"
+                          value={
+                            <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[9px] font-black uppercase tracking-widest ${
+                              detail.profile?.registration_status === 'approved' ? 'bg-green-500/20 text-green-400' :
+                              detail.profile?.registration_status === 'pending' ? 'bg-amber-500/20 text-amber-400' :
+                              detail.profile?.registration_status === 'suspended' ? 'bg-red-500/20 text-red-400' :
+                              'bg-white/10 text-white/60'
+                            }`}>
+                              {detail.profile?.registration_status || 'unknown'}
+                            </span>
+                          } />
+                        <DetailRow icon={FileBadge} label="Government ID Type"
+                          value={detail.profile?.government_id_type || '—'} />
+                        <DetailRow icon={Hash} label="Government ID #"
+                          value={
+                            <span className="flex items-center gap-2">
+                              <span className="font-mono text-xs">
+                                {revealedIdFor === detail.user.user_id
+                                  ? (detail.profile?.government_id_number || '—')
+                                  : maskGovId(detail.profile?.government_id_number)}
+                              </span>
+                              {detail.profile?.government_id_number && (
+                                <button
+                                  onClick={() => setRevealedIdFor(prev => prev === detail.user.user_id ? null : detail.user.user_id)}
+                                  className="text-[9px] font-black tracking-widest uppercase text-teal-400 hover:text-teal-300"
+                                >
+                                  {revealedIdFor === detail.user.user_id ? 'Hide' : 'Reveal'}
+                                </button>
+                              )}
+                            </span>
+                          } />
+                        <DetailRow icon={Calendar} label="Registered"
+                          value={formatDate(detail.profile?.date_registered)} />
+                      </DetailSection>
+
+                      <DetailSection icon={Store} label={`Carwash Shops (${detail.shops?.length ?? 0})`}>
+                        {(!detail.shops || detail.shops.length === 0) ? (
+                          <EmptyHint icon={Store} text="No approved shops yet." />
+                        ) : (
+                          <div className="space-y-4">
+                            {detail.shops.map(shop => (
+                              <ShopCard key={shop.shop_id} shop={shop} />
+                            ))}
+                          </div>
+                        )}
+                      </DetailSection>
+
+                      {detail.pending_shops && detail.pending_shops.length > 0 && (
+                        <DetailSection icon={Inbox} label={`Pending Registrations (${detail.pending_shops.length})`}>
+                          <div className="space-y-3">
+                            {detail.pending_shops.map(p => (
+                              <PendingShopRow key={p.pending_id} pending={p} />
+                            ))}
+                          </div>
+                        </DetailSection>
+                      )}
+                    </>
+                  )}
+
+                  {/* Customer-specific */}
+                  {detail.user.role === 'customer' && (
+                    <>
+                      <DetailSection icon={Award} label="Loyalty Rewards">
+                        {detail.rewards ? (
+                          <div className="grid grid-cols-3 gap-3">
+                            <RewardStat label="Balance" value={detail.rewards.current_balance} accent="text-teal-400" />
+                            <RewardStat label="Earned" value={detail.rewards.total_points_earned} accent="text-green-400" />
+                            <RewardStat label="Redeemed" value={detail.rewards.total_points_redeemed} accent="text-amber-400" />
+                          </div>
+                        ) : (
+                          <EmptyHint icon={Coins} text="No rewards account yet." />
+                        )}
+                      </DetailSection>
+
+                      <DetailSection icon={ClipboardList} label="Booking Activity">
+                        {detail.appointment_stats ? (
+                          <div className="grid grid-cols-3 gap-3">
+                            <RewardStat label="Total" value={detail.appointment_stats.total} />
+                            <RewardStat label="Booked" value={detail.appointment_stats.booked} accent="text-blue-400" />
+                            <RewardStat label="In Progress" value={detail.appointment_stats.in_progress} accent="text-amber-400" />
+                            <RewardStat label="Completed" value={detail.appointment_stats.completed} accent="text-green-400" />
+                            <RewardStat label="Cancelled" value={detail.appointment_stats.cancelled} accent="text-white/50" />
+                            <RewardStat label="No Show" value={detail.appointment_stats.no_show} accent="text-red-400" />
+                          </div>
+                        ) : (
+                          <EmptyHint icon={ClipboardList} text="No bookings recorded." />
+                        )}
+                      </DetailSection>
+
+                      {(detail.profile?.current_latitude && detail.profile?.current_longitude) && (
+                        <DetailSection icon={MapPin} label="Last Known Location">
+                          <DetailRow icon={MapPin} label="Coordinates"
+                            value={
+                              <a
+                                href={`https://www.google.com/maps?q=${detail.profile.current_latitude},${detail.profile.current_longitude}`}
+                                target="_blank" rel="noreferrer"
+                                className="text-teal-400 hover:text-teal-300 font-mono text-xs"
+                              >
+                                {Number(detail.profile.current_latitude).toFixed(5)}, {Number(detail.profile.current_longitude).toFixed(5)}
+                              </a>
+                            } />
+                          <DetailRow icon={Calendar} label="Updated"
+                            value={formatDate(detail.profile.location_updated_at, true)} />
+                        </DetailSection>
+                      )}
+                    </>
+                  )}
+
+                  {/* Admin-specific */}
+                  {detail.user.role === 'admin' && (
+                    <DetailSection icon={ShieldAlert} label="Admin Profile">
+                      <DetailRow icon={Calendar} label="Assigned"
+                        value={formatDate(detail.profile?.date_assigned, true)} />
+                    </DetailSection>
+                  )}
+
+                  {/* Network Control (always last) */}
+                  <DetailSection icon={Activity} label="Network Control">
+                    <div className="glass-card p-5 border-white/5 flex items-center justify-between">
+                      <div>
+                        <div className="text-sm font-black uppercase">Account Status</div>
+                        <div className="text-[10px] text-white/40 font-bold mt-1">Suspend access instantly</div>
+                      </div>
+                      <label className="flex items-center gap-3 cursor-pointer">
+                        <div className={`w-12 h-6 rounded-full p-1 transition-all ${detail.user.is_active ? 'bg-green-500/50' : 'bg-red-500/50'}`}>
+                          <div className={`w-4 h-4 rounded-full bg-white shadow-sm transition-all ${detail.user.is_active ? 'translate-x-6' : 'translate-x-0'}`} />
+                        </div>
+                        <input
+                          type="checkbox" className="hidden"
+                          checked={detail.user.is_active}
+                          onChange={() => toggleUserStatus(detail.user.user_id, detail.user.is_active)}
+                        />
+                      </label>
                     </div>
-                    <input 
-                      type="checkbox" className="hidden"
-                      checked={selectedUser.is_active}
-                      onChange={() => toggleUserStatus(selectedUser.user_id, selectedUser.is_active)}
-                    />
-                  </label>
-                </div>
-              </div>
-
+                  </DetailSection>
+                </>
+              )}
             </div>
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function DetailSection({ icon: Icon, label, children }: { icon: any; label: string; children: React.ReactNode }) {
+  return (
+    <div className="space-y-3">
+      <h3 className="flex items-center gap-2 text-[10px] font-black text-white/40 tracking-[0.2em] uppercase border-b border-white/5 pb-2">
+        <Icon size={12} className="text-teal-400" />
+        {label}
+      </h3>
+      <div className="space-y-3">
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function DetailRow({ icon: Icon, label, value, trailing }: {
+  icon: any; label: string; value: React.ReactNode; trailing?: React.ReactNode;
+}) {
+  return (
+    <div className="glass-card p-4 flex items-center gap-4 border-white/5">
+      <Icon className="text-white/20 shrink-0" size={16} />
+      <div className="flex-1 min-w-0">
+        <div className="text-[9px] text-white/40 font-black tracking-widest uppercase">{label}</div>
+        <div className="text-sm font-bold mt-0.5 break-words">{value}</div>
+      </div>
+      {trailing}
+    </div>
+  );
+}
+
+function RewardStat({ label, value, accent = 'text-white' }: { label: string; value: number | string; accent?: string }) {
+  return (
+    <div className="glass-card p-4 border-white/5 text-center">
+      <div className={`text-2xl font-black tracking-tighter ${accent}`}>{value ?? 0}</div>
+      <div className="text-[9px] text-white/40 font-black tracking-widest uppercase mt-1">{label}</div>
+    </div>
+  );
+}
+
+function EmptyHint({ icon: Icon, text }: { icon: any; text: string }) {
+  return (
+    <div className="glass-card p-6 border-dashed border-white/10 bg-transparent flex flex-col items-center justify-center gap-2 text-white/40">
+      <Icon size={20} />
+      <span className="text-[10px] font-black tracking-widest uppercase">{text}</span>
+    </div>
+  );
+}
+
+function ShopCard({ shop }: { shop: ShopDetail }) {
+  return (
+    <div className="glass-card p-5 border-white/5 space-y-4">
+      <div className="flex items-start gap-4">
+        <div className="w-14 h-14 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center overflow-hidden shrink-0">
+          {shop.shop_photo_url ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={shop.shop_photo_url} alt={shop.shop_name} className="w-full h-full object-cover" />
+          ) : (
+            <Store className="text-amber-400" size={20} />
+          )}
+        </div>
+        <div className="flex-1 min-w-0">
+          <div className="font-black text-base tracking-tight truncate">{shop.shop_name}</div>
+          {shop.shop_description && (
+            <div className="text-[11px] text-white/50 font-medium mt-0.5 line-clamp-2">{shop.shop_description}</div>
+          )}
+          <div className="flex items-center gap-2 mt-2 text-[10px] text-white/40 font-bold">
+            <MapPin size={11} />
+            <span className="truncate">{shop.shop_address}</span>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-3 gap-2">
+        <MiniStat label="Services" value={shop.service_count} />
+        <MiniStat label="Staff" value={shop.staff_count} />
+        <MiniStat label="Capacity" value={shop.queue_capacity ?? '—'} />
+      </div>
+
+      <div className="grid grid-cols-2 gap-2 text-[10px]">
+        <ShopMetaPill icon={Phone} label="Contact" value={shop.contact_number} />
+        <ShopMetaPill icon={MapPin} label="Coords"
+          value={
+            <a
+              href={`https://www.google.com/maps?q=${shop.latitude},${shop.longitude}`}
+              target="_blank" rel="noreferrer"
+              className="text-teal-400 hover:text-teal-300 font-mono"
+            >
+              {Number(shop.latitude).toFixed(4)}, {Number(shop.longitude).toFixed(4)}
+            </a>
+          } />
+        <ShopMetaPill icon={Calendar} label="Created" value={formatDate(shop.created_at)} />
+        <ShopMetaPill icon={BadgeCheck} label="Approved" value={formatDate(shop.approval_date)} />
+      </div>
+
+      <div className="rounded-xl bg-white/5 border border-white/5 p-3 space-y-2">
+        <div className="text-[9px] font-black tracking-widest uppercase text-white/40 flex items-center gap-1.5">
+          <Award size={11} className="text-teal-400" /> Loyalty Rules
+        </div>
+        <div className="grid grid-cols-2 gap-2 text-[10px] font-bold">
+          <LoyaltyFlag label="Grants Points" on={shop.grants_reward_points} />
+          <LoyaltyFlag label="Accepts Redemption" on={shop.accepts_point_redemption} />
+          <ShopMetaPill icon={Coins} label="Min Pts" value={shop.min_points_for_redemption ?? '—'} />
+          <ShopMetaPill icon={Coins} label={shop.reward_type === 'percent' ? 'Reward %' : 'Reward Pts'} value={shop.reward_value ?? '—'} />
+        </div>
+      </div>
+
+      {shop.rules_description && (
+        <div className="rounded-xl bg-white/5 border border-white/5 p-3">
+          <div className="text-[9px] font-black tracking-widest uppercase text-white/40 mb-1">Shop Rules</div>
+          <div className="text-[11px] text-white/70 font-medium leading-relaxed whitespace-pre-wrap">{shop.rules_description}</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MiniStat({ label, value }: { label: string; value: number | string }) {
+  return (
+    <div className="rounded-xl bg-white/5 border border-white/5 p-3 text-center">
+      <div className="text-lg font-black tracking-tight">{value}</div>
+      <div className="text-[9px] text-white/40 font-black tracking-widest uppercase mt-0.5">{label}</div>
+    </div>
+  );
+}
+
+function ShopMetaPill({ icon: Icon, label, value }: { icon: any; label: string; value: React.ReactNode }) {
+  return (
+    <div className="flex items-center gap-2 px-2.5 py-2 rounded-lg bg-white/5 border border-white/5 min-w-0">
+      <Icon size={11} className="text-white/30 shrink-0" />
+      <div className="min-w-0">
+        <div className="text-[8px] font-black uppercase tracking-widest text-white/40">{label}</div>
+        <div className="text-[11px] font-bold truncate">{value}</div>
+      </div>
+    </div>
+  );
+}
+
+function LoyaltyFlag({ label, on }: { label: string; on: boolean }) {
+  return (
+    <div className="flex items-center gap-2 px-2.5 py-2 rounded-lg bg-white/5 border border-white/5">
+      {on ? <CheckCircle2 size={12} className="text-green-400 shrink-0" /> : <XCircle size={12} className="text-red-400 shrink-0" />}
+      <div className="min-w-0">
+        <div className="text-[8px] font-black uppercase tracking-widest text-white/40">{label}</div>
+        <div className={`text-[11px] font-black ${on ? 'text-green-400' : 'text-red-400'}`}>{on ? 'Yes' : 'No'}</div>
+      </div>
+    </div>
+  );
+}
+
+function PendingShopRow({ pending }: { pending: PendingShopDetail }) {
+  const statusColor =
+    pending.status === 'approved' ? 'bg-green-500/20 text-green-400' :
+    pending.status === 'rejected' ? 'bg-red-500/20 text-red-400' :
+    pending.status === 'under_review' ? 'bg-blue-500/20 text-blue-400' :
+    'bg-amber-500/20 text-amber-400';
+
+  return (
+    <div className="glass-card p-4 border-white/5 space-y-2">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="font-black text-sm truncate">{pending.shop_name}</div>
+          <div className="text-[10px] text-white/40 font-bold flex items-center gap-1.5 mt-0.5">
+            <MapPin size={10} /><span className="truncate">{pending.shop_address}</span>
+          </div>
+        </div>
+        <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[9px] font-black uppercase tracking-widest shrink-0 ${statusColor}`}>
+          {pending.status.replace('_', ' ')}
+        </span>
+      </div>
+      <div className="flex flex-wrap gap-2 text-[10px] font-bold text-white/50">
+        <span><Calendar size={10} className="inline mr-1" />{formatDate(pending.submission_date, true)}</span>
+        {pending.review_notes && <span className="text-white/40 italic">“{pending.review_notes}”</span>}
+      </div>
     </div>
   );
 }

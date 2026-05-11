@@ -26,8 +26,12 @@ import { OAuth2Client } from 'google-auth-library';
 import { sendEmail, emailTemplates, emailConfig } from '../config/email';
 import { validateRequest } from '../middleware/validation';
 import { RegisterEmailSchema, LoginEmailSchema } from '../validators/schemas';
+import { AuditService } from '../services/audit';
 
 const router = Router();
+
+const clientIp = (req: Request) =>
+  (req.headers['x-forwarded-for']?.toString().split(',')[0] || req.socket.remoteAddress || '').trim() || undefined;
 
 // Initialize Google OAuth Client
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '795576483722-g733gnnvaoi0lad56u2bb4vgco7ag4n4.apps.googleusercontent.com';
@@ -481,17 +485,41 @@ router.post('/email-login', rateLimitLogin, validateRequest(LoginEmailSchema), a
     }
 
     if (!user) {
+      void AuditService.log({
+        action_type: 'LOGIN_FAILED',
+        actor_id: emailLower,
+        actor_role: 'system',
+        details: { reason: 'unknown_email', email: emailLower },
+        severity: 'warning',
+        ip_address: clientIp(req),
+      });
       return res.status(401).json({ error: 'Email or password incorrect' });
     }
 
     // Check if user registered with password
     if (!user.password_hash) {
+      void AuditService.log({
+        action_type: 'LOGIN_FAILED',
+        actor_id: user.user_id,
+        actor_role: 'system',
+        details: { reason: 'wrong_provider', email: emailLower },
+        severity: 'warning',
+        ip_address: clientIp(req),
+      });
       return res.status(401).json({ error: 'Please use Google Sign-In for this account' });
     }
 
     // Verify password
     const passwordValid = await verifyPassword(password, user.password_hash);
     if (!passwordValid) {
+      void AuditService.log({
+        action_type: 'LOGIN_FAILED',
+        actor_id: user.user_id,
+        actor_role: 'system',
+        details: { reason: 'bad_password', email: emailLower },
+        severity: 'warning',
+        ip_address: clientIp(req),
+      });
       return res.status(401).json({ error: 'Email or password incorrect' });
     }
 
@@ -506,6 +534,14 @@ router.post('/email-login', rateLimitLogin, validateRequest(LoginEmailSchema), a
 
     // Check if account is active
     if (!user.is_active) {
+      void AuditService.log({
+        action_type: 'LOGIN_FAILED',
+        actor_id: user.user_id,
+        actor_role: 'system',
+        details: { reason: 'account_deactivated', email: emailLower },
+        severity: 'critical',
+        ip_address: clientIp(req),
+      });
       return res.status(401).json({ error: 'Account has been deactivated' });
     }
 
@@ -531,6 +567,15 @@ router.post('/email-login', rateLimitLogin, validateRequest(LoginEmailSchema), a
         expires_at: refreshTokenExpiry.toISOString(),
       },
     ]);
+
+    void AuditService.log({
+      action_type: 'LOGIN_SUCCESS',
+      actor_id: user.user_id,
+      actor_role: user.role,
+      details: { email: user.email, method: 'email' },
+      severity: 'info',
+      ip_address: clientIp(req),
+    });
 
     res.json({
       success: true,
@@ -1067,6 +1112,15 @@ router.post('/forgot-password', rateLimitPasswordReset, async (req: Request, res
     const emailTemplate = emailTemplates.resetPasswordEmail(resetLink);
     await sendEmail(emailLower, emailTemplate.subject, emailTemplate.html, emailTemplate.text);
 
+    void AuditService.log({
+      action_type: 'PASSWORD_RESET_REQUESTED',
+      actor_id: user.user_id,
+      actor_role: user.role,
+      details: { email: emailLower },
+      severity: 'warning',
+      ip_address: clientIp(req),
+    });
+
     res.json({
       success: true,
       message: 'If account exists, password reset email sent',
@@ -1151,6 +1205,15 @@ router.post('/reset-password', async (req: Request, res: Response) => {
       .from('refresh_tokens')
       .update({ revoked_at: new Date().toISOString() })
       .eq('user_id', tokenRecord.user_id);
+
+    void AuditService.log({
+      action_type: 'PASSWORD_RESET_COMPLETED',
+      actor_id: tokenRecord.user_id,
+      actor_role: 'system',
+      details: { reason: 'reset_via_token' },
+      severity: 'critical',
+      ip_address: clientIp(req),
+    });
 
     res.json({
       success: true,

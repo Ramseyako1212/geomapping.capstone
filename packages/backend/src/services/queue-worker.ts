@@ -1,5 +1,6 @@
 import supabase from '../config/supabase';
 import { createNotification } from '../routes/notifications';
+import { AuditService } from './audit';
 
 /**
  * QueueWorker Service
@@ -183,14 +184,20 @@ export class QueueWorker {
         );
       }
 
-      // 4. Log the audit event
-      await supabase.from('audit_logs').insert({
-        user_id: user_id,
-        event_type: 'appointment',
-        action: 'auto_no_show',
-        target_entity: 'appointments',
+      // 4. Log the audit event (visible in admin System Logs)
+      await AuditService.log({
+        action_type: 'BOOKING_NO_SHOW',
+        actor_id: user_id || 'queue-worker',
+        actor_role: 'system',
         target_id: appointment_id,
-        details: { reason: 'Grace period expired', scheduled_at: appt.scheduled_datetime }
+        target_type: 'appointments',
+        details: {
+          reason: 'Grace period expired (5 min)',
+          scheduled_at: appt.scheduled_datetime,
+          shop_id,
+          customer_id,
+        },
+        severity: 'warning',
       });
 
       console.log(`[QueueWorker] Marked appointment ${appointment_id} as NO-SHOW.`);
