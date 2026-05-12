@@ -1227,18 +1227,24 @@ router.patch(
         let body = '';
 
         if (status === 'confirmed') {
-          title = 'Booking Confirmed! ✅';
-          body = `Your appointment at ${shopName} has been confirmed. You are now in the queue!`;
+          title = 'Booking confirmed';
+          body = `Your appointment at ${shopName} has been confirmed. You are now in the queue.`;
         } else if (status === 'cancelled') {
-          title = 'Booking Cancelled ❌';
+          title = 'Booking cancelled';
           body = `Your appointment at ${shopName} has been cancelled.`;
         } else if (status === 'no_show') {
-          title = 'Missed Appointment ⚠️';
-          body = `You were marked as no-show at ${shopName}.`;
+          title = 'Missed appointment';
+          body = `You were marked as a no-show at ${shopName}.`;
+        } else if (status === 'in_progress') {
+          title = 'Service in progress';
+          body = `Your appointment at ${shopName} is now in service.`;
+        } else if (status === 'completed') {
+          title = 'Booking completed';
+          body = `Your appointment at ${shopName} has been completed. View the receipt for details.`;
         }
 
         if (title) {
-          createNotification(customerUserId, title, body, 'appointment');
+          await createNotification(customerUserId, title, body, 'appointment');
         }
       }
 

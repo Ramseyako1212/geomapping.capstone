@@ -217,16 +217,37 @@ export default function NetworkPage() {
 
   return (
     <div className="p-8 h-full flex flex-col overflow-hidden">
-      <div className="mb-6 flex items-center justify-between">
+      <div className="mb-6 flex items-center justify-between gap-4">
         <div>
           <h1 className="text-3xl font-bold italic mb-2 leading-none">NODE INFRASTRUCTURE</h1>
           <p className="text-gray-500 tracking-wide font-medium text-[10px] uppercase">NEGROS REGIONAL FLEET CONTROL</p>
         </div>
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2 px-4 py-2 bg-white rounded-lg border border-gray-200 shadow-sm">
-            <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse" />
-            <Navigation className="w-4 h-4 text-gray-600" />
-            <span className="font-semibold text-xs">SYNC: {totalNodes} NODES</span>
+        <div className="flex items-center gap-2">
+          <div className="hidden md:flex items-center gap-2 px-3 py-2 bg-white rounded-lg border border-gray-200 shadow-sm">
+            <div className="flex items-center gap-1.5">
+              <div className="w-1.5 h-1.5 bg-green-500 rounded-full animate-pulse" />
+              <span className="text-[9px] font-bold text-gray-500 uppercase tracking-wider">Live</span>
+            </div>
+            <div className="w-px h-5 bg-gray-200" />
+            <div className="flex items-center gap-1">
+              <span className="text-sm font-black text-gray-900 leading-none">{totalNodes}</span>
+              <span className="text-[9px] font-bold text-gray-500 uppercase tracking-wider">Total</span>
+            </div>
+            <div className="w-px h-5 bg-gray-200" />
+            <div className="flex items-center gap-1">
+              <span className="text-sm font-black text-blue-600 leading-none">{approved.length}</span>
+              <span className="text-[9px] font-bold text-gray-500 uppercase tracking-wider">Approved</span>
+            </div>
+            <div className="w-px h-5 bg-gray-200" />
+            <div className="flex items-center gap-1">
+              <span className={`text-sm font-black leading-none ${pending.length > 0 ? 'text-amber-600' : 'text-gray-300'}`}>{pending.length}</span>
+              <span className="text-[9px] font-bold text-gray-500 uppercase tracking-wider">Pending</span>
+            </div>
+          </div>
+          <div className="md:hidden flex items-center gap-2 px-3 py-2 bg-white rounded-lg border border-gray-200 shadow-sm">
+            <div className="w-1.5 h-1.5 bg-green-500 rounded-full animate-pulse" />
+            <span className="text-xs font-bold text-gray-900">{totalNodes}</span>
+            <span className="text-[10px] font-semibold text-gray-500 uppercase tracking-wider">Nodes</span>
           </div>
         </div>
       </div>

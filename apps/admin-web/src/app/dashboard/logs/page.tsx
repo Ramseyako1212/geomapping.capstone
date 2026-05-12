@@ -5,7 +5,7 @@ import {
   History, Search, ChevronDown, ChevronUp,
   ShieldCheck, ShieldAlert, AlertTriangle, Info,
   Clock, User as UserIcon, Activity,
-  RefreshCw, Download, Filter, X
+  RefreshCw, Download, Filter, X, Copy, Check
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 
@@ -91,6 +91,144 @@ const formatDate = (iso: string) => {
   });
 };
 
+// ─── Human-friendly payload summary (per action type) ────────────────────────
+// Returns short lines like "Maintenance turned OFF" with relevant fields.
+// Returning [] hides the Payload panel for that event.
+const summarizePayload = (
+  actionType: string,
+  details: any
+): { label: string; value: string }[] => {
+  if (!details || typeof details !== 'object') return [];
+
+  const out: { label: string; value: string }[] = [];
+
+  switch (actionType) {
+    case 'MAINTENANCE_TOGGLE':
+    case 'MAINTENANCE_UPDATED': {
+      const enabled = details.enabled === true || details.enabled === 'true';
+      out.push({ label: 'New state', value: enabled ? 'ON (site locked)' : 'OFF (site live)' });
+      if (typeof details.message === 'string' && details.message.trim()) {
+        out.push({ label: 'Message', value: details.message });
+      }
+      return out;
+    }
+    case 'USER_STATUS_TOGGLE': {
+      if (typeof details.is_active === 'boolean') {
+        out.push({ label: 'New state', value: details.is_active ? 'Active' : 'Suspended' });
+      }
+      if (details.role) out.push({ label: 'Role', value: String(details.role) });
+      if (details.email) out.push({ label: 'Email', value: String(details.email) });
+      return out;
+    }
+    case 'USER_DELETED': {
+      if (details.email) out.push({ label: 'Email', value: String(details.email) });
+      if (details.role) out.push({ label: 'Role', value: String(details.role) });
+      return out;
+    }
+    case 'SHOP_APPROVED':
+    case 'SHOP_REJECTED': {
+      if (details.shop_name) out.push({ label: 'Shop', value: String(details.shop_name) });
+      if (details.owner_email) out.push({ label: 'Owner', value: String(details.owner_email) });
+      if (details.reason) out.push({ label: 'Reason', value: String(details.reason) });
+      return out;
+    }
+    case 'SHOP_REGISTRATION_SUBMITTED': {
+      if (details.shop_name) out.push({ label: 'Shop', value: String(details.shop_name) });
+      if (details.address) out.push({ label: 'Address', value: String(details.address) });
+      return out;
+    }
+    case 'SHOP_PROFILE_UPDATED': {
+      const fields = details.changed_fields ?? details.fields;
+      if (Array.isArray(fields) && fields.length) {
+        out.push({ label: 'Changed', value: fields.join(', ') });
+      }
+      return out;
+    }
+    case 'BOOKING_CREATED':
+    case 'BOOKING_CANCELLED':
+    case 'BOOKING_COMPLETED':
+    case 'BOOKING_NO_SHOW':
+    case 'WALKIN_ADDED': {
+      if (details.previous_status) out.push({ label: 'Previous', value: String(details.previous_status) });
+      if (details.by) out.push({ label: 'By', value: String(details.by) });
+      if (details.shop_id) out.push({ label: 'Shop', value: String(details.shop_id) });
+      return out;
+    }
+    case 'ANNOUNCEMENT_BROADCAST': {
+      if (details.target_audience) out.push({ label: 'Audience', value: String(details.target_audience) });
+      if (details.title) out.push({ label: 'Title', value: String(details.title) });
+      if (details.recipients !== undefined) out.push({ label: 'Recipients', value: String(details.recipients) });
+      return out;
+    }
+    case 'LOGIN_SUCCESS':
+    case 'LOGIN_FAILED':
+    case 'PASSWORD_RESET_REQUESTED':
+    case 'PASSWORD_RESET_COMPLETED':
+    case 'PASSWORD_CHANGED':
+    case 'PASSWORD_CHANGE_FAILED': {
+      if (details.email) out.push({ label: 'Email', value: String(details.email) });
+      if (details.reason) out.push({ label: 'Reason', value: String(details.reason) });
+      return out;
+    }
+    case 'MAP_LAYER_ADDED':
+    case 'MAP_LAYER_REMOVED': {
+      if (details.type) out.push({ label: 'Type', value: String(details.type) });
+      if (details.name) out.push({ label: 'Name', value: String(details.name) });
+      return out;
+    }
+    case 'ADMIN_PROFILE_UPDATED': {
+      if (details.full_name) out.push({ label: 'Full name', value: String(details.full_name) });
+      return out;
+    }
+    case 'ADMIN_SESSIONS_REVOKED': {
+      if (details.count !== undefined) out.push({ label: 'Sessions revoked', value: String(details.count) });
+      return out;
+    }
+  }
+
+  // Fallback: surface the most useful primitive keys, skip noisy ones.
+  const skip = new Set(['shop_id', 'user_id', 'admin_id', 'target_id', 'token']);
+  for (const [k, v] of Object.entries(details)) {
+    if (skip.has(k)) continue;
+    if (v === null || v === undefined) continue;
+    if (typeof v === 'object') continue;
+    const label = k.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+    out.push({ label, value: String(v) });
+    if (out.length >= 5) break;
+  }
+  return out;
+};
+
+const isPayloadInteresting = (details: any) => {
+  if (!details) return false;
+  if (typeof details !== 'object') return false;
+  if (Array.isArray(details)) return details.length > 0;
+  return Object.keys(details).length > 0;
+};
+
+const CopyButton: React.FC<{ text: string }> = ({ text }) => {
+  const [copied, setCopied] = useState(false);
+  const onCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1400);
+    } catch {
+      // ignore
+    }
+  };
+  return (
+    <button
+      onClick={onCopy}
+      className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-white/10 hover:border-white/30 hover:bg-white/5 text-[10px] text-white/60 transition-colors"
+      title="Copy JSON"
+    >
+      {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+      {copied ? 'Copied' : 'Copy'}
+    </button>
+  );
+};
+
 export default function SystemLogsPage() {
   const { token } = useAuth();
   const [logs, setLogs] = useState<AuditLog[]>([]);
@@ -99,6 +237,7 @@ export default function SystemLogsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [expandedLog, setExpandedLog] = useState<string | null>(null);
+  const [rawJsonOpen, setRawJsonOpen] = useState<string | null>(null);
 
   // Filters
   const [searchTerm, setSearchTerm] = useState("");
@@ -507,32 +646,65 @@ export default function SystemLogsPage() {
                         </button>
                       </td>
                     </tr>
-                    {expandedLog === log.log_id && (
-                      <tr>
-                        <td colSpan={6} className="px-6 py-0 bg-black/30">
-                          <div className="py-6 grid md:grid-cols-2 gap-4">
-                            <div className="bg-white/5 rounded-2xl p-5 border border-white/5">
-                              <div className="text-[10px] text-white/30 font-black uppercase tracking-widest mb-3">Context</div>
-                              <dl className="space-y-1.5 text-[11px] font-medium">
-                                <DetailKv label="Actor" value={log.actor_name || '—'} />
-                                <DetailKv label="Email" value={log.actor_email || '—'} />
-                                <DetailKv label="Actor ID" value={log.actor_id || '—'} mono />
-                                <DetailKv label="Role" value={log.actor_role} />
-                                <DetailKv label="IP" value={log.ip_address || '—'} mono />
-                                <DetailKv label="Target" value={log.target_type || '—'} />
-                                <DetailKv label="Target ID" value={log.target_id || '—'} mono />
-                              </dl>
+                    {expandedLog === log.log_id && (() => {
+                      const hasPayload = isPayloadInteresting(log.details);
+                      const summary = hasPayload ? summarizePayload(log.action_type, log.details) : [];
+                      const jsonText = hasPayload ? JSON.stringify(log.details, null, 2) : '';
+                      const [showRaw, setShowRaw] = [
+                        rawJsonOpen === log.log_id,
+                        (v: boolean) => setRawJsonOpen(v ? log.log_id : null),
+                      ] as const;
+                      return (
+                        <tr>
+                          <td colSpan={6} className="px-6 py-0 bg-black/30">
+                            <div className={`py-6 grid gap-4 ${hasPayload ? 'md:grid-cols-2' : 'md:grid-cols-1'}`}>
+                              <div className="bg-white/5 rounded-2xl p-5 border border-white/5">
+                                <div className="text-[10px] text-white/30 font-black uppercase tracking-widest mb-3">Context</div>
+                                <dl className="space-y-1.5 text-[11px] font-medium">
+                                  <DetailKv label="Actor" value={log.actor_name || '—'} />
+                                  <DetailKv label="Email" value={log.actor_email || '—'} />
+                                  <DetailKv label="Actor ID" value={log.actor_id || '—'} mono />
+                                  <DetailKv label="Role" value={log.actor_role} />
+                                  <DetailKv label="IP" value={log.ip_address || '—'} mono />
+                                  <DetailKv label="Target" value={log.target_type || '—'} />
+                                  <DetailKv label="Target ID" value={log.target_id || '—'} mono />
+                                </dl>
+                              </div>
+                              {hasPayload && (
+                                <div className="bg-white/5 rounded-2xl p-5 border border-white/5">
+                                  <div className="flex items-center justify-between mb-3">
+                                    <div className="text-[10px] text-white/30 font-black uppercase tracking-widest">Details</div>
+                                    <div className="flex items-center gap-2">
+                                      <button
+                                        onClick={() => setShowRaw(!showRaw)}
+                                        className="text-[10px] text-white/40 hover:text-white/70 underline decoration-dotted underline-offset-2"
+                                      >
+                                        {showRaw ? 'Hide raw JSON' : 'Show raw JSON'}
+                                      </button>
+                                      <CopyButton text={jsonText} />
+                                    </div>
+                                  </div>
+                                  {summary.length > 0 ? (
+                                    <dl className="space-y-1.5 text-[11px] font-medium">
+                                      {summary.map((s, i) => (
+                                        <DetailKv key={i} label={s.label} value={s.value} />
+                                      ))}
+                                    </dl>
+                                  ) : (
+                                    <div className="text-[11px] text-white/40 italic">No human-readable summary available — see raw JSON.</div>
+                                  )}
+                                  {showRaw && (
+                                    <pre className="mt-4 text-[11px] text-teal-400/80 font-mono overflow-x-auto leading-relaxed whitespace-pre-wrap break-all bg-black/30 rounded-xl p-3 border border-white/5">
+                                      {jsonText}
+                                    </pre>
+                                  )}
+                                </div>
+                              )}
                             </div>
-                            <div className="bg-white/5 rounded-2xl p-5 border border-white/5">
-                              <div className="text-[10px] text-white/30 font-black uppercase tracking-widest mb-3">Payload</div>
-                              <pre className="text-[11px] text-teal-400/80 font-mono overflow-x-auto leading-relaxed whitespace-pre-wrap break-all">
-                                {JSON.stringify(log.details, null, 2)}
-                              </pre>
-                            </div>
-                          </div>
-                        </td>
-                      </tr>
-                    )}
+                          </td>
+                        </tr>
+                      );
+                    })()}
                   </React.Fragment>
                 ))
               )}

@@ -98,8 +98,8 @@ export class QueueWorker {
         if (userId) {
           await createNotification(
             userId,
-            'You are in the queue! 🚗',
-            'Your appointment is starting soon! You have been automatically added to the service queue.',
+            'Added to queue',
+            "Your appointment is starting soon. You've been added to the service queue.",
             'queue'
           );
         }
@@ -178,8 +178,8 @@ export class QueueWorker {
       if (user_id) {
         await createNotification(
           user_id,
-          'Appointment Cancelled',
-          'Your appointment was cancelled as you were not marked on-site within 5 minutes of your scheduled time.',
+          'Missed appointment',
+          'You did not arrive within the grace period and were marked as a no-show.',
           'appointment'
         );
       }

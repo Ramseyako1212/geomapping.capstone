@@ -485,14 +485,40 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                         return;
                       }
 
-                      final payload = {
+                      final contactRaw = contactCtrl.text.trim();
+                      // Only prepend +63 when the owner actually typed digits.
+                      // walk_ins.customer_contact regex is ^\+639\d{9}$, so an
+                      // empty or non-matching value must be sent as null.
+                      String? formattedContact;
+                      if (contactRaw.isNotEmpty) {
+                        final digitsOnly = contactRaw.replaceAll(RegExp(r'[^0-9]'), '');
+                        // Accept both "9XXXXXXXXX" (10 digits) and "09XXXXXXXXX" (11 digits).
+                        final national = digitsOnly.startsWith('0')
+                            ? digitsOnly.substring(1)
+                            : digitsOnly;
+                        if (RegExp(r'^9\d{9}$').hasMatch(national)) {
+                          formattedContact = '+63$national';
+                        }
+                      }
+
+                      final payload = <String, dynamic>{
                         'customer_name': nameCtrl.text.trim(),
-                        'customer_contact': '+63' + contactCtrl.text.trim(),
                         'service_id': selectedServiceId,
-                        'plate_number': plateCtrl.text.trim(),
-                        'vehicle_type': vehicleCtrl.text.trim(),
-                        'notes': notesCtrl.text.trim(),
+                        if (formattedContact != null) 'customer_contact': formattedContact,
+                        if (plateCtrl.text.trim().isNotEmpty) 'plate_number': plateCtrl.text.trim(),
+                        if (vehicleCtrl.text.trim().isNotEmpty) 'vehicle_type': vehicleCtrl.text.trim(),
+                        if (notesCtrl.text.trim().isNotEmpty) 'notes': notesCtrl.text.trim(),
                       };
+
+                      if (contactRaw.isNotEmpty && formattedContact == null) {
+                        ScaffoldMessenger.of(ctx).showSnackBar(
+                          const SnackBar(
+                            content: Text('Contact must be a Philippine mobile (9XXXXXXXXX)'),
+                            backgroundColor: Color(0xFFEF4444),
+                          ),
+                        );
+                        return;
+                      }
 
                       final result = await _service.addWalkin(payload);
 

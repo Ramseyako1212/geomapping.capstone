@@ -144,26 +144,68 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
   String? _userPhotoUrl;
   bool _hasUnreadNotifications = false;
   final Set<String> _seenNotificationIds = {};
+  static const String _kShownNotifIds = 'notification_local_shown_ids_v2';
+  DateTime? _lastLocalNotifyAt;
+
+  Future<void> _loadShownIds() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_kShownNotifIds);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        for (final e in decoded) {
+          _seenNotificationIds.add(e.toString());
+        }
+      }
+    } catch (e) {
+      debugPrint('loadShownIds: $e');
+    }
+  }
+
+  Future<void> _persistShownIds() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final list = _seenNotificationIds.toList();
+      final capped = list.length > 350 ? list.sublist(list.length - 350) : list;
+      await prefs.setString(_kShownNotifIds, jsonEncode(capped));
+    } catch (e) {
+      debugPrint('persistShownIds: $e');
+    }
+  }
 
   Future<void> _checkNotifications() async {
     final result = await _notificationService.getNotifications();
     if (result['status'] == 'success') {
       final List notifications = result['data'];
-      
-      bool hasNew = false;
+
+      bool addedAny = false;
       for (var n in notifications) {
         if (n['is_read'] == false) {
           final id = n['notification_id'].toString();
           if (!_seenNotificationIds.contains(id)) {
             _seenNotificationIds.add(id);
-            hasNew = true;
-            LocalNotificationService().showNotification(
+            addedAny = true;
+            final now = DateTime.now();
+            if (_lastLocalNotifyAt != null) {
+              final gap = now.difference(_lastLocalNotifyAt!);
+              if (gap < const Duration(milliseconds: 2500)) {
+                await Future.delayed(const Duration(milliseconds: 2500) - gap);
+              }
+            }
+            if (!mounted) return;
+            await LocalNotificationService().showNotification(
               id: id.hashCode,
-              title: n['title'] ?? 'New Notification',
+              title: n['title'] ?? 'Update',
               body: n['body'] ?? 'You have a new update.',
             );
+            _lastLocalNotifyAt = DateTime.now();
           }
         }
+      }
+
+      if (addedAny) {
+        await _persistShownIds();
       }
 
       if (mounted) {
@@ -197,7 +239,10 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
     _restoreLastLocation();
     _loadUserPhoto();
     _fetchMapData();
-    _checkNotifications();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await _loadShownIds();
+      if (mounted) await _checkNotifications();
+    });
     _setupCompass();
 
     // Start GPS immediately — no fake loader, no artificial delays. The

@@ -166,8 +166,8 @@ async function cleanupExpiredQueueEntries(shop_id: string): Promise<void> {
           if (targetUserId) {
             await createNotification(
               targetUserId,
-              'Appointment Cancelled',
-              'Your appointment was marked as a no-show because you did not arrive on time.',
+              'Missed appointment',
+              'You did not arrive on time. This appointment was marked as a no-show.',
               'appointment'
             );
           }
@@ -388,25 +388,43 @@ router.post(
         return res.status(400).json({ error: 'customer_name and service_id are required' });
       }
 
-        // ── Step 0.1: Recovery - If this walk-in already exists from a failed attempt, find it ──
-      const { data: recoveredWalkin } = await supabase
-        .from('walk_ins')
-        .select(`
-          walkin_id,
-          queue ( queue_id )
-        `)
-        .eq('shop_id', shop_id)
-        .eq('customer_name', cleanName)
-        .eq('plate_number', cleanPlate)
-        .eq('status', 'waiting')
-        .maybeSingle();
+      // ── Normalize inputs ─────────────────────────────────────────────
+      const cleanName = String(customer_name).trim();
+      const cleanPlate = plate_number ? String(plate_number).trim() : '';
+      const cleanVehicle = vehicle_type ? String(vehicle_type).trim() : '';
+      const cleanNotes = notes ? String(notes).trim() : '';
 
-      if (recoveredWalkin && (recoveredWalkin as any).queue?.length > 0) {
-        return res.status(400).json({ error: 'This customer with the same plate number is already in the queue.' });
+      // walk_ins.customer_contact has a CHECK regex ^\+639\d{9}$ — anything
+      // that doesn't match (including bare "+63" sent by the mobile form when
+      // the field is left blank) must be stored as NULL or the insert blows up.
+      const rawContact = customer_contact ? String(customer_contact).trim() : '';
+      const phRegex = /^\+639\d{9}$/;
+      const cleanContact = phRegex.test(rawContact) ? rawContact : null;
+
+      // ── Step 0.1: Recovery — only run when plate is provided (name alone
+      // is not unique enough; empty plate would match every plateless row). ──
+      if (cleanPlate) {
+        const { data: recoveredWalkin } = await supabase
+          .from('walk_ins')
+          .select(`
+            walkin_id,
+            queue ( queue_id, queue_status )
+          `)
+          .eq('shop_id', shop_id)
+          .eq('customer_name', cleanName)
+          .eq('plate_number', cleanPlate)
+          .eq('status', 'waiting')
+          .maybeSingle();
+
+        const activeQueue = (recoveredWalkin as any)?.queue?.filter((q: any) =>
+          ['waiting', 'called', 'in_service'].includes(q.queue_status)
+        );
+        if (activeQueue && activeQueue.length > 0) {
+          return res.status(400).json({
+            error: 'This customer with the same plate number is already in the queue.',
+          });
+        }
       }
-
-      // If walkin exists but no queue entry, we'll continue and try to create it, 
-      // but we should probably just use the ID if we can.
 
       // ── Step 1: Fetch the selected service's duration ──
       const { data: service, error: serviceErr } = await supabase
@@ -455,17 +473,27 @@ router.post(
         baysOccupied++;
       }
 
-      // ── Step 5: Check upcoming confirmed appointments that overlap our window ──
-      const { data: conflictingAppts } = await supabase
+      // ── Step 5: Check confirmed appointments that overlap our window.
+      // We look back 3h to also catch appointments that started before now
+      // but, given their service duration, are still expected to be running.
+      const lookbackStart = new Date(now.getTime() - 3 * 60 * 60 * 1000);
+      const { data: candidateAppts } = await supabase
         .from('appointments')
-        .select('appointment_id, scheduled_datetime, services ( service_name, estimated_duration_minutes )')
+        .select('appointment_id, scheduled_datetime, status, services ( service_name, estimated_duration_minutes )')
         .eq('shop_id', shop_id)
         .in('status', ['confirmed', 'booked'])
-        .gte('scheduled_datetime', now.toISOString())
+        .gte('scheduled_datetime', lookbackStart.toISOString())
         .lte('scheduled_datetime', walkinEnd.toISOString())
         .order('scheduled_datetime', { ascending: true });
 
-      const upcomingDuringWindow = conflictingAppts ?? [];
+      // Filter to appointments whose [scheduled, scheduled+duration] window
+      // actually intersects [now, walkinEnd].
+      const upcomingDuringWindow = (candidateAppts ?? []).filter((a: any) => {
+        const start = new Date(a.scheduled_datetime).getTime();
+        const duration = a.services?.estimated_duration_minutes ?? 60;
+        const end = start + duration * 60000;
+        return end > now.getTime() && start < walkinEnd.getTime();
+      });
 
       // ── Step 6: Determine if adding this walk-in exceeds capacity ──
       const projectedOccupancy = baysOccupied + 1; // +1 for this walk-in
@@ -532,12 +560,12 @@ router.post(
           owner_id: ownerProfile.owner_id,
           shop_id,
           service_id,
-          customer_name: customer_name.trim(),
-          customer_contact: customer_contact?.trim() || null,
-          plate_number: plate_number?.trim() || null,
-          vehicle_type: vehicle_type?.trim() || null,
+          customer_name: cleanName,
+          customer_contact: cleanContact,
+          plate_number: cleanPlate || null,
+          vehicle_type: cleanVehicle || null,
           status: 'waiting',
-          notes: notes?.trim() || null,
+          notes: cleanNotes || null,
         })
         .select()
         .single();
@@ -787,11 +815,11 @@ router.patch(
           
           const userId = (appt?.customer_profile as any)?.user_id;
           if (userId) {
-            const shopName = (appt?.shop_profiles as any)?.shop_name || 'The Car Wash';
-            createNotification(
+            const shopName = (appt?.shop_profiles as any)?.shop_name || 'the shop';
+            await createNotification(
               userId,
-              'You\'re Checked In! ✅',
-              `Welcome to ${shopName}! You\'ve been marked as on-site. Your service will start shortly.`,
+              'Checked in',
+              `You've been marked as on-site at ${shopName}. Your service will begin shortly.`,
               'queue'
             );
           }
@@ -815,10 +843,10 @@ router.patch(
             }
 
             if (nextUserId) {
-              createNotification(
+              await createNotification(
                 nextUserId,
-                'You\'re Almost Next! ⏳',
-                'Only 1 person ahead of you. Please stay close to the shop!',
+                'Almost up next',
+                "You're next in line. Please stay close to the shop.",
                 'queue'
               );
             }
@@ -835,31 +863,11 @@ router.patch(
           
           const userId = (appt?.customer_profile as any)?.user_id;
           if (userId) {
-            const shopName = (appt?.shop_profiles as any)?.shop_name || 'The Car Wash';
-            createNotification(
+            const shopName = (appt?.shop_profiles as any)?.shop_name || 'the shop';
+            await createNotification(
               userId,
-              'Wash Started! 🧼',
-              `Your car is now being serviced at ${shopName}. We'll notify you when it's done!`,
-              'queue'
-            );
-          }
-        }
-
-        // ── Notify for Completion ──
-        if (queue_status === 'served') {
-          const { data: appt } = await supabase
-            .from('appointments')
-            .select('customer_id, shop_profiles(shop_name), customer_profile(user_id)')
-            .eq('appointment_id', entry.appointment_id)
-            .single();
-          
-          const userId = (appt?.customer_profile as any)?.user_id;
-          if (userId) {
-            const shopName = (appt?.shop_profiles as any)?.shop_name || 'The Car Wash';
-            createNotification(
-              userId,
-              'All Done! ✨',
-              `Your car is ready for pickup at ${shopName}. Thank you for using our service!`,
+              'Service started',
+              `Your vehicle is now being serviced at ${shopName}. We'll notify you when it's complete.`,
               'queue'
             );
           }
@@ -1082,7 +1090,6 @@ router.patch(
 
         // ── Customer Notifications ────────────────────────────────────────
         if (queue_status === 'served' && resolvedCustomerId) {
-          // Notify customer about completion and stamp progress
           const { data: profile } = await supabase
             .from('customer_profile')
             .select('user_id')
@@ -1095,22 +1102,29 @@ router.patch(
               .select('current_balance')
               .eq('customer_id', resolvedCustomerId)
               .maybeSingle();
-            
+
+            const { data: shopRow } = await supabase
+              .from('shop_profiles')
+              .select('shop_name')
+              .eq('shop_id', shop_id)
+              .maybeSingle();
+            const shopNameL = shopRow?.shop_name || 'the shop';
+
             const balance = rewards?.current_balance || 0;
-            
+
             await createNotification(
               profile.user_id,
-              'Service Completed! 🧼',
-              `Your vehicle is ready! You earned 1 stamp today. You now have ${balance}/10 stamps.`,
-              'loyalty'
+              'Service complete',
+              `Your vehicle is ready for pickup at ${shopNameL}. Loyalty stamp balance: ${balance}/10.`,
+              'queue'
             );
 
             if (balance >= 10) {
               await createNotification(
                 profile.user_id,
-                'Milestone Reached! 🎁',
-                'Congratulations! You have reached 10 stamps. Your next Basic Wash is FREE!',
-                'loyalty'
+                'Loyalty milestone reached',
+                "You've reached 10 stamps. Your next Basic Wash is complimentary.",
+                'queue'
               );
             }
           }
@@ -1120,8 +1134,8 @@ router.patch(
            if (customerUserId) {
              await createNotification(
                customerUserId,
-               'Queue Update',
-               'Your queue entry was marked as abandoned. Please contact the shop if this was a mistake.',
+               'Queue entry closed',
+               'Your queue entry was marked as closed. Contact the shop if this was unintended.',
                'queue'
              );
            }

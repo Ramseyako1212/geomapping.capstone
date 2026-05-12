@@ -612,7 +612,12 @@ router.post(
         if (customers) {
           const userIds = [...new Set(customers.map((c: any) => c.customer_profile?.user_id).filter(Boolean))];
           for (const uid of userIds) {
-            createNotification(uid as string, `Announcement from ${ctx.shop.shop_name}`, title, 'announcement');
+            await createNotification(
+              uid as string,
+              'Shop announcement',
+              `${ctx.shop.shop_name}: ${title}. ${body}`.trim(),
+              'announcement'
+            );
           }
         }
       }

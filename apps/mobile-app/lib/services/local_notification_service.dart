@@ -45,9 +45,9 @@ class LocalNotificationService {
 
     const AndroidNotificationDetails androidPlatformChannelSpecifics =
         AndroidNotificationDetails(
-      'capstone_notifications',
-      'System Notifications',
-      channelDescription: 'Notifications for bookings and shop updates',
+      'washqueue_updates',
+      'WashQueue',
+      channelDescription: 'Booking, queue, and shop updates from WashQueue.',
       importance: Importance.max,
       priority: Priority.high,
       showWhen: true,

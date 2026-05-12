@@ -471,7 +471,7 @@ CREATE TABLE notifications (
     user_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
     title TEXT NOT NULL,
     body TEXT NOT NULL,
-    type TEXT CHECK (type IN ('appointment', 'queue', 'announcement', 'system')),
+    type TEXT CHECK (type IN ('appointment', 'queue', 'announcement', 'system', 'loyalty')),
     is_read BOOLEAN DEFAULT FALSE,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
