@@ -106,6 +106,12 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
   LatLng? _currentLocation;
   final List<_BackendShopMarker> _shopMarkers = [];
   final List<_AddOnLayerMarker> _layerMarkers = [];
+
+  // Search-as-you-type state for the "Search shops..." field.
+  final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocus = FocusNode();
+  String _searchQuery = '';
+  bool _searchFocused = false;
   List<LatLng> _routePoints = [];
   bool _isNavigating = false;
   String _eta = '';
@@ -243,6 +249,19 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
       await _loadShownIds();
       if (mounted) await _checkNotifications();
     });
+
+    // Search field: rebuild on every keystroke so the suggestion list filters
+    // live, and on focus change so we can hide the list when the user taps away.
+    _searchController.addListener(() {
+      if (!mounted) return;
+      if (_searchController.text != _searchQuery) {
+        setState(() => _searchQuery = _searchController.text);
+      }
+    });
+    _searchFocus.addListener(() {
+      if (!mounted) return;
+      setState(() => _searchFocused = _searchFocus.hasFocus);
+    });
     _setupCompass();
 
     // Start GPS immediately — no fake loader, no artificial delays. The
@@ -303,6 +322,8 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
     _navigationAnimationController?.dispose();
     _compassSubscription?.cancel();
     _positionSubscription?.cancel();
+    _searchController.dispose();
+    _searchFocus.dispose();
     _mapController.dispose();
     super.dispose();
   }
@@ -602,6 +623,62 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
     }
 
     return polylines;
+  }
+
+  /// Compact dropdown that appears under the search field while the user
+  /// is typing. Lists up to 6 matching shops; tapping any row pans/zooms
+  /// the camera and opens the shop's preview sheet.
+  Widget _buildSearchSuggestions() {
+    final results = _searchSuggestions();
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0F172A).withOpacity(0.97),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFF0D9488).withOpacity(0.3), width: 1.2),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x55000000),
+            blurRadius: 16,
+            offset: Offset(0, 8),
+          ),
+        ],
+      ),
+      child: results.isEmpty
+          ? Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+              child: Row(
+                children: [
+                  const Icon(LucideIcons.searchX,
+                      size: 18, color: Color(0xFF94A3B8)),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'No shops matched "${_searchQuery.trim()}"',
+                      style: const TextStyle(
+                        color: Color(0xFFCBD5E1),
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            )
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (int i = 0; i < results.length; i++)
+                  _SearchSuggestionTile(
+                    shop: results[i],
+                    isLast: i == results.length - 1,
+                    currentLocation: _currentLocation,
+                    query: _searchQuery.trim(),
+                    onTap: () => _focusOnShop(results[i]),
+                  ),
+              ],
+            ),
+    );
   }
 
   /// Builds a zoom-aware shop marker. At low zoom: compact dot only.
@@ -1040,6 +1117,67 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
 
 
 
+
+  /// Returns up to 6 shop suggestions for the current `_searchQuery`. Matches
+  /// against shop name, address, owner, and a Tagalog-friendly "wash"/"labahan"
+  /// fallback so common keywords still surface results.
+  List<_BackendShopMarker> _searchSuggestions() {
+    final raw = _searchQuery.trim().toLowerCase();
+    if (raw.isEmpty) return const [];
+
+    final terms = raw
+        .split(RegExp(r'\s+'))
+        .where((t) => t.isNotEmpty)
+        .toList(growable: false);
+
+    bool haystackMatches(String haystack) {
+      final h = haystack.toLowerCase();
+      for (final t in terms) {
+        if (!h.contains(t)) return false;
+      }
+      return true;
+    }
+
+    final scored = <MapEntry<_BackendShopMarker, int>>[];
+    for (final m in _shopMarkers) {
+      final hay = '${m.shopName} ${m.shopAddress} ${m.ownerName}';
+      if (!haystackMatches(hay)) continue;
+
+      // Score: name prefix > name contains > address contains > anywhere else.
+      int score = 0;
+      final lowerName = m.shopName.toLowerCase();
+      if (lowerName.startsWith(raw)) {
+        score += 100;
+      } else if (lowerName.contains(raw)) {
+        score += 60;
+      } else if (m.shopAddress.toLowerCase().contains(raw)) {
+        score += 30;
+      } else {
+        score += 10;
+      }
+      if (m.isOpen) score += 5;
+
+      scored.add(MapEntry(m, score));
+    }
+
+    scored.sort((a, b) => b.value.compareTo(a.value));
+    return scored.take(6).map((e) => e.key).toList(growable: false);
+  }
+
+  void _focusOnShop(_BackendShopMarker shop) {
+    _searchFocus.unfocus();
+    setState(() {
+      _searchFocused = false;
+      _searchController.clear();
+      _searchQuery = '';
+    });
+    _mapController.move(LatLng(shop.latitude, shop.longitude), 16.5);
+    // Small delay so the camera settles before the bottom sheet animates in.
+    Future.delayed(const Duration(milliseconds: 220), () {
+      if (!mounted) return;
+      _showShopPreview(context, shop);
+    });
+  }
 
   String _calculateDistance() {
     if (_currentLocation == null || _shopMarkers.isEmpty) return '-- KM';
@@ -1948,16 +2086,17 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                         child: Container(
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
-                            color: Colors.white,
+                            color: const Color(0xFF0F172A).withOpacity(0.95),
                             shape: BoxShape.circle,
+                            border: Border.all(color: const Color(0xFF0D9488).withOpacity(0.35), width: 1.2),
                             boxShadow: const [
-                              BoxShadow(color: Color(0x1A000000), blurRadius: 10, offset: Offset(0, 4)),
+                              BoxShadow(color: Color(0x33000000), blurRadius: 12, offset: Offset(0, 6)),
                             ],
                           ),
                           child: Stack(
                             clipBehavior: Clip.none,
                             children: [
-                              const Icon(LucideIcons.bell, size: 20, color: Color(0xFF64748B)),
+                              const Icon(LucideIcons.bell, size: 20, color: Color(0xFF0D9488)),
                               if (_hasUnreadNotifications)
                                 Positioned(
                                   top: -2,
@@ -1968,7 +2107,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                                     decoration: BoxDecoration(
                                       color: Colors.red,
                                       shape: BoxShape.circle,
-                                      border: Border.all(color: Colors.white, width: 2),
+                                      border: Border.all(color: const Color(0xFF0F172A), width: 2),
                                     ),
                                   ),
                                 ),
@@ -1983,9 +2122,11 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                           style: TextStyle(
                             fontSize: 24,
                             fontWeight: FontWeight.w900,
-                            color: Color(0xFF0D9488),
+                            color: Colors.white,
+                            letterSpacing: 0.3,
                             shadows: [
-                              Shadow(color: Colors.white, blurRadius: 10),
+                              Shadow(color: Color(0xCC0F172A), blurRadius: 10, offset: Offset(0, 2)),
+                              Shadow(color: Color(0x99000000), blurRadius: 18),
                             ],
                           ),
                         ),
@@ -1996,9 +2137,9 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                         height: 44,
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 2),
+                          border: Border.all(color: const Color(0xFF0D9488), width: 2),
                           boxShadow: [
-                            BoxShadow(color: Colors.black.withOpacity(0.1), blurRadius: 10, offset: const Offset(0, 4)),
+                            BoxShadow(color: const Color(0xFF0D9488).withOpacity(0.35), blurRadius: 12, offset: const Offset(0, 6)),
                           ],
                           image: DecorationImage(
                             image: (_userPhotoUrl != null && _userPhotoUrl!.isNotEmpty)
@@ -2017,45 +2158,94 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                 // 2. Search & Layers Row
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 24),
-                  child: Row(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Expanded(
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: Colors.white.withOpacity(0.9),
-                            borderRadius: BorderRadius.circular(20),
-                            boxShadow: const [
-                              BoxShadow(color: Color(0x1A000000), blurRadius: 10, offset: Offset(0, 4)),
-                            ],
-                          ),
-                          child: const TextField(
-                            style: TextStyle(color: Color(0xFF0F172A)),
-                            decoration: InputDecoration(
-                              hintText: 'Search shops...',
-                              hintStyle: TextStyle(color: Color(0xFF94A3B8), fontWeight: FontWeight.bold),
-                              prefixIcon: Icon(LucideIcons.search, size: 20, color: Color(0xFF94A3B8)),
-                              border: InputBorder.none,
-                              contentPadding: EdgeInsets.symmetric(vertical: 15),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Container(
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF0F172A).withOpacity(0.95),
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(
+                                  color: const Color(0xFF0D9488).withOpacity(_searchFocused ? 0.6 : 0.3),
+                                  width: 1.2,
+                                ),
+                                boxShadow: const [
+                                  BoxShadow(color: Color(0x33000000), blurRadius: 12, offset: Offset(0, 6)),
+                                ],
+                              ),
+                              child: TextField(
+                                controller: _searchController,
+                                focusNode: _searchFocus,
+                                textInputAction: TextInputAction.search,
+                                cursorColor: const Color(0xFF0D9488),
+                                onSubmitted: (_) {
+                                  final results = _searchSuggestions();
+                                  if (results.isNotEmpty) _focusOnShop(results.first);
+                                },
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                                decoration: InputDecoration(
+                                  hintText: 'Search shops...',
+                                  hintStyle: const TextStyle(
+                                    color: Color(0xFF94A3B8),
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                  prefixIcon: const Icon(
+                                    LucideIcons.search,
+                                    size: 20,
+                                    color: Color(0xFF0D9488),
+                                  ),
+                                  suffixIcon: _searchQuery.isNotEmpty
+                                      ? IconButton(
+                                          icon: const Icon(
+                                            LucideIcons.x,
+                                            size: 18,
+                                            color: Color(0xFF94A3B8),
+                                          ),
+                                          onPressed: () {
+                                            _searchController.clear();
+                                            _searchFocus.unfocus();
+                                          },
+                                        )
+                                      : null,
+                                  border: InputBorder.none,
+                                  contentPadding:
+                                      const EdgeInsets.symmetric(vertical: 15),
+                                ),
+                              ),
                             ),
                           ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      GestureDetector(
-                        onTap: () => _showLayerPicker(context),
-                        child: Container(
-                          height: 52,
-                          width: 52,
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF0D9488),
-                            borderRadius: BorderRadius.circular(15),
-                            boxShadow: [
-                              BoxShadow(color: const Color(0xFF0D9488).withOpacity(0.3), blurRadius: 15, offset: const Offset(0, 8)),
-                            ],
+                          const SizedBox(width: 12),
+                          GestureDetector(
+                            onTap: () => _showLayerPicker(context),
+                            child: Container(
+                              height: 52,
+                              width: 52,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF0D9488),
+                                borderRadius: BorderRadius.circular(15),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: const Color(0xFF0D9488)
+                                        .withOpacity(0.3),
+                                    blurRadius: 15,
+                                    offset: const Offset(0, 8),
+                                  ),
+                                ],
+                              ),
+                              child: const Icon(LucideIcons.layers,
+                                  color: Colors.white),
+                            ),
                           ),
-                          child: const Icon(LucideIcons.layers, color: Colors.white),
-                        ),
+                        ],
                       ),
+                      if (_searchFocused && _searchQuery.trim().isNotEmpty)
+                        _buildSearchSuggestions(),
                     ],
                   ),
                 ),
@@ -2391,6 +2581,161 @@ class _StyleCard extends StatelessWidget {
                   fontWeight: FontWeight.w900,
                   fontSize: 12,
                 ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+
+/// One row inside the search auto-suggest dropdown. Renders a small icon,
+/// the shop name with highlighted query span, an address subtitle, queue load
+/// pill, and distance from the user (when available).
+class _SearchSuggestionTile extends StatelessWidget {
+  final _BackendShopMarker shop;
+  final bool isLast;
+  final LatLng? currentLocation;
+  final String query;
+  final VoidCallback onTap;
+
+  const _SearchSuggestionTile({
+    required this.shop,
+    required this.isLast,
+    required this.currentLocation,
+    required this.query,
+    required this.onTap,
+  });
+
+  String _distanceLabel() {
+    if (currentLocation == null) return '';
+    if (!currentLocation!.latitude.isFinite || !currentLocation!.longitude.isFinite) return '';
+    if (!shop.latitude.isFinite || !shop.longitude.isFinite) return '';
+    final km = const Distance().as(
+      LengthUnit.Kilometer,
+      currentLocation!,
+      LatLng(shop.latitude, shop.longitude),
+    );
+    if (km < 1) return '${(km * 1000).round()} m';
+    return '${km.toStringAsFixed(km < 10 ? 1 : 0)} km';
+  }
+
+  TextSpan _highlight(String text, String query, TextStyle base) {
+    if (query.isEmpty) return TextSpan(text: text, style: base);
+    final lower = text.toLowerCase();
+    final q = query.toLowerCase();
+    final idx = lower.indexOf(q);
+    if (idx < 0) return TextSpan(text: text, style: base);
+    final highlightStyle = base.copyWith(
+      color: const Color(0xFF2DD4BF),
+      fontWeight: FontWeight.w800,
+    );
+    return TextSpan(children: [
+      TextSpan(text: text.substring(0, idx), style: base),
+      TextSpan(text: text.substring(idx, idx + q.length), style: highlightStyle),
+      TextSpan(text: text.substring(idx + q.length), style: base),
+    ]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dist = _distanceLabel();
+    final loadPillColor = shop.loadColor;
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          decoration: BoxDecoration(
+            border: isLast
+                ? null
+                : const Border(
+                    bottom: BorderSide(color: Color(0x22FFFFFF), width: 0.6),
+                  ),
+          ),
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: loadPillColor.withOpacity(0.18),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: loadPillColor.withOpacity(0.4), width: 1),
+                ),
+                child: Icon(LucideIcons.store, size: 18, color: loadPillColor),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    RichText(
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      text: _highlight(
+                        shop.shopName,
+                        query,
+                        const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      shop.shopAddress.isEmpty ? 'No address' : shop.shopAddress,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Color(0xFFCBD5E1),
+                        fontWeight: FontWeight.w500,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: shop.isOpen ? loadPillColor : const Color(0xFF475569),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      shop.isOpen
+                          ? '${shop.queueCount}/${shop.queueCapacity == 0 ? '∞' : shop.queueCapacity}'
+                          : 'OFF',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 9,
+                      ),
+                    ),
+                  ),
+                  if (dist.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      dist,
+                      style: const TextStyle(
+                        color: Color(0xFF94A3B8),
+                        fontWeight: FontWeight.w700,
+                        fontSize: 10,
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ],
           ),

@@ -45,10 +45,36 @@ Your WASHQUEUE mobile app now has Google Sign-In integrated for both customers a
 2. Enter **Bundle ID**: `com.example.mobile_app_flutter` (or your actual bundle ID)
 3. Save the credentials
 
-#### For Web (Optional - for testing):
-1. Create **OAuth 2.0 Client ID** → **Web application**
-2. Authorized JavaScript origins: `http://localhost:3000`, your domain
-3. Save Client ID - you'll need this in backend `.env`
+#### For Web (PWA / Flutter web):
+
+This project's port map (do not mix these up):
+
+| Port  | App                                | Add to Google OAuth?              |
+| ----- | ---------------------------------- | --------------------------------- |
+| 3000  | `apps/admin-web` (Next.js admin)   | No — admin uses its own auth      |
+| 3001  | `packages/backend` (API + PWA)     | **Yes — this is the PWA origin**  |
+| 3002  | `apps/owner-web` (Next.js owner)   | No — owner uses its own auth      |
+
+1. In Google Cloud Console, create or edit your **Web application** OAuth client.
+2. Under **Authorized JavaScript origins**, add exactly the origins where you serve the **Flutter PWA**. Google matches the origin character-for-character (scheme, host, **and port**):
+   - `http://localhost:3001` — backend serving the PWA (`npm run dev`)
+   - `http://127.0.0.1:3001` — if you open via the IP instead of `localhost`
+   - Any **ngrok** URL you currently use (e.g. `https://abc123.ngrok-free.app`)
+   - Your production `https://yourdomain.com` when deployed
+
+   Do **not** add `localhost:3000` (admin dashboard) or `localhost:3002` (owner web) — the PWA does not run on those ports.
+
+3. Leave **Authorized redirect URIs** empty for the Flutter `google_sign_in` web flow. The popup-based flow does not use a redirect URI.
+
+4. Click **SAVE** at the bottom. Wait ~1–2 minutes for propagation, then hard-refresh the app (`Ctrl+Shift+R`).
+
+5. Save the Web **Client ID** and use it in `apps/mobile-app/web/index.html` (`google-signin-client_id` meta), `apps/mobile-app/lib/services/auth_service.dart` (`serverClientId`), and the backend audience list in `packages/backend/src/routes/auth.ts`.
+
+**If you still see `Error 400: origin_mismatch` on `http://localhost:3001`:**
+
+- Confirm the entry under **Authorized JavaScript origins** is exactly `http://localhost:3001` (no trailing `/`, no path, no extra spaces).
+- Confirm the **Client ID** in `web/index.html` (`<meta name="google-signin-client_id" content="...">`) matches the Web client whose origins you just edited. If `web/index.html` points to a different client ID (e.g. the Android one), the origins on the right client won't matter — the PWA is asking the wrong one.
+- Click Google's "see error details" link and read the `origin=` value. That string is exactly what must appear in your origins list.
 
 ### 3. Configure Backend
 

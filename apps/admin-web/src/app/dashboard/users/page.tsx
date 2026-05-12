@@ -42,6 +42,14 @@ type UserDetail = {
   appointment_stats?: Record<string, number>;
 };
 
+type ShopServiceSummary = {
+  service_id: string;
+  service_name: string;
+  price: number | null;
+  estimated_duration_minutes: number | null;
+  is_active: boolean;
+};
+
 type ShopDetail = {
   shop_id: string;
   business_id: string;
@@ -64,6 +72,7 @@ type ShopDetail = {
   approval_date: string | null;
   service_count: number;
   staff_count: number;
+  services?: ShopServiceSummary[];
 };
 
 type PendingShopDetail = {
@@ -75,6 +84,13 @@ type PendingShopDetail = {
   submission_date: string;
   review_notes: string | null;
   queue_capacity: number | null;
+  business_permit_url?: string | null;
+  personal_id_type?: string | null;
+  personal_id_front_url?: string | null;
+  personal_id_back_url?: string | null;
+  shop_photo_url?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
 };
 
 type RewardsDetail = {
@@ -682,6 +698,48 @@ function ShopCard({ shop }: { shop: ShopDetail }) {
         </div>
       </div>
 
+      {shop.services && shop.services.length > 0 && (
+        <div className="rounded-xl bg-white/5 border border-white/5 p-3 space-y-2">
+          <div className="text-[9px] font-black tracking-widest uppercase text-white/40 flex items-center gap-1.5">
+            <ClipboardList size={11} className="text-teal-400" /> Services Offered ({shop.service_count})
+          </div>
+          <div className="space-y-1.5">
+            {shop.services.slice(0, 6).map(svc => (
+              <div
+                key={svc.service_id}
+                className="flex items-center justify-between gap-2 text-[10px] font-bold rounded-md bg-black/20 px-2.5 py-1.5"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  {svc.is_active ? (
+                    <CheckCircle2 size={10} className="text-green-400 shrink-0" />
+                  ) : (
+                    <XCircle size={10} className="text-white/30 shrink-0" />
+                  )}
+                  <span className={`truncate ${svc.is_active ? 'text-white/80' : 'text-white/40 line-through'}`}>
+                    {svc.service_name}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 text-white/50 shrink-0">
+                  {svc.estimated_duration_minutes != null && (
+                    <span>{svc.estimated_duration_minutes}m</span>
+                  )}
+                  {svc.price != null && (
+                    <span className="text-teal-400 font-black">
+                      &#8369;{Number(svc.price).toLocaleString()}
+                    </span>
+                  )}
+                </div>
+              </div>
+            ))}
+            {shop.services.length > 6 && (
+              <div className="text-[9px] text-white/40 font-black tracking-widest uppercase pt-1">
+                +{shop.service_count - 6} more
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {shop.rules_description && (
         <div className="rounded-xl bg-white/5 border border-white/5 p-3">
           <div className="text-[9px] font-black tracking-widest uppercase text-white/40 mb-1">Shop Rules</div>
@@ -732,8 +790,16 @@ function PendingShopRow({ pending }: { pending: PendingShopDetail }) {
     pending.status === 'under_review' ? 'bg-blue-500/20 text-blue-400' :
     'bg-amber-500/20 text-amber-400';
 
+  const docs: { label: string; url: string }[] = [];
+  if (pending.business_permit_url) docs.push({ label: 'Business Permit', url: pending.business_permit_url });
+  if (pending.personal_id_front_url) docs.push({ label: `${pending.personal_id_type || 'ID'} (Front)`, url: pending.personal_id_front_url });
+  if (pending.personal_id_back_url) docs.push({ label: `${pending.personal_id_type || 'ID'} (Back)`, url: pending.personal_id_back_url });
+  if (pending.shop_photo_url) docs.push({ label: 'Shop Photo', url: pending.shop_photo_url });
+
+  const hasCoords = pending.latitude != null && pending.longitude != null;
+
   return (
-    <div className="glass-card p-4 border-white/5 space-y-2">
+    <div className="glass-card p-4 border-white/5 space-y-3">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="font-black text-sm truncate">{pending.shop_name}</div>
@@ -745,10 +811,151 @@ function PendingShopRow({ pending }: { pending: PendingShopDetail }) {
           {pending.status.replace('_', ' ')}
         </span>
       </div>
-      <div className="flex flex-wrap gap-2 text-[10px] font-bold text-white/50">
-        <span><Calendar size={10} className="inline mr-1" />{formatDate(pending.submission_date, true)}</span>
-        {pending.review_notes && <span className="text-white/40 italic">“{pending.review_notes}”</span>}
+
+      <div className="grid grid-cols-2 gap-2 text-[10px]">
+        <ShopMetaPill icon={Phone} label="Contact" value={pending.contact_number || '—'} />
+        <ShopMetaPill icon={Calendar} label="Submitted" value={formatDate(pending.submission_date, true)} />
+        <ShopMetaPill icon={Hash} label="Capacity" value={pending.queue_capacity ?? '—'} />
+        <ShopMetaPill
+          icon={MapPin}
+          label="Coords"
+          value={
+            hasCoords ? (
+              <a
+                href={`https://www.google.com/maps?q=${pending.latitude},${pending.longitude}`}
+                target="_blank" rel="noreferrer"
+                className="text-teal-400 hover:text-teal-300 font-mono"
+              >
+                {Number(pending.latitude).toFixed(4)}, {Number(pending.longitude).toFixed(4)}
+              </a>
+            ) : '—'
+          }
+        />
       </div>
+
+      {docs.length > 0 && (
+        <div className="space-y-2">
+          <div className="text-[9px] font-black tracking-widest uppercase text-white/40 flex items-center gap-1.5">
+            <FileBadge size={11} className="text-teal-400" /> Submitted Documents
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {docs.map(d => <DocumentThumb key={d.label} label={d.label} url={d.url} />)}
+          </div>
+        </div>
+      )}
+
+      {pending.review_notes && (
+        <div className="rounded-xl bg-white/5 border border-white/5 p-3">
+          <div className="text-[9px] font-black tracking-widest uppercase text-white/40 mb-1">Review Notes</div>
+          <div className="text-[11px] text-white/70 font-medium leading-relaxed whitespace-pre-wrap">{pending.review_notes}</div>
+        </div>
+      )}
     </div>
+  );
+}
+
+function DocumentThumb({ label, url }: { label: string; url: string }) {
+  const [open, setOpen] = useState(false);
+  const isImage = /\.(png|jpe?g|webp|gif|bmp|heic|heif)(\?|$)/i.test(url);
+  const isPdf = /\.pdf(\?|$)/i.test(url);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.body.style.overflow = prev;
+    };
+  }, [open]);
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="block w-full text-left rounded-lg bg-white/5 border border-white/5 overflow-hidden hover:border-teal-500/40 transition-colors cursor-zoom-in"
+        title={`Preview ${label}`}
+      >
+        <div className="aspect-[4/3] bg-black/30 flex items-center justify-center overflow-hidden">
+          {isImage ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={url} alt={label} className="w-full h-full object-cover" />
+          ) : (
+            <FileBadge size={20} className="text-white/40" />
+          )}
+        </div>
+        <div className="px-2 py-1.5 text-[9px] font-black uppercase tracking-widest text-white/60 truncate">
+          {label}
+        </div>
+      </button>
+
+      {open && (
+        <div
+          className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-sm flex items-center justify-center p-6"
+          onClick={() => setOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label={label}
+        >
+          <div
+            className="relative max-w-5xl w-full max-h-full flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 px-1 pb-3">
+              <div className="text-[10px] font-black tracking-widest uppercase text-white/70 truncate">
+                {label}
+              </div>
+              <div className="flex items-center gap-2">
+                <a
+                  href={url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-[10px] font-black tracking-widest uppercase px-3 py-1.5 rounded-md bg-white/10 hover:bg-white/15 text-white/80"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  Open original
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setOpen(false)}
+                  className="w-8 h-8 rounded-md bg-white/10 hover:bg-white/20 flex items-center justify-center text-white"
+                  aria-label="Close"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 min-h-0 rounded-xl overflow-hidden bg-black border border-white/10 flex items-center justify-center">
+              {isImage ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={url}
+                  alt={label}
+                  className="max-w-full max-h-[80vh] object-contain"
+                />
+              ) : isPdf ? (
+                <iframe
+                  src={url}
+                  title={label}
+                  className="w-full h-[80vh] bg-white"
+                />
+              ) : (
+                <div className="flex flex-col items-center gap-3 p-10 text-white/60">
+                  <FileBadge size={36} />
+                  <div className="text-sm font-bold">Preview not available</div>
+                  <div className="text-[11px] text-white/40">Use "Open original" to download the file.</div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 }

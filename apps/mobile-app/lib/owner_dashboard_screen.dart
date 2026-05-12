@@ -297,12 +297,14 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
       appBar: AppBar(
         backgroundColor: Colors.white,
         elevation: 0,
+        titleSpacing: 12,
         title: Row(
           children: [
             CircleAvatar(
+              radius: 18,
               backgroundColor: const Color(0xFF0D9488).withOpacity(0.1),
               child: Text(
-                _userName.isNotEmpty ? _userName[0].toUpperCase() : 'O',
+                _userName.trim().isNotEmpty ? _userName.trim()[0].toUpperCase() : 'O',
                 style: const TextStyle(
                   color: Color(0xFF0D9488),
                   fontWeight: FontWeight.bold,
@@ -310,25 +312,33 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
               ),
             ),
             const SizedBox(width: 12),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Welcome back,',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Color(0xFF64748B),
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Welcome back,',
+                    style: TextStyle(
+                      fontSize: 11,
+                      height: 1.1,
+                      color: Color(0xFF64748B),
+                    ),
                   ),
-                ),
-                Text(
-                  _userName,
-                  style: const TextStyle(
-                    color: Color(0xFF0F172A),
-                    fontWeight: FontWeight.bold,
-                    fontSize: 16,
+                  const SizedBox(height: 2),
+                  Text(
+                    _userName.trim().isEmpty ? 'Owner' : _userName.trim(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Color(0xFF0F172A),
+                      fontWeight: FontWeight.w700,
+                      fontSize: 15,
+                      height: 1.15,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ],
         ),

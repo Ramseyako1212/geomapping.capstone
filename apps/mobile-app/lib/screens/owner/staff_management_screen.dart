@@ -88,19 +88,45 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
                       );
                       return;
                     }
-                    final data = {
+
+                    final contactRaw = contactCtrl.text.trim();
+                    String? formattedContact;
+                    if (contactRaw.isNotEmpty) {
+                      final digitsOnly = contactRaw.replaceAll(RegExp(r'[^0-9]'), '');
+                      final national = digitsOnly.startsWith('0')
+                          ? digitsOnly.substring(1)
+                          : digitsOnly;
+                      if (RegExp(r'^9\d{9}$').hasMatch(national)) {
+                        formattedContact = '+63$national';
+                      }
+                    }
+
+                    if (contactRaw.isNotEmpty && formattedContact == null) {
+                      ScaffoldMessenger.of(ctx).showSnackBar(
+                        const SnackBar(
+                          content: Text('Contact must be a Philippine mobile (9XXXXXXXXX)'),
+                          backgroundColor: Color(0xFFEF4444),
+                        ),
+                      );
+                      return;
+                    }
+
+                    final data = <String, dynamic>{
                       'full_name': nameCtrl.text.trim(),
-                      'contact_number': '+63' + contactCtrl.text.trim(),
                       'position': positionCtrl.text.trim(),
                       'assigned_task': taskCtrl.text.trim(),
+                      // Only include contact when valid; backend treats null
+                      // as "no contact" instead of choking on a regex mismatch.
+                      if (formattedContact != null) 'contact_number': formattedContact,
+                      if (isEdit && formattedContact == null) 'contact_number': null,
                     };
                     final result = isEdit
                         ? await _service.updateEmployee(employee!['employee_id'], data)
                         : await _service.addEmployee(data);
 
                     if (!mounted) return;
-                    Navigator.pop(ctx);
                     if (result['status'] == 'success') {
+                      Navigator.pop(ctx);
                       _loadStaff();
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
@@ -108,7 +134,17 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
                           backgroundColor: const Color(0xFF10B981),
                         ),
                       );
+                    } else if (result['status'] == 'conflict') {
+                      // Duplicate name / contact — keep the sheet open so the
+                      // owner can edit and retry.
+                      ScaffoldMessenger.of(ctx).showSnackBar(
+                        SnackBar(
+                          content: Text(result['message'] ?? 'Duplicate employee'),
+                          backgroundColor: const Color(0xFFF59E0B),
+                        ),
+                      );
                     } else {
+                      Navigator.pop(ctx);
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(content: Text(result['message'] ?? 'Failed'), backgroundColor: Colors.red),
                       );
@@ -139,6 +175,125 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
         SnackBar(content: Text(result['message'] ?? 'Failed'), backgroundColor: Colors.red),
       );
     }
+  }
+
+  /// Permanently removes an employee. If the backend reports the employee has
+  /// linked service records, we offer to deactivate them instead (keeping the
+  /// records intact).
+  Future<void> _removeEmployee(Map<String, dynamic> emp) async {
+    final name = (emp['full_name'] ?? 'this employee').toString();
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Row(children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFEE2E2),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: const Icon(LucideIcons.trash2, color: Color(0xFFEF4444), size: 22),
+          ),
+          const SizedBox(width: 12),
+          const Expanded(
+            child: Text('Remove Employee', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          ),
+        ]),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(
+            'Permanently remove "$name" from your staff?',
+            style: const TextStyle(fontSize: 13, color: Color(0xFF1E293B)),
+          ),
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF1F5F9),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: const Text(
+              'If this employee has completed services, they cannot be deleted. Deactivate them instead to preserve service history.',
+              style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+            ),
+          ),
+        ]),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dCtx, false),
+            child: const Text('Cancel', style: TextStyle(color: Color(0xFF64748B))),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(dCtx, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFEF4444),
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              elevation: 0,
+            ),
+            child: const Text('Remove', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    final result = await _service.deleteEmployee(emp['employee_id']);
+    if (!mounted) return;
+
+    if (result['status'] == 'success') {
+      _loadStaff();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('"$name" removed'), backgroundColor: const Color(0xFF10B981)),
+      );
+      return;
+    }
+
+    // Backend refused because of linked service records — offer to deactivate
+    // instead so the owner still has a working path.
+    final code = result['code'];
+    final message = (result['message'] ?? 'Failed to remove').toString();
+
+    if (code == 409 && (emp['is_active'] == true)) {
+      final deactivate = await showDialog<bool>(
+        context: context,
+        builder: (dCtx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: const Text('Cannot delete', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          content: Text(
+            '$message\n\nWould you like to deactivate "$name" instead? Their service history will be preserved.',
+            style: const TextStyle(fontSize: 13, color: Color(0xFF475569)),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dCtx, false),
+              child: const Text('Cancel', style: TextStyle(color: Color(0xFF64748B))),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(dCtx, true),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.orange,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                elevation: 0,
+              ),
+              child: const Text('Deactivate', style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
+      );
+
+      if (deactivate == true && mounted) {
+        await _toggleActive(emp);
+      }
+      return;
+    }
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), backgroundColor: Colors.red),
+    );
   }
 
   String _fmtDate(dynamic date) {
@@ -358,6 +513,25 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
               onPressed: () => _toggleActive(emp),
             )),
           ]),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: TextButton.icon(
+              icon: const Icon(LucideIcons.trash2, size: 14, color: Color(0xFFEF4444)),
+              label: const Text(
+                'Remove',
+                style: TextStyle(fontSize: 12, color: Color(0xFFEF4444), fontWeight: FontWeight.w600),
+              ),
+              style: TextButton.styleFrom(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  side: const BorderSide(color: Color(0xFFFECACA)),
+                ),
+                padding: const EdgeInsets.symmetric(vertical: 8),
+              ),
+              onPressed: () => _removeEmployee(emp),
+            ),
+          ),
         ],
       ),
     );

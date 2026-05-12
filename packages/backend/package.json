@@ -5,8 +5,13 @@
   "main": "dist/index.js",
   "scripts": {
     "dev": "ts-node-dev --respawn --clear --transpile-only src/index.ts",
+    "dev:3100": "cross-env PORT=3100 npm run dev",
     "build": "tsc",
     "start": "node dist/index.js",
+    "build:pwa": "cd ../../apps/mobile-app && flutter build web --release --dart-define=API_BASE_URL=/api",
+    "start:all": "npm run build:pwa && npm run dev",
+    "start:all:3100": "npm run build:pwa && cross-env PORT=3100 npm run dev",
+    "who:3001": "powershell -NoProfile -Command \"$c = Get-NetTCPConnection -LocalPort 3001 -ErrorAction SilentlyContinue; if ($c) { $c | Format-Table LocalAddress,LocalPort,State,OwningProcess -Auto; $c | ForEach-Object { Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue | Select-Object Id,ProcessName,Path } } else { Write-Host 'No process is listening on TCP port 3001.' }\"",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],
@@ -36,6 +41,7 @@
     "@types/pg": "^8.20.0",
     "ts-node": "^10.9.2",
     "ts-node-dev": "^2.0.0",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "cross-env": "^7.0.3"
   }
 }

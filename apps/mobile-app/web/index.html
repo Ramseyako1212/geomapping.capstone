@@ -35,6 +35,17 @@
   <title>WashQueue</title>
   <link rel="manifest" href="manifest.json">
 
+  <!--
+    Google Sign-In (Web) — uses the WashQueue Web OAuth Client ID from
+    Google Cloud Console. The same ID is wired into auth_service.dart's
+    GoogleSignIn(serverClientId: ...) and the backend's `audience` whitelist
+    in packages/backend/src/routes/auth.ts. Authorized JavaScript origins
+    must include every URL the PWA is served from (localhost, ngrok URL,
+    prod domain) — see "How to set this up" in the project README.
+  -->
+  <meta name="google-signin-client_id"
+        content="795576483722-kune07tc23bnps6p61d6rivcq1a8fime.apps.googleusercontent.com">
+
   <style>
     /* Initial splash so users don't see a blank white screen while Flutter loads */
     html, body {

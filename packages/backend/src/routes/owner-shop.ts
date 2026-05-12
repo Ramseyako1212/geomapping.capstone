@@ -213,9 +213,10 @@ router.put(
         }
       }
 
-      // Delete existing hours, then re-insert
-      await supabase.from('operating_hours').delete().eq('shop_id', ctx.shop.shop_id);
-
+      // Atomic upsert keyed on the existing UNIQUE(shop_id, day_of_week)
+      // constraint. Replaces the older delete-then-insert pattern, which
+      // could orphan a shop with zero hours if the second call failed and
+      // would briefly show the shop as "Closed" on the customer map.
       const rows = hours.map((h: any) => ({
         shop_id: ctx.shop.shop_id,
         day_of_week: h.day_of_week,
@@ -226,10 +227,17 @@ router.put(
 
       const { data, error } = await supabase
         .from('operating_hours')
-        .insert(rows)
+        .upsert(rows, { onConflict: 'shop_id,day_of_week' })
         .select();
 
       if (error) throw error;
+
+      // Bump the shop's `updated_at` so the customer map's next poll sees a
+      // fresh `is_open` calculation without waiting for any other write.
+      await supabase
+        .from('shop_profiles')
+        .update({ updated_at: new Date().toISOString() })
+        .eq('shop_id', ctx.shop.shop_id);
 
       res.json({ success: true, operating_hours: data });
     } catch (error: any) {

@@ -125,12 +125,62 @@ router.post(
         return res.status(400).json({ error: 'full_name is required' });
       }
 
+      const cleanName = String(full_name).trim();
+      if (!cleanName) {
+        return res.status(400).json({ error: 'full_name is required' });
+      }
+
+      // employees.contact_number CHECK is ^\+639\d{9}$ — anything else must be NULL
+      // or the insert fails. Same behavior as walk-ins.
+      const rawContact = contact_number ? String(contact_number).trim() : '';
+      const phRegex = /^\+639\d{9}$/;
+      const cleanContact = phRegex.test(rawContact) ? rawContact : null;
+
+      // ── Duplicate guard ───────────────────────────────────────────────────
+      // Block adding two employees with the same name (case-insensitive) in
+      // the same shop. If the contact number is provided, also block that.
+      const { data: existingByName } = await supabase
+        .from('employees')
+        .select('employee_id, full_name, is_active')
+        .eq('shop_id', shop_id)
+        .ilike('full_name', cleanName)
+        .maybeSingle();
+
+      if (existingByName) {
+        return res.status(409).json({
+          error: existingByName.is_active
+            ? `An employee named "${existingByName.full_name}" already exists.`
+            : `An inactive employee named "${existingByName.full_name}" already exists. Reactivate them instead.`,
+          duplicate: true,
+          existing_employee_id: existingByName.employee_id,
+          existing_is_active: existingByName.is_active,
+        });
+      }
+
+      if (cleanContact) {
+        const { data: existingByContact } = await supabase
+          .from('employees')
+          .select('employee_id, full_name, is_active')
+          .eq('shop_id', shop_id)
+          .eq('contact_number', cleanContact)
+          .maybeSingle();
+
+        if (existingByContact) {
+          return res.status(409).json({
+            error: `Contact number is already used by "${existingByContact.full_name}".`,
+            duplicate: true,
+            existing_employee_id: existingByContact.employee_id,
+            existing_is_active: existingByContact.is_active,
+          });
+        }
+      }
+
       const { data, error } = await supabase
         .from('employees')
         .insert({
           shop_id,
-          full_name: full_name.trim(),
-          contact_number: contact_number?.trim() || null,
+          full_name: cleanName,
+          contact_number: cleanContact,
           position: position?.trim() || null,
           date_hired: date_hired || new Date().toISOString().split('T')[0],
           assigned_task: assigned_task?.trim() || null,
@@ -177,8 +227,11 @@ router.put(
       if (!existing) return res.status(404).json({ error: 'Employee not found' });
 
       const updates: any = {};
-      if (full_name !== undefined) updates.full_name = full_name.trim();
-      if (contact_number !== undefined) updates.contact_number = contact_number?.trim() || null;
+      if (full_name !== undefined) updates.full_name = String(full_name).trim();
+      if (contact_number !== undefined) {
+        const raw = contact_number ? String(contact_number).trim() : '';
+        updates.contact_number = /^\+639\d{9}$/.test(raw) ? raw : null;
+      }
       if (position !== undefined) updates.position = position?.trim() || null;
       if (assigned_task !== undefined) updates.assigned_task = assigned_task?.trim() || null;
       if (is_active !== undefined) updates.is_active = Boolean(is_active);
@@ -186,6 +239,41 @@ router.put(
 
       if (Object.keys(updates).length === 0) {
         return res.status(400).json({ error: 'No fields to update' });
+      }
+
+      // ── Rename duplicate guard ────────────────────────────────────────────
+      if (updates.full_name) {
+        const { data: clash } = await supabase
+          .from('employees')
+          .select('employee_id, full_name')
+          .eq('shop_id', shop_id)
+          .ilike('full_name', updates.full_name)
+          .neq('employee_id', employee_id)
+          .maybeSingle();
+
+        if (clash) {
+          return res.status(409).json({
+            error: `Another employee named "${clash.full_name}" already exists in this shop.`,
+            duplicate: true,
+          });
+        }
+      }
+
+      if (updates.contact_number) {
+        const { data: clash } = await supabase
+          .from('employees')
+          .select('employee_id, full_name')
+          .eq('shop_id', shop_id)
+          .eq('contact_number', updates.contact_number)
+          .neq('employee_id', employee_id)
+          .maybeSingle();
+
+        if (clash) {
+          return res.status(409).json({
+            error: `Contact number is already used by "${clash.full_name}".`,
+            duplicate: true,
+          });
+        }
       }
 
       const { data, error } = await supabase

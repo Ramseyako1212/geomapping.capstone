@@ -1,4 +1,5 @@
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'dart:ui' show FontFeature;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 import 'package:lucide_icons/lucide_icons.dart';
@@ -154,12 +155,17 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 ),
               ),
               const SizedBox(height: 8),
-              const Text(
-                'Join WASHQUEUE today',
-                style: TextStyle(
+              Text(
+                'Join WashQueue today',
+                style: const TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.w500,
                   color: Color(0xFF64748B),
+                  letterSpacing: 0.2,
+                  fontFeatures: [
+                    FontFeature.disable('liga'),
+                    FontFeature.disable('calt'),
+                  ],
                 ),
               ),
               const SizedBox(height: 40),
@@ -378,45 +384,44 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
               const SizedBox(height: 20),
 
-              // Google Sign-Up Button — hidden on web (PWA) for v1; email/password only.
-              if (!kIsWeb) ...[
-                SizedBox(
-                  width: double.infinity,
-                  height: 56,
-                  child: OutlinedButton.icon(
-                    onPressed: _isLoading ? null : _handleGoogleSignUp,
-                    style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: Color(0xFFE2E8F0), width: 2),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
+              // Google Sign-Up Button — enabled on both native and web (PWA).
+              // See login_screen.dart for the same notes on Google Cloud setup.
+              SizedBox(
+                width: double.infinity,
+                height: 56,
+                child: OutlinedButton.icon(
+                  onPressed: _isLoading ? null : _handleGoogleSignUp,
+                  style: OutlinedButton.styleFrom(
+                    side: const BorderSide(color: Color(0xFFE2E8F0), width: 2),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
                     ),
-                    icon: _isLoading
-                        ? const SizedBox(
-                            height: 20,
-                            width: 20,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              valueColor: AlwaysStoppedAnimation<Color>(Color(0xFF0D9488)),
-                            ),
-                          )
-                        : const Text(
-                            '🔐',
-                            style: TextStyle(fontSize: 20),
+                  ),
+                  icon: _isLoading
+                      ? const SizedBox(
+                          height: 20,
+                          width: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            valueColor: AlwaysStoppedAnimation<Color>(Color(0xFF0D9488)),
                           ),
-                    label: Text(
-                      _isLoading ? 'CONNECTING...' : 'SIGN UP WITH GOOGLE',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 1,
-                        fontSize: 14,
-                        color: Color(0xFF0F172A),
-                      ),
+                        )
+                      : const Text(
+                          '🔐',
+                          style: TextStyle(fontSize: 20),
+                        ),
+                  label: Text(
+                    _isLoading ? 'CONNECTING...' : 'SIGN UP WITH GOOGLE',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 1,
+                      fontSize: 14,
+                      color: Color(0xFF0F172A),
                     ),
                   ),
                 ),
-                const SizedBox(height: 20),
-              ],
+              ),
+              const SizedBox(height: 20),
 
               // Login Link
               Center(

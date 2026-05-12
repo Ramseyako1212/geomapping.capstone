@@ -800,6 +800,26 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
                   ],
                 ),
 
+              // STAFF ASSIGNED — shown when backend resolved the team for
+              // this completed booking. Walk-ins currently don't carry
+              // assigned_staff in the response, so the section is hidden.
+              if (() {
+                final raw = appt['assigned_staff'];
+                return raw is List && raw.isNotEmpty;
+              }())
+                _detailsSection(
+                  title: 'STAFF ASSIGNED',
+                  icon: LucideIcons.users,
+                  rows: ((appt['assigned_staff'] as List)).map<Widget>((s) {
+                    final name = (s is Map ? s['full_name'] : null)?.toString() ?? 'Staff';
+                    final pos = (s is Map ? s['position'] : null)?.toString();
+                    return _detailKv(
+                      name,
+                      (pos == null || pos.isEmpty) ? 'Team member' : pos,
+                    );
+                  }).toList(),
+                ),
+
               _detailsSection(
                 title: 'SERVICE',
                 icon: LucideIcons.settings,

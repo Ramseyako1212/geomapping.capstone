@@ -19,6 +19,48 @@ async function getUserFromCustomer(customer_id: string): Promise<string | null> 
   return data?.user_id ?? null;
 }
 
+// ── Helper: resolve the staff assigned to a booking ────────────────────────
+// Pulls from queue.employee_id, queue.assigned_staff_ids (jsonb array), and
+// service_records.employee_id. Returns deduped list of {full_name, position}.
+// Used by history endpoints to surface who actually worked on the wash.
+async function resolveStaffForBooking(
+  queueId: string | null | undefined,
+  serviceRecordEmployeeId: string | null | undefined
+): Promise<Array<{ employee_id: string; full_name: string; position: string | null }>> {
+  const ids = new Set<string>();
+  if (serviceRecordEmployeeId) ids.add(serviceRecordEmployeeId);
+
+  if (queueId) {
+    const { data: qe } = await supabase
+      .from('queue')
+      .select('employee_id, assigned_staff_ids')
+      .eq('queue_id', queueId)
+      .maybeSingle();
+
+    if (qe?.employee_id) ids.add(qe.employee_id);
+
+    const assigned = (qe as any)?.assigned_staff_ids;
+    if (Array.isArray(assigned)) {
+      for (const sid of assigned) {
+        if (typeof sid === 'string' && sid.length > 0) ids.add(sid);
+      }
+    }
+  }
+
+  if (ids.size === 0) return [];
+
+  const { data: employees } = await supabase
+    .from('employees')
+    .select('employee_id, full_name, position')
+    .in('employee_id', Array.from(ids));
+
+  return (employees ?? []).map((e: any) => ({
+    employee_id: e.employee_id,
+    full_name: e.full_name,
+    position: e.position ?? null,
+  }));
+}
+
 
 // ── Helper: get customer_id from user_id (Auto-Repair) ─────────────────────
 async function getCustomerId(user_id: string): Promise<string | null> {
@@ -523,7 +565,7 @@ router.get(
           if (queueId) {
             const { data } = await supabase
               .from('service_records')
-              .select('service_record_id, final_amount_paid, discount_amount, points_redeemed, original_price, points_granted, service_end_time')
+              .select('service_record_id, final_amount_paid, discount_amount, points_redeemed, original_price, points_granted, service_end_time, employee_id')
               .eq('queue_id', queueId)
               .maybeSingle();
             svcRec = data;
@@ -533,7 +575,7 @@ router.get(
           if (!svcRec) {
             const { data } = await supabase
               .from('service_records')
-              .select('service_record_id, final_amount_paid, discount_amount, points_redeemed, original_price, points_granted, service_end_time')
+              .select('service_record_id, final_amount_paid, discount_amount, points_redeemed, original_price, points_granted, service_end_time, employee_id')
               .eq('customer_id', customer_id)
               .eq('service_id', appt.services?.service_id)
               .order('service_end_time', { ascending: false })
@@ -553,6 +595,13 @@ router.get(
             appt.original_price = svcRec.original_price ?? appt.services?.price ?? null;
             appt.points_granted = svcRec.points_granted ?? 0;
             appt.service_end_time = svcRec.service_end_time ?? null;
+
+            // Resolve staff who actually performed the service (lead + team)
+            // for display in the customer's "View Details" sheet.
+            appt.assigned_staff = await resolveStaffForBooking(
+              queueId,
+              (svcRec as any).employee_id ?? null
+            );
 
             // Only check feedback linked directly to this service record.
             // No time-window fallback — that causes cross-booking false positives
@@ -583,6 +632,7 @@ router.get(
             appt.points_redeemed   = lockedRedeem;
             appt.points_granted    = grantedPoints;
             appt.final_amount_paid = Math.max(0, basePrice - fallbackDiscount);
+            appt.assigned_staff    = await resolveStaffForBooking(queueId, null);
 
             // No service record yet — use a tight 2-hour window so we don't
             // accidentally match reviews submitted for other same-day bookings.
@@ -872,7 +922,7 @@ router.get(
         if (queueEntry?.queue_id) {
           const { data } = await supabase
             .from('service_records')
-            .select('service_record_id, final_amount_paid, discount_amount, points_redeemed, original_price, points_granted, service_end_time')
+            .select('service_record_id, final_amount_paid, discount_amount, points_redeemed, original_price, points_granted, service_end_time, employee_id')
             .eq('queue_id', queueEntry.queue_id)
             .maybeSingle();
           svcRec = data;
@@ -886,6 +936,10 @@ router.get(
           (appt as any).original_price    = svcRec.original_price ?? (appt as any).services?.price ?? null;
           (appt as any).points_granted    = svcRec.points_granted ?? 0;
           (appt as any).service_end_time  = svcRec.service_end_time ?? null;
+          (appt as any).assigned_staff    = await resolveStaffForBooking(
+            queueEntry?.queue_id ?? null,
+            (svcRec as any).employee_id ?? null
+          );
         } else if (appt.status === 'completed') {
           // No service_records row (e.g. legacy completion or insert skipped
           // because no active employee was available). Compute a self-
@@ -902,6 +956,10 @@ router.get(
           (appt as any).points_redeemed   = lockedRedeem;
           (appt as any).points_granted    = grantedPoints;
           (appt as any).final_amount_paid = Math.max(0, basePrice - fallbackDiscount);
+          (appt as any).assigned_staff    = await resolveStaffForBooking(
+            queueEntry?.queue_id ?? null,
+            null
+          );
         }
       }
 

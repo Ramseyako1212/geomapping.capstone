@@ -3,6 +3,7 @@ import dotenv from 'dotenv';
 // Load environment variables FIRST - before any other imports
 dotenv.config();
 
+import path from 'path';
 import express from 'express';
 import cors from 'cors';
 import authRouter from './routes/auth';
@@ -76,6 +77,35 @@ app.use('/api/feedbacks', feedbacksRouter);
 app.get('/health', (req, res) => {
   res.json({ status: 'Backend is running' });
 });
+
+// ── Serve the Flutter PWA from the same origin ────────────────────────────
+// Same backend serves both the API and the installable web app, so the user
+// only needs one command and one URL. CORS preflight is avoided because the
+// PWA calls the API on its own origin (configure with API_BASE_URL=/api at
+// build time). Auto-detected: if apps/mobile-app/build/web/index.html exists,
+// it gets served. Override with PWA_DIR or disable with SERVE_PWA=false.
+import fs from 'fs';
+const PWA_DIR = process.env.PWA_DIR
+  || path.resolve(__dirname, '../../../apps/mobile-app/build/web');
+const PWA_INDEX = path.join(PWA_DIR, 'index.html');
+const pwaEnabled = process.env.SERVE_PWA !== 'false' && fs.existsSync(PWA_INDEX);
+
+if (pwaEnabled) {
+  app.use(express.static(PWA_DIR, { maxAge: '1h', index: 'index.html' }));
+
+  // SPA fallback: any non-/api path returns index.html so Flutter's router
+  // handles deep links like /dashboard, /booking/123, etc.
+  app.get(/^\/(?!api\/|health$).*/, (_req, res) => {
+    res.sendFile(PWA_INDEX);
+  });
+
+  console.log(`🌐 PWA served from ${PWA_DIR}`);
+  console.log(`   Open http://localhost:${PORT} in any browser.`);
+} else if (process.env.SERVE_PWA === 'false') {
+  console.log('ℹ️  PWA hosting disabled (SERVE_PWA=false).');
+} else {
+  console.log(`ℹ️  No PWA build found. Run "npm run build:pwa" once to generate it.`);
+}
 
 // Error handling middleware
 app.use(errorHandler);

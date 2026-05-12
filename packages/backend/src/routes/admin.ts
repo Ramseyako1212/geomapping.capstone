@@ -987,22 +987,56 @@ router.get('/users/:id', authMiddleware, roleMiddleware(['admin']), async (req: 
       detail.profile = ownerProfile || null;
 
       if (ownerProfile?.owner_id) {
-        const [approvedRes, pendingRes] = await Promise.all([
+        // Defensive read: live DBs sometimes drift from supabase_schema.sql.
+        // If `queue_capacity` (or any other newer column) is missing on
+        // `pending_shop_registrations`, fall back to the minimal-safe column
+        // list so the owner drawer still renders instead of crashing.
+        const pendingFullSelect =
+          'pending_id, shop_name, shop_address, contact_number, status, submission_date, review_notes, queue_capacity, business_permit_url, personal_id_type, personal_id_front_url, personal_id_back_url, shop_photo_url, latitude, longitude';
+        const pendingSafeSelect =
+          'pending_id, shop_name, shop_address, contact_number, status, submission_date, review_notes';
+
+        const [approvedRes, pendingRichRes] = await Promise.all([
           supabase
             .from('approved_business_records')
             .select('business_id, approval_date')
             .eq('owner_id', ownerProfile.owner_id),
           supabase
             .from('pending_shop_registrations')
-            .select('pending_id, shop_name, shop_address, contact_number, status, submission_date, review_notes, queue_capacity')
+            .select(pendingFullSelect)
             .eq('owner_id', ownerProfile.owner_id)
             .order('submission_date', { ascending: false }),
         ]);
 
         if (approvedRes.error) throw approvedRes.error;
-        if (pendingRes.error) throw pendingRes.error;
 
-        detail.pending_shops = pendingRes.data || [];
+        let pendingRows: any[] = [];
+        if (pendingRichRes.error && pendingRichRes.error.code === '42703') {
+          console.warn('[Admin] pending_shop_registrations missing newer columns; retrying with safe select. Live DB schema is behind supabase_schema.sql.');
+          const fallback = await supabase
+            .from('pending_shop_registrations')
+            .select(pendingSafeSelect)
+            .eq('owner_id', ownerProfile.owner_id)
+            .order('submission_date', { ascending: false });
+          if (fallback.error) throw fallback.error;
+          pendingRows = (fallback.data || []).map(r => ({
+            ...r,
+            queue_capacity: null,
+            business_permit_url: null,
+            personal_id_type: null,
+            personal_id_front_url: null,
+            personal_id_back_url: null,
+            shop_photo_url: null,
+            latitude: null,
+            longitude: null,
+          }));
+        } else if (pendingRichRes.error) {
+          throw pendingRichRes.error;
+        } else {
+          pendingRows = pendingRichRes.data || [];
+        }
+
+        detail.pending_shops = pendingRows;
 
         const approvalByBusinessId = new Map<string, string>();
         const businessIds = (approvedRes.data || []).map(b => {
@@ -1013,22 +1047,52 @@ router.get('/users/:id', authMiddleware, roleMiddleware(['admin']), async (req: 
         if (businessIds.length === 0) {
           detail.shops = [];
         } else {
-          const { data: shops, error: shopsErr } = await supabase
+          const shopFullSelect =
+            'shop_id, business_id, shop_name, shop_description, shop_address, latitude, longitude, contact_number, queue_capacity, rules_description, grants_reward_points, accepts_point_redemption, min_points_for_redemption, reward_type, reward_value, shop_photo_url, created_at, updated_at';
+          const shopSafeSelect =
+            'shop_id, business_id, shop_name, shop_description, shop_address, latitude, longitude, contact_number, queue_capacity, rules_description, shop_photo_url, created_at, updated_at';
+
+          let shops: any[] | null = null;
+          const shopsRich = await supabase
             .from('shop_profiles')
-            .select(
-              'shop_id, business_id, shop_name, shop_description, shop_address, latitude, longitude, contact_number, queue_capacity, rules_description, grants_reward_points, accepts_point_redemption, min_points_for_redemption, reward_type, reward_value, shop_photo_url, created_at, updated_at'
-            )
+            .select(shopFullSelect)
             .in('business_id', businessIds)
             .order('created_at', { ascending: false });
-          if (shopsErr) throw shopsErr;
+
+          if (shopsRich.error && shopsRich.error.code === '42703') {
+            console.warn('[Admin] shop_profiles missing loyalty/reward columns; retrying with safe select. Run a migration to align live DB with supabase_schema.sql.');
+            const shopsFallback = await supabase
+              .from('shop_profiles')
+              .select(shopSafeSelect)
+              .in('business_id', businessIds)
+              .order('created_at', { ascending: false });
+            if (shopsFallback.error) throw shopsFallback.error;
+            shops = (shopsFallback.data || []).map((s: any) => ({
+              ...s,
+              grants_reward_points: true,
+              accepts_point_redemption: true,
+              min_points_for_redemption: null,
+              reward_type: 'points',
+              reward_value: null,
+            }));
+          } else if (shopsRich.error) {
+            throw shopsRich.error;
+          } else {
+            shops = shopsRich.data || [];
+          }
 
           const shopIds = (shops || []).map(s => s.shop_id);
           let serviceCountByShop = new Map<string, number>();
           let staffCountByShop = new Map<string, number>();
+          let servicesByShop = new Map<string, any[]>();
 
           if (shopIds.length > 0) {
             const [servicesRes, employeesRes] = await Promise.all([
-              supabase.from('services').select('shop_id').in('shop_id', shopIds),
+              supabase
+                .from('services')
+                .select('service_id, shop_id, service_name, price, estimated_duration_minutes, is_active')
+                .in('shop_id', shopIds)
+                .order('is_active', { ascending: false }),
               supabase.from('employees').select('shop_id, is_active').in('shop_id', shopIds),
             ]);
             if (servicesRes.error) throw servicesRes.error;
@@ -1036,6 +1100,17 @@ router.get('/users/:id', authMiddleware, roleMiddleware(['admin']), async (req: 
 
             for (const row of servicesRes.data || []) {
               serviceCountByShop.set(row.shop_id, (serviceCountByShop.get(row.shop_id) || 0) + 1);
+              const list = servicesByShop.get(row.shop_id) || [];
+              if (list.length < 8) {
+                list.push({
+                  service_id: row.service_id,
+                  service_name: row.service_name,
+                  price: row.price,
+                  estimated_duration_minutes: row.estimated_duration_minutes,
+                  is_active: row.is_active !== false,
+                });
+                servicesByShop.set(row.shop_id, list);
+              }
             }
             for (const row of employeesRes.data || []) {
               if (row.is_active === false) continue;
@@ -1048,6 +1123,7 @@ router.get('/users/:id', authMiddleware, roleMiddleware(['admin']), async (req: 
             approval_date: approvalByBusinessId.get(s.business_id) || null,
             service_count: serviceCountByShop.get(s.shop_id) || 0,
             staff_count: staffCountByShop.get(s.shop_id) || 0,
+            services: servicesByShop.get(s.shop_id) || [],
           }));
         }
       } else {
