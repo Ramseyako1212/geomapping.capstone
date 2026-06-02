@@ -3,9 +3,13 @@ import dotenv from 'dotenv';
 // Load environment variables FIRST - before any other imports
 dotenv.config();
 
+import { validateEnv, getCorsOrigins, getRateLimitConfig } from './config/env';
+validateEnv();
+
 import path from 'path';
 import express from 'express';
 import cors from 'cors';
+import helmet from 'helmet';
 import authRouter from './routes/auth';
 import customerRouter from './routes/customers';
 import ownerRouter from './routes/owners';
@@ -24,36 +28,95 @@ import { queueWorker } from './services/queue-worker';
 import { preloadLexicons } from './utils/csv-loader';
 import { Bonjour } from 'bonjour-service';
 import { maintenanceMiddleware } from './middleware/maintenance';
+import { rateLimitApi } from './middleware/rateLimit';
+import { safeRequestLog } from './middleware/requestLog';
+import fs from 'fs';
 
 const app = express();
 const PORT = process.env.PORT || 3001;
 
-// CORS must be first to handle preflight
-app.use(cors({
-  origin: true,
-  credentials: true,
-}));
+const corsOrigins = getCorsOrigins();
 
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+const PWA_DIR = process.env.PWA_DIR
+  || path.resolve(__dirname, '../../../apps/mobile-app/build/web');
+const PWA_INDEX = path.join(PWA_DIR, 'index.html');
+const pwaEnabled = process.env.SERVE_PWA !== 'false' && fs.existsSync(PWA_INDEX);
 
-// Request logging middleware - moved after body parsing
-app.use((req, res, next) => {
-  const timestamp = new Date().toISOString();
-  console.log(`[${timestamp}] ${req.method} ${req.url}`);
-  if (req.method === 'POST' && req.body) {
-    const bodyStr = JSON.stringify(req.body);
-    if (bodyStr && bodyStr.length < 500) {
-      console.log('Body:', JSON.stringify(req.body, null, 2));
-    } else if (bodyStr) {
-      console.log('Body: (too large to log)');
+/** Flutter web needs unsafe-eval + gstatic CanvasKit; default Helmet CSP blocks startup. */
+const flutterPwaCsp = pwaEnabled
+  ? {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: [
+          "'self'",
+          "'unsafe-eval'",
+          "'wasm-unsafe-eval'",
+          'https://www.gstatic.com',
+          'https://accounts.google.com',
+          'https://apis.google.com',
+        ],
+        styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+        fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
+        imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+        connectSrc: [
+          "'self'",
+          'https://www.gstatic.com',
+          'https://fonts.googleapis.com',
+          'https://fonts.gstatic.com',
+          'https://*.google.com',
+          'https://accounts.google.com',
+          'https://oauth2.googleapis.com',
+          'https://tile.openstreetmap.org',
+          'https://*.openstreetmap.org',
+          'https://*.arcgisonline.com',
+          'https://server.arcgisonline.com',
+          'https://*.cartocdn.com',
+          'https://basemaps.cartocdn.com',
+          'https://*.supabase.co',
+          'https://*.ngrok-free.dev',
+          'https://*.ngrok.app',
+        ],
+        frameSrc: ["'self'", 'https://accounts.google.com'],
+        workerSrc: ["'self'", 'blob:'],
+        objectSrc: ["'none'"],
+        frameAncestors: ["'self'"],
+        upgradeInsecureRequests: null,
+      },
     }
-  }
-  next();
-});
+  : undefined;
 
-// Apply maintenance check globally
+app.use(
+  helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+    contentSecurityPolicy: flutterPwaCsp,
+  })
+);
+
+// CORS — allowlist only (set CORS_ORIGINS in production)
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (!origin) return callback(null, true);
+      if (corsOrigins.length === 0 && process.env.NODE_ENV === 'production') {
+        return callback(new Error('CORS not configured'));
+      }
+      if (corsOrigins.includes(origin)) return callback(null, true);
+      if (process.env.NODE_ENV !== 'production') return callback(null, true);
+      return callback(new Error('Not allowed by CORS'));
+    },
+    credentials: true,
+  })
+);
+
+app.use(express.json({ limit: '100kb' }));
+app.use(express.urlencoded({ extended: true, limit: '100kb' }));
+
+app.use(safeRequestLog);
+
 app.use(maintenanceMiddleware);
+
+// Request rate limit — every /api call (auth has additional login limits in routes/auth.ts)
+app.use('/api', rateLimitApi);
 
 // Routes
 app.use('/api/auth', authRouter);
@@ -84,18 +147,28 @@ app.get('/health', (req, res) => {
 // PWA calls the API on its own origin (configure with API_BASE_URL=/api at
 // build time). Auto-detected: if apps/mobile-app/build/web/index.html exists,
 // it gets served. Override with PWA_DIR or disable with SERVE_PWA=false.
-import fs from 'fs';
-const PWA_DIR = process.env.PWA_DIR
-  || path.resolve(__dirname, '../../../apps/mobile-app/build/web');
-const PWA_INDEX = path.join(PWA_DIR, 'index.html');
-const pwaEnabled = process.env.SERVE_PWA !== 'false' && fs.existsSync(PWA_INDEX);
-
 if (pwaEnabled) {
-  app.use(express.static(PWA_DIR, { maxAge: '1h', index: 'index.html' }));
+  app.use(
+    express.static(PWA_DIR, {
+      maxAge: '1h',
+      index: 'index.html',
+      setHeaders(res, filePath) {
+        if (
+          filePath.endsWith('index.html') ||
+          filePath.endsWith('flutter_bootstrap.js') ||
+          filePath.endsWith('google-auth-callback.html') ||
+          filePath.endsWith('google-auth-callback.js')
+        ) {
+          res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+        }
+      },
+    })
+  );
 
   // SPA fallback: any non-/api path returns index.html so Flutter's router
   // handles deep links like /dashboard, /booking/123, etc.
   app.get(/^\/(?!api\/|health$).*/, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.sendFile(PWA_INDEX);
   });
 
@@ -112,8 +185,24 @@ app.use(errorHandler);
 
 // Start server
 const server = app.listen(Number(PORT), '0.0.0.0', () => {
+  const rl = getRateLimitConfig();
   console.log(`🚀 Server is running on http://0.0.0.0:${PORT}`);
   console.log(`📝 API available at http://0.0.0.0:${PORT}/api/auth`);
+  if (pwaEnabled) {
+    const localOrigin = `http://localhost:${PORT}`;
+    console.log('🔐 PWA Google Sign-In — add these in Google Cloud Console (Web client):');
+    console.log(`   Authorized JavaScript origins: ${localOrigin}`);
+    console.log(`   Authorized redirect URIs: ${localOrigin}/google-auth-callback.html`);
+    const ngrokHint = process.env.NGROK_DOMAIN?.trim();
+    if (ngrokHint) {
+      const ngrokOrigin = ngrokHint.startsWith('http') ? ngrokHint : `https://${ngrokHint}`;
+      console.log(`   (+ ngrok) origins: ${ngrokOrigin}`);
+      console.log(`   (+ ngrok) redirect: ${ngrokOrigin}/google-auth-callback.html`);
+    }
+  }
+  console.log(
+    `🛡️  Rate limit: ${rl.maxRequests} requests per ${rl.windowMs / 1000}s per IP on /api/*`
+  );
   
   // Initialize background workers
   queueWorker.start();

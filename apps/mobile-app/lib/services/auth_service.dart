@@ -1,32 +1,69 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 import 'dart:convert';
 import '../config/backend_config.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../utils/secure_storage.dart';
+import 'google_auth_platform.dart';
 
 class AuthService {
+  /// Web OAuth client ID — required on Android for `idToken` (not the Android client ID).
+  static const String _googleWebClientId =
+      '795576483722-kune07tc23bnps6p61d6rivcq1a8fime.apps.googleusercontent.com';
+
   static final AuthService _instance = AuthService._internal();
-  late GoogleSignIn _googleSignIn;
+  /// Native/mobile only — web uses [GoogleAuthWeb] redirect (no GIS popups).
+  GoogleSignIn? _nativeGoogleSignIn;
 
   factory AuthService() {
     return _instance;
   }
+
+  static const _guestModeKey = 'is_guest_mode';
 
   Future<void> _saveSession({
     required String token,
     required Map<String, dynamic> user,
   }) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('auth_token', token);
+    await exitGuestMode();
+    await SecureTokenStorage.writeToken(token);
     await prefs.setString('user_role', (user['role'] ?? '').toString());
     await prefs.setString('user_id', (user['user_id'] ?? user['id'] ?? '').toString());
     await prefs.setString('user_email', (user['email'] ?? '').toString());
   }
 
   Future<String?> getAuthToken() async {
+    if (await isGuestMode()) return null;
+    return SecureTokenStorage.readToken();
+  }
+
+  Future<bool> isGuestMode() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getString('auth_token');
+    return prefs.getBool(_guestModeKey) ?? false;
+  }
+
+  Future<bool> isAuthenticated() async {
+    if (await isGuestMode()) return false;
+    final token = await SecureTokenStorage.readToken();
+    return token != null && token.isNotEmpty;
+  }
+
+  Future<void> enterGuestMode() async {
+    final prefs = await SharedPreferences.getInstance();
+    await SecureTokenStorage.deleteToken();
+    await prefs.remove('user_role');
+    await prefs.remove('user_id');
+    await prefs.remove('user_email');
+    await prefs.remove('user_name');
+    await prefs.setBool(_guestModeKey, true);
+  }
+
+  Future<void> exitGuestMode() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_guestModeKey);
   }
 
   Future<String?> getUserRole() async {
@@ -36,22 +73,80 @@ class AuthService {
 
   Future<void> clearSession() async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove('auth_token');
+    await SecureTokenStorage.deleteToken();
+    await prefs.remove(_guestModeKey);
     await prefs.remove('user_role');
     await prefs.remove('user_id');
     await prefs.remove('user_email');
     await prefs.remove('user_name');
   }
 
+  /// Result of checking the stored JWT against the server.
+  static const sessionValid = 'valid';
+  static const sessionExpired = 'expired';
+  static const sessionNoToken = 'no_token';
+  static const sessionGuest = 'guest';
+  static const sessionNetworkError = 'network_error';
+
+  /// Validates token via GET /auth/me. Clears session on 401.
+  Future<String> validateSession() async {
+    if (await isGuestMode()) return sessionGuest;
+
+    final token = await SecureTokenStorage.readToken();
+    if (token == null || token.isEmpty) return sessionNoToken;
+
+    try {
+      final response = await http
+          .get(
+            Uri.parse(BackendConfig.getApiUrl(path: '/auth/me')),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+          )
+          .timeout(const Duration(seconds: 10));
+
+      if (response.statusCode == 200) {
+        try {
+          final data = jsonDecode(response.body) as Map<String, dynamic>;
+          final user = data['user'] as Map<String, dynamic>?;
+          if (user != null) {
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setString('user_role', (user['role'] ?? '').toString());
+            await prefs.setString(
+              'user_id',
+              (user['user_id'] ?? '').toString(),
+            );
+            await prefs.setString('user_email', (user['email'] ?? '').toString());
+          }
+        } catch (_) {}
+        return sessionValid;
+      }
+
+      if (response.statusCode == 401) {
+        await clearSession();
+        return sessionExpired;
+      }
+
+      return sessionNetworkError;
+    } catch (e) {
+      print('validateSession error: $e');
+      return sessionNetworkError;
+    }
+  }
+
   AuthService._internal() {
-    _googleSignIn = GoogleSignIn(
-      // IMPORTANT: Use the WEB client ID here, NOT the Android client ID
-      serverClientId: '795576483722-kune07tc23bnps6p61d6rivcq1a8fime.apps.googleusercontent.com', 
-      scopes: [
-        'email',
-        'profile',
-      ],
-    );
+    const envClientId = String.fromEnvironment('GOOGLE_SERVER_CLIENT_ID');
+    final webClientId =
+        envClientId.isNotEmpty ? envClientId : _googleWebClientId;
+
+    // Do not construct GoogleSignIn on web — the plugin opens a popup (blocked in PWAs).
+    if (!kIsWeb) {
+      _nativeGoogleSignIn = GoogleSignIn(
+        serverClientId: webClientId,
+        scopes: const ['email', 'profile'],
+      );
+    }
   }
 
   /// Save user name to local storage
@@ -110,13 +205,29 @@ class AuthService {
       ).timeout(const Duration(seconds: 15));
 
       if (response.statusCode == 200) {
-        final resData = jsonDecode(response.body);
+        final resData = jsonDecode(response.body) as Map<String, dynamic>;
         if (data.containsKey('full_name')) {
-          await _saveUserName(data['full_name']);
+          await _saveUserName(data['full_name'] as String);
         }
-        return {'status': 'success', 'profile': resData['profile']};
+        final profile = resData['profile'] as Map<String, dynamic>?;
+        final photo = profile?['photo_url'] ??
+            profile?['profile_image_url'] ??
+            profile?['profile_picture'];
+        if (photo != null && photo.toString().isNotEmpty) {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString('user_photo', photo.toString());
+        }
+        return {'status': 'success', 'profile': profile};
       } else {
-        return {'status': 'error', 'message': 'Update failed (${response.statusCode})'};
+        try {
+          final err = jsonDecode(response.body) as Map<String, dynamic>;
+          return {
+            'status': 'error',
+            'message': err['error']?.toString() ?? 'Update failed (${response.statusCode})',
+          };
+        } catch (_) {
+          return {'status': 'error', 'message': 'Update failed (${response.statusCode})'};
+        }
       }
     } catch (e) {
       return {'status': 'error', 'message': e.toString()};
@@ -132,8 +243,8 @@ class AuthService {
         return localName;
       }
 
-      // Priority 2: Google Sign-In user
-      final googleUser = _googleSignIn.currentUser;
+      // Priority 2: Google Sign-In user (native only)
+      final googleUser = _nativeGoogleSignIn?.currentUser;
       if (googleUser != null && googleUser.displayName != null) {
         return googleUser.displayName!;
       }
@@ -382,7 +493,215 @@ class AuthService {
     );
   }
 
-  /// Sign in with Google
+  String get _webGoogleClientId {
+    const envClientId = String.fromEnvironment('GOOGLE_SERVER_CLIENT_ID');
+    return envClientId.isNotEmpty ? envClientId : _googleWebClientId;
+  }
+
+  /// After PWA redirect from Google, finish login if credentials are in sessionStorage.
+  Future<Map<String, dynamic>?> resumePendingGoogleSignIn() async {
+    if (!kIsWeb) return null;
+
+    final pending = await GoogleAuthWeb.consumePending();
+    if (pending == null) return null;
+
+    if (pending.error != null && pending.error!.isNotEmpty) {
+      return {
+        'status': 'error',
+        'message': _messageForGoogleOAuthError(pending.error!),
+      };
+    }
+
+    try {
+      String? idToken = pending.idToken;
+      if (pending.authCode != null && pending.authCode!.isNotEmpty) {
+        idToken = await _exchangeGoogleAuthCode(
+          pending.authCode!,
+          pending.redirectUri ?? GoogleAuthWeb.redirectUri(),
+        );
+      }
+
+      if (idToken == null || idToken.isEmpty) {
+        return {
+          'status': 'error',
+          'message': 'Google sign-in did not complete. Please try again.',
+        };
+      }
+
+      return await _finishGoogleLogin(
+        tokenToVerify: idToken,
+        role: pending.role,
+      );
+    } on TimeoutException {
+      return {
+        'status': 'error',
+        'message': 'Could not reach the server. Check that the backend is running.',
+      };
+    } catch (e) {
+      print('resumePendingGoogleSignIn error: $e');
+      return {
+        'status': 'error',
+        'message': e.toString().replaceFirst('Exception: ', ''),
+      };
+    }
+  }
+
+  Future<String> _exchangeGoogleAuthCode(String code, String redirectUri) async {
+    final apiUrl = BackendConfig.getApiUrl(path: '/auth/google-oauth-exchange');
+    final response = await http
+        .post(
+          Uri.parse(apiUrl),
+          headers: BackendConfig.jsonApiHeaders,
+          body: jsonEncode({
+            'code': code,
+            'redirect_uri': redirectUri,
+          }),
+        )
+        .timeout(const Duration(seconds: 30));
+
+    if (response.statusCode != 200) {
+      Map<String, dynamic> error = {};
+      try {
+        error = jsonDecode(response.body) as Map<String, dynamic>;
+      } catch (_) {}
+      throw Exception(
+        error['error'] ??
+            error['message'] ??
+            'Google authorization failed (HTTP ${response.statusCode})',
+      );
+    }
+
+    final data = jsonDecode(response.body) as Map<String, dynamic>;
+    final idToken = data['id_token']?.toString();
+    if (idToken == null || idToken.isEmpty) {
+      throw Exception('Server did not return a Google ID token');
+    }
+    return idToken;
+  }
+
+  String _messageForGoogleOAuthError(String code) {
+    switch (code) {
+      case 'access_denied':
+        return 'Google sign-in was cancelled.';
+      case 'redirect_uri_mismatch':
+        return 'Google OAuth redirect mismatch. In Google Cloud Console → your Web client → Authorized redirect URIs, add exactly:\n${GoogleAuthWeb.redirectUri()}\n(Also add the same host under Authorized JavaScript origins, without the path.)';
+      case 'no_credentials':
+        return 'Google sign-in did not return credentials. Please try again.';
+      case 'storage_blocked':
+        return 'Browser blocked sign-in storage. Turn off private browsing or allow cookies for this site, then try again.';
+      default:
+        return 'Google sign-in failed ($code). Please try again.';
+    }
+  }
+
+  String _googleSignInFailureMessage(Object error) {
+    final text = error.toString();
+    final isPopupIssue = text.contains('popup_closed') ||
+        text.contains('popup_failed') ||
+        text.contains('popup_blocked');
+    if (isPopupIssue && kIsWeb) {
+      return 'Google sign-in on web uses a full-page redirect (not popups). '
+          'Hard-refresh this page (Ctrl+Shift+R), then try again. '
+          'If you use ngrok, add this redirect URI in Google Cloud Console:\n'
+          '${GoogleAuthWeb.redirectUri()}';
+    }
+    if (isPopupIssue) {
+      return 'Google sign-in was blocked or closed. Allow popups for this site and try again.';
+    }
+    if (text.contains('SocketException') || text.contains('Connection refused')) {
+      return 'Cannot connect to backend server. Check that the server is running.';
+    }
+    if (text.contains('sign_in_canceled') || text.contains('CANCELED')) {
+      return 'Google sign-in was cancelled.';
+    }
+    return 'Google sign-in error. Please try again.';
+  }
+
+  Future<Map<String, dynamic>> _finishGoogleLogin({
+    required String tokenToVerify,
+    required String role,
+    String? displayName,
+  }) async {
+    final apiUrl = BackendConfig.getApiUrl(path: '/auth/google-login');
+    print('Calling API: $apiUrl');
+
+    final response = await http
+        .post(
+          Uri.parse(apiUrl),
+          headers: BackendConfig.jsonApiHeaders,
+          body: jsonEncode({
+            'id_token': tokenToVerify,
+            'role': role,
+          }),
+        )
+        .timeout(const Duration(seconds: 30));
+
+    print('Backend Response Status: ${response.statusCode}');
+
+    if (response.statusCode == 200 || response.statusCode == 201) {
+      final Map<String, dynamic> data;
+      try {
+        data = jsonDecode(response.body) as Map<String, dynamic>;
+      } catch (_) {
+        return {
+          'status': 'error',
+          'message':
+              'Server returned an invalid response. Is the backend running and reachable?',
+        };
+      }
+
+      await _saveSession(
+        token: data['token'] ?? '',
+        user: (data['user'] ?? {}) as Map<String, dynamic>,
+      );
+
+      final name = data['user']?['full_name'] ?? displayName;
+      if (name != null) {
+        await _saveUserName(name.toString());
+      }
+
+      return {
+        'status': 'success',
+        'user': data['user'],
+        'token': data['token'],
+        'isNewUser': data['isNewUser'] == true,
+        'nextStep': data['nextStep'],
+        'message': 'Google Sign-In successful',
+      };
+    }
+
+    if (response.statusCode == 502 || response.statusCode == 503) {
+      return {
+        'status': 'error',
+        'message':
+            'Cannot reach the backend server (${response.statusCode}). Start the backend and check your API URL.',
+      };
+    }
+    if (response.body.trimLeft().startsWith('<')) {
+      return {
+        'status': 'error',
+        'message':
+            'Backend returned a web page instead of JSON. Check API URL / ngrok configuration.',
+      };
+    }
+    Map<String, dynamic> error = {};
+    try {
+      error = jsonDecode(response.body) as Map<String, dynamic>;
+    } catch (_) {
+      return {
+        'status': 'error',
+        'message':
+            'Google Sign-In failed (HTTP ${response.statusCode}). Check that the backend is running.',
+      };
+    }
+    return {
+      'status': 'error',
+      'message': error['error'] ?? error['message'] ?? 'Google Sign-In failed',
+      'error': error,
+    };
+  }
+
+  /// Sign in with Google (native: popup/SDK; web/PWA: full-page redirect).
   Future<Map<String, dynamic>> signInWithGoogle({
     required String role, // 'customer' or 'owner'
     bool isRegister = false,
@@ -390,10 +709,27 @@ class AuthService {
     try {
       print('=== Starting Google Sign-In ===');
 
-      // Step 1: Google Sign-In (user picks account)
+      // Web/PWA: avoid popups (blocked in installed PWAs and many mobile browsers).
+      if (kIsWeb) {
+        GoogleAuthWeb.startRedirectSignIn(
+          role: role,
+          clientId: _webGoogleClientId,
+          isRegister: isRegister,
+        );
+        return {'status': 'redirecting'};
+      }
+
+      final native = _nativeGoogleSignIn;
+      if (native == null) {
+        return {
+          'status': 'error',
+          'message': 'Google Sign-In is not available on this platform.',
+        };
+      }
+
       final GoogleSignInAccount? googleUser;
       try {
-        googleUser = await _googleSignIn.signIn().timeout(
+        googleUser = await native.signIn().timeout(
           const Duration(seconds: 60),
           onTimeout: () => throw TimeoutException('Google account selection timed out'),
         );
@@ -402,7 +738,7 @@ class AuthService {
         print('Google signIn() error: $e');
         return {
           'status': 'error',
-          'message': 'Google Sign-In failed. Please try again.',
+          'message': _googleSignInFailureMessage(e),
         };
       }
 
@@ -413,10 +749,6 @@ class AuthService {
         };
       }
 
-      print('=== Google Sign-In Success ===');
-      print('User Email: ${googleUser.email}');
-
-      // Step 2: Get authentication tokens
       final GoogleSignInAuthentication googleAuth;
       try {
         googleAuth = await googleUser.authentication.timeout(
@@ -425,19 +757,13 @@ class AuthService {
         );
       } catch (e) {
         if (e is TimeoutException) rethrow;
-        print('authentication error: $e');
         return {
           'status': 'error',
           'message': 'Failed to get Google authentication tokens. Please try again.',
         };
       }
 
-      print('Auth AccessToken: ${googleAuth.accessToken != null ? "present" : "null"}');
-      print('Auth IdToken: ${googleAuth.idToken != null ? "present" : "null"}');
-
-      // Use whichever token is available, prioritize idToken
       final tokenToVerify = googleAuth.idToken ?? googleAuth.accessToken;
-
       if (tokenToVerify == null) {
         return {
           'status': 'error',
@@ -445,79 +771,24 @@ class AuthService {
         };
       }
 
-      print('Using token type: ${googleAuth.idToken != null ? "idToken" : "accessToken"}');
-
-      // Step 3: Send token to backend for verification
-      final apiUrl = BackendConfig.getApiUrl(path: '/auth/google-login');
-      print('Calling API: $apiUrl');
-      
-      final response = await http.post(
-        Uri.parse(apiUrl),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({
-          'id_token': tokenToVerify,
-          'role': role,
-        }),
-      ).timeout(const Duration(seconds: 30));
-
-      print('Backend Response Status: ${response.statusCode}');
-      print('Backend Response: ${response.body}');
-
-      if (response.statusCode == 200 || response.statusCode == 201) {
-        final data = jsonDecode(response.body);
-        final isNewUser = data['isNewUser'] == true;
-
-        // (Removed strict Login vs Register flows for smoother UX)
-
-        await _saveSession(
-          token: data['token'] ?? '',
-          user: (data['user'] ?? {}) as Map<String, dynamic>,
-        );
-
-        // Save name if provided by backend or Google
-        final name = data['user']['full_name'] ?? googleUser.displayName;
-        if (name != null) {
-          await _saveUserName(name);
-        }
-
-        return {
-          'status': 'success',
-          'user': data['user'],
-          'token': data['token'],
-          'isNewUser': data['isNewUser'] == true,
-          'nextStep': data['nextStep'],
-          'message': 'Google Sign-In successful',
-        };
-      } else {
-        final error = jsonDecode(response.body);
-        return {
-          'status': 'error',
-          'message': error['error'] ?? error['message'] ?? 'Google Sign-In failed',
-          'error': error,
-        };
-      }
+      return await _finishGoogleLogin(
+        tokenToVerify: tokenToVerify,
+        role: role,
+        displayName: googleUser.displayName,
+      );
     } on TimeoutException catch (e) {
       print('Google Sign-In Timeout: $e');
       return {
         'status': 'error',
-        'message': 'Could not reach the server. Make sure your phone is on the same WiFi as your computer and the backend is running.',
+        'message':
+            'Could not reach the server. Make sure the backend is running and your device can reach it.',
       };
     } catch (e) {
       print('Google Sign-In Exception: $e');
       final errorStr = e.toString();
-      String userMessage;
-      if (errorStr.contains('SocketException') || errorStr.contains('Connection refused')) {
-        userMessage = 'Cannot connect to backend server. Check that the server is running.';
-      } else if (errorStr.contains('network_error') || errorStr.contains('NetworkError')) {
-        userMessage = 'Network error. Please check your internet connection.';
-      } else if (errorStr.contains('sign_in_canceled') || errorStr.contains('CANCELED')) {
-        userMessage = 'Google Sign-In was cancelled.';
-      } else {
-        userMessage = 'Google Sign-In error. Please try again.';
-      }
       return {
         'status': 'error',
-        'message': userMessage,
+        'message': _googleSignInFailureMessage(e),
         'error': errorStr,
       };
     }
@@ -526,7 +797,7 @@ class AuthService {
   /// Sign out
   Future<void> signOut() async {
     try {
-      await _googleSignIn.signOut();
+      await _nativeGoogleSignIn?.signOut();
     } catch (e) {
       print('Google Sign-out error: $e');
     }
@@ -535,7 +806,7 @@ class AuthService {
 
   /// Get current user
   GoogleSignInAccount? getCurrentUser() {
-    return _googleSignIn.currentUser;
+    return _nativeGoogleSignIn?.currentUser;
   }
 
   Future<Map<String, dynamic>> updateLocation(double lat, double lng) async {

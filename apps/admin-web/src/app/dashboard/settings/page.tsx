@@ -176,7 +176,7 @@ export default function SettingsPage() {
 
   if (loading) {
     return (
-      <div className="p-24 flex flex-col items-center justify-center gap-6">
+      <div className="dashboard-empty">
         <Loader2 className="w-12 h-12 animate-spin text-teal-500" />
         <span className="text-[10px] font-black tracking-[0.3em] uppercase opacity-40">Loading Settings…</span>
       </div>
@@ -184,15 +184,15 @@ export default function SettingsPage() {
   }
 
   return (
-    <div className="p-10 space-y-10 animate-in fade-in duration-500">
+    <div className="dashboard-page animate-in fade-in duration-500">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 border-b border-white/5 pb-8">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 dashboard-page-header">
         <div className="space-y-2">
           <div className="flex items-center gap-3 text-teal-400">
             <SettingsIcon size={16} className="animate-pulse" />
             <span className="text-[10px] font-black tracking-[0.4em] uppercase">Admin Control Center</span>
           </div>
-          <h1 className="text-5xl font-black italic tracking-tighter uppercase leading-none">Settings</h1>
+          <h1 className="dashboard-title">Settings</h1>
           <p className="text-white/40 text-xs font-bold tracking-widest uppercase">
             Account · Security · Platform · Diagnostics
           </p>
@@ -215,9 +215,9 @@ export default function SettingsPage() {
 
       {/* ─────────── SECTION 1 · MY ACCOUNT ─────────── */}
       <SectionHeader icon={UserCog} title="My Account" subtitle="Identity, profile name, and personal details" />
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {/* Identity card */}
-        <div className="glass-card p-8 lg:col-span-1">
+        <div className="glass-card dashboard-card lg:col-span-1">
           <div className="flex flex-col items-center text-center space-y-4">
             <div className="w-20 h-20 rounded-2xl bg-teal-500 flex items-center justify-center shadow-2xl shadow-teal-500/30 text-3xl font-black text-white">
               {(overview?.profile.full_name || user?.email || "A").charAt(0).toUpperCase()}
@@ -244,7 +244,7 @@ export default function SettingsPage() {
         </div>
 
         {/* Update display name */}
-        <div className="glass-card p-8 lg:col-span-2 space-y-6">
+        <div className="glass-card dashboard-card lg:col-span-2 space-y-4">
           <div className="flex items-center gap-2">
             <UserCog size={16} className="text-teal-400" />
             <span className="text-[11px] font-black uppercase tracking-[0.2em]">Display Name</span>
@@ -281,9 +281,9 @@ export default function SettingsPage() {
 
       {/* ─────────── SECTION 2 · SECURITY ─────────── */}
       <SectionHeader icon={ShieldCheck} title="Security" subtitle="Password, sessions, and recent activity" />
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {/* Security stats */}
-        <div className="glass-card p-8 lg:col-span-1 space-y-5">
+        <div className="glass-card dashboard-card lg:col-span-1 space-y-5">
           <div className="flex items-center gap-2">
             <Activity size={16} className="text-teal-400" />
             <span className="text-[11px] font-black uppercase tracking-[0.2em]">Activity</span>
@@ -314,7 +314,7 @@ export default function SettingsPage() {
         </div>
 
         {/* Change password */}
-        <form onSubmit={handlePasswordChange} className="glass-card p-8 lg:col-span-2 space-y-5">
+        <form onSubmit={handlePasswordChange} className="glass-card dashboard-card lg:col-span-2 space-y-5">
           <div className="flex items-center gap-2">
             <KeyRound size={16} className="text-teal-400" />
             <span className="text-[11px] font-black uppercase tracking-[0.2em]">Change Password</span>
@@ -364,7 +364,7 @@ export default function SettingsPage() {
 
       {/* ─────────── SECTION 3 · PLATFORM OPERATIONS ─────────── */}
       <SectionHeader icon={Server} title="Platform Operations" subtitle="Tools you'll reach for daily" />
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         <OpsCard
           href="/dashboard/settings/maintenance"
           icon={ShieldAlert}
@@ -400,14 +400,14 @@ export default function SettingsPage() {
         <OpsCard
           href="/dashboard/network"
           icon={MapPin}
-          title="Network Map"
+          title="Fleet Map"
           description="Spatial view of every approved shop and active queue."
         />
       </div>
 
       {/* ─────────── SECTION 4 · PLATFORM SNAPSHOT ─────────── */}
       <SectionHeader icon={Database} title="Platform Snapshot" subtitle="Live aggregates pulled from the database" />
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <Stat label="USERS" value={overview?.platform.total_users ?? 0} icon={UsersIcon} />
         <Stat label="ACTIVE SHOPS" value={overview?.platform.total_shops ?? 0} icon={MapPin} />
         <Stat label="APPOINTMENTS" value={overview?.platform.total_appointments ?? 0} icon={Activity} />
@@ -421,7 +421,7 @@ export default function SettingsPage() {
 
       {/* ─────────── SECTION 5 · ABOUT ─────────── */}
       <SectionHeader icon={Bell} title="About this build" subtitle="Reference info for support and audits" />
-      <div className="glass-card p-8 grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-3 text-[11px]">
+      <div className="glass-card dashboard-card grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-3 text-[11px]">
         <Field label="Application" value="WashQueue Admin Console" />
         <Field label="API base" value={process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api"} mono />
         <Field label="Admin user ID" value={overview?.profile.user_id || "—"} mono />
@@ -501,7 +501,7 @@ function OpsCard({
   return (
     <Link
       href={href}
-      className="glass-card p-6 group hover:bg-white/5 transition-all flex flex-col gap-4 cursor-pointer"
+      className="glass-card dashboard-card group hover:bg-white/5 transition-all flex flex-col gap-4 cursor-pointer"
     >
       <div className="flex items-center justify-between">
         <div className="w-11 h-11 rounded-xl bg-teal-500/10 border border-teal-500/20 flex items-center justify-center">
@@ -534,7 +534,7 @@ function Stat({
       : tone === "ok" ? "text-teal-400"
         : "text-white";
   return (
-    <div className="glass-card p-6 border-l-4 border-l-teal-500/40">
+    <div className="glass-card dashboard-card border-l-4 border-l-teal-500/40">
       <div className="flex items-center justify-between mb-3">
         <div className="text-[10px] font-black text-white/30 tracking-[0.2em] uppercase">{label}</div>
         <Icon size={14} className="text-white/30" />

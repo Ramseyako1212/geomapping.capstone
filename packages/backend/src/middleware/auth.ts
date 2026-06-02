@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { verifyToken } from '../utils/auth';
+import { AuditService } from '../services/audit';
 
 declare global {
   namespace Express {
@@ -59,6 +60,12 @@ export function roleMiddleware(allowedRoles: string[]) {
     }
 
     if (!allowedRoles.includes(req.user.role)) {
+      void AuditService.logSecurityEvent(
+        req.user.user_id,
+        'ROLE_ACCESS_DENIED',
+        { path: req.path, required: allowedRoles, actual: req.user.role },
+        'warning'
+      );
       return res.status(403).json({ error: 'Forbidden: insufficient permissions' });
     }
 

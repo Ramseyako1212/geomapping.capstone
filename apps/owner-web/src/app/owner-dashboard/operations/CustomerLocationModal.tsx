@@ -5,6 +5,7 @@ import { X, Loader2, MapPin, Navigation, AlertCircle, RefreshCw, Radio } from 'l
 import 'leaflet/dist/leaflet.css';
 import { useAuth } from '@/app/contexts/AuthContext';
 import supabase from '@/lib/supabase';
+import { createCarwashLeafletIcon } from '@/lib/leaflet-carwash-icon';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
 
@@ -117,8 +118,8 @@ export default function CustomerLocationModal({ queueId, customerName, onClose }
       className: 'map-tiles',
     }).addTo(map);
 
-    // Shop marker
-    const shopIcon = createDivIcon(L, '#0d9488', shopSvg, locationData.shop.name);
+    // Shop marker — same red Leaflet pinpoint as customer map & admin fleet map
+    const shopIcon = createCarwashLeafletIcon(L);
     shopMarkerRef.current = L.marker(
       [locationData.shop.latitude, locationData.shop.longitude],
       { icon: shopIcon }

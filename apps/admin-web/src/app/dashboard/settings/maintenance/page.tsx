@@ -108,7 +108,7 @@ export default function MaintenancePage() {
 
   if (isLoading) {
     return (
-      <div className="p-24 flex flex-col items-center justify-center gap-6">
+      <div className="dashboard-empty">
         <Loader2 className="w-12 h-12 animate-spin text-teal-500" />
         <span className="text-[10px] font-black tracking-[0.3em] uppercase opacity-40">Accessing Core Settings...</span>
       </div>
@@ -116,26 +116,26 @@ export default function MaintenancePage() {
   }
 
   return (
-    <div className="p-10 space-y-12 max-w-4xl animate-in fade-in duration-500">
-      <div className="flex items-end justify-between border-b border-white/5 pb-8">
+    <div className="dashboard-page max-w-4xl animate-in fade-in duration-500">
+      <div className="flex items-end justify-between dashboard-page-header">
         <div className="space-y-2">
           <div className="flex items-center gap-3 text-red-500">
             <ShieldAlert size={16} className="animate-pulse" />
             <span className="text-[10px] font-black tracking-[0.4em] uppercase">Critical System Override</span>
           </div>
-          <h1 className="text-5xl font-black italic tracking-tighter uppercase leading-none">Maintenance Mode</h1>
+          <h1 className="dashboard-title">Maintenance Mode</h1>
           <p className="text-white/40 text-xs font-bold tracking-widest uppercase">Global Network Shutdown Protocol</p>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
         <div className="lg:col-span-1">
           <div
-            className={`glass-card p-6 md:p-8 border-2 transition-all duration-500 ${
+            className={`glass-card dashboard-card md:p-5 border-2 transition-all duration-500 ${
               status.enabled ? "border-red-500/50 bg-red-500/5" : "border-teal-500/20 bg-teal-500/5"
             }`}
           >
-            <div className="flex flex-col items-center text-center space-y-6">
+            <div className="flex flex-col items-center text-center space-y-4">
               <div
                 className={`w-16 h-16 md:w-20 md:h-20 rounded-full flex items-center justify-center shadow-2xl transition-all duration-500 ${
                   status.enabled ? "bg-red-500 shadow-red-500/40 rotate-12" : "bg-teal-500 shadow-teal-500/40"
@@ -176,8 +176,8 @@ export default function MaintenancePage() {
           </div>
         </div>
 
-        <div className="lg:col-span-2 space-y-6">
-          <div className="glass-card p-8 space-y-8">
+        <div className="lg:col-span-2 space-y-4">
+          <div className="glass-card p-5 space-y-4">
             <div className="flex items-center gap-3">
               <Terminal size={18} className="text-teal-400" />
               <span className="text-[11px] font-black uppercase tracking-[0.2em]">Broadcast Message</span>
@@ -267,7 +267,7 @@ export default function MaintenancePage() {
       {showConfirm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-6 md:p-0">
           <div className="absolute inset-0 bg-black/80 backdrop-blur-sm" onClick={() => !isSaving && setShowConfirm(false)} />
-          <div className="relative glass-card border-red-500/30 bg-red-500/5 p-8 max-w-md w-full space-y-8 animate-in zoom-in-95 duration-200">
+          <div className="relative glass-card border-red-500/30 bg-red-500/5 p-5 max-w-md w-full space-y-4 animate-in zoom-in-95 duration-200">
             <div className="flex flex-col items-center text-center space-y-4">
               <div className="w-16 h-16 rounded-full bg-red-500 flex items-center justify-center shadow-2xl shadow-red-500/40">
                 <AlertTriangle size={32} className="text-white" />

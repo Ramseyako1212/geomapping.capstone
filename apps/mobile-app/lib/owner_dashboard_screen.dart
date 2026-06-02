@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:fl_chart/fl_chart.dart';
@@ -13,9 +14,10 @@ import 'screens/owner/loyalty_records_screen.dart';
 import 'screens/common/notification_screen.dart';
 
 import 'services/notification_service.dart';
+import 'services/notification_alert_helper.dart';
 import 'services/owner_dashboard_service.dart';
 import 'package:intl/intl.dart';
-
+import 'widgets/owner_descriptive_analytics_card.dart';
 
 class OwnerDashboardScreen extends StatefulWidget {
   const OwnerDashboardScreen({super.key});
@@ -98,31 +100,6 @@ class _OwnerDashboardScreenState extends State<OwnerDashboardScreen> {
     Navigator.pushReplacementNamed(context, '/owner-shop-registration');
   }
 
-  Widget _buildPage() {
-    switch (_selectedIndex) {
-      case 0:
-        return _OwnerDashboardHome(
-          onNavigate: (index) => setState(() => _selectedIndex = index),
-          initialStats: _stats,
-        );
-      case 1:
-        return const QueueManagementScreen();
-      case 2:
-        return const BookingsManagementScreen();
-      case 3:
-        return const StaffManagementScreen();
-      case 4:
-        return const ShopProfileScreen();
-      case 5:
-        return const SettingsScreen();
-      default:
-        return _OwnerDashboardHome(
-          onNavigate: (index) => setState(() => _selectedIndex = index),
-          initialStats: _stats,
-        );
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     if (_isGateChecking) {
@@ -135,7 +112,21 @@ class _OwnerDashboardScreenState extends State<OwnerDashboardScreen> {
     }
 
     return Scaffold(
-      body: _buildPage(),
+      backgroundColor: const Color(0xFFF8FAFC),
+      body: IndexedStack(
+        index: _selectedIndex,
+        children: [
+          _OwnerDashboardHome(
+            onNavigate: (index) => setState(() => _selectedIndex = index),
+            initialStats: _stats,
+          ),
+          const QueueManagementScreen(),
+          const BookingsManagementScreen(),
+          const StaffManagementScreen(),
+          const ShopProfileScreen(),
+          const SettingsScreen(),
+        ],
+      ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _selectedIndex,
         onDestinationSelected: (index) {
@@ -156,9 +147,9 @@ class _OwnerDashboardScreenState extends State<OwnerDashboardScreen> {
             ),
             label: 'Bookings',
           ),
-          NavigationDestination(icon: Icon(LucideIcons.userCog), label: 'Staff'),
-          NavigationDestination(icon: Icon(LucideIcons.store), label: 'Shop'),
-          NavigationDestination(icon: Icon(LucideIcons.settings), label: 'Settings'),
+          const NavigationDestination(icon: Icon(LucideIcons.userCog), label: 'Staff'),
+          const NavigationDestination(icon: Icon(LucideIcons.store), label: 'Shop'),
+          const NavigationDestination(icon: Icon(LucideIcons.settings), label: 'Settings'),
         ],
       ),
     );
@@ -180,6 +171,7 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
   Map<String, dynamic> _queueStats = {};
   int _unreadNotifications = 0;
   bool _isLoadingStats = true;
+  Timer? _notificationPollTimer;
   final OwnerDashboardService _dashboardService = OwnerDashboardService();
   final NotificationService _notificationService = NotificationService();
 
@@ -200,6 +192,15 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
       _stats = widget.initialStats!;
     }
     _loadData();
+    _notificationPollTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) _fetchNotificationCount();
+    });
+  }
+
+  @override
+  void dispose() {
+    _notificationPollTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> _loadData() async {
@@ -232,12 +233,10 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
   }
 
   Future<void> _fetchNotificationCount() async {
-    final result = await _notificationService.getNotifications();
-    if (mounted && result['status'] == 'success') {
-      final list = result['data'] as List;
-      setState(() {
-        _unreadNotifications = list.where((n) => n['is_read'] == false).length;
-      });
+    final unread =
+        await NotificationAlertHelper.pollUnreadAndAlert(_notificationService);
+    if (mounted) {
+      setState(() => _unreadNotifications = unread);
     }
   }
 
@@ -256,7 +255,8 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
-        color: Colors.white, borderRadius: BorderRadius.circular(16),
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
         border: Border.all(color: const Color(0xFFE2E8F0)),
       ),
       child: Row(
@@ -275,7 +275,7 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(staff['full_name'] ?? 'Unknown', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
-                Text(staff['position'] ?? 'Staff', style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                Text(staff['position'] ?? 'Staff', style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8))),
               ],
             ),
           ),
@@ -295,49 +295,37 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
+        automaticallyImplyLeading: false,
         backgroundColor: Colors.white,
         elevation: 0,
-        titleSpacing: 12,
+        scrolledUnderElevation: 0,
+        titleSpacing: 16,
+        centerTitle: false,
         title: Row(
           children: [
             CircleAvatar(
-              radius: 18,
-              backgroundColor: const Color(0xFF0D9488).withOpacity(0.1),
+              radius: 20,
+              backgroundColor: const Color(0xFFE8F5F3),
               child: Text(
                 _userName.trim().isNotEmpty ? _userName.trim()[0].toUpperCase() : 'O',
                 style: const TextStyle(
                   color: Color(0xFF0D9488),
                   fontWeight: FontWeight.bold,
+                  fontSize: 16,
                 ),
               ),
             ),
             const SizedBox(width: 12),
             Expanded(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Welcome back,',
-                    style: TextStyle(
-                      fontSize: 11,
-                      height: 1.1,
-                      color: Color(0xFF64748B),
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    _userName.trim().isEmpty ? 'Owner' : _userName.trim(),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Color(0xFF0F172A),
-                      fontWeight: FontWeight.w700,
-                      fontSize: 15,
-                      height: 1.15,
-                    ),
-                  ),
-                ],
+              child: Text(
+                _userName.trim().isEmpty ? 'Owner' : _userName.trim(),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Color(0xFF0F172A),
+                  fontWeight: FontWeight.w700,
+                  fontSize: 17,
+                ),
               ),
             ),
           ],
@@ -346,7 +334,7 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
           Stack(
             children: [
               IconButton(
-                icon: const Icon(LucideIcons.bell, color: Color(0xFF64748B)),
+                icon: const Icon(LucideIcons.bell, color: Color(0xFF94A3B8)),
                 onPressed: () => Navigator.push(
                   context,
                   MaterialPageRoute(builder: (_) => const NotificationScreen()),
@@ -385,11 +373,11 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
               const SizedBox(height: 4),
               Row(
                 children: [
-                  const Icon(LucideIcons.calendar, size: 14, color: Color(0xFF64748B)),
+                  const Icon(LucideIcons.calendar, size: 14, color: Color(0xFF94A3B8)),
                   const SizedBox(width: 6),
                   Text(
                     DateFormat('EEEE, MMMM d, y').format(DateTime.now()),
-                    style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                    style: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
                   ),
                 ],
               ),
@@ -409,28 +397,24 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
                     value: '${(_queueStats['active']?['total'] ?? 0)}',
                     subtitle: 'customers waiting',
                     icon: LucideIcons.users,
-                    color: Colors.blue,
                   ),
                   StatCard(
                     title: '30d Revenue',
                     value: '₱${_stats['revenue_30d'] ?? '0'}',
                     subtitle: 'completed services',
                     icon: LucideIcons.wallet,
-                    color: Colors.green,
                   ),
                   StatCard(
                     title: 'Points Earned',
                     value: '${points['granted_30d'] ?? '0'}',
                     subtitle: 'granted this month',
                     icon: LucideIcons.sparkles,
-                    color: Colors.purple,
                   ),
                   StatCard(
                     title: 'Pending Requests',
                     value: '${_stats['pending_bookings_count'] ?? '0'}',
                     subtitle: 'new bookings to accept',
                     icon: LucideIcons.calendarClock,
-                    color: Colors.red,
                   ),
                 ],
               ),
@@ -480,13 +464,17 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
 
             const SizedBox(height: 24),
 
+            const OwnerDescriptiveAnalyticsCard(),
+
+            const SizedBox(height: 24),
+
             // Weekly Chart Card
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: const Color(0xFFE2E8F0)),
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: const Color(0xFFE2E8F0)),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -494,9 +482,18 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text(
-                        "This Week's Activity",
-                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                      const Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            "This Week's Activity",
+                            style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                          ),
+                          Text(
+                            'Completed washes (last 7 days)',
+                            style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+                          ),
+                        ],
                       ),
                       TextButton(
                         onPressed: () {},
@@ -580,32 +577,27 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
                 _QuickActionButton(
                   label: 'Queue',
                   icon: LucideIcons.users,
-                  color: const Color(0xFF0D9488),
                   onTap: () => widget.onNavigate(1),
                 ),
                 _QuickActionButton(
                   label: 'Bookings',
                   icon: LucideIcons.calendarCheck,
-                  color: const Color(0xFF2563EB),
                   onTap: () => widget.onNavigate(2),
                   badgeCount: _stats['pending_bookings_count'] ?? 0,
                 ),
                 _QuickActionButton(
                   label: 'Staff',
                   icon: LucideIcons.userCog,
-                  color: const Color(0xFF8B5CF6),
                   onTap: () => widget.onNavigate(3),
                 ),
                 _QuickActionButton(
                   label: 'Shop',
                   icon: LucideIcons.store,
-                  color: const Color(0xFF3B82F6),
                   onTap: () => widget.onNavigate(4),
                 ),
                 _QuickActionButton(
                   label: 'Loyalty',
                   icon: LucideIcons.sparkles,
-                  color: const Color(0xFFF59E0B),
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(builder: (_) => const LoyaltyRecordsScreen()),
@@ -614,7 +606,6 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
                 _QuickActionButton(
                   label: 'Feedback',
                   icon: LucideIcons.messageSquare,
-                  color: const Color(0xFFEC4899),
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(builder: (_) => const FeedbackInsightsScreen()),
@@ -633,12 +624,17 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
 
 // Placeholder page removed — replaced by real screens
 
+/// Shared owner dashboard accent (Today's Overview + Quick Actions).
+abstract final class _OwnerDashTheme {
+  static const accent = Color(0xFF0D9488);
+  static const accentSurface = Color(0xFFE8F5F3);
+}
+
 class StatCard extends StatelessWidget {
   final String title;
   final String value;
   final String subtitle;
   final IconData icon;
-  final Color color;
   final String? trend;
 
   const StatCard({
@@ -647,7 +643,6 @@ class StatCard extends StatelessWidget {
     required this.value,
     required this.subtitle,
     required this.icon,
-    required this.color,
     this.trend,
   });
 
@@ -656,8 +651,8 @@ class StatCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
         border: Border.all(color: const Color(0xFFE2E8F0)),
       ),
       child: Column(
@@ -669,10 +664,10 @@ class StatCard extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
-                  color: color.withOpacity(0.1),
+                  color: _OwnerDashTheme.accentSurface,
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: Icon(icon, color: color, size: 20),
+                child: Icon(icon, color: _OwnerDashTheme.accent, size: 20),
               ),
               if (trend != null)
                 Text(
@@ -680,7 +675,7 @@ class StatCard extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 10,
                     fontWeight: FontWeight.bold,
-                    color: trend!.startsWith('+') ? Colors.green : Colors.red,
+                    color: trend!.startsWith('+') ? const Color(0xFF0D9488) : const Color(0xFF94A3B8),
                   ),
                 ),
             ],
@@ -688,11 +683,15 @@ class StatCard extends StatelessWidget {
           const Spacer(),
           Text(
             value,
-            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+            style: const TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.bold,
+              color: Color(0xFF0F172A),
+            ),
           ),
           Text(
             title,
-            style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+            style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w500),
           ),
           const SizedBox(height: 2),
           Text(
@@ -706,16 +705,15 @@ class StatCard extends StatelessWidget {
 }
 
 class _QuickActionButton extends StatelessWidget {
+
   final String label;
   final IconData icon;
-  final Color color;
   final VoidCallback onTap;
   final int badgeCount;
 
   const _QuickActionButton({
     required this.label,
     required this.icon,
-    required this.color,
     required this.onTap,
     this.badgeCount = 0,
   });
@@ -730,13 +728,6 @@ class _QuickActionButton extends StatelessWidget {
           color: Colors.white,
           borderRadius: BorderRadius.circular(16),
           border: Border.all(color: const Color(0xFFE2E8F0)),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.02),
-              blurRadius: 8,
-              offset: const Offset(0, 4),
-            ),
-          ],
         ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -744,21 +735,22 @@ class _QuickActionButton extends StatelessWidget {
             Badge(
               label: Text('$badgeCount'),
               isLabelVisible: badgeCount > 0,
+              backgroundColor: _OwnerDashTheme.accent,
               child: Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: color.withOpacity(0.1),
+                  color: _OwnerDashTheme.accentSurface,
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: Icon(icon, color: color, size: 24),
+                child: Icon(icon, color: _OwnerDashTheme.accent, size: 22),
               ),
             ),
             const SizedBox(height: 10),
             Text(
               label,
               style: const TextStyle(
-                color: Color(0xFF0F172A),
-                fontWeight: FontWeight.bold,
+                color: Color(0xFF334155),
+                fontWeight: FontWeight.w600,
                 fontSize: 12,
               ),
             ),

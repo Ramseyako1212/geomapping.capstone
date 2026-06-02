@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:geolocator/geolocator.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'supabase_service.dart';
 
 /// LocationBroadcastService
 /// Broadcasts the customer's GPS position to a Supabase Realtime channel
@@ -15,7 +16,7 @@ class LocationBroadcastService {
   factory LocationBroadcastService() => _instance;
   LocationBroadcastService._internal();
 
-  final SupabaseClient _sb = Supabase.instance.client;
+  SupabaseClient? get _sb => SupabaseService.clientOrNull;
   StreamSubscription<Position>? _positionSub;
   RealtimeChannel? _channel;
   String? _customerId;
@@ -28,6 +29,12 @@ class LocationBroadcastService {
   /// [customerId] is the UUID from customer_profile.customer_id.
   Future<void> start(String customerId) async {
     if (_isActive && _customerId == customerId) return; // already running
+
+    final sb = _sb;
+    if (sb == null) {
+      print('[LocationBroadcast] Supabase not configured — skipping live location');
+      return;
+    }
 
     await stop(); // clean up any existing session
 
@@ -42,7 +49,7 @@ class LocationBroadcastService {
 
     // 2. Subscribe to Supabase Realtime channel
     final channelName = 'customer-location:$customerId';
-    _channel = _sb.channel(channelName);
+    _channel = sb.channel(channelName);
     _channel!.subscribe();
 
     // 3. Watch GPS position
@@ -73,7 +80,7 @@ class LocationBroadcastService {
     await _positionSub?.cancel();
     _positionSub = null;
     if (_channel != null) {
-      await _sb.removeChannel(_channel!);
+      await _sb?.removeChannel(_channel!);
       _channel = null;
     }
     _isActive = false;

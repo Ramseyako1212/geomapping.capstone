@@ -82,12 +82,17 @@ class _RegisterScreenState extends State<RegisterScreen> {
       _errorMessage = null;
     });
 
+    Map<String, dynamic>? result;
     try {
       final role = ModalRoute.of(context)?.settings.arguments as String? ?? 'customer';
 
-      final result = await _authService.signInWithGoogle(role: role);
+      result = await _authService.signInWithGoogle(
+        role: role,
+        isRegister: true,
+      );
 
       if (!mounted) return;
+      if (result['status'] == 'redirecting') return;
 
       if (result['status'] == 'success') {
         final isNewUser = result['isNewUser'] == true;
@@ -111,14 +116,14 @@ class _RegisterScreenState extends State<RegisterScreen> {
           }
         }
       } else {
-        setState(() => _errorMessage = result['message'] ?? 'Google Sign-Up failed');
+        setState(() => _errorMessage = result?['message'] ?? 'Google Sign-Up failed');
       }
     } catch (e) {
       if (mounted) {
         setState(() => _errorMessage = 'An unexpected error occurred: $e');
       }
     } finally {
-      if (mounted) {
+      if (mounted && result?['status'] != 'redirecting') {
         setState(() => _isLoading = false);
       }
     }

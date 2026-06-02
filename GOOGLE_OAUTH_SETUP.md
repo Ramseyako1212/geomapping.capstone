@@ -64,11 +64,25 @@ This project's port map (do not mix these up):
 
    Do **not** add `localhost:3000` (admin dashboard) or `localhost:3002` (owner web) — the PWA does not run on those ports.
 
-3. Leave **Authorized redirect URIs** empty for the Flutter `google_sign_in` web flow. The popup-based flow does not use a redirect URI.
+3. Under **Authorized redirect URIs**, add the PWA callback URL(s) (required for redirect sign-in — no popups). **Each origin needs its own callback line** — adding only the origin (without `/google-auth-callback.html`) is not enough:
+   - `http://localhost:3001/google-auth-callback.html`
+   - `http://127.0.0.1:3001/google-auth-callback.html`
+   - **Your real ngrok host** (not placeholders like `YOUR-SUBDOMAIN` or `xxxx`):
+     - `https://matcher-overbook-untwist.ngrok-free.dev/google-auth-callback.html`
+   - Production: `https://yourdomain.com/google-auth-callback.html`
+
+   Remove placeholder redirect URIs (`YOUR-SUBDOMAIN`, `yourdomain.com`, `xxxx`) — Google will not substitute them for your real host.
 
 4. Click **SAVE** at the bottom. Wait ~1–2 minutes for propagation, then hard-refresh the app (`Ctrl+Shift+R`).
 
 5. Save the Web **Client ID** and use it in `apps/mobile-app/web/index.html` (`google-signin-client_id` meta), `apps/mobile-app/lib/services/auth_service.dart` (`serverClientId`), and the backend audience list in `packages/backend/src/routes/auth.ts`.
+
+**If you see `redirect_uri_mismatch` on ngrok (e.g. `matcher-overbook-untwist.ngrok-free.dev`):**
+
+- You likely added the ngrok **origin** under JavaScript origins but forgot the **redirect URI** with the callback path.
+- Add exactly: `https://matcher-overbook-untwist.ngrok-free.dev/google-auth-callback.html` under **Authorized redirect URIs** (replace with your current ngrok host if it changed).
+- Delete placeholder entries (`YOUR-SUBDOMAIN`, `xxxx`, `yourdomain.com`) — they do nothing.
+- Save, wait 1–2 minutes, hard-refresh the PWA.
 
 **If you still see `Error 400: origin_mismatch` on `http://localhost:3001`:**
 
@@ -83,6 +97,7 @@ Create `.env` file in `packages/backend/`:
 ```env
 # Google OAuth
 GOOGLE_CLIENT_ID=YOUR_GOOGLE_CLIENT_ID.apps.googleusercontent.com
+# Required for PWA redirect sign-in (authorization code exchange)
 GOOGLE_CLIENT_SECRET=your_client_secret
 
 # Existing configs

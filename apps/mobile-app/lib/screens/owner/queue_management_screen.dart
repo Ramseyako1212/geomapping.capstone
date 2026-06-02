@@ -25,7 +25,8 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
   }
 
   Future<void> _loadData() async {
-    setState(() => _isLoading = true);
+    final firstLoad = _queue.isEmpty && _shopProfile == null;
+    if (firstLoad) setState(() => _isLoading = true);
     final results = await Future.wait([
       _service.getQueue(),
       _service.getQueueStats(),

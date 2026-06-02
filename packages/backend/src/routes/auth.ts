@@ -33,8 +33,12 @@ const router = Router();
 const clientIp = (req: Request) =>
   (req.headers['x-forwarded-for']?.toString().split(',')[0] || req.socket.remoteAddress || '').trim() || undefined;
 
-// Initialize Google OAuth Client
-const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '795576483722-g733gnnvaoi0lad56u2bb4vgco7ag4n4.apps.googleusercontent.com';
+// Initialize Google OAuth Client (Android / server default)
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID?.trim() || '';
+/** Web OAuth client — must match Flutter PWA `index.html` + redirect flow */
+const GOOGLE_WEB_CLIENT_ID =
+  process.env.GOOGLE_WEB_CLIENT_ID?.trim() ||
+  '795576483722-kune07tc23bnps6p61d6rivcq1a8fime.apps.googleusercontent.com';
 const oauthClient = new OAuth2Client(GOOGLE_CLIENT_ID);
 
 /**
@@ -73,6 +77,44 @@ router.get('/check-email', rateLimitEmailCheck, async (req: Request, res: Respon
   } catch (error: any) {
     console.error('Check email error:', error);
     res.status(500).json({ error: 'Failed to check email' });
+  }
+});
+
+/**
+ * POST /api/auth/google-oauth-exchange
+ * PWA redirect flow: exchange authorization code for id_token (requires GOOGLE_CLIENT_SECRET).
+ * Body: { code, redirect_uri }
+ */
+router.post('/google-oauth-exchange', rateLimitGoogleLogin, async (req: Request, res: Response) => {
+  try {
+    const { code, redirect_uri } = req.body;
+    if (!code || typeof code !== 'string') {
+      return res.status(400).json({ error: 'Authorization code required' });
+    }
+    if (!redirect_uri || typeof redirect_uri !== 'string') {
+      return res.status(400).json({ error: 'redirect_uri required' });
+    }
+
+    const secret = process.env.GOOGLE_CLIENT_SECRET?.trim();
+    if (!secret || !GOOGLE_WEB_CLIENT_ID) {
+      return res.status(503).json({
+        error:
+          'Web Google sign-in is not configured. Add GOOGLE_CLIENT_SECRET to packages/backend/.env (from the Web OAuth client in Google Cloud Console).',
+      });
+    }
+
+    const client = new OAuth2Client(GOOGLE_WEB_CLIENT_ID, secret, redirect_uri);
+    const { tokens } = await client.getToken(code);
+    if (!tokens.id_token) {
+      return res.status(401).json({ error: 'Google did not return an ID token' });
+    }
+
+    return res.json({ id_token: tokens.id_token });
+  } catch (error: any) {
+    console.error('Google OAuth code exchange error:', error);
+    return res.status(400).json({
+      error: error.message || 'Failed to exchange Google authorization code',
+    });
   }
 });
 

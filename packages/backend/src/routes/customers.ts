@@ -1,8 +1,12 @@
 import { Router, Request, Response } from 'express';
 import supabase from '../config/supabase';
-import { authMiddleware } from '../middleware/auth';
+import { authMiddleware, roleMiddleware } from '../middleware/auth';
+import { validateRequest } from '../middleware/validation';
+import { CustomerProfileSchema } from '../validators/schemas';
 
 const router = Router();
+
+router.use(authMiddleware, roleMiddleware(['customer']));
 
 /**
  * POST /api/customers/profile
@@ -10,7 +14,7 @@ const router = Router();
  * Requires: auth token
  * Body: { user_id, full_name, phone }
  */
-router.post('/profile', authMiddleware, async (req: Request, res: Response) => {
+router.post('/profile', validateRequest(CustomerProfileSchema), async (req: Request, res: Response) => {
   try {
     const { full_name, phone } = req.body;
     const user_id = req.user?.user_id;
@@ -110,7 +114,7 @@ router.get('/history', authMiddleware, async (req: Request, res: Response) => {
  * POST /api/customers/saved-shops/:shop_id
  * Toggle saving a shop
  */
-router.post('/saved-shops/:shop_id', authMiddleware, async (req: Request, res: Response) => {
+router.post('/saved-shops/:shop_id', async (req: Request, res: Response) => {
   try {
     const user_id = req.user?.user_id;
     const { shop_id } = req.params;

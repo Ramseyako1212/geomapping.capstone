@@ -7,6 +7,11 @@ import { Store, Phone, Mail, Clock, CheckCircle, AlertCircle, ArrowRight, ArrowL
 import { toast } from 'sonner';
 import { supabase } from '@/lib/supabase';
 import { PhoneInput } from '@/app/components/ui/phone-input';
+import {
+  isPhotoWithinLimit,
+  photoSizeErrorMessage,
+  MAX_PHOTO_UPLOAD_LABEL,
+} from '@/lib/upload-limits';
 
 interface ShopDetails {
   name: string;
@@ -185,9 +190,8 @@ export default function ShopSetupPage() {
       return;
     }
 
-    // Validate file size (e.g. max 5MB)
-    if (file.size > 5 * 1024 * 1024) {
-      setErrors(prev => ({ ...prev, [field]: 'File size must be less than 5MB' }));
+    if (!isPhotoWithinLimit(file)) {
+      setErrors(prev => ({ ...prev, [field]: photoSizeErrorMessage() }));
       return;
     }
 
@@ -240,7 +244,7 @@ export default function ShopSetupPage() {
               {icon}
             </div>
             <span className="text-sm font-medium text-gray-700">Click to upload</span>
-            <span className="text-xs text-gray-400 mt-1">PNG, JPG, or JPEG (Max 5MB)</span>
+            <span className="text-xs text-gray-400 mt-1">PNG, JPG, or JPEG (max {MAX_PHOTO_UPLOAD_LABEL} per photo)</span>
           </div>
         )}
         <input 

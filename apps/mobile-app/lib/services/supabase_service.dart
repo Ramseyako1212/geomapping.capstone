@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:http/http.dart' as http;
 import '../config/backend_config.dart';
@@ -6,6 +7,7 @@ import '../config/backend_config.dart';
 /// Handles all Supabase authentication and database operations
 class SupabaseService {
   static final SupabaseService _instance = SupabaseService._internal();
+  static bool _initialized = false;
 
   factory SupabaseService() {
     return _instance;
@@ -13,14 +15,22 @@ class SupabaseService {
 
   SupabaseService._internal();
 
+  /// True after [initialize] succeeds. Use before any `Supabase.instance` access.
+  static bool get isInitialized => _initialized;
+
+  /// Safe client access — returns null if Supabase was not configured at startup.
+  static SupabaseClient? get clientOrNull =>
+      _initialized ? Supabase.instance.client : null;
+
   /// Initialize Supabase
   /// Should be called in main() before running the app
   static Future<void> initialize() async {
     try {
       final anonKey = BackendConfig.supabaseAnonKey;
-      if (anonKey == 'PASTE_YOUR_SUPABASE_ANON_KEY_HERE' || anonKey == 'YOUR_FALLBACK_KEY_FOR_DEV') {
-        print('⚠️ [Supabase] WARNING: You are using a placeholder Anon Key.');
-        print('⚠️ [Supabase] Go to Supabase Dashboard > Settings > API and copy the "anon public" key.');
+      if (anonKey.isEmpty || BackendConfig.supabaseUrl.isEmpty) {
+        print('ℹ️ Supabase skipped (not configured for this build).');
+        _initialized = false;
+        return;
       }
       
       await Supabase.initialize(
@@ -28,15 +38,25 @@ class SupabaseService {
         anonKey: anonKey,
         debug: BackendConfig.isDevelopment,
       );
+      _initialized = true;
       print('✓ Supabase initialized successfully');
     } catch (e) {
+      _initialized = false;
       print('✗ Supabase initialization error: $e');
       rethrow;
     }
   }
 
   /// Get Supabase client
-  SupabaseClient get client => Supabase.instance.client;
+  SupabaseClient get client {
+    if (!_initialized) {
+      throw StateError(
+        'Supabase is not initialized. Pass --dart-define=SUPABASE_URL=... '
+        'and --dart-define=SUPABASE_ANON_KEY=... when running the app.',
+      );
+    }
+    return Supabase.instance.client;
+  }
 
   /// Get current user
   User? getCurrentUser() {
@@ -53,28 +73,22 @@ class SupabaseService {
       'message': '',
     };
 
-    // 1. Test Supabase
-    try {
-      final user = getCurrentUser();
+    // 1. Test Supabase client init (storage / realtime)
+    if (isInitialized) {
       result['supabase'] = 'connected';
-      result['userId'] = user?.id;
-    } catch (e) {
-      result['supabase'] = 'error: $e';
+    } else {
+      result['supabase'] = 'not configured';
     }
 
     // 2. Test Custom API Server
     try {
-      final response = await Stream.fromFuture(
-        Stream.fromFuture(
-          Future(() async {
-            final client = http.Client();
-            final res = await client.get(Uri.parse(BackendConfig.getApiUrl(path: '/health'))).timeout(const Duration(seconds: 5));
-            client.close();
-            return res;
-          })
-        ).first
-      ).first;
-      
+      final response = await http
+          .get(
+            Uri.parse(BackendConfig.healthCheckUrl),
+            headers: BackendConfig.jsonApiHeaders,
+          )
+          .timeout(const Duration(seconds: 5));
+
       if (response.statusCode == 200) {
         result['api_server'] = 'connected';
       } else {
@@ -87,10 +101,16 @@ class SupabaseService {
     // Determine final status
     if (result['api_server'] == 'connected') {
       result['status'] = 'connected';
-      result['message'] = 'Success! Phone can reach your computer\'s API server.';
+      result['message'] = kIsWeb
+          ? 'Success! This browser can reach the API at ${BackendConfig.apiBaseUrl}.'
+          : 'Success! Phone can reach your computer\'s API server.';
     } else {
       result['status'] = 'error';
-      result['message'] = 'Failed to reach API server. Check Firewall and IP.';
+      result['message'] = BackendConfig.useNgrok
+          ? 'Failed to reach API via ngrok. On your PC run: npm run dev:api'
+          : kIsWeb
+              ? 'Failed to reach API. Start the backend and open the PWA from the same host (e.g. http://localhost:3001).'
+              : 'Failed to reach API server. Check firewall, Wi‑Fi, and IP settings.';
     }
 
     return result;
@@ -140,19 +160,10 @@ class SupabaseService {
     return getCurrentUser() != null;
   }
 
-  /// Get user role from custom claims or database
+  /// Deprecated: do not query users table with anon key. Use AuthService.getUserRole().
+  @Deprecated('Use AuthService.getUserRole() which reads from secure session')
   Future<String?> getUserRole(String userId) async {
-    try {
-      final response = await Supabase.instance.client
-          .from('users')
-          .select('role')
-          .eq('user_id', userId)
-          .single();
-
-      return response['role'] as String?;
-    } catch (e) {
-      print('Error getting user role: $e');
-      return null;
-    }
+    print('⚠️ [Supabase] Direct users query disabled for security. Use AuthService.');
+    return null;
   }
 }

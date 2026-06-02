@@ -1,6 +1,8 @@
 import { Router, Request, Response } from 'express';
 import supabase from '../config/supabase';
 import { authMiddleware, roleMiddleware } from '../middleware/auth';
+import { validateRequest } from '../middleware/validation';
+import { AddShopGalleryPhotoSchema } from '../validators/schemas';
 import { createNotification } from './notifications';
 
 
@@ -819,6 +821,55 @@ router.get(
     } catch (error: any) {
       console.error('Get dashboard stats error:', error);
       res.status(500).json({ error: error.message || 'Failed to fetch dashboard stats' });
+    }
+  }
+);
+
+// ───────────────────────────────────────────────────────────────────────────
+// POST /api/owner/shop/gallery-photos — owner adds photos shown on the customer map
+// ───────────────────────────────────────────────────────────────────────────
+router.post(
+  '/gallery-photos',
+  authMiddleware,
+  roleMiddleware(['owner']),
+  validateRequest(AddShopGalleryPhotoSchema),
+  async (req: Request, res: Response) => {
+    try {
+      const ctx = await getOwnerShopData(req.user!.user_id);
+      if (!ctx) return res.status(404).json({ error: 'No approved shop found' });
+
+      const shopId = ctx.shop.shop_id;
+      const { photo_url } = req.body;
+
+      const { count, error: countErr } = await supabase
+        .from('shop_gallery_photos')
+        .select('photo_id', { count: 'exact', head: true })
+        .eq('shop_id', shopId);
+
+      if (countErr) throw countErr;
+
+      if ((count ?? 0) >= 12) {
+        return res.status(429).json({
+          error: 'Gallery limit reached (12 photos). Remove old photos in Supabase or contact support.',
+        });
+      }
+
+      const { data, error } = await supabase
+        .from('shop_gallery_photos')
+        .insert({
+          shop_id: shopId,
+          customer_id: null,
+          photo_url,
+        })
+        .select('photo_id, photo_url, created_at')
+        .single();
+
+      if (error) throw error;
+
+      res.status(201).json({ success: true, photo: data });
+    } catch (error: any) {
+      console.error('Owner add gallery photo error:', error);
+      res.status(500).json({ error: error.message || 'Failed to add photo' });
     }
   }
 );

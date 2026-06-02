@@ -8,11 +8,14 @@ import { StaffProvider } from '@/app/contexts/StaffContext';
 import { Toaster } from 'sonner';
 import { GoogleOAuthProvider } from '@react-oauth/google';
 
-const GOOGLE_CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || '795576483722-g733gnnvaoi0lad56u2bb4vgco7ag4n4.apps.googleusercontent.com';
+const GOOGLE_CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ?? '';
 
 export function Providers({ children }: { children: ReactNode }) {
+  if (!GOOGLE_CLIENT_ID) {
+    console.warn('[auth] NEXT_PUBLIC_GOOGLE_CLIENT_ID is not set');
+  }
   return (
-    <GoogleOAuthProvider clientId={GOOGLE_CLIENT_ID}>
+    <GoogleOAuthProvider clientId={GOOGLE_CLIENT_ID || 'missing-google-client-id'}>
       <AuthProvider>
         <NotificationProvider>
           <QueueProvider>

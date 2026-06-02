@@ -26,7 +26,8 @@ class _BookingsScreenState extends State<BookingsScreen> {
   }
 
   Future<void> _loadBookings() async {
-    setState(() { _isLoading = true; _error = null; });
+    final firstLoad = _active.isEmpty && _history.isEmpty;
+    if (firstLoad) setState(() { _isLoading = true; _error = null; });
     final res = await _bookingService.getMyBookings();
     if (!mounted) return;
     if (res['status'] == 'success') {

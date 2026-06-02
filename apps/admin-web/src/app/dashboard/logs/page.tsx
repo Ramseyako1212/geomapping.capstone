@@ -8,6 +8,27 @@ import {
   RefreshCw, Download, Filter, X, Copy, Check
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
+import DashboardSelect from "@/components/DashboardSelect";
+
+const SEVERITY_OPTIONS = [
+  { value: "", label: "All severities" },
+  { value: "info", label: "Info" },
+  { value: "warning", label: "Warning" },
+  { value: "critical", label: "Critical" },
+];
+
+const ACTOR_ROLE_OPTIONS = [
+  { value: "", label: "All actors" },
+  { value: "admin", label: "Admin" },
+  { value: "owner", label: "Owner" },
+  { value: "customer", label: "Customer" },
+  { value: "system", label: "System" },
+];
+
+const PAGE_SIZE_OPTIONS = [25, 50, 100, 200].map((n) => ({
+  value: String(n),
+  label: `${n}/page`,
+}));
 
 type Severity = 'info' | 'warning' | 'critical';
 type ActorRole = 'admin' | 'owner' | 'customer' | 'system';
@@ -384,16 +405,27 @@ export default function SystemLogsPage() {
     ];
   }, [stats]);
 
+  const actionTypeOptions = useMemo(
+    () => [
+      { value: "", label: "All events" },
+      ...(stats?.actionTypes ?? []).map((a) => ({
+        value: a,
+        label: prettyAction(a),
+      })),
+    ],
+    [stats?.actionTypes]
+  );
+
   return (
-    <div className="p-10 space-y-10 animate-in fade-in duration-500">
+    <div className="dashboard-page animate-in fade-in duration-500">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 border-b border-white/5 pb-8">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-2 dashboard-page-header">
         <div className="space-y-2">
           <div className="flex items-center gap-3 text-teal-400">
             <Activity size={16} className="animate-pulse" />
             <span className="text-[10px] font-black tracking-[0.4em] uppercase">Audit Trail Active</span>
           </div>
-          <h1 className="text-5xl font-black italic tracking-tighter uppercase leading-none flex items-center gap-4">
+          <h1 className="dashboard-title flex items-center gap-4">
             <History className="w-10 h-10 text-teal-400" />
             System Logs
           </h1>
@@ -406,13 +438,13 @@ export default function SystemLogsPage() {
           <button
             type="button"
             onClick={() => { void fetchLogs(); void fetchStats(); }}
-            className="flex items-center gap-2 px-4 py-3 bg-white/5 hover:bg-white/10 rounded-2xl text-[10px] font-black tracking-widest uppercase transition-all"
+            className="flex items-center gap-2 px-3 py-2 bg-white/5 hover:bg-white/10 rounded-2xl text-[10px] font-black tracking-widest uppercase transition-all"
             title="Refresh"
           >
             <RefreshCw size={14} className={isLoading ? 'animate-spin' : ''} />
             Refresh
           </button>
-          <label className="flex items-center gap-2 px-4 py-3 bg-white/5 rounded-2xl text-[10px] font-black tracking-widest uppercase cursor-pointer">
+          <label className="flex items-center gap-2 px-3 py-2 bg-white/5 rounded-2xl text-[10px] font-black tracking-widest uppercase cursor-pointer">
             <input
               type="checkbox"
               checked={autoRefresh}
@@ -425,7 +457,7 @@ export default function SystemLogsPage() {
             type="button"
             onClick={exportCsv}
             disabled={logs.length === 0}
-            className="flex items-center gap-2 px-4 py-3 bg-teal-500/15 hover:bg-teal-500/25 text-teal-300 rounded-2xl text-[10px] font-black tracking-widest uppercase transition-all disabled:opacity-40 disabled:pointer-events-none"
+            className="flex items-center gap-2 px-3 py-2 bg-teal-500/15 hover:bg-teal-500/25 text-teal-300 rounded-2xl text-[10px] font-black tracking-widest uppercase transition-all disabled:opacity-40 disabled:pointer-events-none"
           >
             <Download size={14} />
             Export CSV
@@ -434,19 +466,19 @@ export default function SystemLogsPage() {
       </div>
 
       {/* Stats */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-2 dashboard-grid">
         {statCards.map((c, i) => (
-          <div key={i} className="glass-card p-6 border-l-4 border-l-teal-500/40">
+          <div key={i} className="glass-card dashboard-card border-l-4 border-l-teal-500/40">
             <div className="text-[10px] font-black text-white/40 tracking-[0.2em] uppercase mb-2">{c.label}</div>
-            <div className={`text-4xl font-black tracking-tighter ${c.color}`}>{c.value}</div>
+            <div className={`dashboard-stat-value ${c.color}`}>{c.value}</div>
           </div>
         ))}
       </div>
 
       {/* Top actions (24h) */}
       {stats && stats.topActions.length > 0 && (
-        <div className="glass-card p-6">
-          <div className="flex items-center gap-2 mb-4">
+        <div className="glass-card dashboard-card">
+          <div className="flex items-center gap-2 mb-2">
             <Filter size={14} className="text-teal-400" />
             <span className="text-[10px] font-black tracking-[0.2em] uppercase text-white/60">
               Top events · last 24 hours
@@ -472,8 +504,8 @@ export default function SystemLogsPage() {
       )}
 
       {/* Filters */}
-      <div className="glass-card p-6 space-y-4">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-3">
+      <div className="glass-card dashboard-card space-y-2">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-7 gap-2">
           <div className="lg:col-span-2 relative">
             <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-white/30" />
             <input
@@ -481,51 +513,40 @@ export default function SystemLogsPage() {
               value={searchTerm}
               onChange={e => { setSearchTerm(e.target.value); setPage(0); }}
               placeholder="Search action type..."
-              className="w-full bg-white/5 border border-white/10 rounded-xl pl-11 pr-4 py-3 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-teal-500/40"
+              className="dashboard-input w-full rounded-xl pl-11 pr-4 py-2 text-sm font-bold"
             />
           </div>
-          <select
+          <DashboardSelect
             value={severity}
-            onChange={e => { setSeverity(e.target.value); setPage(0); }}
-            className="bg-white/5 border border-white/10 rounded-xl px-3 py-3 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-teal-500/40 [&>option]:bg-[#0F172A]"
-          >
-            <option value="">All severities</option>
-            <option value="info">Info</option>
-            <option value="warning">Warning</option>
-            <option value="critical">Critical</option>
-          </select>
-          <select
+            onChange={(v) => { setSeverity(v); setPage(0); }}
+            options={SEVERITY_OPTIONS}
+            aria-label="Filter by severity"
+          />
+          <DashboardSelect
             value={actorRole}
-            onChange={e => { setActorRole(e.target.value); setPage(0); }}
-            className="bg-white/5 border border-white/10 rounded-xl px-3 py-3 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-teal-500/40 [&>option]:bg-[#0F172A]"
-          >
-            <option value="">All actors</option>
-            <option value="admin">Admin</option>
-            <option value="owner">Owner</option>
-            <option value="customer">Customer</option>
-            <option value="system">System</option>
-          </select>
-          <select
+            onChange={(v) => { setActorRole(v); setPage(0); }}
+            options={ACTOR_ROLE_OPTIONS}
+            aria-label="Filter by actor role"
+          />
+          <DashboardSelect
             value={actionType}
-            onChange={e => { setActionType(e.target.value); setPage(0); }}
-            className="bg-white/5 border border-white/10 rounded-xl px-3 py-3 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-teal-500/40 [&>option]:bg-[#0F172A]"
-          >
-            <option value="">All events</option>
-            {(stats?.actionTypes ?? []).map(a => (
-              <option key={a} value={a}>{prettyAction(a)}</option>
-            ))}
-          </select>
+            onChange={(v) => { setActionType(v); setPage(0); }}
+            options={actionTypeOptions}
+            aria-label="Filter by event type"
+          />
           <input
             type="date"
             value={dateFrom}
             onChange={e => { setDateFrom(e.target.value); setPage(0); }}
-            className="bg-white/5 border border-white/10 rounded-xl px-3 py-3 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-teal-500/40"
+            className="dashboard-input rounded-xl px-3 py-2 text-sm font-bold"
+            title="From date"
           />
           <input
             type="date"
             value={dateTo}
             onChange={e => { setDateTo(e.target.value); setPage(0); }}
-            className="bg-white/5 border border-white/10 rounded-xl px-3 py-3 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-teal-500/40"
+            className="dashboard-input rounded-xl px-3 py-2 text-sm font-bold"
+            title="To date"
           />
         </div>
         {hasActiveFilter && (
@@ -557,18 +578,18 @@ export default function SystemLogsPage() {
           <table className="w-full text-left border-collapse min-w-[920px]">
             <thead>
               <tr className="bg-white/5 border-b border-white/5">
-                <th className="px-6 py-5 text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Timestamp</th>
-                <th className="px-6 py-5 text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Severity</th>
-                <th className="px-6 py-5 text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Event</th>
-                <th className="px-6 py-5 text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Actor</th>
-                <th className="px-6 py-5 text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Target</th>
-                <th className="px-6 py-5 text-[10px] font-black text-white/30 uppercase tracking-[0.2em] text-right">Details</th>
+                <th className="dashboard-table-head text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Timestamp</th>
+                <th className="dashboard-table-head text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Severity</th>
+                <th className="dashboard-table-head text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Event</th>
+                <th className="dashboard-table-head text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Actor</th>
+                <th className="dashboard-table-head text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Target</th>
+                <th className="dashboard-table-head text-[10px] font-black text-white/30 uppercase tracking-[0.2em] text-right">Details</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/5">
               {isLoading ? (
                 <tr>
-                  <td colSpan={6} className="px-8 py-20 text-center">
+                  <td colSpan={6} className="px-6 py-12 text-center">
                     <div className="flex flex-col items-center gap-4">
                       <div className="w-10 h-10 border-4 border-teal-500/30 border-t-teal-500 rounded-full animate-spin" />
                       <span className="text-white/40 font-bold tracking-widest text-xs uppercase">Loading audit trail...</span>
@@ -577,7 +598,7 @@ export default function SystemLogsPage() {
                 </tr>
               ) : logs.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-8 py-20 text-center">
+                  <td colSpan={6} className="px-6 py-12 text-center">
                     <div className="flex flex-col items-center gap-4 opacity-30">
                       <Info className="w-12 h-12" />
                       <span className="text-sm font-bold tracking-widest uppercase">No audit logs match these filters</span>
@@ -657,7 +678,7 @@ export default function SystemLogsPage() {
                       return (
                         <tr>
                           <td colSpan={6} className="px-6 py-0 bg-black/30">
-                            <div className={`py-6 grid gap-4 ${hasPayload ? 'md:grid-cols-2' : 'md:grid-cols-1'}`}>
+                            <div className={`py-4 grid gap-3 ${hasPayload ? 'md:grid-cols-2' : 'md:grid-cols-1'}`}>
                               <div className="bg-white/5 rounded-2xl p-5 border border-white/5">
                                 <div className="text-[10px] text-white/30 font-black uppercase tracking-widest mb-3">Context</div>
                                 <dl className="space-y-1.5 text-[11px] font-medium">
@@ -714,18 +735,18 @@ export default function SystemLogsPage() {
 
         {/* Pagination */}
         {!isLoading && logs.length > 0 && (
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 px-6 py-4 border-t border-white/5 bg-black/20">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 px-4 py-3 border-t border-white/5 bg-black/20">
             <div className="text-[10px] font-black tracking-widest uppercase text-white/40">
               {page * pageSize + 1}–{Math.min((page + 1) * pageSize, total)} of {total}
             </div>
             <div className="flex items-center gap-2">
-              <select
-                value={pageSize}
-                onChange={e => { setPageSize(Number(e.target.value)); setPage(0); }}
-                className="bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-[11px] font-bold focus:outline-none [&>option]:bg-[#0F172A]"
-              >
-                {[25, 50, 100, 200].map(n => <option key={n} value={n}>{n}/page</option>)}
-              </select>
+              <DashboardSelect
+                value={String(pageSize)}
+                onChange={(v) => { setPageSize(Number(v)); setPage(0); }}
+                options={PAGE_SIZE_OPTIONS}
+                size="sm"
+                aria-label="Rows per page"
+              />
               <button
                 type="button"
                 disabled={page === 0}

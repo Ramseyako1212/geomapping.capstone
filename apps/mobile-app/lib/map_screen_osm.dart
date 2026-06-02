@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'utils/map_geo.dart';
 import 'package:flutter/material.dart';
 import 'dart:math' as math;
 import 'package:flutter_map/flutter_map.dart';
@@ -10,12 +12,17 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'config/backend_config.dart';
+import 'config/map_tiles.dart';
+import 'utils/app_messenger.dart';
+import 'utils/map_navigation.dart';
+import 'utils/web_typography.dart';
 import 'package:flutter_compass/flutter_compass.dart';
 import 'screens/common/notification_screen.dart';
 import 'services/notification_service.dart';
-import 'services/local_notification_service.dart';
+import 'services/notification_alert_helper.dart';
 import 'services/auth_service.dart';
-
+import 'widgets/auth_required_sheet.dart';
+import 'widgets/shop_gallery_carousel.dart';
 class _BackendShopMarker {
   final String shopName;
   final String shopAddress;
@@ -86,9 +93,12 @@ class _AddOnLayerMarker {
 
   Color get color {
     switch (type) {
-      case 'public_restroom': return Colors.blue;
-      case 'peso_vendo': return Colors.orange;
-      default: return Colors.grey;
+      case 'public_restroom':
+        return Colors.blue;
+      case 'peso_vendo':
+        return Colors.indigo;
+      default:
+        return const Color(0xFFDC2626);
     }
   }
 }
@@ -127,7 +137,11 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
   String _debugMessage = 'Initializing...';
   String _apiUrl = '';
   int _failCount = 0;
-  String _mapStyle = 'satellite'; // 'satellite' or 'street'
+  String _mapStyle = 'satellite';
+
+  String get _tileUrlTemplate => MapTiles.urlFor(_mapStyle);
+
+  List<String> get _tileSubdomains => MapTiles.subdomainsFor(_mapStyle);
   // Used to snap-on-first-fix only; subsequent location updates just refresh
   // the marker without yanking the camera around.
   bool _didInitialSnap = false;
@@ -145,81 +159,28 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
   // the user's previous location instead of a hard-coded default.
   LatLng _initialCenter = const LatLng(10.3157, 122.9922);
   double _initialZoom = 9.0;
+  LatLng _lastValidCenter = const LatLng(10.3157, 122.9922);
+  double _lastValidZoom = 14.0;
+  AnimationController? _mapMoveAnimController;
   final NotificationService _notificationService = NotificationService();
   final AuthService _authService = AuthService();
   String? _userPhotoUrl;
   bool _hasUnreadNotifications = false;
-  final Set<String> _seenNotificationIds = {};
-  static const String _kShownNotifIds = 'notification_local_shown_ids_v2';
-  DateTime? _lastLocalNotifyAt;
-
-  Future<void> _loadShownIds() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_kShownNotifIds);
-      if (raw == null || raw.isEmpty) return;
-      final decoded = jsonDecode(raw);
-      if (decoded is List) {
-        for (final e in decoded) {
-          _seenNotificationIds.add(e.toString());
-        }
-      }
-    } catch (e) {
-      debugPrint('loadShownIds: $e');
-    }
-  }
-
-  Future<void> _persistShownIds() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final list = _seenNotificationIds.toList();
-      final capped = list.length > 350 ? list.sublist(list.length - 350) : list;
-      await prefs.setString(_kShownNotifIds, jsonEncode(capped));
-    } catch (e) {
-      debugPrint('persistShownIds: $e');
-    }
-  }
 
   Future<void> _checkNotifications() async {
-    final result = await _notificationService.getNotifications();
-    if (result['status'] == 'success') {
-      final List notifications = result['data'];
-
-      bool addedAny = false;
-      for (var n in notifications) {
-        if (n['is_read'] == false) {
-          final id = n['notification_id'].toString();
-          if (!_seenNotificationIds.contains(id)) {
-            _seenNotificationIds.add(id);
-            addedAny = true;
-            final now = DateTime.now();
-            if (_lastLocalNotifyAt != null) {
-              final gap = now.difference(_lastLocalNotifyAt!);
-              if (gap < const Duration(milliseconds: 2500)) {
-                await Future.delayed(const Duration(milliseconds: 2500) - gap);
-              }
-            }
-            if (!mounted) return;
-            await LocalNotificationService().showNotification(
-              id: id.hashCode,
-              title: n['title'] ?? 'Update',
-              body: n['body'] ?? 'You have a new update.',
-            );
-            _lastLocalNotifyAt = DateTime.now();
-          }
-        }
-      }
-
-      if (addedAny) {
-        await _persistShownIds();
-      }
-
-      if (mounted) {
-        setState(() {
-          _hasUnreadNotifications = notifications.any((n) => n['is_read'] == false);
-        });
-      }
+    if (!mounted) return;
+    if (await _authService.isGuestMode()) {
+      setState(() => _hasUnreadNotifications = false);
+      return;
     }
+    if (!await _authService.isAuthenticated()) {
+      setState(() => _hasUnreadNotifications = false);
+      return;
+    }
+    final unread =
+        await NotificationAlertHelper.pollUnreadAndAlert(_notificationService);
+    if (!mounted) return;
+    setState(() => _hasUnreadNotifications = unread > 0);
   }
 
   Future<void> _loadUserPhoto() async {
@@ -246,7 +207,6 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
     _loadUserPhoto();
     _fetchMapData();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      await _loadShownIds();
       if (mounted) await _checkNotifications();
     });
 
@@ -292,13 +252,14 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
       // The map is already built with the default center; move it instantly
       // to the cached location so the user opens the screen already framed
       // on the area they last saw, with no animation.
-      _mapController.move(LatLng(lat, lng), 15.5);
+      final restored = LatLng(lat, lng);
+      _safeMapMove(restored, 15.5);
       setState(() {
-        _initialCenter = LatLng(lat, lng);
+        _initialCenter = restored;
         _initialZoom = 15.5;
         // Pre-fill so the user marker can render immediately while the
         // first real GPS fix is in-flight.
-        _currentLocation = LatLng(lat, lng);
+        _currentLocation = restored;
       });
     } catch (_) {
       // Pref read failure is non-fatal; fall back to default center.
@@ -306,6 +267,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
   }
 
   void _setupCompass() {
+    if (kIsWeb) return;
     _compassSubscription = FlutterCompass.events?.listen((event) {
       if (event.heading != null && mounted) {
         setState(() {
@@ -318,6 +280,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
   @override
   void dispose() {
     _camThrottle?.cancel();
+    _mapMoveAnimController?.dispose();
     _syncTimer?.cancel();
     _navigationAnimationController?.dispose();
     _compassSubscription?.cancel();
@@ -326,6 +289,20 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
     _searchFocus.dispose();
     _mapController.dispose();
     super.dispose();
+  }
+
+  /// Only path to [MapController.move] — rejects NaN/infinite/out-of-range coords.
+  void _safeMapMove(LatLng center, double zoom) {
+    final point = MapGeo.sanitizeLatLng(center);
+    final z = MapGeo.sanitizeZoom(zoom);
+    if (point == null || z == null) return;
+    _lastValidCenter = point;
+    _lastValidZoom = z;
+    try {
+      _mapController.move(point, z);
+    } catch (e) {
+      debugPrint('[Map] safeMapMove failed: $e');
+    }
   }
 
   void _fetchMapData() {
@@ -391,11 +368,17 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
             debugPrint('[Map] ⚠️ Skipping shop with missing coordinates: ${s['shop_name']}');
             continue;
           }
+          final double lat = (s['latitude'] as num).toDouble();
+          final double lng = (s['longitude'] as num).toDouble();
+          if (!MapGeo.isValidCoord(lat, lng)) {
+            debugPrint('[Map] ⚠️ Skipping shop with invalid coordinates: ${s['shop_name']}');
+            continue;
+          }
           shops.add(_BackendShopMarker(
             shopName: s['shop_name'] ?? 'Carwash',
             shopAddress: s['shop_address'] ?? '',
-            latitude: (s['latitude'] as num).toDouble(),
-            longitude: (s['longitude'] as num).toDouble(),
+            latitude: lat,
+            longitude: lng,
             contactNumber: s['contact_number'] ?? '',
             ownerName: s['owner_name'] ?? 'Unknown',
             shopId: s['shop_id'] ?? '',
@@ -470,6 +453,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
 
     if (_showCarWash) {
       for (final m in _shopMarkers) {
+        if (!MapGeo.isValidCoord(m.latitude, m.longitude)) continue;
         if (_activeFilter == 'Open now' && !m.isOpen) continue;
         if (_activeFilter == 'New') {
           final sevenDaysAgo = DateTime.now().subtract(const Duration(days: 7));
@@ -483,6 +467,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
     if (_showPeeStations) {
       for (final l in _layerMarkers) {
         if (l.type != 'public_restroom') continue;
+        if (!MapGeo.isValidCoord(l.latitude, l.longitude)) continue;
         next.add(_buildLayerMarker(l));
       }
     }
@@ -490,6 +475,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
     if (_showPisonet) {
       for (final l in _layerMarkers) {
         if (l.type != 'peso_vendo') continue;
+        if (!MapGeo.isValidCoord(l.latitude, l.longitude)) continue;
         next.add(_buildLayerMarker(l));
       }
     }
@@ -499,68 +485,115 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
 
 
   List<LatLng> _densifyRoutePoints(List<LatLng> points, {double maxSegmentLength = 5.0}) {
-    if (points.length < 2) return points;
+    final valid = MapGeo.filterValidPoints(points);
+    if (valid.length < 2) return valid;
     final Distance distance = const Distance();
     final List<LatLng> densified = [];
 
-    for (int i = 0; i < points.length - 1; i++) {
-      densified.add(points[i]);
-      final double distMeters = distance.as(LengthUnit.Meter, points[i], points[i + 1]);
+    for (int i = 0; i < valid.length - 1; i++) {
+      densified.add(valid[i]);
+      final double distMeters = distance.as(LengthUnit.Meter, valid[i], valid[i + 1]);
       if (distMeters > maxSegmentLength) {
         final int numPointsToAdd = (distMeters / maxSegmentLength).floor();
         for (int j = 1; j <= numPointsToAdd; j++) {
           final fraction = j / (numPointsToAdd + 1);
-          final lat = points[i].latitude + (points[i + 1].latitude - points[i].latitude) * fraction;
-          final lng = points[i].longitude + (points[i + 1].longitude - points[i].longitude) * fraction;
-          densified.add(LatLng(lat, lng));
+          final lat = valid[i].latitude + (valid[i + 1].latitude - valid[i].latitude) * fraction;
+          final lng = valid[i].longitude + (valid[i + 1].longitude - valid[i].longitude) * fraction;
+          final interpolated = MapGeo.sanitizeLatLng(LatLng(lat, lng));
+          if (interpolated != null) densified.add(interpolated);
         }
       }
     }
-    densified.add(points.last);
-    return densified;
+    densified.add(valid.last);
+    return MapGeo.filterValidPoints(densified);
+  }
+
+  void _mapToast(String title, {String body = ''}) {
+    AppMessenger.showAlert(title: title, body: body);
+  }
+
+  Future<LatLng?> _ensureOriginForRoute() async {
+    if (_currentLocation != null && MapGeo.isValidLatLng(_currentLocation)) {
+      return _currentLocation;
+    }
+    await _startLocationTracking();
+    if (_currentLocation != null && MapGeo.isValidLatLng(_currentLocation)) {
+      return _currentLocation;
+    }
+    return null;
   }
 
   Future<void> _fetchRoute(LatLng destination) async {
-    if (_currentLocation == null) return;
+    if (!mounted) return;
+    if (!MapGeo.isValidLatLng(destination)) {
+      _mapToast('Invalid destination');
+      return;
+    }
+
+    final origin = await _ensureOriginForRoute();
+    if (origin == null) {
+      _mapToast(
+        'Location needed for directions',
+        body: kIsWeb
+            ? 'Allow location in your browser, or we can open Google Maps instead.'
+            : 'Turn on location services and tap the compass button, then try again.',
+      );
+      if (kIsWeb) {
+        await openExternalDirections(destination: destination);
+      }
+      return;
+    }
 
     try {
-      final url = 'https://router.project-osrm.org/route/v1/driving/'
-          '${_currentLocation!.longitude},${_currentLocation!.latitude};'
-          '${destination.longitude},${destination.latitude}'
-          '?overview=full&geometries=geojson';
+      final path =
+          '/maps/route?from=${origin.longitude},${origin.latitude}'
+          '&to=${destination.longitude},${destination.latitude}';
+      final response = await http.get(
+        Uri.parse(BackendConfig.getApiUrl(path: path)),
+        headers: {'Content-Type': 'application/json'},
+      );
 
-      final response = await http.get(Uri.parse(url));
       if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        final List<dynamic> coords = data['routes'][0]['geometry']['coordinates'];
-        final double distMeters = data['routes'][0]['distance'].toDouble();
-        final double durationSeconds = data['routes'][0]['duration'].toDouble();
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        final List<dynamic> coords = data['coordinates'] as List<dynamic>;
+        final double distMeters = (data['distance'] as num).toDouble();
+        final double durationSeconds = (data['duration'] as num).toDouble();
 
+        if (!mounted) return;
         setState(() {
-          final rawPoints = coords.map((c) => LatLng(c[1].toDouble(), c[0].toDouble())).toList();
+          final rawPoints = coords
+              .map((c) => LatLng((c[1] as num).toDouble(), (c[0] as num).toDouble()))
+              .where(MapGeo.isValidLatLng)
+              .toList();
           _routePoints = _densifyRoutePoints(rawPoints);
           _isNavigating = true;
-          
-          // Calculate ETA and Distance
+
           if (distMeters >= 1000) {
             _distance = '${(distMeters / 1000).toStringAsFixed(1)} KM';
           } else {
             _distance = '${distMeters.toStringAsFixed(0)} m';
           }
-          
+
           final minutes = (durationSeconds / 60).ceil();
           _eta = '$minutes min';
         });
 
-        // Initialize and start the moving guide animation
         _startNavigationAnimation();
-
-        // Zoom to fit both points
         _fitRoute();
+        return;
       }
+
+      debugPrint('[Map] Routing HTTP ${response.statusCode}: ${response.body}');
     } catch (e) {
       debugPrint('[Map] Routing error: $e');
     }
+
+    if (!mounted) return;
+    _mapToast(
+      'Could not draw route on map',
+      body: 'Opening Google Maps for turn-by-turn directions.',
+    );
+    await openExternalDirections(origin: origin, destination: destination);
   }
 
   void _startNavigationAnimation() {
@@ -570,14 +603,15 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
 
   /// Builds multiple "Glowing White Pulses" that stream along the route.
   List<Polyline> _buildFlowingDashes() {
-    if (_routePoints.length < 2 || _navigationAnimationController == null) return [];
+    final route = _safeRoutePoints;
+    if (route.length < 2 || _navigationAnimationController == null) return [];
 
     final progress = _navigationAnimationController!.value; // 0.0 → 1.0
-    final total = _routePoints.length;
+    final total = route.length;
     
     // 1. THE OUTLINE (Black shadow for maximum contrast on bright maps)
     final ghostPath = Polyline(
-      points: _routePoints,
+      points: route,
       strokeWidth: 6,
       color: Colors.black.withOpacity(0.2),
       strokeCap: StrokeCap.round,
@@ -604,7 +638,8 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
       final int endIdx = (end * (total - 1)).ceil();
       if (startIdx >= endIdx) continue;
 
-      final points = _routePoints.sublist(startIdx, endIdx + 1);
+      final points = MapGeo.filterValidPoints(route.sublist(startIdx, endIdx + 1));
+      if (points.length < 2) continue;
 
       // A. OUTER GLOW (Electric Blue with fade)
       polylines.add(Polyline(
@@ -655,8 +690,8 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                   Expanded(
                     child: Text(
                       'No shops matched "${_searchQuery.trim()}"',
-                      style: const TextStyle(
-                        color: Color(0xFFCBD5E1),
+                      style: WebTypography.roboto(
+                        color: const Color(0xFFCBD5E1),
                         fontWeight: FontWeight.w600,
                         fontSize: 13,
                       ),
@@ -682,15 +717,12 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
   }
 
   /// Builds a zoom-aware shop marker. At low zoom: compact dot only.
-  /// At medium zoom: icon + no label. At high zoom: full icon + label pill.
+  /// Low zoom: dot. From 11.5: icon + shop name. From 14.5: + queue badge.
   Marker _buildShopMarker(_BackendShopMarker m) {
     final zoom = _currentZoom;
+    final showQueueBadge = zoom >= 14.5;
 
-    // Optimization: Skip rendering markers that are too far if we had clustering,
-    // but here we manually handle zoom levels for performance.
-    
     if (zoom < 11.5) {
-      // Tiny dot - high performance
       return Marker(
         point: LatLng(m.latitude, m.longitude),
         width: 12,
@@ -708,97 +740,74 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
           ),
         ),
       );
-    } else if (zoom < 14.5) {
-      // Icon only, no label
-      return Marker(
-        point: LatLng(m.latitude, m.longitude),
-        width: 44,
-        height: 44,
-        child: RepaintBoundary(
-          child: GestureDetector(
-            onTap: () => _showShopPreview(context, m),
-            child: Container(
-              decoration: BoxDecoration(
-                color: Colors.white,
-                shape: BoxShape.circle,
-                border: Border.all(color: m.loadColor, width: 2.5),
-                boxShadow: [BoxShadow(color: m.loadColor.withOpacity(0.3), blurRadius: 10, spreadRadius: 1)],
-              ),
-              padding: const EdgeInsets.all(8),
-              child: Icon(LucideIcons.droplets, color: m.loadColor, size: 20),
-            ),
-          ),
-        ),
-      );
     } else {
-      // Full badge with label — only shown when zoomed in enough
       return Marker(
         point: LatLng(m.latitude, m.longitude),
         width: 140,
         height: 100,
         child: RepaintBoundary(
           child: GestureDetector(
-          onTap: () => _showShopPreview(context, m),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Stack(
-                alignment: Alignment.topRight,
-                clipBehavior: Clip.none,
-                children: [
-                  Container(
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      shape: BoxShape.circle,
-                      boxShadow: [BoxShadow(color: m.loadColor.withOpacity(0.4), blurRadius: 14, spreadRadius: 2)],
-                      border: Border.all(color: m.loadColor, width: 2),
+            onTap: () => _showShopPreview(context, m),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Stack(
+                  alignment: Alignment.topRight,
+                  clipBehavior: Clip.none,
+                  children: [
+                    Container(
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        shape: BoxShape.circle,
+                        boxShadow: [BoxShadow(color: m.loadColor.withOpacity(0.4), blurRadius: 14, spreadRadius: 2)],
+                        border: Border.all(color: m.loadColor, width: 2),
+                      ),
+                      padding: const EdgeInsets.all(10),
+                      child: Icon(LucideIcons.droplets, color: m.loadColor, size: 22),
                     ),
-                    padding: const EdgeInsets.all(10),
-                    child: Icon(LucideIcons.droplets, color: m.loadColor, size: 22),
-                  ),
-                  if (m.queueCapacity > 0)
-                    Positioned(
-                      right: -10,
-                      top: -5,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: m.isOpen ? m.loadColor : const Color(0xFFEF4444),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: Colors.white, width: 1.5),
-                          boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.2), blurRadius: 4)],
-                        ),
-                        child: Text(
-                          m.isOpen ? '${m.queueCount}/${m.queueCapacity}' : 'OFF',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 10,
-                            fontWeight: FontWeight.w900,
+                    if (showQueueBadge && m.queueCapacity > 0)
+                      Positioned(
+                        right: -10,
+                        top: -5,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: m.isOpen ? m.loadColor : const Color(0xFFEF4444),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: Colors.white, width: 1.5),
+                            boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.2), blurRadius: 4)],
+                          ),
+                          child: Text(
+                            m.isOpen ? '${m.queueCount}/${m.queueCapacity}' : 'OFF',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 10,
+                              fontWeight: FontWeight.w900,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: m.isOpen ? const Color(0xFF0F172A).withOpacity(0.9) : const Color(0xFF334155).withOpacity(0.9),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: m.isOpen ? Colors.white12 : Colors.transparent),
-                  boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 6, offset: const Offset(0, 3))],
+                  ],
                 ),
-                child: Text(
-                  m.shopName.toUpperCase(),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w900, letterSpacing: 1.0),
+                const SizedBox(height: 4),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: m.isOpen ? const Color(0xFF0F172A).withOpacity(0.9) : const Color(0xFF334155).withOpacity(0.9),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: m.isOpen ? Colors.white12 : Colors.transparent),
+                    boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 6, offset: const Offset(0, 3))],
+                  ),
+                  child: Text(
+                    m.shopName.toUpperCase(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w900, letterSpacing: 1.0),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
         ),
       );
     }
@@ -808,8 +817,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
     final zoom = _currentZoom;
     final color = l.type == 'public_restroom' ? Colors.blue : Colors.indigo;
 
-    if (zoom < 12.5) {
-      // Small dot for layers when zoomed out
+    if (zoom < 11.5) {
       return Marker(
         point: LatLng(l.latitude, l.longitude),
         width: 10,
@@ -827,27 +835,6 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
           ),
         ),
       );
-    } else if (zoom < 14.5) {
-      return Marker(
-        point: LatLng(l.latitude, l.longitude),
-        width: 44,
-        height: 44,
-        child: RepaintBoundary(
-          child: GestureDetector(
-            onTap: () => _showLayerPreview(context, l),
-            child: Container(
-              decoration: BoxDecoration(
-                color: Colors.white,
-                shape: BoxShape.circle,
-                border: Border.all(color: color, width: 2.5),
-                boxShadow: [BoxShadow(color: color.withOpacity(0.3), blurRadius: 10, spreadRadius: 1)],
-              ),
-              padding: const EdgeInsets.all(8),
-              child: Icon(l.iconData, color: color, size: 20),
-            ),
-          ),
-        ),
-      );
     } else {
       return Marker(
         point: LatLng(l.latitude, l.longitude),
@@ -855,52 +842,54 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
         height: 90,
         child: RepaintBoundary(
           child: GestureDetector(
-          onTap: () => _showLayerPreview(context, l),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  shape: BoxShape.circle,
-                  boxShadow: [BoxShadow(color: color.withOpacity(0.4), blurRadius: 14, spreadRadius: 2)],
-                  border: Border.all(color: color, width: 3),
+            onTap: () => _showLayerPreview(context, l),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    shape: BoxShape.circle,
+                    boxShadow: [BoxShadow(color: color.withOpacity(0.4), blurRadius: 14, spreadRadius: 2)],
+                    border: Border.all(color: color, width: 3),
+                  ),
+                  padding: const EdgeInsets.all(8),
+                  child: Icon(l.iconData, color: color, size: 24),
                 ),
-                padding: const EdgeInsets.all(8),
-                child: Icon(l.iconData, color: color, size: 24),
-              ),
-              const SizedBox(height: 4),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                decoration: BoxDecoration(
-                  color: color,
-                  borderRadius: BorderRadius.circular(100),
-                  boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.15), blurRadius: 6, offset: const Offset(0, 3))],
+                const SizedBox(height: 4),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: color,
+                    borderRadius: BorderRadius.circular(100),
+                    boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.15), blurRadius: 6, offset: const Offset(0, 3))],
+                  ),
+                  child: Text(
+                    l.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w900, letterSpacing: 0.3),
+                  ),
                 ),
-                child: Text(
-                  l.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w900, letterSpacing: 0.3),
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
         ),
       );
     }
   }
 
   void _fitRoute() {
-    if (_routePoints.isEmpty) return;
-    
-    final bounds = LatLngBounds.fromPoints(_routePoints);
-    
-    final center = LatLng(
+    final safeRoute = MapGeo.filterValidPoints(_routePoints);
+    if (safeRoute.isEmpty) return;
+
+    final bounds = LatLngBounds.fromPoints(safeRoute);
+
+    final center = MapGeo.sanitizeLatLng(LatLng(
       (bounds.north + bounds.south) / 2,
       (bounds.east + bounds.west) / 2,
-    );
+    ));
+    if (center == null) return;
 
     final latDiff = (bounds.north - bounds.south).abs();
     final lngDiff = (bounds.east - bounds.west).abs();
@@ -924,6 +913,8 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
     // Use the smooth cinematic animation instead of snapping
     _animatedMapMove(center, destZoom);
   }
+
+  List<LatLng> get _safeRoutePoints => MapGeo.filterValidPoints(_routePoints);
 
   /// Cinematic glide between two camera states. Used by the GPS FAB and the
   /// route-fit helper. Kept short (1.8s) and softly curved so it feels
@@ -965,7 +956,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
   /// the map feel laggy when it first appeared.
   void _snapToLocation(LatLng dest, double zoom) {
     if (!mounted) return;
-    _mapController.move(dest, zoom);
+    _safeMapMove(dest, zoom);
   }
 
   /// Map-event handler. Updates `_currentZoom` / `_currentRotation`
@@ -983,8 +974,21 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
       return;
     }
 
-    final newZoom = _mapController.camera.zoom;
-    final newRotation = _mapController.camera.rotation;
+    final cam = _mapController.camera;
+    final center = MapGeo.sanitizeLatLng(cam.center);
+    final newZoom = MapGeo.sanitizeZoom(cam.zoom);
+    if (center == null || newZoom == null) {
+      // Bad camera math during aggressive pinch-zoom — don't rebuild layers.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _safeMapMove(_lastValidCenter, _lastValidZoom);
+      });
+      return;
+    }
+    _lastValidCenter = center;
+    _lastValidZoom = newZoom;
+
+    final newRotation = cam.rotation;
     final prevZoom = _currentZoom;
     final prevRotation = _currentRotation;
 
@@ -995,9 +999,6 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
     _currentZoom = newZoom;
     _currentRotation = newRotation;
 
-    // If zoom crossed a marker-bucket boundary, the dot/icon/badge variant
-    // changes — recompute the memoized list NOW (cheap) so the next paint
-    // shows the right size.
     if (zoomChanged && _markerZoomBucket(prevZoom) != _markerZoomBucket(newZoom)) {
       _rebuildVisibleMarkers();
     }
@@ -1012,23 +1013,19 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
     });
   }
 
-  /// Maps a zoom level to a coarse bucket so we only rebuild markers when
-  /// the dot/icon/badge variant actually changes. Crossing 11.5, 12.5, and
-  /// 14.5 are the boundaries used inside `_buildShopMarker` /
-  /// `_buildLayerMarker`.
   int _markerZoomBucket(double zoom) {
     if (zoom < 11.5) return 0;
-    if (zoom < 12.5) return 1;
-    if (zoom < 14.5) return 2;
-    return 3;
+    if (zoom < 14.5) return 1;
+    return 2;
   }
 
   Future<void> _startLocationTracking() async {
-    bool serviceEnabled;
     LocationPermission permission;
 
-    serviceEnabled = await Geolocator.isLocationServiceEnabled();
-    if (!serviceEnabled) return;
+    if (!kIsWeb) {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) return;
+    }
 
     permission = await Geolocator.checkPermission();
     if (permission == LocationPermission.denied) {
@@ -1051,7 +1048,8 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
         Geolocator.getPositionStream(locationSettings: settings)
             .listen((Position position) {
       if (!mounted) return;
-      final fix = LatLng(position.latitude, position.longitude);
+      final fix = MapGeo.sanitizeLatLng(LatLng(position.latitude, position.longitude));
+      if (fix == null) return;
       setState(() {
         _currentLocation = fix;
       });
@@ -1069,7 +1067,10 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
         desiredAccuracy: LocationAccuracy.high,
       );
       if (!mounted) return;
-      final fix = LatLng(initialPosition.latitude, initialPosition.longitude);
+      final fix = MapGeo.sanitizeLatLng(
+        LatLng(initialPosition.latitude, initialPosition.longitude),
+      );
+      if (fix == null) return;
       setState(() {
         _currentLocation = fix;
       });
@@ -1171,7 +1172,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
       _searchController.clear();
       _searchQuery = '';
     });
-    _mapController.move(LatLng(shop.latitude, shop.longitude), 16.5);
+    _safeMapMove(LatLng(shop.latitude, shop.longitude), 16.5);
     // Small delay so the camera settles before the bottom sheet animates in.
     Future.delayed(const Duration(milliseconds: 220), () {
       if (!mounted) return;
@@ -1199,13 +1200,13 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
     return shortest == double.infinity ? '-- KM' : '${shortest.toStringAsFixed(1)} KM';
   }
 
-  void _showShopPreview(BuildContext context, _BackendShopMarker marker) {
+  void _showShopPreview(BuildContext mapContext, _BackendShopMarker marker) {
 
     showModalBottomSheet(
-      context: context,
+      context: mapContext,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,   // allow the sheet to size itself properly
-      builder: (context) {
+      builder: (sheetContext) {
         return SafeArea(
           child: Padding(
             // Horizontal + top margin only; SafeArea handles bottom
@@ -1235,21 +1236,10 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          // Car photo
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(16),
-                            child: Image.network(
-                              marker.shopPhotoUrl ?? 'https://images.unsplash.com/photo-1601362840469-51e4d8d58785?auto=format&fit=crop&q=80&w=400&h=200',
-                              height: 160,
-                              width: double.infinity,
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) => Container(
-                                height: 160,
-                                width: double.infinity,
-                                color: Colors.grey[200],
-                                child: const Icon(LucideIcons.imageOff, color: Colors.grey, size: 40),
-                              ),
-                            ),
+                          ShopGalleryCarousel(
+                            shopId: marker.shopId,
+                            fallbackPhotoUrl: marker.shopPhotoUrl,
+                            allowUpload: false,
                           ),
                           const SizedBox(height: 16),
 
@@ -1291,7 +1281,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                                 ),
                                 onPressed: () {
                                   _toggleSaveShop(marker.shopId);
-                                  Navigator.pop(context); // Close sheet to refresh marker state
+                                  Navigator.pop(sheetContext);
                                 },
                               ),
                             ],
@@ -1301,7 +1291,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                           // Dynamic Rating + Reviews Section
                           FutureBuilder<Map<String, dynamic>>(
                             future: _fetchShopReviews(marker.shopId),
-                            builder: (context, snapshot) {
+                            builder: (_, snapshot) {
                               if (snapshot.connectionState == ConnectionState.waiting) {
                                 return const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2));
                               }
@@ -1320,7 +1310,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                                         child: Text(
                                           '${avgRating['label']} (${reviews.length} reviews)',
                                           overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(color: Color(0xFF64748B), fontSize: 13, fontWeight: FontWeight.bold),
+                                          style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13, fontWeight: FontWeight.bold),
                                         ),
                                       ),
                                       const SizedBox(width: 8),
@@ -1371,7 +1361,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                           const SizedBox(height: 12),
                           FutureBuilder<List<Map<String, dynamic>>>(
                             future: _fetchShopServices(marker.shopId),
-                            builder: (context, snapshot) {
+                            builder: (_, snapshot) {
                               if (snapshot.connectionState == ConnectionState.waiting) {
                                 return const Center(child: Padding(padding: EdgeInsets.all(8.0), child: CircularProgressIndicator(strokeWidth: 2)));
                               }
@@ -1379,7 +1369,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                               if (services.isEmpty) {
                                 return const Padding(
                                   padding: EdgeInsets.symmetric(vertical: 8.0),
-                                  child: Text('No services listed yet.', style: TextStyle(color: Color(0xFF64748B), fontSize: 13, fontStyle: FontStyle.italic)),
+                                  child: Text('No services listed yet.', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13, fontStyle: FontStyle.italic)),
                                 );
                               }
                               return Column(
@@ -1417,7 +1407,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                           const SizedBox(height: 12),
                           FutureBuilder<List<Map<String, dynamic>>>(
                             future: _fetchShopHours(marker.shopId),
-                            builder: (context, snapshot) {
+                            builder: (_, snapshot) {
                               if (snapshot.connectionState == ConnectionState.waiting) {
                                 return const Center(child: Padding(padding: EdgeInsets.all(8.0), child: CircularProgressIndicator(strokeWidth: 2)));
                               }
@@ -1425,7 +1415,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                               if (hours.isEmpty) {
                                 return const Padding(
                                   padding: EdgeInsets.symmetric(vertical: 8.0),
-                                  child: Text('Hours not set yet.', style: TextStyle(color: Color(0xFF64748B), fontSize: 13, fontStyle: FontStyle.italic)),
+                                  child: Text('Hours not set yet.', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13, fontStyle: FontStyle.italic)),
                                 );
                               }
                               
@@ -1487,13 +1477,13 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                                     child: Row(
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
-                                        const Icon(LucideIcons.mapPin, size: 16, color: Color(0xFF64748B)),
+                                        const Icon(LucideIcons.mapPin, size: 16, color: Color(0xFF94A3B8)),
                                         const SizedBox(width: 10),
                                         Expanded(
                                           child: Text(
                                             marker.shopAddress,
                                             style: const TextStyle(
-                                              color: Color(0xFF64748B),
+                                              color: Color(0xFF94A3B8),
                                               fontSize: 13,
                                             ),
                                           ),
@@ -1518,7 +1508,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                         Expanded(
                           child: ElevatedButton(
                             onPressed: () {
-                              Navigator.pop(context);
+                              Navigator.pop(sheetContext);
                               _fetchRoute(LatLng(marker.latitude, marker.longitude));
                             },
                             style: ElevatedButton.styleFrom(
@@ -1547,15 +1537,38 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                         const SizedBox(width: 12),
                         Expanded(
                           child: ElevatedButton(
-                            onPressed: () {
-                              Navigator.pop(context);
+                            onPressed: () async {
+                              final auth = AuthService();
+                              if (await auth.isGuestMode() || !await auth.isAuthenticated()) {
+                                Navigator.pop(sheetContext);
+                                if (!mapContext.mounted) return;
+                                await AuthRequiredSheet.show(
+                                  mapContext,
+                                  title: 'Sign in to book',
+                                  message:
+                                      'Create an account or sign in to schedule a car wash at this shop.',
+                                );
+                                return;
+                              }
+                              final services = await _fetchShopServices(marker.shopId);
+                              if (!mapContext.mounted) return;
+                              Navigator.pop(sheetContext);
+                              if (services.isEmpty) {
+                                ScaffoldMessenger.of(mapContext).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('This shop has no bookable services yet.'),
+                                    behavior: SnackBarBehavior.floating,
+                                  ),
+                                );
+                                return;
+                              }
                               Navigator.push(
-                                context,
+                                mapContext,
                                 MaterialPageRoute(
-                                  builder: (context) => BookingFormScreen(
+                                  builder: (_) => BookingFormScreen(
                                     shopId: marker.shopId,
                                     shopName: marker.shopName,
-                                    services: const [],
+                                    services: services,
                                   ),
                                 ),
                               );
@@ -1661,7 +1674,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                                   ),
                                   Text(
                                     layer.type == 'public_restroom' ? 'Public Restroom' : 'Pisonet / Self-Service',
-                                    style: TextStyle(color: (layer.type == 'public_restroom' ? Colors.blue : Colors.indigo), fontWeight: FontWeight.w600),
+                                    style: TextStyle(color: layer.color, fontWeight: FontWeight.w600),
                                   ),
                                 ],
                               ),
@@ -1672,10 +1685,10 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                         if (layer.address.isNotEmpty)
                           Row(
                             children: [
-                              const Icon(LucideIcons.mapPin, size: 16, color: Color(0xFF64748B)),
+                              const Icon(LucideIcons.mapPin, size: 16, color: Color(0xFF94A3B8)),
                               const SizedBox(width: 8),
                               Expanded(
-                                child: Text(layer.address, style: const TextStyle(color: Color(0xFF64748B))),
+                                child: Text(layer.address, style: const TextStyle(color: Color(0xFF94A3B8))),
                               ),
                             ],
                           ),
@@ -1683,10 +1696,10 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                           const SizedBox(height: 8),
                           Row(
                             children: [
-                              const Icon(LucideIcons.info, size: 16, color: Color(0xFF64748B)),
+                              const Icon(LucideIcons.info, size: 16, color: Color(0xFF94A3B8)),
                               const SizedBox(width: 8),
                               Expanded(
-                                child: Text(layer.notes, style: const TextStyle(color: Color(0xFF64748B))),
+                                child: Text(layer.notes, style: const TextStyle(color: Color(0xFF94A3B8))),
                               ),
                             ],
                           ),
@@ -1777,11 +1790,23 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
 
   Future<void> _toggleSaveShop(String shopId) async {
     try {
+      if (await AuthService().isGuestMode()) {
+        if (!mounted) return;
+        await AuthRequiredSheet.show(
+          context,
+          title: 'Sign in to save shops',
+          message: 'Create an account or sign in to bookmark your favorite car wash locations.',
+        );
+        return;
+      }
+
       final token = await AuthService().getAuthToken();
       if (token == null) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Please log in to save shops')),
+        await AuthRequiredSheet.show(
+          context,
+          title: 'Sign in to save shops',
+          message: 'Create an account or sign in to bookmark your favorite car wash locations.',
         );
         return;
       }
@@ -1904,7 +1929,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
           ),
           const SizedBox(height: 4),
           if (review['review_text']?.toString().isNotEmpty ?? false)
-            Text(review['review_text'], style: const TextStyle(fontSize: 13, color: Color(0xFF64748B), height: 1.4)),
+            Text(review['review_text'], style: const TextStyle(fontSize: 13, color: Color(0xFF94A3B8), height: 1.4)),
           const SizedBox(height: 8),
           const Divider(height: 1),
         ],
@@ -1924,7 +1949,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
               children: [
                 Text(emoji, style: const TextStyle(fontSize: 16)),
                 const SizedBox(width: 6),
-                Text(label, style: const TextStyle(fontSize: 10, color: Color(0xFF64748B), fontWeight: FontWeight.bold)),
+                Text(label, style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8), fontWeight: FontWeight.bold)),
               ],
             ),
           ),
@@ -1975,10 +2000,11 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                 // Hydrated synchronously from SharedPreferences in initState
                 // when a previous fix exists. On first-ever launch this falls
                 // back to the regional default.
-                initialCenter: _initialCenter,
-                initialZoom: _initialZoom,
-                minZoom: 2.0,
-                maxZoom: 18.0,
+                initialCenter:
+                    MapGeo.sanitizeLatLng(_initialCenter) ?? const LatLng(10.3157, 122.9922),
+                initialZoom: MapGeo.sanitizeZoom(_initialZoom) ?? 9.0,
+                minZoom: MapGeo.minZoom,
+                maxZoom: MapGeo.maxZoom,
                 onMapEvent: _handleMapEvent,
                 interactionOptions: const InteractionOptions(
                   flags: InteractiveFlag.all,
@@ -1986,39 +2012,29 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
               ),
               children: [
                 TileLayer(
-                  urlTemplate: _mapStyle == 'satellite'
-                      ? 'https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}'
-                      : 'https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
-                  userAgentPackageName: 'com.example.mobile_app_flutter',
-                  // Snappy fade — 600ms felt visibly laggy when scrolling
-                  // a region that was already partially cached.
-                  tileDisplay: const TileDisplay.fadeIn(
-                    duration: Duration(milliseconds: 150),
-                  ),
-                  // 6 was overkill: kept too many off-screen tiles in the
-                  // raster cache and pushed memory + GPU work. 2 is the
-                  // flutter_map default and what Google/Shopee-feel maps
-                  // typically use.
-                  keepBuffer: 2,
+                  urlTemplate: _tileUrlTemplate,
+                  subdomains: _tileSubdomains,
+                  userAgentPackageName: 'com.washqueue.app',
+                  // Instant display avoids faded overlap while tiles load (grey wash).
+                  tileDisplay: const TileDisplay.instantaneous(),
+                  keepBuffer: 1,
                   panBuffer: 1,
                   retinaMode: false,
-                  // Use flutter_map 8.2+'s built-in disk cache. Tiles
-                  // already viewed render instantly on next session.
                   tileProvider: NetworkTileProvider(
-                    cachingProvider:
-                        BuiltInMapCachingProvider.getOrCreateInstance(
-                      maxCacheSize: 200 * 1024 * 1024, // 200 MB
-                      overrideFreshAge: const Duration(days: 14),
-                    ),
+                    cachingProvider: kIsWeb
+                        ? const DisabledMapCachingProvider()
+                        : BuiltInMapCachingProvider.getOrCreateInstance(
+                            maxCacheSize: 200 * 1024 * 1024,
+                            overrideFreshAge: const Duration(days: 14),
+                          ),
                   ),
                 ),
-
                 // Base route line (static, soft)
-                if (_isNavigating && _routePoints.isNotEmpty)
+                if (_isNavigating && _safeRoutePoints.isNotEmpty)
                   PolylineLayer<Object>(
                     polylines: [
                       Polyline(
-                        points: _routePoints,
+                        points: _safeRoutePoints,
                         strokeWidth: 8,
                         color: const Color(0xFF0D9488).withOpacity(0.18),
                         borderColor: const Color(0xFF0D9488).withOpacity(0.5),
@@ -2028,7 +2044,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                     ],
                   ),
                 // Flowing animated dashes on top of the route
-                if (_isNavigating && _routePoints.isNotEmpty && _navigationAnimationController != null)
+                if (_isNavigating && _safeRoutePoints.isNotEmpty && _navigationAnimationController != null)
                   AnimatedBuilder(
                     animation: _navigationAnimationController!,
                     builder: (context, child) {
@@ -2044,7 +2060,9 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                         point: _currentLocation!,
                         width: 120,
                         height: 120,
-                        child: _UserLocationMarker(heading: _userHeading.isFinite ? _userHeading : 0.0),
+                        child: _UserLocationMarker(
+                          heading: _userHeading.isFinite ? _userHeading : 0.0,
+                        ),
                       ),
                     ],
                   ),
@@ -2077,7 +2095,17 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                   child: Row(
                     children: [
                       GestureDetector(
-                        onTap: () {
+                        onTap: () async {
+                          if (await AuthService().isGuestMode()) {
+                            await AuthRequiredSheet.show(
+                              context,
+                              title: 'Sign in for notifications',
+                              message:
+                                  'Create an account or sign in to receive booking and queue updates.',
+                            );
+                            return;
+                          }
+                          if (!context.mounted) return;
                           Navigator.push(
                             context,
                             MaterialPageRoute(builder: (_) => const NotificationScreen()),
@@ -2164,59 +2192,71 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                       Row(
                         children: [
                           Expanded(
-                            child: Container(
-                              decoration: BoxDecoration(
-                                color: const Color(0xFF0F172A).withOpacity(0.95),
-                                borderRadius: BorderRadius.circular(20),
-                                border: Border.all(
-                                  color: const Color(0xFF0D9488).withOpacity(_searchFocused ? 0.6 : 0.3),
-                                  width: 1.2,
-                                ),
-                                boxShadow: const [
-                                  BoxShadow(color: Color(0x33000000), blurRadius: 12, offset: Offset(0, 6)),
-                                ],
+                            child: TextField(
+                              controller: _searchController,
+                              focusNode: _searchFocus,
+                              textInputAction: TextInputAction.search,
+                              cursorColor: const Color(0xFF0D9488),
+                              onSubmitted: (_) {
+                                final results = _searchSuggestions();
+                                if (results.isNotEmpty) _focusOnShop(results.first);
+                              },
+                              style: WebTypography.roboto(
+                                color: const Color(0xFF0F172A),
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
                               ),
-                              child: TextField(
-                                controller: _searchController,
-                                focusNode: _searchFocus,
-                                textInputAction: TextInputAction.search,
-                                cursorColor: const Color(0xFF0D9488),
-                                onSubmitted: (_) {
-                                  final results = _searchSuggestions();
-                                  if (results.isNotEmpty) _focusOnShop(results.first);
-                                },
-                                style: const TextStyle(
-                                  color: Colors.white,
+                              decoration: InputDecoration(
+                                filled: true,
+                                fillColor: Colors.white,
+                                hintText: 'Search shops...',
+                                hintStyle: WebTypography.roboto(
+                                  color: const Color(0xFF94A3B8),
+                                  fontSize: 15,
                                   fontWeight: FontWeight.w600,
                                 ),
-                                decoration: InputDecoration(
-                                  hintText: 'Search shops...',
-                                  hintStyle: const TextStyle(
-                                    color: Color(0xFF94A3B8),
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                  prefixIcon: const Icon(
-                                    LucideIcons.search,
-                                    size: 20,
-                                    color: Color(0xFF0D9488),
-                                  ),
-                                  suffixIcon: _searchQuery.isNotEmpty
-                                      ? IconButton(
-                                          icon: const Icon(
-                                            LucideIcons.x,
-                                            size: 18,
-                                            color: Color(0xFF94A3B8),
-                                          ),
-                                          onPressed: () {
-                                            _searchController.clear();
-                                            _searchFocus.unfocus();
-                                          },
-                                        )
-                                      : null,
-                                  border: InputBorder.none,
-                                  contentPadding:
-                                      const EdgeInsets.symmetric(vertical: 15),
+                                prefixIcon: const Icon(
+                                  LucideIcons.search,
+                                  size: 20,
+                                  color: Color(0xFF0D9488),
                                 ),
+                                suffixIcon: _searchQuery.isNotEmpty
+                                    ? IconButton(
+                                        icon: const Icon(
+                                          LucideIcons.x,
+                                          size: 18,
+                                          color: Color(0xFF64748B),
+                                        ),
+                                        onPressed: () {
+                                          _searchController.clear();
+                                          _searchFocus.unfocus();
+                                        },
+                                      )
+                                    : null,
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(20),
+                                  borderSide: BorderSide(
+                                    color: const Color(0xFF0D9488)
+                                        .withOpacity(_searchFocused ? 0.55 : 0.28),
+                                    width: 1.2,
+                                  ),
+                                ),
+                                focusedBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(20),
+                                  borderSide: const BorderSide(
+                                    color: Color(0xFF0D9488),
+                                    width: 1.6,
+                                  ),
+                                ),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(20),
+                                  borderSide: BorderSide(
+                                    color: const Color(0xFF0D9488).withOpacity(0.28),
+                                    width: 1.2,
+                                  ),
+                                ),
+                                contentPadding:
+                                    const EdgeInsets.symmetric(vertical: 15),
                               ),
                             ),
                           ),
@@ -2325,6 +2365,40 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
           ),
           ),
           
+          if (_failCount > 0 && _shopMarkers.isEmpty)
+            Positioned(
+              left: 16,
+              right: 16,
+              bottom: 168,
+              child: Material(
+                color: const Color(0xFF0F172A).withOpacity(0.92),
+                borderRadius: BorderRadius.circular(16),
+                elevation: 8,
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Row(
+                    children: [
+                      const Icon(LucideIcons.wifiOff, color: Color(0xFFFBBF24), size: 22),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          kIsWeb
+                              ? 'Map data needs the server.\n$_debugMessage\nUse the same URL as this page (localhost or ngrok) with backend running.'
+                              : _debugMessage,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            height: 1.35,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+
           // Show My Location Button
           Positioned(
             bottom: 100,
@@ -2811,3 +2885,4 @@ class _UserLocationMarkerState extends State<_UserLocationMarker> with SingleTic
     );
   }
 } // _UserLocationMarkerState
+

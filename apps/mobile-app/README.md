@@ -48,12 +48,13 @@ and the Phase 1 plugin matrix so `flutter build web --release` succeeds:
 
 | Piece                       | Mobile (Android/iOS) | Web (PWA)                                    |
 | --------------------------- | -------------------- | -------------------------------------------- |
-| Backend URL                 | mDNS (`nsd`) + ngrok | `--dart-define=API_BASE_URL=...` (required)  |
-| Local notifications         | works                | no-op (in-app SnackBar/banner instead)       |
-| `permission_handler`        | works                | no-op                                        |
-| Google Sign-In              | works                | hidden — email/password v1                   |
-| `image_picker` camera entry | works                | gallery only                                 |
-| `FileImage` previews        | works                | replaced with `MemoryImage(bytes)`           |
+| Backend URL                 | mDNS (`nsd`) + ngrok | Same origin as page (`/api` on host) or `--dart-define=API_BASE_URL=...` |
+| Local notifications         | Android system tray  | In-app floating banners (`AppMessenger`)     |
+| `permission_handler`        | works                | no-op (notifications not applicable)       |
+| Google Sign-In              | works                | works (Web OAuth client + `index.html` meta) |
+| Map tiles                   | Google satellite/street | OSM + Esri imagery (CORS-safe)          |
+| `image_picker` camera entry | gallery in code      | gallery only                                 |
+| Compass heading on map      | works                | skipped (browser limitation)                 |
 | Firebase deps               | removed (unused)     | removed (unused; was breaking the web build) |
 
 `google_sign_in`, `firebase_*`, and `google_maps_flutter` were **removed from
@@ -123,8 +124,7 @@ After deploying:
 3. **Launch from the home-screen icon** (not from Safari). It should open
    full-screen without the Safari URL bar — that's PWA standalone mode.
 4. Run through the smoke test:
-   - **Auth** — register / log in with email + password (Google Sign-In is
-     hidden on web).
+   - **Auth** — register / log in with email + password or Google Sign-In.
    - **Customer flow** — explore map, geolocation permission prompt, view a
      shop, book a service.
    - **Owner flow** — sign in as owner, see queue, mark a customer "On Site",
@@ -141,18 +141,14 @@ redeploy.
 
 ---
 
-## Known limitations (intentional for v1 PWA)
+## Known limitations (platform)
 
-- **No camera capture on web.** Image picker uses gallery only — Safari's
-  `image_picker_for_web` camera flow is limited.
-- **No Google Sign-In on web.** Email + password is the only auth path for
-  the PWA. To add Google later: create a Web OAuth client in Google Cloud,
-  pass `clientId:` to `GoogleSignIn(...)` in
-  [`lib/services/auth_service.dart`](lib/services/auth_service.dart), and
-  un-gate the buttons in `login_screen.dart` / `register_screen.dart`.
-- **No push notifications on iOS PWA.** iOS 16.4+ supports Web Push but it
-  needs Web Push setup and is a separate project.
-- **No local/native notifications on web.** Replaced with in-app banners.
+- **No camera capture on web.** Image picker uses gallery only.
+- **No system tray / push on PWA.** Unread API notifications show as in-app
+  banners while you use the map; open the bell icon for full history.
+- **No mDNS on web.** Serve the PWA from the backend (`npm run dev`) or set
+  `--dart-define=API_BASE_URL=...` when hosting static files elsewhere.
+- **Compass heading** on the map is mobile-only; location dot still works on web.
 
 ---
 

@@ -624,7 +624,7 @@ router.post('/approvals/:pendingId/reject', authMiddleware, roleMiddleware(['adm
       .update({ registration_status: 'rejected' })
       .eq('owner_id', pendingRegistration.owner_id);
 
-    await AuditService.logAdminAction(req.user!.user_id, 'SHOP_REJECTED', pendingId, {
+    await AuditService.logAdminAction(req.user!.user_id, 'SHOP_REJECTED', String(pendingId), {
       owner_id: pendingRegistration.owner_id,
       notes: review_notes
     });
@@ -679,52 +679,236 @@ router.get('/maps/shops', authMiddleware, roleMiddleware(['admin']), async (_req
  */
 router.get('/dashboard-stats', authMiddleware, roleMiddleware(['admin']), async (_req: Request, res: Response) => {
   try {
-    // 1. Total Accounts (Users)
-    const { count: totalUsers, error: usersError } = await supabase
-      .from('users')
-      .select('*', { count: 'exact', head: true });
+    const now = new Date();
+    const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
+    const dayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
 
-    if (usersError) throw usersError;
+    const signupBuckets: { date: string; label: string; count: number }[] = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(now);
+      d.setHours(0, 0, 0, 0);
+      d.setDate(d.getDate() - i);
+      signupBuckets.push({
+        date: d.toISOString().slice(0, 10),
+        label: d.toLocaleDateString('en-US', { weekday: 'short' }),
+        count: 0,
+      });
+    }
+    const bucketIndex = new Map(signupBuckets.map((b, idx) => [b.date, idx]));
 
-    // 2. Active Nodes (Approved Shop Profiles)
-    const { count: activeShops, error: shopsError } = await supabase
-      .from('shop_profiles')
-      .select('*', { count: 'exact', head: true });
+    const [
+      totalUsersRes,
+      activeShopsRes,
+      pendingApprovalsRes,
+      approvedShopsRes,
+      recentUsersRes,
+      roleRowsRes,
+      signupsWeekRes,
+      apptsWeekRes,
+      logs24Res,
+      mapLayersRes,
+      pendingByStatusRes,
+    ] = await Promise.all([
+      supabase.from('users').select('*', { count: 'exact', head: true }),
+      supabase.from('shop_profiles').select('*', { count: 'exact', head: true }),
+      supabase
+        .from('pending_shop_registrations')
+        .select('*', { count: 'exact', head: true })
+        .in('status', ['pending', 'under_review']),
+      supabase
+        .from('pending_shop_registrations')
+        .select('*', { count: 'exact', head: true })
+        .eq('status', 'approved'),
+      supabase
+        .from('users')
+        .select('email, created_at, role')
+        .order('created_at', { ascending: false })
+        .limit(5),
+      supabase.from('users').select('role'),
+      supabase.from('users').select('created_at, role').gte('created_at', weekAgo),
+      supabase.from('appointments').select('appointment_id', { count: 'exact', head: true }).gte('created_at', weekAgo),
+      supabase.from('system_logs').select('severity').gte('created_at', dayAgo),
+      supabase.from('add_on_map_layers').select('layer_type'),
+      supabase.from('pending_shop_registrations').select('status'),
+    ]);
 
-    if (shopsError) throw shopsError;
+    const errors = [
+      totalUsersRes.error,
+      activeShopsRes.error,
+      pendingApprovalsRes.error,
+      approvedShopsRes.error,
+      recentUsersRes.error,
+      roleRowsRes.error,
+      signupsWeekRes.error,
+      apptsWeekRes.error,
+      logs24Res.error,
+      mapLayersRes.error,
+      pendingByStatusRes.error,
+    ].filter(Boolean);
+    if (errors.length) throw errors[0];
 
-    // 3. Pending Approvals
-    const { count: pendingApprovals, error: pendingError } = await supabase
-      .from('pending_shop_registrations')
-      .select('*', { count: 'exact', head: true })
-      .in('status', ['pending', 'under_review']);
+    const usersByRole = { customer: 0, owner: 0, admin: 0 };
+    for (const row of roleRowsRes.data || []) {
+      const r = row.role as keyof typeof usersByRole;
+      if (r in usersByRole) usersByRole[r]++;
+    }
 
-    if (pendingError) throw pendingError;
+    const signupsByRoleWeek = { customer: 0, owner: 0, admin: 0 };
+    for (const row of signupsWeekRes.data || []) {
+      const day = String(row.created_at).slice(0, 10);
+      const idx = bucketIndex.get(day);
+      if (idx !== undefined) signupBuckets[idx].count++;
+      const r = row.role as keyof typeof signupsByRoleWeek;
+      if (r in signupsByRoleWeek) signupsByRoleWeek[r]++;
+    }
 
-    // 4. Recent Activity (Latest Users)
-    const { data: recentUsers, error: recentError } = await supabase
-      .from('users')
-      .select('email, created_at, role')
-      .order('created_at', { ascending: false })
-      .limit(5);
+    const logs24 = logs24Res.data || [];
+    const logs24h = {
+      total: logs24.length,
+      info: logs24.filter(r => r.severity === 'info').length,
+      warning: logs24.filter(r => r.severity === 'warning').length,
+      critical: logs24.filter(r => r.severity === 'critical').length,
+    };
 
-    if (recentError) throw recentError;
+    const layerCounts: Record<string, number> = {};
+    for (const row of mapLayersRes.data || []) {
+      const t = row.layer_type as string;
+      layerCounts[t] = (layerCounts[t] || 0) + 1;
+    }
+    const infrastructureByType = Object.entries(layerCounts).map(([layer_type, count]) => ({
+      layer_type,
+      count,
+    }));
+
+    const shopQueue = { pending: 0, under_review: 0, approved: 0, rejected: 0 };
+    for (const row of pendingByStatusRes.data || []) {
+      const s = row.status as keyof typeof shopQueue;
+      if (s in shopQueue) shopQueue[s]++;
+    }
 
     res.json({
       success: true,
       stats: {
-        total_users: totalUsers || 0,
-        active_shops: activeShops || 0,
-        pending_approvals: pendingApprovals || 0,
-        core_load: '2.4%', // Mocked compute metric
+        total_users: totalUsersRes.count || 0,
+        active_shops: activeShopsRes.count || 0,
+        pending_approvals: pendingApprovalsRes.count || 0,
+        approved_registrations: approvedShopsRes.count || 0,
+        appointments_7d: apptsWeekRes.count || 0,
+        logs_24h: logs24h.total,
       },
-      recent_users: recentUsers || [],
+      recent_users: recentUsersRes.data || [],
+      analytics: {
+        users_by_role: usersByRole,
+        signups_last_7_days: signupBuckets,
+        signups_by_role_week: signupsByRoleWeek,
+        shop_queue: shopQueue,
+        logs_24h: logs24h,
+        infrastructure_by_type: infrastructureByType,
+        map_layers_total: (mapLayersRes.data || []).length,
+      },
     });
   } catch (error: any) {
     console.error('Admin dashboard stats error:', error);
     res.status(500).json({ error: error.message || 'Failed to fetch dashboard stats' });
   }
 });
+
+/**
+ * GET /api/admin/descriptive-analytics
+ * Fleet-wide feedback themes & sentiment (descriptive lexicon analysis)
+ */
+router.get(
+  '/descriptive-analytics',
+  authMiddleware,
+  roleMiddleware(['admin']),
+  async (_req: Request, res: Response) => {
+    try {
+      const { data: results, error } = await supabase
+        .from('analysis_results')
+        .select('shop_id, sentiment_category, detected_themes, complaint_themes, compliment_themes');
+
+      if (error) throw error;
+
+      const { data: feedbacks } = await supabase
+        .from('feedbacks')
+        .select('emoji_rating, shop_id');
+
+      const sentimentSummary: Record<string, number> = {
+        very_positive: 0,
+        positive: 0,
+        neutral: 0,
+        negative: 0,
+        very_negative: 0,
+      };
+      const themeSummary: Record<string, number> = {};
+      const complaintThemes: Record<string, number> = {};
+      const complimentThemes: Record<string, number> = {};
+      const perShop: Record<string, number> = {};
+
+      (results || []).forEach((r: any) => {
+        if (r.sentiment_category && sentimentSummary[r.sentiment_category] !== undefined) {
+          sentimentSummary[r.sentiment_category]++;
+        }
+        perShop[r.shop_id] = (perShop[r.shop_id] || 0) + 1;
+
+        const mergeThemes = (obj: Record<string, number> | null, target: Record<string, number>) => {
+          if (!obj) return;
+          Object.entries(obj).forEach(([k, v]) => {
+            target[k] = (target[k] || 0) + Number(v);
+          });
+        };
+        mergeThemes(r.detected_themes, themeSummary);
+        mergeThemes(r.complaint_themes, complaintThemes);
+        mergeThemes(r.compliment_themes, complimentThemes);
+      });
+
+      const emojiSummary: Record<string, number> = {
+        'Very Poor': 0,
+        Poor: 0,
+        Neutral: 0,
+        Good: 0,
+        Excellent: 0,
+      };
+      (feedbacks || []).forEach((f: any) => {
+        if (f.emoji_rating && emojiSummary[f.emoji_rating] !== undefined) {
+          emojiSummary[f.emoji_rating]++;
+        }
+      });
+
+      const shopIds = Object.keys(perShop);
+      let topShops: { shop_id: string; shop_name: string; count: number }[] = [];
+      if (shopIds.length > 0) {
+        const { data: shops } = await supabase
+          .from('shop_profiles')
+          .select('shop_id, shop_name')
+          .in('shop_id', shopIds);
+        topShops = (shops || [])
+          .map((s: any) => ({
+            shop_id: s.shop_id,
+            shop_name: s.shop_name,
+            count: perShop[s.shop_id] || 0,
+          }))
+          .sort((a, b) => b.count - a.count)
+          .slice(0, 5);
+      }
+
+      res.json({
+        success: true,
+        sentiment_summary: sentimentSummary,
+        emoji_summary: emojiSummary,
+        theme_summary: themeSummary,
+        complaint_themes: complaintThemes,
+        compliment_themes: complimentThemes,
+        top_shops_by_reviews: topShops,
+        total_analyzed: (results || []).length,
+        total_feedbacks: (feedbacks || []).length,
+      });
+    } catch (err: any) {
+      console.error('Admin descriptive analytics error:', err);
+      res.status(500).json({ error: err.message || 'Failed to fetch descriptive analytics' });
+    }
+  }
+);
 
 /**
  * GET /api/admin/infrastructure
@@ -920,7 +1104,7 @@ router.patch('/users/:id/status', authMiddleware, roleMiddleware(['admin']), asy
 
     if (error) throw error;
 
-    await AuditService.logAdminAction(req.user!.user_id, 'USER_STATUS_TOGGLE', id, {
+    await AuditService.logAdminAction(req.user!.user_id, 'USER_STATUS_TOGGLE', String(id), {
       is_active,
       target_user_id: id
     });

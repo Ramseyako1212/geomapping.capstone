@@ -39,18 +39,20 @@ import {
 } from "recharts";
 import { useAuth } from '@/app/contexts/AuthContext';
 import Link from 'next/link';
-
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
 
-const weeklyData = [
-  { day: "Mon", value: 8 },
-  { day: "Tue", value: 15 },
-  { day: "Wed", value: 12 },
-  { day: "Thu", value: 18 },
-  { day: "Fri", value: 25 },
-  { day: "Sat", value: 30 },
-  { day: "Sun", value: 22 },
-];
+function buildWeeklyChart(activity: number[] = []) {
+  const rows: { day: string; washes: number }[] = [];
+  for (let i = 0; i < 7; i++) {
+    const d = new Date();
+    d.setDate(d.getDate() - (6 - i));
+    rows.push({
+      day: d.toLocaleDateString('en-US', { weekday: 'short' }),
+      washes: Number(activity[i] ?? 0),
+    });
+  }
+  return rows;
+}
 
 interface StatCardProps {
   icon: React.ReactNode;
@@ -115,6 +117,8 @@ export default function DashboardPage() {
     const interval = setInterval(fetchStats, 30000); // refresh every 30s
     return () => clearInterval(interval);
   }, [token]);
+
+  const weeklyChartData = buildWeeklyChart(stats?.weekly_activity);
 
   if (loading) {
     return (
@@ -191,7 +195,7 @@ export default function DashboardPage() {
               </div>
             </div>
             <ResponsiveContainer width="100%" height={240}>
-              <AreaChart data={weeklyData}>
+              <AreaChart data={weeklyChartData}>
                 <defs>
                   <linearGradient id="colorValue" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="5%" stopColor="#0D9488" stopOpacity={0.3}/>
@@ -207,9 +211,16 @@ export default function DashboardPage() {
                 <Tooltip 
                   contentStyle={{backgroundColor: '#1E293B', border: 'none', borderRadius: '16px', color: 'white'}}
                 />
+                <YAxis
+                  allowDecimals={false}
+                  tick={{ fill: 'rgba(255,255,255,0.3)', fontSize: 10 }}
+                  axisLine={false}
+                  tickLine={false}
+                />
                 <Area 
                   type="monotone" 
-                  dataKey="value" 
+                  dataKey="washes" 
+                  name="Completed washes"
                   stroke="#0D9488" 
                   strokeWidth={4} 
                   fillOpacity={1} 
@@ -217,6 +228,9 @@ export default function DashboardPage() {
                 />
               </AreaChart>
             </ResponsiveContainer>
+            <p className="text-[10px] text-white/30 font-bold uppercase tracking-widest mt-2 pl-1">
+              Last 7 days · completed services per day
+            </p>
           </div>
         </div>
 
@@ -227,7 +241,7 @@ export default function DashboardPage() {
             {[
               { label: "MANAGE QUEUE", icon: Users, color: "bg-teal-500", desc: "Live service flow", path: "/owner-dashboard/operations" },
               { label: "STAFF HUB", icon: UserCog, color: "bg-blue-600", desc: "Productivity matrix", path: "/owner-dashboard/workforce" },
-              { label: "CUSTOMER FEEDBACK", icon: MessageSquare, color: "bg-pink-600", desc: "Sentiment analysis", path: "#" },
+              { label: "CUSTOMER FEEDBACK", icon: MessageSquare, color: "bg-pink-600", desc: "Sentiment & themes", path: "/owner-dashboard/feedback" },
               { label: "NODE CONFIG", icon: Settings, color: "bg-teal-900", desc: "Shop parameters", path: "/owner-dashboard/shop-profile" },
             ].map((action, i) => (
               <Link 

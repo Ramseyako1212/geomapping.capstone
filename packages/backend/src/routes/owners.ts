@@ -1,11 +1,13 @@
 import { Router, Request, Response } from 'express';
 import supabase from '../config/supabase';
-import { authMiddleware } from '../middleware/auth';
+import { authMiddleware, roleMiddleware } from '../middleware/auth';
 import { validateRequest } from '../middleware/validation';
 import { OwnerProfileSchema, ShopRegistrationSchema, UpdateShopLocationSchema } from '../validators/schemas';
 import { AuditService } from '../services/audit';
 
 const router = Router();
+
+router.use(authMiddleware, roleMiddleware(['owner']));
 
 const isValidCoordinate = (value: any, min: number, max: number) => {
   const parsed = Number(value);
@@ -28,7 +30,7 @@ const normalizeContactNumber = (contactNumber: string) => contactNumber.trim();
  * POST /api/owners/profile
  * Create or update owner profile
  */
-router.post('/profile', authMiddleware, validateRequest(OwnerProfileSchema), async (req: Request, res: Response) => {
+router.post('/profile', validateRequest(OwnerProfileSchema), async (req: Request, res: Response) => {
   try {
     const { full_name, phone, contact_number } = req.body;
     const user_id = req.user?.user_id;
@@ -93,7 +95,7 @@ router.post('/profile', authMiddleware, validateRequest(OwnerProfileSchema), asy
  * POST /api/owners/shop-registration
  * Create (or refresh) owner shop registration for admin approval
  */
-router.post('/shop-registration', authMiddleware, validateRequest(ShopRegistrationSchema), async (req: Request, res: Response) => {
+router.post('/shop-registration', validateRequest(ShopRegistrationSchema), async (req: Request, res: Response) => {
   try {
     const user_id = req.user?.user_id;
     const role = req.user?.role;
@@ -256,7 +258,7 @@ router.post('/shop-registration', authMiddleware, validateRequest(ShopRegistrati
  * GET /api/owners/shop-registration
  * Get latest owner shop registration status
  */
-router.get('/shop-registration', authMiddleware, async (req: Request, res: Response) => {
+router.get('/shop-registration', async (req: Request, res: Response) => {
   try {
     const user_id = req.user?.user_id;
     if (!user_id) {
@@ -303,7 +305,7 @@ router.get('/shop-registration', authMiddleware, async (req: Request, res: Respo
  * PUT /api/owners/shop-location
  * Keep map data in sync by updating pending registration or approved shop profile.
  */
-router.put('/shop-location', authMiddleware, validateRequest(UpdateShopLocationSchema), async (req: Request, res: Response) => {
+router.put('/shop-location', validateRequest(UpdateShopLocationSchema), async (req: Request, res: Response) => {
   try {
     const user_id = req.user?.user_id;
     const role = req.user?.role;

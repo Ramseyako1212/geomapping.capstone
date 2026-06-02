@@ -634,16 +634,18 @@ router.get(
             appt.final_amount_paid = Math.max(0, basePrice - fallbackDiscount);
             appt.assigned_staff    = await resolveStaffForBooking(queueId, null);
 
-            // No service record yet — use a tight 2-hour window so we don't
-            // accidentally match reviews submitted for other same-day bookings.
+            // No service record row: reviews are stored with service_record_id = NULL.
+            // Match only those rows in a bounded window after the appointment time so
+            // late reviews still count (the old 2-hour cap hid valid submissions).
             if (shopId && appt.scheduled_datetime) {
               const apptTime = new Date(appt.scheduled_datetime).getTime();
-              const windowEnd = new Date(apptTime + 2 * 60 * 60 * 1000).toISOString();
+              const windowEnd = new Date(apptTime + 366 * 24 * 60 * 60 * 1000).toISOString();
               const { data: fb } = await supabase
                 .from('feedbacks')
                 .select('feedback_id')
                 .eq('customer_id', customer_id)
                 .eq('shop_id', shopId)
+                .is('service_record_id', null)
                 .gte('submitted_at', appt.scheduled_datetime)
                 .lte('submitted_at', windowEnd)
                 .order('submitted_at', { ascending: false })

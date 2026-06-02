@@ -6,6 +6,11 @@ import { useAuth } from '@/app/contexts/AuthContext';
 import { User, Phone, Loader2, AlertCircle, ArrowLeft, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 import { PhoneInput } from '@/app/components/ui/phone-input';
+import {
+  isPhotoWithinLimit,
+  photoSizeErrorMessage,
+  MAX_PHOTO_UPLOAD_LABEL,
+} from '@/lib/upload-limits';
 
 export default function SetupProfilePage() {
   const router = useRouter();
@@ -27,6 +32,10 @@ export default function SetupProfilePage() {
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
+      if (!isPhotoWithinLimit(file)) {
+        toast.error(photoSizeErrorMessage());
+        return;
+      }
       setProfileImage(file);
       // Create preview URL
       const reader = new FileReader();
@@ -138,7 +147,7 @@ export default function SetupProfilePage() {
                     disabled={isLoading}
                   />
                 </label>
-                <p className="text-xs text-gray-500 mt-2">JPG, PNG up to 5MB</p>
+                <p className="text-xs text-gray-500 mt-2">JPG, PNG up to {MAX_PHOTO_UPLOAD_LABEL}</p>
               </div>
             </div>
           </div>

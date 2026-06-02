@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../services/owner_dashboard_service.dart';
+import '../../widgets/shop_gallery_carousel.dart';
 
 class ShopProfileScreen extends StatefulWidget {
   const ShopProfileScreen({super.key});
@@ -24,10 +25,13 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
   }
 
   Future<void> _loadProfile() async {
-    setState(() {
-      _isLoading = true;
-      _services = []; // Clear existing list to prevent ghosts
-    });
+    final firstLoad = _shop.isEmpty;
+    if (firstLoad) {
+      setState(() {
+        _isLoading = true;
+        _services = [];
+      });
+    }
     final result = await _service.getShopProfile();
     debugPrint('🔍 [ShopProfile] Fetch result: ${result['status']}');
     if (!mounted) return;
@@ -229,7 +233,7 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
               SwitchListTile(
                 title: const Text('Service Active', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF1E293B))),
                 subtitle: Text(isActive ? 'Customers can book this service' : 'Visible but not bookable', 
-                  style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                  style: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8))),
                 value: isActive,
                 activeColor: Colors.white,
                 activeTrackColor: const Color(0xFF0D9488),
@@ -297,7 +301,7 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
         backgroundColor: Colors.white, elevation: 0,
         title: const Text('Shop Profile', style: TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.bold)),
         actions: [
-          IconButton(icon: const Icon(LucideIcons.refreshCw, color: Color(0xFF64748B)), onPressed: _loadProfile),
+          IconButton(icon: const Icon(LucideIcons.refreshCw, color: Color(0xFF94A3B8)), onPressed: _loadProfile),
         ],
       ),
       body: _isLoading
@@ -346,18 +350,42 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
 
                   const SizedBox(height: 20),
 
+                  if (_shop['shop_id'] != null) ...[
+                    const Text(
+                      'Map gallery photos',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Photos you add here appear when customers view your shop on the map.',
+                      style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
+                    ),
+                    const SizedBox(height: 12),
+                    ShopGalleryCarousel(
+                      shopId: _shop['shop_id'].toString(),
+                      fallbackPhotoUrl: _shop['shop_photo_url']?.toString(),
+                      allowUpload: true,
+                    ),
+                    const SizedBox(height: 20),
+                  ],
+
                   // Owner Profile
                   _sectionHeader('Owner Information', LucideIcons.user),
                   const SizedBox(height: 8),
                   Container(
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
-                      color: Colors.white, borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: const Color(0xFFE2E8F0)),
                     ),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Row(children: [
-                        const Icon(LucideIcons.userCheck, color: Color(0xFF64748B), size: 16),
+                        const Icon(LucideIcons.userCheck, color: Color(0xFF94A3B8), size: 16),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
@@ -368,12 +396,12 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
                       ]),
                       const SizedBox(height: 8),
                       Row(children: [
-                        const Icon(LucideIcons.phoneCall, color: Color(0xFF64748B), size: 16),
+                        const Icon(LucideIcons.phoneCall, color: Color(0xFF94A3B8), size: 16),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
                             'Contact: ${_owner['contact_number'] ?? 'Not set'}',
-                            style: const TextStyle(color: Color(0xFF64748B), fontSize: 13),
+                            style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
                           ),
                         ),
                       ]),
@@ -387,8 +415,9 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
                   Container(
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
-                      color: Colors.white, borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: const Color(0xFFE2E8F0)),
                     ),
                     child: _hours.isEmpty
                         ? const Padding(
@@ -434,8 +463,9 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
                     Container(
                       padding: const EdgeInsets.all(24),
                       decoration: BoxDecoration(
-                        color: Colors.white, borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: const Color(0xFFE2E8F0)),
                       ),
                       child: const Center(child: Text('No services yet', style: TextStyle(color: Color(0xFF94A3B8)))),
                     )
@@ -447,7 +477,8 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
                         margin: const EdgeInsets.only(bottom: 8),
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
-                          color: Colors.white, borderRadius: BorderRadius.circular(14),
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(14),
                           border: Border.all(color: s['is_active'] == true ? const Color(0xFFE2E8F0) : const Color(0xFFFEE2E2)),
                         ),
                         child: Row(children: [
@@ -464,9 +495,9 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
                             Text(s['service_name'] ?? '', style: const TextStyle(fontWeight: FontWeight.bold)),
                             Row(children: [
                               if (s['estimated_duration_minutes'] != null)
-                                Text('~${s['estimated_duration_minutes']} min', style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                                Text('~${s['estimated_duration_minutes']} min', style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8))),
                               if (s['estimated_duration_minutes'] != null)
-                                const Text(' • ', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                                const Text(' • ', style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8))),
                               Text('${s['reward_points'] ?? 10} pts', style: const TextStyle(fontSize: 11, color: Color(0xFF0D9488), fontWeight: FontWeight.bold)),
                             ]),
                           ])),
@@ -490,7 +521,7 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
                                   title: const Text('Delete Service'),
                                   content: Text('Are you sure you want to permanently remove "${s['service_name']}"?'),
                                   actions: [
-                                    TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel', style: TextStyle(color: Color(0xFF64748B)))),
+                                    TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel', style: TextStyle(color: Color(0xFF94A3B8)))),
                                     TextButton(
                                       onPressed: () => Navigator.pop(c, true),
                                       child: const Text('Delete', style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),

@@ -102,10 +102,12 @@ class _LoginScreenState extends State<LoginScreen> {
       _errorMessage = null;
     });
 
+    Map<String, dynamic>? result;
     try {
-      final result = await _authService.signInWithGoogle(role: role);
+      result = await _authService.signInWithGoogle(role: role);
 
       if (!mounted) return;
+      if (result['status'] == 'redirecting') return;
 
       if (result['status'] == 'success') {
         final isNewUser = result['isNewUser'] == true;
@@ -129,14 +131,14 @@ class _LoginScreenState extends State<LoginScreen> {
           }
         }
       } else {
-        setState(() => _errorMessage = result['message'] ?? 'Google Sign-In failed');
+        setState(() => _errorMessage = result?['message'] ?? 'Google Sign-In failed');
       }
     } catch (e) {
       if (mounted) {
         setState(() => _errorMessage = 'An unexpected error occurred: $e');
       }
     } finally {
-      if (mounted) {
+      if (mounted && result?['status'] != 'redirecting') {
         setState(() => _isLoading = false);
       }
     }

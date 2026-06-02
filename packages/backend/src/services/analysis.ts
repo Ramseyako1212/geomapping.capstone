@@ -7,94 +7,124 @@ import { getSentimentLexicon, getDescriptiveLexicon } from '../utils/csv-loader'
 const vader = require('vader-sentiment');
 
 // ── Output Interface ─────────────────────────────────────────────────────────
-// Kept identical so feedbacks.ts needs no changes.
 
 export interface AnalysisOutput {
-  sentiment_score: number;                                   // normalized [-1, +1]
+  sentiment_score: number;
   sentiment_category: 'very_negative' | 'negative' | 'neutral' | 'positive' | 'very_positive';
-  extracted_keywords: string[];                              // words found in either lexicon
-  complaint_categories: string[];                            // negative matched words
-  compliment_categories: string[];                           // positive matched words
-  detected_themes: Record<string, number>;                  // category → hit count
-  complaint_themes: Record<string, number>;                 // category → negative hit count
-  compliment_themes: Record<string, number>;                // category → positive hit count
+  extracted_keywords: string[];
+  complaint_categories: string[];
+  compliment_categories: string[];
+  detected_themes: Record<string, number>;
+  complaint_themes: Record<string, number>;
+  compliment_themes: Record<string, number>;
 }
+
+/**
+ * English tokens that VADER misreads when they appear in Hiligaynon/Tagalog sentences.
+ * Only stripped from VADER input when the CSV lexicon matched local-language words.
+ */
+const VADER_FALSE_POSITIVE_WHEN_LOCAL = new Set([
+  'nag', // aspect marker (e.g. "nag tinlo") vs English "nag/nagging"
+  'negra', // local color/descriptor vs English slur lexicon entry in longer phrases
+  'nagging',
+  'nagged',
+]);
 
 // ── Tokenizer ────────────────────────────────────────────────────────────────
 
-/**
- * Splits feedback text into clean lowercase tokens.
- * Handles English, Filipino, and Hiligaynon text (preserves letters and spaces).
- */
 function tokenize(text: string): string[] {
   return text
     .toLowerCase()
-    .replace(/[^a-z\u00C0-\u024F\s]/g, ' ') // keep letters + accented chars
+    .replace(/[^a-z\u00C0-\u024F\s]/g, ' ')
     .split(/\s+/)
     .filter(w => w.length > 0);
 }
 
-/**
- * Also extract 2-word phrases (bigrams) from the token list to match
- * multi-word lexicon entries like "nami gid", "dili maayo", "ok lang", etc.
- */
 function buildNgrams(tokens: string[]): string[] {
   const unigrams = [...tokens];
   const bigrams: string[] = [];
   for (let i = 0; i < tokens.length - 1; i++) {
     bigrams.push(`${tokens[i]} ${tokens[i + 1]}`);
   }
-  return [...bigrams, ...unigrams]; // bigrams first for priority matching
+  return [...bigrams, ...unigrams];
 }
 
-// ── Main Analysis Service ─────────────────────────────────────────────────────
+function runVader(text: string): number {
+  return vader.SentimentIntensityAnalyzer.polarity_scores(text).compound as number;
+}
+
+/** Re-score with Hiligaynon/Tagalog false-positive tokens removed for VADER only. */
+function vaderWithLocalScrub(originalText: string, tokens: string[]): number {
+  const scrubbed = tokens.filter((t) => !VADER_FALSE_POSITIVE_WHEN_LOCAL.has(t)).join(' ').trim();
+  if (!scrubbed) return 0;
+  return runVader(scrubbed);
+}
+
+function emojiRatingToPrior(emojiRating: string | null | undefined): number | null {
+  if (!emojiRating) return null;
+  const map: Record<string, number> = {
+    Excellent: 0.85,
+    Good: 0.5,
+    Neutral: 0,
+    Poor: -0.5,
+    'Very Poor': -0.85,
+  };
+  const prior = map[emojiRating.trim()];
+  return prior === undefined ? null : prior;
+}
+
+function applyEmojiBlend(
+  textScore: number,
+  emojiPrior: number,
+  emojiLabel: string | null | undefined
+): number {
+  const textPositive = textScore > 0.05;
+  const textNegative = textScore < -0.05;
+  const emojiPositive = emojiPrior > 0;
+  const emojiNegative = emojiPrior < 0;
+
+  let wEmoji = 0.32;
+  if (emojiPositive && textNegative) {
+    // Customer picked happy emoji but English-centric text scored negative — trust emoji more
+    wEmoji = 0.78;
+  } else if (emojiNegative && textPositive) {
+    wEmoji = 0.65;
+  } else if (Math.abs(textScore - emojiPrior) > 0.4) {
+    wEmoji = 0.55;
+  }
+
+  let blended = (1 - wEmoji) * textScore + wEmoji * emojiPrior;
+
+  // Hard floors: Excellent/Good emoji should not classify as negative after blend
+  const label = emojiLabel?.trim();
+  if (label === 'Excellent' && blended < 0.08) blended = 0.35;
+  if (label === 'Good' && blended < -0.02) blended = 0.12;
+  if (label === 'Very Poor' && blended > -0.08) blended = -0.35;
+  if (label === 'Poor' && blended > 0.02) blended = -0.12;
+
+  return Math.max(-1, Math.min(1, blended));
+}
 
 export class AnalysisService {
   /**
-   * Hybrid Sentiment Analysis: VADER + CSV Lexicon Boost
+   * Hybrid Sentiment Analysis: VADER + CSV Lexicon + optional emoji prior
    *
-   * Architecture (matches capstone module spec):
-   * ┌───────────────────────────────────┐
-   * │  STEP 1: VADER Sentiment (English)│  ← vader-sentiment npm package
-   * │  Returns compound score [-1, +1]  │     7,500+ English word lexicon
-   * └───────────────┬───────────────────┘
-   *                 │
-   *                 ▼
-   * ┌───────────────────────────────────┐
-   * │  STEP 2: CSV Lexicon Boost        │  ← sentiment_lexicon.csv
-   * │  (Hiligaynon / Tagalog / English) │     Adds local language scores
-   * └───────────────┬───────────────────┘
-   *                 │
-   *                 ▼
-   * ┌───────────────────────────────────┐
-   * │  STEP 3: Descriptive Analysis     │  ← descriptive_lexicon.csv
-   * │  Themes, Keywords, Complaints     │     Categories: Quality, Speed, etc.
-   * └───────────────────────────────────┘
-   *
-   * Final Score = weighted blend of VADER + CSV
-   * - If only English words present → VADER dominates (weight 0.7)
-   * - If local language words found → CSV boost increases (weight up to 0.5)
+   * STEP 1 — VADER (English), with local false-positive scrub when CSV matches exist
+   * STEP 2 — sentiment_lexicon.csv (Hiligaynon / Tagalog / English phrases)
+   * STEP 3 — descriptive_lexicon.csv (themes: Service Quality, Speed, …)
+   * STEP 4 — Blend customer emoji when it disagrees with text (code-switched reviews)
    */
-  static analyzeFeedback(text: string): AnalysisOutput {
+  static analyzeFeedback(
+    text: string,
+    opts?: { emojiRating?: string | null }
+  ): AnalysisOutput {
     const sentimentLex = getSentimentLexicon();
     const descriptiveLex = getDescriptiveLexicon();
 
     const tokens = tokenize(text);
     const ngrams = buildNgrams(tokens);
 
-    // ══════════════════════════════════════════════════════════════════════════
-    //  STEP 1: VADER Sentiment Analysis (English)
-    //  Uses the configured VADER-based sentiment setup as per module spec.
-    // ══════════════════════════════════════════════════════════════════════════
-
-    const vaderResult = vader.SentimentIntensityAnalyzer.polarity_scores(text);
-    const vaderCompound: number = vaderResult.compound; // [-1, +1]
-
-    // ══════════════════════════════════════════════════════════════════════════
-    //  STEP 2: CSV Lexicon Boost (Hiligaynon / Tagalog / English)
-    //  Scores local language words that VADER cannot understand.
-    // ══════════════════════════════════════════════════════════════════════════
-
+    // ── STEP 2 first (needed to know if we should scrub VADER) ───────────────
     let csvRawScore = 0;
     let csvMatchCount = 0;
     const positiveWords: string[] = [];
@@ -113,49 +143,49 @@ export class AnalysisService {
       }
     }
 
-    // Normalize CSV score to [-1, +1]
     const tokenCount = Math.max(1, tokens.length);
     const csvNormalized = Math.max(-1, Math.min(1, csvRawScore / tokenCount));
 
-    // ══════════════════════════════════════════════════════════════════════════
-    //  BLENDING: Weighted combination of VADER + CSV
-    //
-    //  - If CSV found local language matches → give CSV more weight
-    //  - If no CSV matches → trust VADER fully (it handles English well)
-    //  - This ensures VADER handles English reviews accurately while
-    //    CSV fills in the gap for Hiligaynon/Tagalog words.
-    // ══════════════════════════════════════════════════════════════════════════
+    // ── STEP 1: VADER ────────────────────────────────────────────────────────
+    const vaderRaw = runVader(text);
+    const vaderCompound =
+      csvMatchCount > 0 ? vaderWithLocalScrub(text, tokens) : vaderRaw;
 
+    // ── Blend VADER + CSV ────────────────────────────────────────────────────
     let finalScore: number;
 
     if (csvMatchCount === 0) {
-      // Pure English review — VADER only
       finalScore = vaderCompound;
-    } else if (vaderCompound === 0) {
-      // VADER found nothing (pure local language review) — CSV only
+    } else if (Math.abs(vaderCompound) < 0.01) {
       finalScore = csvNormalized;
     } else {
-      // Mixed language — adaptive blending
-      // The more local language words found, the more we trust CSV
-      // csvRatio: what % of tokens matched our local lexicon
       const csvRatio = Math.min(1, csvMatchCount / tokenCount);
-      // When csvRatio is high (many local words), CSV weight increases up to 0.7
-      // When csvRatio is low (few local words), VADER weight stays dominant
-      const csvWeight = 0.3 + (csvRatio * 0.4); // ranges from 0.3 to 0.7
-      const vaderWeight = 1.0 - csvWeight;
-      finalScore = (vaderCompound * vaderWeight) + (csvNormalized * csvWeight);
+      const csvWeight = 0.35 + csvRatio * 0.45; // 0.35 – 0.80
+      const vaderWeight = 1 - csvWeight;
+      finalScore = vaderCompound * vaderWeight + csvNormalized * csvWeight;
+
+      // Local praise + VADER false negative → do not let English noise win
+      if (csvNormalized > 0.12 && vaderCompound < -0.08 && csvRawScore >= 2) {
+        finalScore = Math.max(finalScore, csvNormalized * 0.9);
+      }
     }
 
-    // Clamp to [-1, +1]
     finalScore = Math.max(-1, Math.min(1, finalScore));
 
-    const sentimentCategory = this.classifySentiment(finalScore, csvRawScore, vaderCompound);
+    // ── STEP 4: Emoji prior ────────────────────────────────────────────────────
+    const emojiPrior = emojiRatingToPrior(opts?.emojiRating);
+    if (emojiPrior !== null && emojiPrior !== 0) {
+      finalScore = applyEmojiBlend(finalScore, emojiPrior, opts?.emojiRating);
+    }
 
-    // ══════════════════════════════════════════════════════════════════════════
-    //  STEP 3: Descriptive Analysis (Theme Detection)
-    //  Matches words to categories: Service Quality, Speed, Staff, etc.
-    // ══════════════════════════════════════════════════════════════════════════
+    const sentimentCategory = this.classifySentiment(
+      finalScore,
+      csvRawScore,
+      vaderCompound,
+      opts?.emojiRating
+    );
 
+    // ── STEP 3: Themes ─────────────────────────────────────────────────────────
     const detectedThemes: Record<string, number> = {};
     const descriptiveMatched: string[] = [];
 
@@ -167,23 +197,20 @@ export class AnalysisService {
       }
     }
 
-    // Merge all keywords (sentiment + descriptive)
     const allKeywords = [...new Set([...matchedKeywords, ...descriptiveMatched])];
 
-    // ── Debug Logging ────────────────────────────────────────────────────────
     console.log(
       `[analysis] text="${text.substring(0, 60)}…"`,
-      `| VADER=${vaderCompound.toFixed(3)}`,
+      `| VADER=${vaderRaw.toFixed(3)} scrubbed=${vaderCompound.toFixed(3)}`,
       `| CSV=${csvNormalized.toFixed(3)} (${csvMatchCount} matches)`,
+      `| emoji=${opts?.emojiRating ?? '—'}`,
       `| FINAL=${finalScore.toFixed(3)}`,
-      `| category=${sentimentCategory}`,
-      `| themes=${JSON.stringify(detectedThemes)}`
+      `| category=${sentimentCategory}`
     );
 
     const complaintThemes: Record<string, number> = {};
     const complimentThemes: Record<string, number> = {};
 
-    // Map keywords to themes for sentiment-specific grouping
     for (const word of negativeWords) {
       if (descriptiveLex.has(word)) {
         const cat = descriptiveLex.get(word)!;
@@ -214,32 +241,37 @@ export class AnalysisService {
     };
   }
 
-  // ── Classifier ─────────────────────────────────────────────────────────────
+  /** Sentiment from emoji only (no review text). */
+  static analyzeFromEmoji(emojiRating: string): AnalysisOutput {
+    const prior = emojiRatingToPrior(emojiRating) ?? 0;
+    const category = this.classifySentiment(prior, 0, 0, emojiRating);
+    return {
+      sentiment_score: parseFloat(prior.toFixed(4)),
+      sentiment_category: category,
+      extracted_keywords: [],
+      complaint_categories: [],
+      compliment_categories: [],
+      detected_themes: {},
+      complaint_themes: {},
+      compliment_themes: {},
+    };
+  }
 
-  /**
-   * Maps the final blended score to a sentiment category.
-   *
-   * Uses VADER compound score as a tiebreaker when the blended score
-   * is near the neutral zone.
-   *
-   * Thresholds (final score):
-   *   ≥  0.35  → very_positive
-   *   ≥  0.05  → positive       (VADER standard threshold)
-   *   > -0.05  → neutral        (VADER standard threshold)
-   *   > -0.35  → negative
-   *   ≤ -0.35  → very_negative
-   */
   private static classifySentiment(
     finalScore: number,
     csvRawScore: number,
-    vaderCompound: number
+    vaderCompound: number,
+    emojiRating?: string | null
   ): AnalysisOutput['sentiment_category'] {
     if (finalScore >= 0.35) return 'very_positive';
     if (finalScore >= 0.05) return 'positive';
     if (finalScore <= -0.35) return 'very_negative';
     if (finalScore <= -0.05) return 'negative';
 
-    // Near-neutral zone (-0.05 to +0.05): use tiebreakers
+    const emoji = emojiRating?.trim();
+    if (emoji === 'Excellent' || emoji === 'Good') return 'positive';
+    if (emoji === 'Very Poor' || emoji === 'Poor') return 'negative';
+
     if (vaderCompound > 0.05) return 'positive';
     if (vaderCompound < -0.05) return 'negative';
     if (csvRawScore > 0) return 'positive';

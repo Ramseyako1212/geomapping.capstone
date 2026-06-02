@@ -3,6 +3,13 @@
 import { useState } from "react";
 import { Bell, ShieldAlert, Send, Activity, CheckCircle2, Megaphone, Gift, Zap, Sparkles } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
+import DashboardSelect from "@/components/DashboardSelect";
+
+const AUDIENCE_OPTIONS = [
+  { value: "all", label: "ALL NODES (Owners & Customers)" },
+  { value: "owners", label: "VERIFIED OWNERS ONLY" },
+  { value: "customers", label: "CUSTOMERS ONLY" },
+];
 
 export default function AnnouncementsPage() {
   const { token } = useAuth();
@@ -57,30 +64,30 @@ export default function AnnouncementsPage() {
   };
 
   return (
-    <div className="p-10 space-y-12 animate-in fade-in duration-500 relative">
+    <div className="dashboard-page animate-in fade-in duration-500 relative">
       
       {/* Header */}
-      <div className="flex items-end justify-between border-b border-white/5 pb-8">
+      <div className="flex items-end justify-between dashboard-page-header">
         <div className="space-y-2">
           <div className="flex items-center gap-3 text-teal-400">
             <Bell size={16} className="animate-pulse" />
             <span className="text-[10px] font-black tracking-[0.4em] uppercase">Global Dispatch System</span>
           </div>
-          <h1 className="text-5xl font-black italic tracking-tighter uppercase leading-none">Post Announcement</h1>
+          <h1 className="dashboard-title">Post Announcement</h1>
           <p className="text-white/40 text-xs font-bold tracking-widest uppercase">Negros Regional Fleet Broadcast</p>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
         
         {/* Left Column: Form */}
         <div className="glass-card relative overflow-hidden group">
-          <div className="absolute top-0 right-0 p-8 opacity-5 transition-transform duration-1000 group-hover:scale-110">
+          <div className="absolute top-0 right-0 p-5 opacity-5 transition-transform duration-1000 group-hover:scale-110">
             <Bell className="w-32 h-32" />
           </div>
           
-          <div className="relative z-10 p-8">
-            <div className="flex items-center gap-4 mb-8 border-b border-white/5 pb-6">
+          <div className="relative z-10 dashboard-card">
+            <div className="flex items-center gap-4 mb-5 border-b border-white/5 pb-4">
               <div className="w-12 h-12 rounded-xl bg-teal-500/20 flex items-center justify-center border border-teal-500/30">
                 <Send className="w-6 h-6 text-teal-400" />
               </div>
@@ -92,7 +99,7 @@ export default function AnnouncementsPage() {
 
             <form onSubmit={handlePublish} className="space-y-6">
               
-              <div className="space-y-3 mb-8">
+              <div className="space-y-3 mb-4">
                 <label className="text-[10px] font-black text-white/40 uppercase tracking-[0.2em] px-1">Quick Broadcast Presets</label>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                   {[
@@ -147,19 +154,14 @@ export default function AnnouncementsPage() {
 
               <div className="space-y-2">
                 <label className="text-[10px] font-black text-white/40 uppercase tracking-[0.2em] px-1">Target Audience</label>
-                <div className="relative">
-                  <select 
-                    value={audience}
-                    onChange={(e) => setAudience(e.target.value)}
-                    className="w-full px-5 py-4 bg-[#0a1118] border border-white/10 rounded-2xl text-sm font-bold text-white focus:outline-none focus:ring-2 focus:ring-teal-500/50 transition-all appearance-none cursor-pointer"
-                    disabled={isSubmitting}
-                  >
-                    <option value="all">ALL NODES (Owners & Customers)</option>
-                    <option value="owners">VERIFIED OWNERS ONLY</option>
-                    <option value="customers">CUSTOMERS ONLY</option>
-                  </select>
-                  <div className="absolute right-5 top-1/2 -translate-y-1/2 pointer-events-none text-white/40">▼</div>
-                </div>
+                <DashboardSelect
+                  value={audience}
+                  onChange={setAudience}
+                  options={AUDIENCE_OPTIONS}
+                  size="lg"
+                  disabled={isSubmitting}
+                  aria-label="Target audience"
+                />
               </div>
 
               {statusMessage && (
@@ -195,9 +197,9 @@ export default function AnnouncementsPage() {
         </div>
 
         {/* Right Column: Status / Emergency */}
-        <div className="space-y-6 flex flex-col">
+        <div className="space-y-4 flex flex-col">
           
-          <div className="glass-card p-8 border-l-4 border-l-red-500 relative overflow-hidden bg-gradient-to-br from-red-950/40 to-transparent">
+          <div className="glass-card dashboard-card border-l-4 border-l-red-500 relative overflow-hidden bg-gradient-to-br from-red-950/40 to-transparent">
             <div className="relative z-10">
               <div className="flex items-center gap-3 mb-4">
                 <div className="w-10 h-10 rounded-full bg-red-500/20 flex items-center justify-center animate-pulse">
@@ -215,7 +217,7 @@ export default function AnnouncementsPage() {
             <div className="absolute -top-16 -right-16 w-48 h-48 bg-red-500/10 blur-[50px] rounded-full" />
           </div>
 
-          <div className="glass-card flex-1 flex flex-col items-center justify-center text-center gap-4 p-12 border-dashed border-white/10 bg-transparent">
+          <div className="glass-card flex-1 flex flex-col items-center justify-center text-center gap-3 p-5 border-dashed border-white/10 bg-transparent">
             <div className="w-20 h-20 rounded-full bg-white/5 border border-white/10 flex items-center justify-center mb-2">
               <Bell className="w-8 h-8 text-white/20" />
             </div>

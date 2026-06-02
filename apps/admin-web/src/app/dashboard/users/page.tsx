@@ -236,36 +236,36 @@ export default function PlatformUsersPage() {
   ];
 
   return (
-    <div className="p-10 space-y-12 animate-in fade-in duration-500 relative">
+    <div className="dashboard-page animate-in fade-in duration-500 relative">
       {/* Header */}
-      <div className="flex items-end justify-between border-b border-white/5 pb-8">
+      <div className="flex items-end justify-between dashboard-page-header">
         <div className="space-y-2">
           <div className="flex items-center gap-3 text-teal-400">
             <Zap size={16} className="animate-pulse" />
             <span className="text-[10px] font-black tracking-[0.4em] uppercase">User Directory Active</span>
           </div>
-          <h1 className="text-5xl font-black italic tracking-tighter uppercase leading-none">Platform Users</h1>
+          <h1 className="dashboard-title">Platform Users</h1>
           <p className="text-white/40 text-xs font-bold tracking-widest uppercase">Global Identity & Access Management</p>
         </div>
       </div>
 
       {/* Telemetry Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-2 dashboard-grid">
         {[
           { label: "TOTAL NETWORK", value: stats.total, color: "text-white" },
           { label: "ACTIVE CUSTOMERS", value: stats.customers, color: "text-blue-400" },
           { label: "VERIFIED OWNERS", value: stats.owners, color: "text-amber-400" },
           { label: "SYSTEM ADMINS", value: stats.admins, color: "text-red-400" }
         ].map((stat, i) => (
-          <div key={i} className="glass-card p-6 border-l-4 border-l-teal-500/50">
+          <div key={i} className="glass-card dashboard-card border-l-4 border-l-teal-500/50">
             <div className="text-[10px] font-black text-white/40 tracking-[0.2em] uppercase mb-2">{stat.label}</div>
-            <div className={`text-4xl font-black tracking-tighter ${stat.color}`}>{stat.value}</div>
+            <div className={`dashboard-stat-value ${stat.color}`}>{stat.value}</div>
           </div>
         ))}
       </div>
 
       {/* Filters & Search */}
-      <div className="flex flex-col lg:flex-row gap-8 items-start">
+      <div className="flex flex-col lg:flex-row gap-3 items-start">
         <div className="flex gap-2 p-1.5 bg-white/5 rounded-[20px] border border-white/5 shrink-0 overflow-x-auto max-w-full">
           {tabs.map(tab => (
             <button
@@ -296,7 +296,7 @@ export default function PlatformUsersPage() {
       {/* Data Grid */}
       <div className="glass-card overflow-hidden">
         {isLoading ? (
-          <div className="p-24 flex flex-col items-center justify-center gap-6 opacity-40">
+          <div className="dashboard-empty opacity-40">
             <Activity className="w-12 h-12 animate-pulse text-teal-500" />
             <span className="text-[10px] font-black tracking-[0.3em] uppercase">Retrieving Identities...</span>
           </div>
@@ -305,17 +305,17 @@ export default function PlatformUsersPage() {
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-white/5 text-[10px] font-black tracking-[0.2em] text-white/30 uppercase">
-                  <th className="p-6 font-black">Identity</th>
-                  <th className="p-6 font-black">Clearance</th>
-                  <th className="p-6 font-black">Network Status</th>
-                  <th className="p-6 font-black">Join Date</th>
-                  <th className="p-6 text-right font-black">Action</th>
+                  <th className="dashboard-table-head font-black">Identity</th>
+                  <th className="dashboard-table-head font-black">Clearance</th>
+                  <th className="dashboard-table-head font-black">Network Status</th>
+                  <th className="dashboard-table-head font-black">Join Date</th>
+                  <th className="dashboard-table-head text-right font-black">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/5">
                 {filteredUsers.map(user => (
                   <tr key={user.user_id} className="hover:bg-white/5 transition-colors group">
-                    <td className="p-6">
+                    <td className="dashboard-table-cell">
                       <div className="flex items-center gap-4">
                         <div className="w-10 h-10 rounded-xl bg-teal-500/20 flex items-center justify-center text-teal-400 font-black shadow-inner border border-teal-500/30">
                           {user.full_name.charAt(0).toUpperCase()}
@@ -326,7 +326,7 @@ export default function PlatformUsersPage() {
                         </div>
                       </div>
                     </td>
-                    <td className="p-6">
+                    <td className="dashboard-table-cell">
                       <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[9px] font-black uppercase tracking-widest ${
                         user.role === 'admin' ? 'bg-red-500/20 text-red-400' :
                         user.role === 'owner' ? 'bg-amber-500/20 text-amber-400' :
@@ -337,7 +337,7 @@ export default function PlatformUsersPage() {
                         {user.role}
                       </span>
                     </td>
-                    <td className="p-6">
+                    <td className="dashboard-table-cell">
                       <label className="flex items-center gap-3 cursor-pointer group/toggle">
                         <div className={`w-10 h-5 rounded-full p-1 transition-all ${user.is_active ? 'bg-green-500/50 border border-green-500/50' : 'bg-red-500/20 border border-red-500/30'}`}>
                           <div className={`w-3 h-3 rounded-full bg-white shadow-sm transition-all ${user.is_active ? 'translate-x-5' : 'translate-x-0'}`} />
@@ -352,12 +352,12 @@ export default function PlatformUsersPage() {
                         </span>
                       </label>
                     </td>
-                    <td className="p-6">
+                    <td className="dashboard-table-cell">
                       <div className="text-[11px] font-bold text-white/60">
                         {new Date(user.created_at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}
                       </div>
                     </td>
-                    <td className="p-6 text-right">
+                    <td className="dashboard-table-cell text-right">
                       <button 
                         onClick={() => openDetails(user)}
                         className="px-4 py-2 bg-white/5 hover:bg-white text-white/50 hover:text-teal-900 rounded-xl text-[10px] font-black tracking-widest uppercase transition-all"
@@ -385,7 +385,7 @@ export default function PlatformUsersPage() {
           <div className="relative glass-card w-full md:w-[560px] overflow-hidden animate-in slide-in-from-right duration-300 flex flex-col md:rounded-l-3xl border-r-0">
 
             {/* Drawer Header */}
-            <div className="p-8 border-b border-white/5 flex items-start justify-between bg-white/5">
+            <div className="p-5 border-b border-white/5 flex items-start justify-between bg-white/5">
               <div className="flex items-center gap-4">
                 <div className="w-16 h-16 rounded-2xl bg-teal-500 flex items-center justify-center text-white font-black text-2xl shadow-xl shadow-teal-500/20">
                   {selectedUser.full_name.charAt(0).toUpperCase()}
@@ -407,7 +407,7 @@ export default function PlatformUsersPage() {
             </div>
 
             {/* Drawer Body */}
-            <div className="p-8 space-y-8 overflow-y-auto flex-1">
+            <div className="p-5 space-y-5 overflow-y-auto flex-1">
               {detailLoading && (
                 <div className="flex flex-col items-center justify-center gap-4 py-20 opacity-50">
                   <Activity className="w-10 h-10 animate-pulse text-teal-500" />
@@ -633,7 +633,7 @@ function RewardStat({ label, value, accent = 'text-white' }: { label: string; va
 
 function EmptyHint({ icon: Icon, text }: { icon: any; text: string }) {
   return (
-    <div className="glass-card p-6 border-dashed border-white/10 bg-transparent flex flex-col items-center justify-center gap-2 text-white/40">
+    <div className="glass-card dashboard-card border-dashed border-white/10 bg-transparent flex flex-col items-center justify-center gap-2 text-white/40">
       <Icon size={20} />
       <span className="text-[10px] font-black tracking-widest uppercase">{text}</span>
     </div>
@@ -896,7 +896,7 @@ function DocumentThumb({ label, url }: { label: string; url: string }) {
 
       {open && (
         <div
-          className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-sm flex items-center justify-center p-6"
+          className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-sm flex items-center justify-center p-5"
           onClick={() => setOpen(false)}
           role="dialog"
           aria-modal="true"
@@ -946,7 +946,7 @@ function DocumentThumb({ label, url }: { label: string; url: string }) {
                   className="w-full h-[80vh] bg-white"
                 />
               ) : (
-                <div className="flex flex-col items-center gap-3 p-10 text-white/60">
+                <div className="flex flex-col items-center gap-3 p-6 text-white/60">
                   <FileBadge size={36} />
                   <div className="text-sm font-bold">Preview not available</div>
                   <div className="text-[11px] text-white/40">Use "Open original" to download the file.</div>

@@ -30,14 +30,53 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    const savedToken = localStorage.getItem('admin_token');
-    const savedUser = localStorage.getItem('admin_user');
+    const validateSession = async () => {
+      const savedToken = localStorage.getItem('admin_token');
+      const savedUser = localStorage.getItem('admin_user');
 
-    if (savedToken && savedUser) {
-      setToken(savedToken);
-      setUser(JSON.parse(savedUser));
-    }
-    setIsLoading(false);
+      if (!savedToken || !savedUser) {
+        setIsLoading(false);
+        return;
+      }
+
+      try {
+        const res = await fetch(`${API_URL}/auth/me`, {
+          headers: { Authorization: `Bearer ${savedToken}` },
+        });
+        if (!res.ok) {
+          localStorage.removeItem('admin_token');
+          localStorage.removeItem('admin_user');
+          setIsLoading(false);
+          return;
+        }
+        const data = await res.json();
+        if (data.user?.role !== 'admin') {
+          localStorage.removeItem('admin_token');
+          localStorage.removeItem('admin_user');
+          setIsLoading(false);
+          return;
+        }
+        const profileName =
+          typeof data.profile?.full_name === 'string' && data.profile.full_name.trim()
+            ? data.profile.full_name.trim()
+            : null;
+        const userData: User = {
+          user_id: data.user.user_id,
+          email: data.user.email,
+          role: 'admin',
+          full_name: profileName || JSON.parse(savedUser).full_name || 'Admin',
+          avatar: (profileName || data.user.email || 'A')[0].toUpperCase(),
+        };
+        setToken(savedToken);
+        setUser(userData);
+        localStorage.setItem('admin_user', JSON.stringify(userData));
+      } catch {
+        setToken(savedToken);
+        setUser(JSON.parse(savedUser));
+      }
+      setIsLoading(false);
+    };
+    void validateSession();
   }, []);
 
   const login = async (email: string, password: string) => {

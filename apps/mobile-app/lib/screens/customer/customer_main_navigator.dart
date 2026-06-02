@@ -4,6 +4,9 @@ import '../customer/user_dashboard_screen.dart';
 import '../customer/bookings_screen.dart';
 import '../customer/loyalty_screen.dart';
 import '../../map_screen_osm.dart';
+import '../../services/auth_service.dart';
+import '../../widgets/auth_required_sheet.dart';
+import '../../utils/responsive.dart';
 
 class CustomerMainNavigator extends StatefulWidget {
   const CustomerMainNavigator({super.key});
@@ -22,7 +25,23 @@ class _CustomerMainNavigatorState extends State<CustomerMainNavigator> {
     const UserDashboardScreen(),
   ];
 
-  void _onItemTapped(int index) {
+  Future<void> _onItemTapped(int index) async {
+    if (index > 0 && await AuthService().isGuestMode()) {
+      const titles = ['', 'Bookings', 'Loyalty points', 'Profile'];
+      const messages = [
+        '',
+        'Sign in to view and manage your car wash appointments.',
+        'Sign in to earn and redeem loyalty points at participating shops.',
+        'Sign in to manage your profile, saved shops, and account settings.',
+      ];
+      if (!mounted) return;
+      await AuthRequiredSheet.show(
+        context,
+        title: 'Sign in for ${titles[index]}',
+        message: messages[index],
+      );
+      return;
+    }
     setState(() {
       _selectedIndex = index;
     });
@@ -30,57 +49,105 @@ class _CustomerMainNavigatorState extends State<CustomerMainNavigator> {
 
   @override
   Widget build(BuildContext context) {
+    final wide = Responsive.isTablet(context) || Responsive.isDesktop(context);
+
     return Scaffold(
-      body: IndexedStack(
-        index: _selectedIndex,
-        children: _screens,
-      ),
-      bottomNavigationBar: Container(
-        decoration: BoxDecoration(
-          color: Colors.white,
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.05),
-              blurRadius: 20,
-              offset: const Offset(0, -5),
-            ),
-          ],
-        ),
-        child: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                _NavBarItem(
-                  icon: LucideIcons.compass,
-                  label: 'Explore',
-                  isActive: _selectedIndex == 0,
-                  onTap: () => _onItemTapped(0),
+      backgroundColor: const Color(0xFFF8FAFC),
+      body: Row(
+        children: [
+          if (wide)
+            NavigationRail(
+              selectedIndex: _selectedIndex,
+              onDestinationSelected: _onItemTapped,
+              labelType: NavigationRailLabelType.all,
+              backgroundColor: Colors.white,
+              indicatorColor: const Color(0xFFDDF4E6),
+              selectedIconTheme: const IconThemeData(color: Color(0xFF0D9488)),
+              unselectedIconTheme: const IconThemeData(color: Color(0xFF94A3B8)),
+              selectedLabelTextStyle: const TextStyle(
+                color: Color(0xFF0D9488),
+                fontWeight: FontWeight.w800,
+                fontSize: 11,
+              ),
+              unselectedLabelTextStyle: const TextStyle(
+                color: Color(0xFF94A3B8),
+                fontSize: 10,
+              ),
+              destinations: const [
+                NavigationRailDestination(
+                  icon: Icon(LucideIcons.compass),
+                  label: Text('Explore'),
                 ),
-                _NavBarItem(
-                  icon: LucideIcons.calendar,
-                  label: 'Bookings',
-                  isActive: _selectedIndex == 1,
-                  onTap: () => _onItemTapped(1),
+                NavigationRailDestination(
+                  icon: Icon(LucideIcons.calendar),
+                  label: Text('Bookings'),
                 ),
-                _NavBarItem(
-                  icon: LucideIcons.award,
-                  label: 'Points',
-                  isActive: _selectedIndex == 2,
-                  onTap: () => _onItemTapped(2),
+                NavigationRailDestination(
+                  icon: Icon(LucideIcons.award),
+                  label: Text('Points'),
                 ),
-                _NavBarItem(
-                  icon: LucideIcons.user,
-                  label: 'Profile',
-                  isActive: _selectedIndex == 3,
-                  onTap: () => _onItemTapped(3),
+                NavigationRailDestination(
+                  icon: Icon(LucideIcons.user),
+                  label: Text('Profile'),
                 ),
               ],
             ),
+          Expanded(
+            child: IndexedStack(
+              index: _selectedIndex,
+              children: _screens,
+            ),
           ),
-        ),
+        ],
       ),
+      bottomNavigationBar: wide
+          ? null
+          : Container(
+              decoration: BoxDecoration(
+                color: Colors.white,
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withOpacity(0.05),
+                    blurRadius: 20,
+                    offset: const Offset(0, -5),
+                  ),
+                ],
+              ),
+              child: SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      _NavBarItem(
+                        icon: LucideIcons.compass,
+                        label: 'Explore',
+                        isActive: _selectedIndex == 0,
+                        onTap: () => _onItemTapped(0),
+                      ),
+                      _NavBarItem(
+                        icon: LucideIcons.calendar,
+                        label: 'Bookings',
+                        isActive: _selectedIndex == 1,
+                        onTap: () => _onItemTapped(1),
+                      ),
+                      _NavBarItem(
+                        icon: LucideIcons.award,
+                        label: 'Points',
+                        isActive: _selectedIndex == 2,
+                        onTap: () => _onItemTapped(2),
+                      ),
+                      _NavBarItem(
+                        icon: LucideIcons.user,
+                        label: 'Profile',
+                        isActive: _selectedIndex == 3,
+                        onTap: () => _onItemTapped(3),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
     );
   }
 }

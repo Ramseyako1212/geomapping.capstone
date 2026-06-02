@@ -14,10 +14,10 @@ import {
   Bell, 
   User, 
   Zap, 
-  Droplets, 
-  Coins, 
+  Layers,
   Megaphone,
   Loader2,
+  Car,
   LayoutGrid,
   ShieldAlert,
   History
@@ -26,11 +26,11 @@ import { useAuth } from "@/contexts/AuthContext";
 
 const NAV_ITEMS = [
   { href: "/dashboard", label: "Overview", icon: Grid2x2 },
-  { href: "/dashboard/network", label: "Network", icon: MapPin, sublabel: "NODE DISTRIBUTION" },
+  { href: "/dashboard/network", label: "Fleet Map", icon: MapPin, sublabel: "LIVE LOCATIONS" },
   { href: "/dashboard/announcements", label: "Announcements", icon: Megaphone },
-  { href: "/dashboard/approvals", label: "Approvals", icon: Users },
+  { href: "/dashboard/approvals", label: "Carwash Shops", icon: Car, sublabel: "REGISTRATIONS" },
   { href: "/dashboard/users", label: "Platform Users", icon: UserCog },
-  { href: "/dashboard/infrastructure", label: "Infrastructure Hub", icon: LayoutGrid, sublabel: "AUXILIARY NODES" },
+  { href: "/dashboard/infrastructure", label: "Map Nodes", icon: Layers, sublabel: "RESTROOMS & VENDO" },
   { href: "/dashboard/settings", label: "Settings", icon: SettingsIcon },
   { href: "/dashboard/settings/maintenance", label: "Maintenance", icon: ShieldAlert, sublabel: "SYSTEM LOCKDOWN" },
   { href: "/dashboard/logs", label: "System Logs", icon: History, sublabel: "AUDIT TRAIL" },
@@ -58,6 +58,8 @@ export default function DashboardLayout({
     }
     return pathname.startsWith(path);
   };
+
+  const isFullBleedMap = pathname.startsWith("/dashboard/network");
 
   const handleLogout = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -87,14 +89,14 @@ export default function DashboardLayout({
 
       {/* Sidebar - Glassmorphism Navigation */}
       <aside className={`
-        fixed inset-y-0 left-0 z-40 w-80 glass-nav flex flex-col transition-transform duration-500 lg:static lg:translate-x-0
+        fixed inset-y-0 left-0 z-40 w-64 lg:w-72 glass-nav flex flex-col transition-transform duration-500 lg:static lg:translate-x-0
         ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full'}
       `}>
         {/* Brand Identity */}
-        <div className="p-8 mb-4">
+        <div className="p-4 mb-1">
           <div className="flex items-center gap-4 group">
-            <div className="w-14 h-14 bg-white rounded-2xl flex items-center justify-center shadow-2xl shadow-teal-500/20 group-hover:scale-105 transition-transform">
-              <Zap className="w-8 h-8 text-[#0D9488] fill-[#0D9488]" />
+            <div className="w-11 h-11 bg-white rounded-2xl flex items-center justify-center shadow-2xl shadow-teal-500/20 group-hover:scale-105 transition-transform">
+              <Zap className="w-7 h-7 text-[#0D9488] fill-[#0D9488]" />
             </div>
             <div>
               <div className="font-black text-2xl tracking-tighter italic">WASHQUEUE</div>
@@ -104,11 +106,11 @@ export default function DashboardLayout({
         </div>
 
         {/* Navigation Nexus */}
-        <div className="px-8 mb-4">
+        <div className="px-4 mb-1">
           <div className="text-[10px] text-white/30 tracking-[0.3em] font-black uppercase">Command Nexus</div>
         </div>
 
-        <nav className="flex-1 px-4 space-y-2 overflow-y-auto scrollbar-hide">
+        <nav className="flex-1 px-3 space-y-1 overflow-y-auto scrollbar-hide">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = isActive(item.href);
@@ -117,13 +119,13 @@ export default function DashboardLayout({
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex items-center gap-4 px-5 py-4 rounded-[20px] transition-all duration-300 group ${
+                className={`flex items-center gap-3 px-4 py-2 rounded-[20px] transition-all duration-300 group ${
                   active
                     ? "bg-white/10 text-white shadow-inner"
                     : "text-white/50 hover:text-white hover:bg-white/5"
                 }`}
               >
-                <div className={`w-10 h-10 rounded-xl flex items-center justify-center transition-all ${
+                <div className={`w-9 h-9 rounded-xl flex items-center justify-center transition-all ${
                   active ? "bg-teal-500 shadow-lg shadow-teal-500/40" : "bg-white/5 group-hover:bg-white/10"
                 }`}>
                   <Icon className={`w-5 h-5 ${active ? "text-white" : "text-white/70"}`} />
@@ -143,12 +145,12 @@ export default function DashboardLayout({
         </nav>
 
         {/* User Intelligence Section */}
-        <div className="p-6 mt-auto border-t border-white/5 bg-black/20">
+        <div className="p-3 mt-auto border-t border-white/5 bg-black/20">
           <button 
             onClick={handleLogout}
-            className="flex items-center gap-4 px-5 py-4 text-white/40 hover:text-red-400 hover:bg-red-500/10 rounded-2xl transition-all w-full text-left group"
+            className="flex items-center gap-3 px-4 py-2.5 text-white/40 hover:text-red-400 hover:bg-red-500/10 rounded-2xl transition-all w-full text-left group"
           >
-            <div className="w-10 h-10 rounded-xl bg-white/5 flex items-center justify-center group-hover:bg-red-500/20 group-hover:text-red-400 transition-colors">
+            <div className="w-9 h-9 rounded-xl bg-white/5 flex items-center justify-center group-hover:bg-red-500/20 group-hover:text-red-400 transition-colors">
               <LogOut className="w-5 h-5" />
             </div>
             <span className="font-bold text-sm tracking-widest uppercase">Terminate</span>
@@ -167,14 +169,14 @@ export default function DashboardLayout({
       {/* Main Execution Area */}
       <div className="flex-1 flex flex-col overflow-hidden">
         {/* High-Level Header */}
-        <header className="px-6 md:px-10 py-6 flex items-center justify-between border-b border-white/5 bg-black/10 backdrop-blur-md z-10">
+        <header className="px-4 md:px-6 py-3 flex items-center justify-between border-b border-white/5 bg-black/10 backdrop-blur-md z-10">
           <div className="flex-1 max-w-xl hidden md:block">
             <div className="relative group">
               <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-white/30 group-focus-within:text-teal-400 transition-colors" />
               <input
                 type="text"
-                placeholder="Synchronize search across network..."
-                className="w-full pl-12 pr-6 py-3 bg-white/5 border border-white/5 rounded-2xl focus:outline-none focus:ring-2 focus:ring-teal-500/50 focus:bg-white/10 text-sm transition-all placeholder:text-white/20"
+                placeholder="Search shops and map locations…"
+                className="w-full pl-12 pr-6 py-2.5 bg-white/5 border border-white/5 rounded-2xl focus:outline-none focus:ring-2 focus:ring-teal-500/50 focus:bg-white/10 text-sm transition-all placeholder:text-white/20"
               />
             </div>
           </div>
@@ -186,7 +188,7 @@ export default function DashboardLayout({
             <div className="font-black text-lg italic tracking-tighter">WASHQUEUE</div>
           </div>
 
-          <div className="flex items-center gap-6">
+          <div className="flex items-center gap-4">
             <button className="relative w-12 h-12 bg-white/5 rounded-2xl flex items-center justify-center hover:bg-white/10 transition-colors group">
               <Bell className="w-5 h-5 text-white/40 group-hover:text-white" />
               <div className="absolute top-3 right-3 w-2 h-2 bg-teal-500 rounded-full shadow-lg shadow-teal-500/50" />
@@ -206,8 +208,14 @@ export default function DashboardLayout({
           </div>
         </header>
 
-        {/* Dynamic Canvas */}
-        <main className="flex-1 overflow-auto bg-transparent animate-in">
+        {/* Dynamic Canvas — network map fills remaining height without scroll gap */}
+        <main
+          className={`flex-1 min-h-0 bg-transparent animate-in ${
+            isFullBleedMap
+              ? "flex flex-col overflow-hidden"
+              : "overflow-auto"
+          }`}
+        >
           {children}
         </main>
       </div>

@@ -92,3 +92,16 @@ export const BookingSchema = z.object({
       .refine((n) => n % 10 === 0, { message: 'points_to_redeem must be a multiple of 10' })
   ).optional().default(0),
 });
+
+// ── Feedback Schemas ──
+
+export const AddShopGalleryPhotoSchema = z.object({
+  photo_url: z.string().url('Must be a valid image URL'),
+});
+
+export const SubmitFeedbackSchema = z.object({
+  service_record_id: z.string().min(1, 'service_record_id is required'),
+  shop_id: z.string().uuid('Invalid shop_id'),
+  emoji_rating: z.enum(['Very Poor', 'Poor', 'Neutral', 'Good', 'Excellent']),
+  review_text: z.string().max(2000).optional().nullable(),
+});

@@ -1,7 +1,5 @@
 import { Router, Request, Response } from 'express';
 import supabase from '../config/supabase';
-import { authMiddleware } from '../middleware/auth';
-
 const router = Router();
 
 /**
@@ -279,6 +277,135 @@ router.get('/shops/:shop_id/hours', async (req: Request, res: Response) => {
   } catch (error: any) {
     console.error('Fetch shop hours error:', error);
     res.status(500).json({ error: error.message || 'Failed to fetch operating hours' });
+  }
+});
+
+async function shopExistsOnMap(shopId: string): Promise<boolean> {
+  const { data: shop } = await supabase
+    .from('shop_profiles')
+    .select('shop_id, business_id, shop_photo_url')
+    .eq('shop_id', shopId)
+    .maybeSingle();
+  if (!shop) return false;
+
+  const { data: approved } = await supabase
+    .from('approved_business_records')
+    .select('business_id')
+    .eq('business_id', shop.business_id)
+    .maybeSingle();
+
+  return !!approved;
+}
+
+/**
+ * GET /api/maps/shops/:shop_id/photos
+ * Gallery for map carousel: owner primary photo + owner-uploaded gallery images.
+ */
+router.get('/shops/:shop_id/photos', async (req: Request, res: Response) => {
+  try {
+    const shopId = String(req.params.shop_id);
+
+    const { data: shop, error: shopErr } = await supabase
+      .from('shop_profiles')
+      .select('shop_id, shop_photo_url')
+      .eq('shop_id', shopId)
+      .maybeSingle();
+
+    if (shopErr) throw shopErr;
+    if (!shop) return res.status(404).json({ error: 'Shop not found' });
+
+    const { data: gallery, error: galErr } = await supabase
+      .from('shop_gallery_photos')
+      .select('photo_id, photo_url, created_at, customer_id')
+      .eq('shop_id', shopId)
+      .order('created_at', { ascending: false });
+
+    if (galErr) throw galErr;
+
+    const urls: string[] = [];
+    const seen = new Set<string>();
+
+    const addUrl = (url: string | null | undefined) => {
+      if (!url || seen.has(url)) return;
+      seen.add(url);
+      urls.push(url);
+    };
+
+    addUrl(shop.shop_photo_url);
+    for (const row of gallery || []) {
+      addUrl(row.photo_url);
+    }
+
+    res.json({
+      success: true,
+      photos: urls.map((url, index) => ({
+        photo_id: index === 0 && shop.shop_photo_url === url ? 'primary' : null,
+        photo_url: url,
+      })),
+      gallery_count: (gallery || []).length,
+    });
+  } catch (error: any) {
+    console.error('Fetch shop photos error:', error);
+    res.status(500).json({ error: error.message || 'Failed to fetch shop photos' });
+  }
+});
+
+/**
+ * GET /api/maps/route?from=lng,lat&to=lng,lat
+ * Server-side OSRM proxy — browsers cannot call router.project-osrm.org (CORS).
+ */
+router.get('/route', async (req: Request, res: Response) => {
+  try {
+    const fromRaw = String(req.query.from ?? '');
+    const toRaw = String(req.query.to ?? '');
+    const parsePair = (raw: string): [number, number] | null => {
+      const parts = raw.split(',').map((s) => Number(s.trim()));
+      if (parts.length !== 2 || !parts.every((n) => Number.isFinite(n))) return null;
+      const [lng, lat] = parts;
+      if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+      return [lng, lat];
+    };
+    const from = parsePair(fromRaw);
+    const to = parsePair(toRaw);
+    if (!from || !to) {
+      return res.status(400).json({ error: 'from and to are required as lng,lat' });
+    }
+
+    const osrmUrl =
+      `https://router.project-osrm.org/route/v1/driving/` +
+      `${from[0]},${from[1]};${to[0]},${to[1]}?overview=full&geometries=geojson`;
+
+    const osrmRes = await fetch(osrmUrl, {
+      headers: { 'User-Agent': 'WashQueue/1.0 (capstone-backend)' },
+    });
+    if (!osrmRes.ok) {
+      return res.status(502).json({ error: 'Routing service unavailable' });
+    }
+
+    const data = (await osrmRes.json()) as {
+      routes?: Array<{
+        distance?: number;
+        duration?: number;
+        geometry?: { coordinates?: Array<[number, number]> };
+      }>;
+    };
+
+    const route = data.routes?.[0];
+    const coordinates = route?.geometry?.coordinates;
+    if (!route || !coordinates?.length) {
+      return res.status(404).json({ error: 'No route found' });
+    }
+
+    return res.json({
+      success: true,
+      coordinates,
+      distance: route.distance ?? 0,
+      duration: route.duration ?? 0,
+    });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to fetch route';
+    console.error('Maps route proxy error:', error);
+    return res.status(500).json({ error: message });
   }
 });
 

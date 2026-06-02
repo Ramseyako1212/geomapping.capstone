@@ -1,6 +1,7 @@
 'use client';
 
 import { createContext, useContext, useState, ReactNode, useEffect } from 'react';
+import { syncSessionCookies, clearSessionCookies } from '@/lib/session-cookies';
 
 interface User {
   // Users table fields (unified authentication)
@@ -112,6 +113,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (savedToken) {
         setToken(savedToken);
 
+        try {
+          const profileRes = await fetch(`${API_URL}/auth/profile`, {
+            headers: { Authorization: `Bearer ${savedToken}` },
+          });
+          if (!profileRes.ok) {
+            localStorage.removeItem('auth_token');
+            localStorage.removeItem('refresh_token');
+            localStorage.removeItem('user');
+            clearSessionCookies();
+            setIsLoading(false);
+            return;
+          }
+        } catch {
+          /* network error — keep session for offline retry */
+        }
+
         // Check if token is expiring soon and refresh if needed
         if (isTokenExpiringSoon(savedToken) && savedRefreshToken) {
           setRefreshToken(savedRefreshToken);
@@ -170,6 +187,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     initializeAuth();
   }, []);
+
+  useEffect(() => {
+    if (token && user) {
+      syncSessionCookies(token, user as unknown as Record<string, unknown>);
+    } else if (!token) {
+      clearSessionCookies();
+    }
+  }, [token, user]);
 
   // Helper to make API calls
   const apiCall = async (endpoint: string, method: string = 'POST', body?: any) => {
@@ -526,6 +551,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const logout = () => {
+    clearSessionCookies();
     setUser(null);
     setToken(null);
     setRefreshToken(null);

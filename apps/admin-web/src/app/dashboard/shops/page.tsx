@@ -1,6 +1,6 @@
 export default function ShopsPage() {
   return (
-    <div className="space-y-6">
+    <div className="dashboard-page">
       <div className="flex justify-between items-center">
         <h1 className="text-3xl font-bold text-gray-900">Pending Shop Registrations</h1>
       </div>

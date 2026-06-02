@@ -8,14 +8,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// On web: ALWAYS uses `--dart-define=API_BASE_URL=...` (the only way the
 /// browser can reach the backend on a public host).
 class BackendConfig {
-  // Supabase Configuration
+  // Supabase Configuration (anon key is safe for client apps; override via --dart-define if needed)
   static const String supabaseUrl = String.fromEnvironment(
     'SUPABASE_URL',
     defaultValue: 'https://ljuiiodhdstiotthwxtn.supabase.co',
   );
   static const String supabaseAnonKey = String.fromEnvironment(
     'SUPABASE_ANON_KEY',
-    defaultValue: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxqdWlpb2RoZHN0aW90dGh3eHRuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYyMjg3NzEsImV4cCI6MjA5MTgwNDc3MX0.PD6M-sDwfbRum_RtzBgUsPoEc5WLFMLWYstSDncdR7w',
+    defaultValue:
+        'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxqdWlpb2RoZHN0aW90dGh3eHRuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYyMjg3NzEsImV4cCI6MjA5MTgwNDc3MX0.PD6M-sDwfbRum_RtzBgUsPoEc5WLFMLWYstSDncdR7w',
   );
 
   /// Build-time override (set with `--dart-define=API_BASE_URL=https://your-host/api`).
@@ -26,27 +27,53 @@ class BackendConfig {
   );
 
   // Backend Server Configuration (native dev fallbacks only)
-  static String _currentIp = '192.168.1.4'; // PC backend IP (Update this if your WiFi changes)
+  /// Fallback only until mDNS finds the server or you save an IP in Network Configuration.
+  static String _currentIp = '';
 
-  // Use persistent Ngrok URL to avoid IP troubles
+  /// `true` = API via ngrok — works on any Wi‑Fi; no PC IP setup on the phone.
+  /// `false` = same-WiFi LAN (`_currentIp:3001`) — set IP in Network Configuration when WiFi changes.
   static const bool useNgrok = true;
   static const String ngrokUrl = 'https://matcher-overbook-untwist.ngrok-free.dev';
 
   static String get apiBaseUrl {
-    // 1. Build-time override always wins (required for PWA / production).
+    // 1. Build-time override (e.g. --dart-define=API_BASE_URL=https://your-host/api).
     if (_envApiBaseUrl.isNotEmpty) return _envApiBaseUrl;
-    // 2. Web has no LAN/mDNS — fall back to ngrok if defined, else fail loudly.
-    if (kIsWeb) return useNgrok ? '$ngrokUrl/api' : '';
-    // 3. Native dev fallback (ngrok or LAN).
-    return useNgrok ? '$ngrokUrl/api' : 'http://$_currentIp:3001/api';
+    // 2. Web/PWA: ngrok when enabled; else same origin (localhost:3001).
+    if (kIsWeb) {
+      if (useNgrok) return '$ngrokUrl/api';
+      final origin = Uri.base.origin;
+      if (origin.isNotEmpty) return '$origin/api';
+      return '/api';
+    }
+    // 3. Native: ngrok or LAN (saved IP / mDNS / manual entry in Network Configuration).
+    return useNgrok ? '$ngrokUrl/api' : 'http://$lanHost:3001/api';
   }
 
   static String get currentIp => _currentIp;
+
+  /// Host used for native LAN API calls (never empty — shows placeholder until configured).
+  static String get lanHost =>
+      _currentIp.isNotEmpty ? _currentIp : 'YOUR_PC_IP';
 
   // Platform-specific configurations
   static String getApiUrl({String path = ''}) {
     return '$apiBaseUrl$path';
   }
+
+  /// Root health probe (not under `/api`).
+  static String get healthCheckUrl {
+    final base = apiBaseUrl;
+    if (base.endsWith('/api')) {
+      return '${base.substring(0, base.length - 4)}/health';
+    }
+    return '$base/health';
+  }
+
+  /// Headers for JSON API calls (includes ngrok bypass when using ngrok-free).
+  static Map<String, String> get jsonApiHeaders => {
+        'Content-Type': 'application/json',
+        if (apiBaseUrl.contains('ngrok')) 'ngrok-skip-browser-warning': 'true',
+      };
 
   static bool isDevelopment = true;
 
@@ -58,11 +85,6 @@ class BackendConfig {
     if (savedIp != null && savedIp.isNotEmpty) {
       if (savedIp.startsWith('169.254')) {
         print('💾 [Config] Ignoring saved APIPA IP: $savedIp');
-        return;
-      }
-      if (savedIp == '192.168.79.237') {
-        print('💾 [Config] Ignoring old cached IP and using current IP: $_currentIp');
-        await prefs.remove('custom_backend_ip');
         return;
       }
       _currentIp = savedIp;
@@ -83,8 +105,8 @@ class BackendConfig {
   /// On web, this is a no-op — the browser can't do mDNS and the API URL must
   /// come from `--dart-define=API_BASE_URL=...` at build time.
   static Future<void> discoverBackend() async {
-    if (kIsWeb) {
-      print('🌐 [Config] Web build — skipping mDNS discovery. Using apiBaseUrl=$apiBaseUrl');
+    if (kIsWeb || useNgrok) {
+      print('🌐 [Config] Using apiBaseUrl=$apiBaseUrl (mDNS skipped)');
       return;
     }
 
@@ -112,12 +134,12 @@ class BackendConfig {
                 print('⚠️ [NSD] Ignoring APIPA address: $host');
                 continue;
               }
-              _currentIp = host;
+              _applyDiscoveredHost(host);
               found = true;
               print('✅ [NSD] SUCCESS! Connected to Capstone Server at $_currentIp:$port');
             } else {
               print('⚠️ [NSD] Found hostname ($host), attempting connection...');
-              _currentIp = host;
+              _applyDiscoveredHost(host);
               found = true;
             }
           } else {
@@ -141,7 +163,13 @@ class BackendConfig {
       await stopDiscovery(discovery);
     } catch (e) {
       print('❌ [NSD] Discovery Error: $e');
-      print('⚠️ [NSD] Using fallback IP: $_currentIp');
+      print('⚠️ [NSD] Using fallback IP: ${lanHost}');
     }
+  }
+
+  static void _applyDiscoveredHost(String host) {
+    _currentIp = host;
+    // Persist so the next launch works even if mDNS is slow or blocked.
+    setCustomIp(host);
   }
 }

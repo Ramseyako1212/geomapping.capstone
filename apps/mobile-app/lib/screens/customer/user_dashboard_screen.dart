@@ -7,6 +7,9 @@ import '../../services/auth_service.dart';
 import '../../services/rewards_service.dart';
 import '../../services/booking_service.dart';
 import '../../services/location_broadcast_service.dart';
+import '../../services/supabase_service.dart';
+import '../../config/upload_limits.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show FileOptions;
 
 class UserDashboardScreen extends StatefulWidget {
   const UserDashboardScreen({super.key});
@@ -452,8 +455,6 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
             ),
             const SizedBox(height: 32),
             _detailRow('User Role', 'Customer'),
-            const SizedBox(height: 16),
-            _detailRow('Membership', 'Premium Member'),
             const SizedBox(height: 32),
             SizedBox(
               width: double.infinity,
@@ -567,44 +568,110 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                 height: 56,
                 child: ElevatedButton(
                   onPressed: isUploading ? null : () async {
+                    final name = nameCtrl.text.trim();
+                    if (name.length < 2) {
+                      ScaffoldMessenger.of(ctx).showSnackBar(
+                        const SnackBar(
+                          content: Text('Full name must be at least 2 characters'),
+                          behavior: SnackBarBehavior.floating,
+                        ),
+                      );
+                      return;
+                    }
+
                     setModalState(() => isUploading = true);
                     try {
-                      String? finalPhotoUrl = _photoUrl;
+                      String? finalPhotoUrl;
+                      String? photoWarning;
 
-                      // 1. Upload new photo if picked
                       if (pickedFile != null) {
-                        final fileName = 'profiles/${DateTime.now().millisecondsSinceEpoch}_${pickedFile!.name}';
-                        final bytes = await pickedFile!.readAsBytes();
-                        
-                        await Supabase.instance.client.storage
-                            .from('documents') // Reusing documents bucket or change to 'profiles'
-                            .uploadBinary(fileName, bytes);
-                            
-                        finalPhotoUrl = Supabase.instance.client.storage
-                            .from('documents')
-                            .getPublicUrl(fileName);
+                        try {
+                          final bytes = pickedBytes ?? await pickedFile!.readAsBytes();
+                          if (!isPhotoWithinLimit(bytes.length)) {
+                            throw Exception(photoSizeErrorMessage());
+                          }
+                          final sb = SupabaseService.clientOrNull;
+                          if (sb == null) {
+                            throw Exception('Photo upload is not configured on this device.');
+                          }
+                          final storagePath =
+                              'profiles/${DateTime.now().millisecondsSinceEpoch}_${pickedFile!.name}';
+                          await sb.storage.from('documents').uploadBinary(
+                                storagePath,
+                                bytes,
+                                fileOptions: const FileOptions(
+                                  cacheControl: '3600',
+                                  upsert: true,
+                                ),
+                              );
+                          finalPhotoUrl =
+                              sb.storage.from('documents').getPublicUrl(storagePath);
+                        } catch (e) {
+                          photoWarning = e.toString().replaceFirst('Exception: ', '');
+                        }
                       }
 
-                      // 2. Update Profile
-                      final res = await _authService.updateUserProfile({
-                        'full_name': nameCtrl.text.trim(),
-                        'photo_url': finalPhotoUrl,
-                        'profile_picture': finalPhotoUrl, // Ensure compatibility with backend field name
-                      });
+                      final payload = <String, dynamic>{'full_name': name};
+                      if (finalPhotoUrl != null) {
+                        payload['photo_url'] = finalPhotoUrl;
+                        payload['profile_picture'] = finalPhotoUrl;
+                        payload['profile_image_url'] = finalPhotoUrl;
+                      }
 
+                      final res = await _authService.updateUserProfile(payload);
+
+                      if (!ctx.mounted) return;
                       if (res['status'] == 'success') {
-                        await _loadUserName();
+                        final profile = res['profile'] as Map<String, dynamic>?;
+                        setState(() {
+                          _userName = profile?['full_name']?.toString() ?? name;
+                          final updatedPhoto = profile?['photo_url'] ??
+                              profile?['profile_image_url'] ??
+                              profile?['profile_picture'];
+                          if (updatedPhoto != null &&
+                              updatedPhoto.toString().isNotEmpty) {
+                            _photoUrl = updatedPhoto.toString();
+                          } else if (finalPhotoUrl != null) {
+                            _photoUrl = finalPhotoUrl;
+                          }
+                        });
+                        Navigator.pop(ctx);
                         if (mounted) {
-                          Navigator.pop(ctx);
                           ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Profile updated!'), backgroundColor: Color(0xFF0D9488))
+                            SnackBar(
+                              content: Text(
+                                photoWarning != null
+                                    ? 'Name saved. Photo failed: $photoWarning'
+                                    : 'Profile updated!',
+                              ),
+                              backgroundColor: const Color(0xFF0D9488),
+                              behavior: SnackBarBehavior.floating,
+                            ),
                           );
                         }
+                      } else {
+                        ScaffoldMessenger.of(ctx).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              res['message']?.toString() ?? 'Could not save profile',
+                            ),
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
                       }
                     } catch (e) {
                       debugPrint('Error updating profile: $e');
+                      if (ctx.mounted) {
+                        final msg = e.toString().replaceFirst('Exception: ', '');
+                        ScaffoldMessenger.of(ctx).showSnackBar(
+                          SnackBar(
+                            content: Text(msg),
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
+                      }
                     } finally {
-                      if (mounted) setModalState(() => isUploading = false);
+                      if (ctx.mounted) setModalState(() => isUploading = false);
                     }
                   },
                   style: ElevatedButton.styleFrom(

@@ -136,6 +136,17 @@ CREATE TABLE shop_profiles (
 CREATE INDEX idx_shop_profiles_business_id ON shop_profiles(business_id);
 CREATE INDEX idx_shop_profiles_coordinates ON shop_profiles(latitude, longitude);
 
+-- 7b. Shop gallery photos (customer-submitted + community photos for map carousel)
+CREATE TABLE shop_gallery_photos (
+    photo_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    shop_id UUID NOT NULL REFERENCES shop_profiles(shop_id) ON DELETE CASCADE,
+    customer_id UUID REFERENCES customer_profile(customer_id) ON DELETE SET NULL,
+    photo_url TEXT NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE INDEX idx_shop_gallery_photos_shop_id ON shop_gallery_photos(shop_id);
+CREATE INDEX idx_shop_gallery_photos_created ON shop_gallery_photos(shop_id, created_at DESC);
+
 -- 8. Services (Services offered by shops)
 CREATE TABLE services (
     service_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -344,7 +355,9 @@ CREATE INDEX idx_point_transactions_transaction_date ON point_transactions(trans
 -- 19. Feedbacks (Customer feedback/reviews)
 CREATE TABLE feedbacks (
     feedback_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    service_record_id UUID UNIQUE NOT NULL REFERENCES service_records(service_record_id) ON DELETE CASCADE,
+    -- Nullable when the visit has no service_records row yet (legacy completion path);
+    -- reviews still show for the owner by shop_id and for the customer via bookings logic.
+    service_record_id UUID UNIQUE REFERENCES service_records(service_record_id) ON DELETE CASCADE,
     customer_id UUID NOT NULL REFERENCES customer_profile(customer_id) ON DELETE CASCADE,
     shop_id UUID NOT NULL REFERENCES shop_profiles(shop_id) ON DELETE CASCADE,
     emoji_rating TEXT,
@@ -477,6 +490,70 @@ CREATE TABLE notifications (
 );
 CREATE INDEX idx_notifications_user_id ON notifications(user_id);
 CREATE INDEX idx_notifications_is_read ON notifications(is_read);
+
+-- ============================================================================
+-- ROW LEVEL SECURITY (RLS) — block direct anon access from mobile/web clients
+-- Backend uses service_role and bypasses RLS. Apply these in Supabase SQL editor.
+-- ============================================================================
+
+ALTER TABLE users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE customer_profile ENABLE ROW LEVEL SECURITY;
+ALTER TABLE owner_profile ENABLE ROW LEVEL SECURITY;
+ALTER TABLE admin_profile ENABLE ROW LEVEL SECURITY;
+ALTER TABLE shop_profiles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE queue ENABLE ROW LEVEL SECURITY;
+ALTER TABLE appointments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE feedbacks ENABLE ROW LEVEL SECURITY;
+ALTER TABLE analysis_results ENABLE ROW LEVEL SECURITY;
+ALTER TABLE rewards ENABLE ROW LEVEL SECURITY;
+ALTER TABLE point_transactions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE notifications ENABLE ROW LEVEL SECURITY;
+ALTER TABLE shop_gallery_photos ENABLE ROW LEVEL SECURITY;
+ALTER TABLE refresh_tokens ENABLE ROW LEVEL SECURITY;
+ALTER TABLE password_reset_tokens ENABLE ROW LEVEL SECURITY;
+ALTER TABLE email_verification_tokens ENABLE ROW LEVEL SECURITY;
+ALTER TABLE audit_logs ENABLE ROW LEVEL SECURITY;
+
+-- Deny anonymous role on sensitive tables (API uses service_role only)
+CREATE POLICY deny_anon_users ON users FOR ALL TO anon USING (false);
+CREATE POLICY deny_anon_customer_profile ON customer_profile FOR ALL TO anon USING (false);
+CREATE POLICY deny_anon_owner_profile ON owner_profile FOR ALL TO anon USING (false);
+CREATE POLICY deny_anon_admin_profile ON admin_profile FOR ALL TO anon USING (false);
+CREATE POLICY deny_anon_shop_profiles ON shop_profiles FOR ALL TO anon USING (false);
+CREATE POLICY deny_anon_queue ON queue FOR ALL TO anon USING (false);
+CREATE POLICY deny_anon_appointments ON appointments FOR ALL TO anon USING (false);
+CREATE POLICY deny_anon_feedbacks ON feedbacks FOR ALL TO anon USING (false);
+CREATE POLICY deny_anon_analysis ON analysis_results FOR ALL TO anon USING (false);
+CREATE POLICY deny_anon_rewards ON rewards FOR ALL TO anon USING (false);
+CREATE POLICY deny_anon_points ON point_transactions FOR ALL TO anon USING (false);
+CREATE POLICY deny_anon_notifications ON notifications FOR ALL TO anon USING (false);
+CREATE POLICY public_read_shop_gallery ON shop_gallery_photos FOR SELECT TO anon USING (true);
+CREATE POLICY deny_anon_shop_gallery_write ON shop_gallery_photos FOR INSERT TO anon WITH CHECK (false);
+CREATE POLICY deny_anon_shop_gallery_update ON shop_gallery_photos FOR UPDATE TO anon USING (false);
+CREATE POLICY deny_anon_shop_gallery_delete ON shop_gallery_photos FOR DELETE TO anon USING (false);
+CREATE POLICY deny_anon_refresh ON refresh_tokens FOR ALL TO anon USING (false);
+CREATE POLICY deny_anon_reset_tokens ON password_reset_tokens FOR ALL TO anon USING (false);
+CREATE POLICY deny_anon_verify_tokens ON email_verification_tokens FOR ALL TO anon USING (false);
+CREATE POLICY deny_anon_audit ON audit_logs FOR ALL TO anon USING (false);
+
+-- Public map nodes: read-only for active layers (fleet map)
+ALTER TABLE add_on_map_layers ENABLE ROW LEVEL SECURITY;
+CREATE POLICY public_read_active_map_layers ON add_on_map_layers
+  FOR SELECT TO anon
+  USING (is_active = true);
+
+-- Shop list for map discovery: approved shops with coordinates only
+CREATE POLICY public_read_approved_shops ON shop_profiles
+  FOR SELECT TO anon
+  USING (
+    EXISTS (
+      SELECT 1 FROM approved_business_records abr
+      WHERE abr.business_id = shop_profiles.business_id
+    )
+  );
+
+-- Storage: set documents bucket to PRIVATE in Supabase Dashboard.
+-- Upload/download via backend signed URLs or authenticated API only.
 
 -- ============================================================================
 -- SUMMARY

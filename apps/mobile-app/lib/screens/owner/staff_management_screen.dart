@@ -22,7 +22,8 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
   }
 
   Future<void> _loadStaff() async {
-    setState(() => _isLoading = true);
+    final firstLoad = _employees.isEmpty;
+    if (firstLoad) setState(() => _isLoading = true);
     final result = await _service.getStaff(activeOnly: _showActiveOnly);
     if (!mounted) return;
     setState(() {

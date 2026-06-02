@@ -1,4 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
+import { AuditService } from '../services/audit';
+import { getRateLimitConfig } from '../config/env';
 
 interface RateLimitStore {
   [key: string]: {
@@ -108,6 +110,7 @@ const registerLimiter = new RateLimiter();
 const passwordResetLimiter = new RateLimiter();
 const emailCheckLimiter = new RateLimiter();
 const googleLoginLimiter = new RateLimiter();
+const apiLimiter = new RateLimiter();
 
 /**
  * Get client IP address from request
@@ -125,7 +128,65 @@ function getClientIp(req: Request): string {
  * 5 attempts per 15 minutes per IP
  */
 export function rateLimitLogin(req: Request, res: Response, next: NextFunction) {
-  // Rate limiting disabled per user request
+  const ip = getClientIp(req);
+  const maxAttempts = 5;
+  const windowMs = 15 * 60 * 1000; // 15 minutes
+
+  if (loginLimiter.isRateLimited(ip, maxAttempts, windowMs)) {
+    const resetTime = loginLimiter.getResetTime(ip);
+    const retryAfter = resetTime ? Math.ceil((resetTime - Date.now()) / 1000) : 900;
+
+    void AuditService.logSecurityEvent(
+      'anonymous',
+      'RATE_LIMIT_LOGIN',
+      { ip, retryAfter },
+      'warning'
+    );
+
+    return res.status(429).json({
+      error: `Too many login attempts. Please try again in ${retryAfter} seconds.`,
+      retryAfter,
+    });
+  }
+
+  res.set({
+    'X-RateLimit-Limit': String(maxAttempts),
+    'X-RateLimit-Remaining': String(loginLimiter.getRemaining(ip, maxAttempts)),
+  });
+
+  next();
+}
+
+/**
+ * Global API rate limit — all /api/* routes (see index.ts).
+ * Configure with RATE_LIMIT_MAX_REQUESTS and RATE_LIMIT_WINDOW_MS in .env.
+ */
+export function rateLimitApi(req: Request, res: Response, next: NextFunction) {
+  const ip = getClientIp(req);
+  const { maxRequests, windowMs } = getRateLimitConfig();
+
+  if (apiLimiter.isRateLimited(ip, maxRequests, windowMs)) {
+    const resetTime = apiLimiter.getResetTime(ip);
+    const retryAfter = resetTime ? Math.ceil((resetTime - Date.now()) / 1000) : 60;
+
+    void AuditService.logSecurityEvent(
+      'anonymous',
+      'RATE_LIMIT_API',
+      { ip, path: req.path, retryAfter },
+      'warning'
+    );
+
+    return res.status(429).json({
+      error: 'Too many requests. Please slow down.',
+      retryAfter,
+    });
+  }
+
+  res.set({
+    'X-RateLimit-Limit': String(maxRequests),
+    'X-RateLimit-Remaining': String(apiLimiter.getRemaining(ip, maxRequests)),
+  });
+
   next();
 }
 
@@ -250,4 +311,5 @@ export function cleanupRateLimiters(): void {
   passwordResetLimiter.destroy();
   emailCheckLimiter.destroy();
   googleLoginLimiter.destroy();
+  apiLimiter.destroy();
 }

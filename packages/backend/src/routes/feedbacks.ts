@@ -1,52 +1,24 @@
 import { Router, Request, Response } from 'express';
 import supabase from '../config/supabase';
 import { authMiddleware, roleMiddleware } from '../middleware/auth';
+import { validateRequest } from '../middleware/validation';
+import { SubmitFeedbackSchema } from '../validators/schemas';
 import { AnalysisService } from '../services/analysis';
+import { getCustomerIdForUser, getOwnerShopIdForUser } from '../utils/ownership';
 
 const router = Router();
-
-// ── Helper: get customer_id from user_id ──────────────────────────────────
-async function getCustomerId(user_id: string): Promise<string | null> {
-  const { data } = await supabase
-    .from('customer_profile')
-    .select('customer_id')
-    .eq('user_id', user_id)
-    .maybeSingle();
-  return data?.customer_id ?? null;
-}
-
-// ── Helper: get owner's shop_id from user_id ──────────────────────────────
-async function getOwnerShopId(user_id: string): Promise<string | null> {
-  const { data: ownerProfile } = await supabase
-    .from('owner_profile')
-    .select('owner_id')
-    .eq('user_id', user_id)
-    .maybeSingle();
-  if (!ownerProfile) return null;
-
-  const { data: business } = await supabase
-    .from('approved_business_records')
-    .select('business_id')
-    .eq('owner_id', ownerProfile.owner_id)
-    .order('approval_date', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (!business) return null;
-
-  const { data: shop } = await supabase
-    .from('shop_profiles')
-    .select('shop_id')
-    .eq('business_id', business.business_id)
-    .maybeSingle();
-  return shop?.shop_id ?? null;
-}
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CUSTOMER: Submit Feedback
 // ═══════════════════════════════════════════════════════════════════════════
-router.post('/', authMiddleware, async (req: Request, res: Response) => {
+router.post(
+  '/',
+  authMiddleware,
+  roleMiddleware(['customer']),
+  validateRequest(SubmitFeedbackSchema),
+  async (req: Request, res: Response) => {
   try {
-    const customer_id = await getCustomerId(req.user!.user_id);
+    const customer_id = await getCustomerIdForUser(req.user!.user_id);
     if (!customer_id) return res.status(404).json({ error: 'Customer profile not found' });
 
     let { service_record_id, shop_id, emoji_rating, review_text } = req.body;
@@ -96,23 +68,10 @@ router.post('/', authMiddleware, async (req: Request, res: Response) => {
         }
       }
 
-      // 2. Secondary Fallback: Search by shop/customer/time if ID still pending
-      if (service_record_id.startsWith('pending_')) {
-        const { data: lastRec } = await supabase
-          .from('service_records')
-          .select('service_record_id')
-          .eq('customer_id', customer_id)
-          .eq('shop_id', shop_id)
-          .order('service_end_time', { ascending: false })
-          .limit(1)
-          .maybeSingle();
-        
-        if (lastRec) {
-          service_record_id = lastRec.service_record_id;
-          console.log(`[Feedback Recovery] Found fallback ID: ${service_record_id}`);
-        }
-      }
-    } // FIXED: Added missing closing bracket for `if (service_record_id.startsWith('pending_'))`
+      // Do NOT fall back to "latest service_record for this customer at this shop":
+      // that attaches reviews to the wrong visit when queue→service resolution fails,
+      // so customers never see "Review Submitted" and owners see misleading ratings.
+    }
 
     // At this point, if the ID is still pending, no real service record exists yet.
     // Since service_record_id is now nullable in the DB, we save without it.
@@ -164,12 +123,19 @@ router.post('/', authMiddleware, async (req: Request, res: Response) => {
       throw fbErr;
     }
 
-    // 2. Run analysis if text exists
+    // 2. Run sentiment analysis (text + emoji, or emoji-only)
     let analysis: any = null;
-    if (review_text && review_text.trim().length > 0) {
-      try {
-        analysis = AnalysisService.analyzeFeedback(review_text);
+    const trimmedText = review_text?.trim() ?? '';
+    try {
+      if (trimmedText.length > 0) {
+        analysis = AnalysisService.analyzeFeedback(trimmedText, {
+          emojiRating: emoji_rating,
+        });
+      } else if (emoji_rating) {
+        analysis = AnalysisService.analyzeFromEmoji(emoji_rating);
+      }
 
+      if (analysis) {
         const { error: analErr } = await supabase
           .from('analysis_results')
           .insert({
@@ -186,9 +152,9 @@ router.post('/', authMiddleware, async (req: Request, res: Response) => {
           });
 
         if (analErr) console.error('Analysis save error:', analErr);
-      } catch (e) {
-        console.error('Analysis runtime error:', e);
       }
+    } catch (e) {
+      console.error('Analysis runtime error:', e);
     }
 
     return res.status(201).json({ 
@@ -206,7 +172,7 @@ router.post('/', authMiddleware, async (req: Request, res: Response) => {
 // ═══════════════════════════════════════════════════════════════════════════
 router.get('/insights', authMiddleware, roleMiddleware(['owner']), async (req: Request, res: Response) => {
   try {
-    const shop_id = await getOwnerShopId(req.user!.user_id);
+    const shop_id = await getOwnerShopIdForUser(req.user!.user_id);
     if (!shop_id) return res.status(404).json({ error: 'No approved shop found' });
 
     // Fetch analysis results

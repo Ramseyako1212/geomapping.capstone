@@ -57,9 +57,6 @@ export default function SettingsPage() {
           <div className="flex-1">
             <h2 className="text-lg font-bold mb-0.5">Insoma Rangel</h2>
             <p className="text-sm opacity-90 truncate">ricnovajo@gmail.com</p>
-            <div className="mt-2 px-3 py-1 bg-white/20 backdrop-blur-sm rounded-full inline-block">
-              <span className="text-xs font-bold">Premium Owner</span>
-            </div>
           </div>
         </div>
         <button className="w-full bg-white text-teal-600 py-3 rounded-xl font-bold active:scale-95 transition-transform flex items-center justify-center gap-2">

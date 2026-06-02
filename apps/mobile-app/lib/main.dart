@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'screens/auth/welcome_screen.dart';
 import 'screens/auth/role_selection_screen.dart';
@@ -14,19 +15,22 @@ import 'screens/owner/bookings_management_screen.dart';
 import 'owner_dashboard_screen.dart';
 import 'services/supabase_service.dart';
 import 'config/backend_config.dart';
+import 'utils/app_messenger.dart';
+import 'utils/web_typography.dart';
+import 'services/local_notification_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await WebTypography.ensureLoaded();
   try {
     await SupabaseService.initialize();
   } catch (e) {
     debugPrint('Supabase initialization failed, continuing app startup: $e');
   }
-  
-  // Start backend discovery in the background
-  // We don't 'await' it here to avoid blocking app startup
+
   BackendConfig.discoverBackend();
-  
+  await LocalNotificationService().init();
+
   runApp(const MyApp());
 }
 
@@ -37,20 +41,32 @@ class MyApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
+      scaffoldMessengerKey: AppMessenger.key,
       title: 'WASHQUEUE Fleet',
-      theme: ThemeData(
+      builder: (context, child) {
+        final mq = MediaQuery.of(context);
+        return MediaQuery(
+          data: mq.copyWith(
+            textScaler: mq.textScaler.clamp(maxScaleFactor: 1.1),
+          ),
+          child: child ?? const SizedBox.shrink(),
+        );
+      },
+      theme: WebTypography.theme(ThemeData(
         useMaterial3: true,
         colorScheme: ColorScheme.fromSeed(
           seedColor: const Color(0xFF0D9488),
           primary: const Color(0xFF0D9488),
           secondary: const Color(0xFF1E3A8A),
-          surface: const Color(0xFF0F172A),
-          onSurface: Colors.white,
-          brightness: Brightness.dark,
+          brightness: Brightness.light,
         ),
-        scaffoldBackgroundColor: const Color(0xFF0F172A),
-        fontFamily: 'Inter',
-        // Fix for invisible text in TextFields
+        scaffoldBackgroundColor: const Color(0xFFF8FAFC),
+        fontFamily: kIsWeb ? null : 'Inter',
+        appBarTheme: const AppBarTheme(
+          backgroundColor: Colors.white,
+          foregroundColor: Color(0xFF0F172A),
+          elevation: 0,
+        ),
         inputDecorationTheme: InputDecorationTheme(
           filled: true,
           fillColor: Colors.white,
@@ -71,25 +87,19 @@ class MyApp extends StatelessWidget {
           ),
         ),
         textTheme: const TextTheme(
-          // Ensure default text in inputs is dark
           bodyLarge: TextStyle(color: Color(0xFF0F172A)),
           bodyMedium: TextStyle(color: Color(0xFF0F172A)),
-        ).apply(
-          // But keep other text white where appropriate
-          displayColor: Colors.white,
-          // bodyColor: Colors.white, // Removing this as it overrides input text
         ),
         elevatedButtonTheme: ElevatedButtonThemeData(
           style: ElevatedButton.styleFrom(
-            backgroundColor: Colors.white,
-            foregroundColor: const Color(0xFF065F46),
+            backgroundColor: const Color(0xFF0D9488),
+            foregroundColor: Colors.white,
             padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 32),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
             textStyle: const TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1.2),
           ),
         ),
-      ),
-      // Set the Welcome Screen as the starting point
+      )),
       initialRoute: '/',
       routes: {
         '/': (context) => const WelcomeScreen(),

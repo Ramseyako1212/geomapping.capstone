@@ -2,14 +2,42 @@
 import { Request, Response, NextFunction } from 'express';
 import { SystemSettingsService } from '../services/system-settings';
 
+/** Auth routes that must work while maintenance is ON (admin email login, mobile login, OAuth, recovery). */
+function isMaintenanceBypassAuthPath(path: string): boolean {
+  if (path === '/api/auth/status') return true;
+  if (path === '/api/auth/login') return true;
+  if (path === '/api/auth/email-login') return true;
+  if (path === '/api/auth/google-login') return true;
+  if (path === '/api/auth/google-oauth-exchange') return true;
+  if (path === '/api/auth/email-register') return true;
+  if (path === '/api/auth/register') return true;
+  if (path === '/api/auth/check-email') return true;
+  if (path === '/api/auth/verify-email') return true;
+  if (path === '/api/auth/resend-verification') return true;
+  if (path === '/api/auth/forgot-password') return true;
+  if (path === '/api/auth/reset-password') return true;
+  if (path === '/api/auth/refresh-token') return true;
+  if (path.startsWith('/api/auth/verify-email-link/')) return true;
+  if (path.startsWith('/api/auth/reset-password/')) return true;
+  return false;
+}
+
+const isStaticAsset = (path: string) =>
+  /\.(js|mjs|wasm|json|png|jpe?g|gif|webp|ico|svg|ttf|otf|woff2?|map)$/i.test(path);
+
 export const maintenanceMiddleware = async (req: Request, res: Response, next: NextFunction) => {
-  // Allow health check, admin login, and ALL admin panel routes always
-  // Admins need to be able to access the dashboard to TURN OFF maintenance mode
+  // PWA shell + assets must load even when maintenance is on.
+  if (req.method === 'GET' && (req.path === '/' || isStaticAsset(req.path))) {
+    return next();
+  }
+
+  // Allow health check, all public auth flows, and ALL admin API routes always.
+  // Admin panel uses POST /api/auth/email-login (not /api/auth/login); that must bypass
+  // maintenance so admins can sign in and disable maintenance from the dashboard.
   if (
-    req.path === '/health' || 
-    req.path === '/api/auth/login' || 
-    req.path === '/api/auth/status' || 
-    req.path.includes('/auth/admin') || 
+    req.path === '/health' ||
+    isMaintenanceBypassAuthPath(req.path) ||
+    req.path.includes('/auth/admin') ||
     req.path.startsWith('/api/admin')
   ) {
     return next();

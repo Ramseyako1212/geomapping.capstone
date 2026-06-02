@@ -8,6 +8,18 @@ import {
   ChevronDown, ChevronUp, RefreshCw, User as UserIcon
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
+import DashboardSelect from "@/components/DashboardSelect";
+
+const HISTORY_STATUS_OPTIONS = [
+  { value: "all", label: "All decisions" },
+  { value: "approved", label: "Approved only" },
+  { value: "rejected", label: "Rejected only" },
+];
+
+const HISTORY_PAGE_SIZE_OPTIONS = [25, 50, 100].map((n) => ({
+  value: String(n),
+  label: `${n}/page`,
+}));
 
 type ApprovalItem = {
   pending_id: string;
@@ -190,17 +202,17 @@ export default function ApprovalsPage() {
   };
 
   return (
-    <div className="p-10 space-y-12 animate-in">
+    <div className="dashboard-page animate-in">
       {/* Page Heading */}
-      <div className="flex items-end justify-between border-b border-white/5 pb-8">
+      <div className="flex items-end justify-between dashboard-page-header">
         <div className="space-y-2">
           <div className="flex items-center gap-3 text-teal-400">
             <ShieldCheck size={16} className="animate-pulse" />
             <span className="text-[10px] font-black tracking-[0.4em] uppercase">Security Protocol Active</span>
           </div>
-          <h1 className="text-5xl font-black italic tracking-tighter uppercase leading-none">Shop Approvals</h1>
+          <h1 className="dashboard-title">Carwash Shops</h1>
           <p className="text-white/40 text-xs font-bold tracking-widest uppercase">
-            Validate · Authorize · Audit
+            Review & approve carwash shop registrations
           </p>
         </div>
       </div>
@@ -251,44 +263,44 @@ export default function ApprovalsPage() {
           )}
 
           {/* Stats Cluster */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2 dashboard-grid">
             {statsMatrix.map((stat, i) => (
-              <div key={i} className="glass-card p-8 group hover:bg-white/5 transition-all">
-                <div className="flex items-center justify-between mb-8">
+              <div key={i} className="glass-card dashboard-card group hover:bg-white/5 transition-all">
+                <div className="flex items-center justify-between mb-4">
                   <div className="w-12 h-12 rounded-xl bg-white/5 flex items-center justify-center">
                     <stat.icon className={`w-6 h-6 ${stat.color}`} />
                   </div>
                   <span className="text-[9px] font-black text-white/20 tracking-widest uppercase">REAL-TIME</span>
                 </div>
-                <div className="text-4xl font-black tracking-tighter mb-1 leading-none">{stat.value}</div>
+                <div className="dashboard-stat-value mb-1 leading-none">{stat.value}</div>
                 <div className="text-[10px] font-black text-white/30 tracking-[0.2em] uppercase">{stat.label}</div>
               </div>
             ))}
           </div>
 
           {/* Main Approval Queue */}
-          <div className="space-y-6">
+          <div className="space-y-4">
             <h2 className="text-[10px] font-black text-white/30 tracking-[0.4em] uppercase pl-2">
               Pending Authorization Queue
             </h2>
 
             <div className="glass-card overflow-hidden">
               {isLoading ? (
-                <div className="p-24 flex flex-col items-center justify-center gap-6">
+                <div className="dashboard-empty">
                   <Loader2 className="w-12 h-12 animate-spin text-teal-500" />
                   <span className="text-[10px] font-black tracking-[0.3em] uppercase opacity-40">Syncing Matrix...</span>
                 </div>
               ) : pendingApprovals.length === 0 ? (
-                <div className="p-24 text-center space-y-4 opacity-40">
+                <div className="dashboard-empty text-center space-y-4 opacity-40">
                   <CheckCircle2 size={64} className="mx-auto text-teal-500/50" />
                   <div className="text-[10px] font-black tracking-[0.4em] uppercase">Queue Fully Authorized</div>
                 </div>
               ) : (
                 <div className="divide-y divide-white/5">
                   {pendingApprovals.map((req) => (
-                    <div key={req.pending_id} className="p-8 hover:bg-white/5 transition-all group">
-                      <div className="flex flex-col xl:flex-row xl:items-start justify-between gap-10">
-                        <div className="space-y-8 flex-1">
+                    <div key={req.pending_id} className="p-5 hover:bg-white/5 transition-all group">
+                      <div className="flex flex-col xl:flex-row xl:items-start justify-between gap-3">
+                        <div className="space-y-4 flex-1">
                           <div>
                             <h3 className="text-3xl font-black italic tracking-tighter uppercase mb-3 group-hover:text-teal-400 transition-colors">
                               {req.shop.shop_name}
@@ -303,7 +315,7 @@ export default function ApprovalsPage() {
                             </div>
                           </div>
 
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                             <div className="space-y-2">
                               <div className="text-[9px] font-black text-white/20 uppercase tracking-widest">Communication Channel</div>
                               <div className="text-sm font-bold text-white/80">{req.owner.email}</div>
@@ -386,7 +398,7 @@ export default function ApprovalsPage() {
 
       {/* HISTORY TAB */}
       {activeTab === "history" && (
-        <div className="space-y-6">
+        <div className="space-y-4">
           {historyError && (
             <div className="glass-card bg-red-500/10 border-red-500/20 p-6 flex items-center gap-4 text-red-400">
               <AlertCircle size={24} />
@@ -395,7 +407,7 @@ export default function ApprovalsPage() {
           )}
 
           {/* Filters */}
-          <div className="glass-card p-6 space-y-4">
+          <div className="glass-card dashboard-card space-y-3">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
               <h2 className="text-[10px] font-black text-white/40 tracking-[0.4em] uppercase">
                 Decision History
@@ -417,25 +429,22 @@ export default function ApprovalsPage() {
                   value={historySearch}
                   onChange={e => { setHistorySearch(e.target.value); setHistoryPage(0); }}
                   placeholder="Search shop or owner name..."
-                  className="w-full bg-white/5 border border-white/10 rounded-xl pl-11 pr-4 py-3 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-teal-500/40"
+                  className="dashboard-input w-full rounded-xl pl-11 pr-4 py-3 text-sm font-bold"
                 />
               </div>
-              <select
+              <DashboardSelect
                 value={historyStatus}
-                onChange={e => { setHistoryStatus(e.target.value as any); setHistoryPage(0); }}
-                className="bg-white/5 border border-white/10 rounded-xl px-3 py-3 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-teal-500/40 [&>option]:bg-[#0F172A]"
-              >
-                <option value="all">All decisions</option>
-                <option value="approved">Approved only</option>
-                <option value="rejected">Rejected only</option>
-              </select>
+                onChange={(v) => { setHistoryStatus(v as "all" | "approved" | "rejected"); setHistoryPage(0); }}
+                options={HISTORY_STATUS_OPTIONS}
+                aria-label="Filter by decision"
+              />
               <div className="relative">
                 <Calendar className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-white/30 pointer-events-none" />
                 <input
                   type="date"
                   value={historyDateFrom}
                   onChange={e => { setHistoryDateFrom(e.target.value); setHistoryPage(0); }}
-                  className="w-full bg-white/5 border border-white/10 rounded-xl pl-11 pr-3 py-3 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-teal-500/40"
+                  className="dashboard-input w-full rounded-xl pl-11 pr-3 py-3 text-sm font-bold"
                   title="From submission date"
                 />
               </div>
@@ -445,7 +454,7 @@ export default function ApprovalsPage() {
                   type="date"
                   value={historyDateTo}
                   onChange={e => { setHistoryDateTo(e.target.value); setHistoryPage(0); }}
-                  className="w-full bg-white/5 border border-white/10 rounded-xl pl-11 pr-3 py-3 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-teal-500/40"
+                  className="dashboard-input w-full rounded-xl pl-11 pr-3 py-3 text-sm font-bold"
                   title="To submission date"
                 />
               </div>
@@ -472,19 +481,19 @@ export default function ApprovalsPage() {
               <table className="w-full text-left border-collapse min-w-[920px]">
                 <thead>
                   <tr className="bg-white/5 border-b border-white/5">
-                    <th className="px-6 py-5 text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Status</th>
-                    <th className="px-6 py-5 text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Shop</th>
-                    <th className="px-6 py-5 text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Owner</th>
-                    <th className="px-6 py-5 text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Submitted</th>
-                    <th className="px-6 py-5 text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Decided</th>
-                    <th className="px-6 py-5 text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Decided by</th>
-                    <th className="px-6 py-5 text-[10px] font-black text-white/30 uppercase tracking-[0.2em] text-right">Detail</th>
+                    <th className="dashboard-table-head text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Status</th>
+                    <th className="dashboard-table-head text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Shop</th>
+                    <th className="dashboard-table-head text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Owner</th>
+                    <th className="dashboard-table-head text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Submitted</th>
+                    <th className="dashboard-table-head text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Decided</th>
+                    <th className="dashboard-table-head text-[10px] font-black text-white/30 uppercase tracking-[0.2em]">Decided by</th>
+                    <th className="dashboard-table-head text-[10px] font-black text-white/30 uppercase tracking-[0.2em] text-right">Detail</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/5">
                   {historyLoading ? (
                     <tr>
-                      <td colSpan={7} className="px-8 py-20 text-center">
+                      <td colSpan={7} className="px-6 py-12 text-center">
                         <div className="flex flex-col items-center gap-4">
                           <Loader2 className="w-10 h-10 animate-spin text-teal-500" />
                           <span className="text-white/40 font-bold tracking-widest text-xs uppercase">
@@ -495,7 +504,7 @@ export default function ApprovalsPage() {
                     </tr>
                   ) : !history || history.items.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="px-8 py-20 text-center">
+                      <td colSpan={7} className="px-6 py-12 text-center">
                         <div className="flex flex-col items-center gap-4 opacity-30">
                           <HistoryIcon className="w-12 h-12" />
                           <span className="text-sm font-bold tracking-widest uppercase">No decisions match these filters</span>
@@ -518,20 +527,20 @@ export default function ApprovalsPage() {
             </div>
 
             {history && history.items.length > 0 && (
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 px-6 py-4 border-t border-white/5 bg-black/20">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 px-4 py-3 border-t border-white/5 bg-black/20">
                 <div className="text-[10px] font-black tracking-widest uppercase text-white/40">
                   {historyPage * historyPageSize + 1}–{Math.min((historyPage + 1) * historyPageSize, history.total)} of {history.total}
                   <span className="ml-3 text-teal-400/70">{history.stats.page_approved} approved</span>
                   <span className="ml-2 text-red-400/70">{history.stats.page_rejected} rejected</span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <select
-                    value={historyPageSize}
-                    onChange={e => { setHistoryPageSize(Number(e.target.value)); setHistoryPage(0); }}
-                    className="bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-[11px] font-bold [&>option]:bg-[#0F172A]"
-                  >
-                    {[25, 50, 100].map(n => <option key={n} value={n}>{n}/page</option>)}
-                  </select>
+                  <DashboardSelect
+                    value={String(historyPageSize)}
+                    onChange={(v) => { setHistoryPageSize(Number(v)); setHistoryPage(0); }}
+                    options={HISTORY_PAGE_SIZE_OPTIONS}
+                    size="sm"
+                    aria-label="Rows per page"
+                  />
                   <button
                     type="button"
                     disabled={historyPage === 0}
@@ -561,10 +570,10 @@ export default function ApprovalsPage() {
       {/* Image Lightbox Modal */}
       {selectedImage && (
         <div
-          className="fixed inset-0 z-[100] flex items-center justify-center p-8 bg-black/90 backdrop-blur-md animate-in fade-in duration-300"
+          className="fixed inset-0 z-[100] flex items-center justify-center p-5 bg-black/90 backdrop-blur-md animate-in fade-in duration-300"
           onClick={() => setSelectedImage(null)}
         >
-          <div className="absolute top-8 right-8 text-white/40 hover:text-white cursor-pointer transition-colors">
+          <div className="absolute top-5 right-5 text-white/40 hover:text-white cursor-pointer transition-colors">
             <XCircle size={40} />
           </div>
           <div className="relative max-w-5xl max-h-full rounded-2xl overflow-hidden border border-white/10 shadow-2xl animate-in zoom-in-95 duration-300">
@@ -649,7 +658,7 @@ function HistoryRow({
       {expanded && (
         <tr>
           <td colSpan={7} className="px-6 py-0 bg-black/30">
-            <div className="py-6 grid lg:grid-cols-2 gap-4">
+            <div className="py-4 grid lg:grid-cols-2 gap-3">
               <div className="bg-white/5 rounded-2xl p-5 border border-white/5 space-y-3 text-[11px]">
                 <div className="text-[10px] text-white/30 font-black uppercase tracking-widest mb-2">
                   Decision context

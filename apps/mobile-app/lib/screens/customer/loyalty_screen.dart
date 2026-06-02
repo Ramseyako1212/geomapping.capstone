@@ -26,7 +26,8 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
   }
 
   Future<void> _load() async {
-    setState(() { _isLoading = true; _error = null; });
+    final firstLoad = _rewards.isEmpty;
+    if (firstLoad) setState(() { _isLoading = true; _error = null; });
     final res = await _rewardsService.getMyRewards();
     final histRes = await _rewardsService.getServiceHistory();
     if (!mounted) return;
