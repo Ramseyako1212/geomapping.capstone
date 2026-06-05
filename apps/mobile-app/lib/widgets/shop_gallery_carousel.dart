@@ -5,19 +5,24 @@ import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 
 import '../services/shop_gallery_service.dart';
+import 'map_photo_carousel.dart';
 
-/// Swipeable carwash photos on the map shop preview sheet or owner shop profile.
+/// Swipeable carwash photos on the map shop preview sheet or owner shop profile (mobile + web).
 class ShopGalleryCarousel extends StatefulWidget {
   final String shopId;
   final String? fallbackPhotoUrl;
 
-  /// When true, shows the owner-only upload button (Shop Profile). Customers on the map see browse-only.
+  /// Preloaded from GET /maps/shops or GET /owner/shop so carousel shows immediately.
+  final List<String> initialPhotoUrls;
+
+  /// When true, shows the owner-only upload controls (Shop Profile).
   final bool allowUpload;
 
   const ShopGalleryCarousel({
     super.key,
     required this.shopId,
     this.fallbackPhotoUrl,
+    this.initialPhotoUrls = const [],
     this.allowUpload = false,
   });
 
@@ -27,79 +32,168 @@ class ShopGalleryCarousel extends StatefulWidget {
 
 class _ShopGalleryCarouselState extends State<ShopGalleryCarousel> {
   final ShopGalleryService _gallery = ShopGalleryService();
-  final PageController _pageController = PageController();
   final ImagePicker _picker = ImagePicker();
 
   List<String> _photos = [];
-  int _currentIndex = 0;
   bool _loading = true;
   bool _uploading = false;
 
   static const _placeholder =
       'https://images.unsplash.com/photo-1601362840469-51e4d8d58785?auto=format&fit=crop&q=80&w=800&h=400';
 
+  int get _galleryOnlyCount {
+    final cover = widget.fallbackPhotoUrl;
+    if (cover == null || cover.isEmpty) return _photos.length;
+    return _photos.where((u) => u != cover).length;
+  }
+
   @override
   void initState() {
     super.initState();
+    _photos = _mergeInitialPhotos();
+    _loading = _photos.isEmpty;
     _loadPhotos();
   }
 
   @override
-  void dispose() {
-    _pageController.dispose();
-    super.dispose();
+  void didUpdateWidget(ShopGalleryCarousel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.shopId != widget.shopId ||
+        oldWidget.fallbackPhotoUrl != widget.fallbackPhotoUrl ||
+        oldWidget.initialPhotoUrls != widget.initialPhotoUrls) {
+      _photos = _mergeInitialPhotos();
+      _loadPhotos(force: true);
+    }
   }
 
-  Future<void> _loadPhotos() async {
-    setState(() => _loading = true);
+  List<String> _mergeInitialPhotos() {
+    final seen = <String>{};
+    final out = <String>[];
+    void add(String? url) {
+      if (url == null || url.isEmpty || seen.contains(url)) return;
+      seen.add(url);
+      out.add(url);
+    }
+
+    add(widget.fallbackPhotoUrl);
+    for (final u in widget.initialPhotoUrls) {
+      add(u);
+    }
+    return out;
+  }
+
+  void _applyPhotoUrls(List<String> urls) {
+    final merged = _mergeAllPhotos(urls);
+    setState(() {
+      _photos = merged.isNotEmpty
+          ? merged
+          : (widget.fallbackPhotoUrl != null
+              ? [widget.fallbackPhotoUrl!]
+              : [_placeholder]);
+      _loading = false;
+    });
+  }
+
+  List<String> _mergeAllPhotos(List<String> fetched) {
+    final seen = <String>{};
+    final out = <String>[];
+
+    void add(String? url) {
+      if (url == null || url.isEmpty || seen.contains(url)) return;
+      seen.add(url);
+      out.add(url);
+    }
+
+    add(widget.fallbackPhotoUrl);
+    for (final u in widget.initialPhotoUrls) {
+      add(u);
+    }
+    for (final u in fetched) {
+      add(u);
+    }
+    for (final u in _photos) {
+      add(u);
+    }
+    return out;
+  }
+
+  Future<void> _loadPhotos({bool force = false}) async {
+    if (!force && _photos.isEmpty) {
+      setState(() => _loading = true);
+    }
+
     try {
       final urls = await _gallery.fetchPhotoUrls(widget.shopId);
       if (!mounted) return;
-      setState(() {
-        if (urls.isEmpty && widget.fallbackPhotoUrl != null) {
-          _photos = [widget.fallbackPhotoUrl!];
-        } else if (urls.isEmpty) {
-          _photos = [_placeholder];
-        } else {
-          _photos = urls;
-        }
-        _loading = false;
-        _currentIndex = 0;
-      });
+      _applyPhotoUrls(urls);
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _photos = widget.fallbackPhotoUrl != null
-            ? [widget.fallbackPhotoUrl!]
-            : [_placeholder];
+        if (_photos.isEmpty) {
+          _photos = widget.fallbackPhotoUrl != null
+              ? [widget.fallbackPhotoUrl!]
+              : [_placeholder];
+        }
         _loading = false;
       });
     }
   }
 
-  Future<void> _addPhoto() async {
-    try {
-      final image = await _picker.pickImage(
-        source: ImageSource.gallery,
-        imageQuality: 85,
+  Future<void> _addPhotos() async {
+    if (_galleryOnlyCount >= ShopGalleryService.maxPhotos) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Gallery limit is ${ShopGalleryService.maxPhotos} photos.'),
+          backgroundColor: const Color(0xFFF59E0B),
+        ),
       );
-      if (image == null) return;
+      return;
+    }
+
+    try {
+      final images = await _picker.pickMultiImage(imageQuality: 85);
+      if (images.isEmpty) return;
+
+      final remaining = ShopGalleryService.maxPhotos - _galleryOnlyCount;
+      final toUpload = images.length > remaining ? images.sublist(0, remaining) : images;
 
       setState(() => _uploading = true);
-      final bytes = Uint8List.fromList(await image.readAsBytes());
-      await _gallery.uploadAndAddPhoto(widget.shopId, bytes, image.name);
-      await _loadPhotos();
+
+      final files = <({Uint8List bytes, String fileName})>[];
+      for (final image in toUpload) {
+        files.add((
+          bytes: Uint8List.fromList(await image.readAsBytes()),
+          fileName: image.name,
+        ));
+      }
+
+      final urls = await _gallery.uploadAndAddPhotos(widget.shopId, files);
       if (!mounted) return;
+      if (urls.isNotEmpty) {
+        _applyPhotoUrls(urls);
+      } else {
+        await _loadPhotos(force: true);
+      }
+
+      if (!mounted) return;
+      final added = toUpload.length;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Photo added! Customers will see it on the map.'),
-          backgroundColor: Color(0xFF0D9488),
+        SnackBar(
+          content: Text(
+            added == 1
+                ? 'Photo added! Customers can swipe through photos on the map.'
+                : '$added photos added! Customers can swipe through them on the map.',
+          ),
+          backgroundColor: const Color(0xFF0D9488),
         ),
       );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          duration: const Duration(seconds: 6),
+        ),
       );
     } finally {
       if (mounted) setState(() => _uploading = false);
@@ -108,131 +202,84 @@ class _ShopGalleryCarouselState extends State<ShopGalleryCarousel> {
 
   @override
   Widget build(BuildContext context) {
-    final subtitle = widget.allowUpload
-        ? 'Swipe to preview how photos appear on the customer map'
-        : 'Swipe left or right to browse shop photos';
+    final photoCount = _photos.length;
+    final swipeHint = photoCount > 1
+        ? 'Swipe to browse $photoCount photos (shown on customer map)'
+        : (widget.allowUpload
+            ? 'Add more photos — customers swipe through them when booking'
+            : 'Shop photo');
+
+    if (_loading && _photos.isEmpty) {
+      return Column(
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(16),
+            child: const SizedBox(
+              height: 200,
+              width: double.infinity,
+              child: ColoredBox(
+                color: Color(0xFFF1F5F9),
+                child: Center(
+                  child: CircularProgressIndicator(color: Color(0xFF0D9488)),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Loading photos…',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+          ),
+        ],
+      );
+    }
+
+    final atLimit = _galleryOnlyCount >= ShopGalleryService.maxPhotos;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(16),
-          child: SizedBox(
-            height: 200,
-            width: double.infinity,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                if (_loading)
-                  Container(
-                    color: const Color(0xFFF1F5F9),
-                    child: const Center(
-                      child: CircularProgressIndicator(color: Color(0xFF0D9488)),
-                    ),
-                  )
-                else
-                  PageView.builder(
-                    controller: _pageController,
-                    itemCount: _photos.length,
-                    onPageChanged: (i) => setState(() => _currentIndex = i),
-                    itemBuilder: (context, index) {
-                      return Image.network(
-                        _photos[index],
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => Container(
-                          color: Colors.grey[200],
-                          child: const Icon(LucideIcons.imageOff, size: 40, color: Colors.grey),
-                        ),
-                      );
-                    },
-                  ),
-                if (_uploading)
-                  Container(
-                    color: Colors.black38,
-                    child: const Center(
+        Stack(
+          children: [
+            MapPhotoCarousel(
+              key: ValueKey('gallery-${widget.shopId}-${_photos.length}'),
+              photoUrls: _photos,
+              placeholderIcon: LucideIcons.car,
+              swipeHint: swipeHint,
+              singlePhotoHint: photoCount > 1 ? 'Photo 1 of $photoCount' : 'Shop photo',
+            ),
+            if (_uploading)
+              Positioned.fill(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: const ColoredBox(
+                    color: Color(0x66000000),
+                    child: Center(
                       child: CircularProgressIndicator(color: Colors.white),
                     ),
                   ),
-                if (!_loading && _photos.length > 1)
-                  Positioned(
-                    left: 8,
-                    top: 0,
-                    bottom: 0,
-                    child: Center(
-                      child: _arrowBtn(Icons.chevron_left, () {
-                        if (_currentIndex > 0) {
-                          _pageController.previousPage(
-                            duration: const Duration(milliseconds: 250),
-                            curve: Curves.easeOut,
-                          );
-                        }
-                      }),
-                    ),
-                  ),
-                if (!_loading && _photos.length > 1)
-                  Positioned(
-                    right: 8,
-                    top: 0,
-                    bottom: 0,
-                    child: Center(
-                      child: _arrowBtn(Icons.chevron_right, () {
-                        if (_currentIndex < _photos.length - 1) {
-                          _pageController.nextPage(
-                            duration: const Duration(milliseconds: 250),
-                            curve: Curves.easeOut,
-                          );
-                        }
-                      }),
-                    ),
-                  ),
-                if (!_loading && _photos.length > 1)
-                  Positioned(
-                    bottom: 10,
-                    left: 0,
-                    right: 0,
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: List.generate(_photos.length, (i) {
-                        final active = i == _currentIndex;
-                        return AnimatedContainer(
-                          duration: const Duration(milliseconds: 200),
-                          margin: const EdgeInsets.symmetric(horizontal: 3),
-                          width: active ? 18 : 6,
-                          height: 6,
-                          decoration: BoxDecoration(
-                            color: active ? Colors.white : Colors.white54,
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                        );
-                      }),
-                    ),
-                  ),
-                if (!_loading)
-                  Positioned(
-                    top: 8,
-                    right: 8,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: Colors.black54,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Text(
-                        '${_currentIndex + 1}/${_photos.length}',
-                        style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
+                ),
+              ),
+          ],
         ),
         if (widget.allowUpload) ...[
+          const SizedBox(height: 8),
+          Text(
+            '${photoCount > 0 ? photoCount : 1} photo${photoCount == 1 ? '' : 's'} in carousel · '
+            '$_galleryOnlyCount / ${ShopGalleryService.maxPhotos} gallery slots used',
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+          ),
           const SizedBox(height: 10),
           OutlinedButton.icon(
-            onPressed: _uploading ? null : _addPhoto,
-            icon: const Icon(LucideIcons.camera, size: 18),
-            label: const Text('Add photo to shop gallery'),
+            onPressed: (_uploading || atLimit) ? null : _addPhotos,
+            icon: Icon(LucideIcons.imagePlus, size: 18),
+            label: Text(
+              atLimit
+                  ? 'Gallery full (${ShopGalleryService.maxPhotos} max)'
+                  : 'Add photos (select multiple)',
+            ),
             style: OutlinedButton.styleFrom(
               foregroundColor: const Color(0xFF0D9488),
               side: const BorderSide(color: Color(0xFF0D9488)),
@@ -241,28 +288,7 @@ class _ShopGalleryCarouselState extends State<ShopGalleryCarousel> {
             ),
           ),
         ],
-        const SizedBox(height: 4),
-        Text(
-          subtitle,
-          textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
-        ),
       ],
-    );
-  }
-
-  Widget _arrowBtn(IconData icon, VoidCallback onTap) {
-    return Material(
-      color: Colors.black45,
-      borderRadius: BorderRadius.circular(20),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(20),
-        child: Padding(
-          padding: const EdgeInsets.all(6),
-          child: Icon(icon, color: Colors.white, size: 22),
-        ),
-      ),
     );
   }
 }

@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../services/owner_dashboard_service.dart';
 import '../../widgets/shop_gallery_carousel.dart';
+import '../../utils/phone_util.dart';
+import '../../widgets/philippine_phone_field.dart';
 
 class ShopProfileScreen extends StatefulWidget {
   const ShopProfileScreen({super.key});
@@ -56,7 +58,9 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
     final nameCtrl = TextEditingController(text: _shop['shop_name'] ?? '');
     final descCtrl = TextEditingController(text: _shop['shop_description'] ?? '');
     final addressCtrl = TextEditingController(text: _shop['shop_address'] ?? '');
-    final contactCtrl = TextEditingController(text: (_shop['contact_number'] ?? '').toString().replaceFirst('+63', ''));
+    final contactCtrl = TextEditingController(
+      text: nationalFromStored((_shop['contact_number'] ?? '').toString()),
+    );
 
     showModalBottomSheet(
       context: context,
@@ -77,16 +81,32 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
             const SizedBox(height: 12),
             TextField(controller: addressCtrl, decoration: _inputDecor('Address')),
             const SizedBox(height: 12),
-            TextField(controller: contactCtrl, decoration: _inputDecor('Contact Number (9XXXXXXXXX)', isPhone: true), keyboardType: TextInputType.phone),
+            PhilippinePhoneField(
+              controller: contactCtrl,
+              label: 'Contact Number (9XXXXXXXXX)',
+              dense: true,
+              decoration: _inputDecor('Contact Number (9XXXXXXXXX)', isPhone: true),
+              validator: (v) => validatePhilippinePhone(v, required: true),
+            ),
             const SizedBox(height: 20),
             SizedBox(width: double.infinity, height: 50, child: ElevatedButton(
               style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D9488), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
               onPressed: () async {
+                final contact = normalizePhilippinePhone(contactCtrl.text.trim());
+                if (contact == null) {
+                  ScaffoldMessenger.of(ctx).showSnackBar(
+                    const SnackBar(
+                      content: Text('Contact must be a Philippine mobile (9XXXXXXXXX)'),
+                      backgroundColor: Color(0xFFEF4444),
+                    ),
+                  );
+                  return;
+                }
                 final result = await _service.updateShopProfile({
                   'shop_name': nameCtrl.text.trim(),
                   'shop_description': descCtrl.text.trim(),
                   'shop_address': addressCtrl.text.trim(),
-                  'contact_number': '+63' + contactCtrl.text.trim(),
+                  'contact_number': contact,
                 });
                 if (!mounted) return;
                 Navigator.pop(ctx);
@@ -361,13 +381,18 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
                     ),
                     const SizedBox(height: 4),
                     const Text(
-                      'Photos you add here appear when customers view your shop on the map.',
+                      'Add multiple photos — customers swipe through them in a carousel on the map when booking.',
                       style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
                     ),
                     const SizedBox(height: 12),
                     ShopGalleryCarousel(
                       shopId: _shop['shop_id'].toString(),
                       fallbackPhotoUrl: _shop['shop_photo_url']?.toString(),
+                      initialPhotoUrls: (_shop['photo_urls'] as List?)
+                              ?.map((e) => e.toString())
+                              .where((u) => u.isNotEmpty)
+                              .toList() ??
+                          const [],
                       allowUpload: true,
                     ),
                     const SizedBox(height: 20),

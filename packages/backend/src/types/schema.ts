@@ -160,6 +160,7 @@ export interface AddOnMapLayers {
   latitude: number;
   longitude: number;
   notes: string | null;
+  photo_url: string | null;
   is_active: boolean;
   created_at: string;
 }
@@ -345,7 +346,8 @@ export interface PointTransactions {
  */
 export interface Feedbacks {
   feedback_id: string;
-  service_record_id: string;
+  service_record_id: string | null;
+  appointment_id: string | null;
   customer_id: string;
   shop_id: string;
   emoji_rating: string | null;

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:fl_chart/fl_chart.dart';
@@ -16,6 +17,7 @@ import 'screens/common/notification_screen.dart';
 import 'services/notification_service.dart';
 import 'services/notification_alert_helper.dart';
 import 'services/owner_dashboard_service.dart';
+import 'config/live_location_config.dart';
 import 'package:intl/intl.dart';
 import 'widgets/owner_descriptive_analytics_card.dart';
 
@@ -165,13 +167,15 @@ class _OwnerDashboardHome extends StatefulWidget {
   State<_OwnerDashboardHome> createState() => _OwnerDashboardHomeState();
 }
 
-class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
+class _OwnerDashboardHomeState extends State<_OwnerDashboardHome>
+    with WidgetsBindingObserver {
   String _userName = 'Owner';
   Map<String, dynamic> _stats = {};
   Map<String, dynamic> _queueStats = {};
   int _unreadNotifications = 0;
   bool _isLoadingStats = true;
   Timer? _notificationPollTimer;
+  bool _appInForeground = true;
   final OwnerDashboardService _dashboardService = OwnerDashboardService();
   final NotificationService _notificationService = NotificationService();
 
@@ -188,17 +192,32 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (widget.initialStats != null) {
       _stats = widget.initialStats!;
     }
     _loadData();
-    _notificationPollTimer = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (mounted) _fetchNotificationCount();
-    });
+    _notificationPollTimer = Timer.periodic(
+      LiveLocationConfig.ownerNotificationPollInterval,
+      (_) {
+        if (!_appInForeground || !mounted) return;
+        _fetchNotificationCount();
+      },
+    );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final wasForeground = _appInForeground;
+    _appInForeground = state == AppLifecycleState.resumed;
+    if (!wasForeground && _appInForeground && mounted) {
+      _fetchNotificationCount();
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _notificationPollTimer?.cancel();
     super.dispose();
   }
@@ -290,7 +309,13 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
 
     final points = _stats['points_tracking'] ?? {};
     final topStaff = _stats['productivity_summary'] as List? ?? [];
-    final weeklyActivity = _stats['weekly_activity'] as List? ?? [0, 0, 0, 0, 0, 0, 0];
+    final weeklyRaw = _stats['weekly_activity'] as List? ?? [0, 0, 0, 0, 0, 0, 0];
+    final weeklyActivity = List<double>.generate(
+      7,
+      (i) => i < weeklyRaw.length ? (weeklyRaw[i] as num).toDouble() : 0,
+    );
+    final weeklyMax = weeklyActivity.fold<double>(0, math.max);
+    final chartMaxY = weeklyMax <= 0 ? 4.0 : (weeklyMax * 1.25).ceilToDouble();
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
@@ -400,7 +425,7 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
                   ),
                   StatCard(
                     title: '30d Revenue',
-                    value: '₱${_stats['revenue_30d'] ?? '0'}',
+                    value: '₱${NumberFormat('#,##0').format((_stats['revenue_30d'] as num?) ?? 0)}',
                     subtitle: 'completed services',
                     icon: LucideIcons.wallet,
                   ),
@@ -502,58 +527,83 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome> {
                     ],
                   ),
                   const SizedBox(height: 16),
-                  SizedBox(
-                    height: 150,
-                    child: LineChart(
-                      LineChartData(
-                        gridData: FlGridData(show: false),
-                        titlesData: FlTitlesData(
-                          rightTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                          topTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                          leftTitles: AxisTitles(
-                            sideTitles: SideTitles(
-                              showTitles: true,
-                              reservedSize: 22,
-                              getTitlesWidget: (value, meta) => Text(
-                                value.toInt().toString(),
-                                style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8)),
+                  if (weeklyMax <= 0)
+                    SizedBox(
+                      height: 150,
+                      child: Center(
+                        child: Text(
+                          _isLoadingStats
+                              ? 'Loading activity...'
+                              : 'No completed washes in the last 7 days.\nMark queue entries as Served to track activity.',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8), height: 1.4),
+                        ),
+                      ),
+                    )
+                  else
+                    SizedBox(
+                      height: 150,
+                      child: LineChart(
+                        LineChartData(
+                          minY: 0,
+                          maxY: chartMaxY,
+                          gridData: FlGridData(show: false),
+                          titlesData: FlTitlesData(
+                            rightTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                            topTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                            leftTitles: AxisTitles(
+                              sideTitles: SideTitles(
+                                showTitles: true,
+                                reservedSize: 22,
+                                interval: chartMaxY <= 4 ? 1 : (chartMaxY / 4).ceilToDouble(),
+                                getTitlesWidget: (value, meta) => Text(
+                                  value.toInt().toString(),
+                                  style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8)),
+                                ),
+                              ),
+                            ),
+                            bottomTitles: AxisTitles(
+                              sideTitles: SideTitles(
+                                showTitles: true,
+                                getTitlesWidget: (value, meta) {
+                                  final now = DateTime.now();
+                                  final days = List.generate(
+                                    7,
+                                    (index) => DateFormat('E')
+                                        .format(now.subtract(Duration(days: 6 - index)))
+                                        .substring(0, 1),
+                                  );
+                                  if (value >= 0 && value < days.length) {
+                                    return Text(
+                                      days[value.toInt()],
+                                      style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8)),
+                                    );
+                                  }
+                                  return const Text('');
+                                },
                               ),
                             ),
                           ),
-                          bottomTitles: AxisTitles(
-                            sideTitles: SideTitles(
-                              showTitles: true,
-                              getTitlesWidget: (value, meta) {
-                                final now = DateTime.now();
-                                final days = List.generate(7, (index) => DateFormat('E').format(now.subtract(Duration(days: 6 - index))).substring(0, 1));
-                                if (value >= 0 && value < days.length) {
-                                  return Text(days[value.toInt()], style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8)));
-                                }
-                                return const Text('');
-                              },
+                          borderData: FlBorderData(show: false),
+                          lineBarsData: [
+                            LineChartBarData(
+                              spots: List.generate(
+                                7,
+                                (i) => FlSpot(i.toDouble(), weeklyActivity[i]),
+                              ),
+                              isCurved: true,
+                              color: const Color(0xFF0D9488),
+                              barWidth: 3,
+                              dotData: FlDotData(show: weeklyMax <= 6),
+                              belowBarData: BarAreaData(
+                                show: true,
+                                color: const Color(0xFF0D9488).withOpacity(0.1),
+                              ),
                             ),
-                          ),
+                          ],
                         ),
-                        borderData: FlBorderData(show: false),
-                        lineBarsData: [
-                          LineChartBarData(
-                            spots: List.generate(
-                              7,
-                              (i) => FlSpot(i.toDouble(), (weeklyActivity[i] as num).toDouble()),
-                            ),
-                            isCurved: true,
-                            color: const Color(0xFF0D9488),
-                            barWidth: 3,
-                            dotData: FlDotData(show: false),
-                            belowBarData: BarAreaData(
-                              show: true,
-                              color: const Color(0xFF0D9488).withOpacity(0.1),
-                            ),
-                          ),
-                        ],
                       ),
                     ),
-                  ),
                 ],
               ),
             ),

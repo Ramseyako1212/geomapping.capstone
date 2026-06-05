@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import '../../services/auth_service.dart';
 import '../../services/rewards_service.dart';
+import '../../utils/api_client.dart';
 
 class LoyaltyScreen extends StatefulWidget {
-  const LoyaltyScreen({super.key});
+  final int reloadNonce;
+
+  const LoyaltyScreen({super.key, this.reloadNonce = 0});
 
   @override
   State<LoyaltyScreen> createState() => _LoyaltyScreenState();
@@ -13,6 +17,7 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
   final RewardsService _rewardsService = RewardsService();
   bool _isLoading = true;
   String? _error;
+  String? _errorCode;
 
   Map<String, dynamic> _rewards = {};
   List<dynamic> _transactions = [];
@@ -22,7 +27,28 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
   @override
   void initState() {
     super.initState();
-    _load();
+    _loadIfAllowed();
+  }
+
+  @override
+  void didUpdateWidget(LoyaltyScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.reloadNonce != oldWidget.reloadNonce) {
+      _loadIfAllowed();
+    }
+  }
+
+  Future<void> _loadIfAllowed() async {
+    if (await AuthService().isGuestMode() || !await AuthService().isAuthenticated()) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _error = null;
+        _errorCode = null;
+      });
+      return;
+    }
+    await _load();
   }
 
   Future<void> _load() async {
@@ -40,7 +66,11 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
         _isLoading = false;
       });
     } else {
-      setState(() { _error = res['message']; _isLoading = false; });
+      setState(() {
+        _error = res['message']?.toString();
+        _errorCode = res['code']?.toString();
+        _isLoading = false;
+      });
     }
   }
 
@@ -72,7 +102,7 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
             style: TextStyle(fontWeight: FontWeight.w900, color: Color(0xFF0F172A), fontSize: 32)),
         backgroundColor: Colors.transparent, elevation: 0, centerTitle: false, toolbarHeight: 80,
         actions: [
-          IconButton(icon: const Icon(LucideIcons.refreshCw, color: Color(0xFF64748B)), onPressed: _load),
+          IconButton(icon: const Icon(LucideIcons.refreshCw, color: Color(0xFF64748B)), onPressed: _loadIfAllowed),
           const SizedBox(width: 8),
         ],
       ),
@@ -201,16 +231,54 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
     );
   }
 
-  Widget _buildError() => Center(
-    child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-      const Icon(LucideIcons.wifiOff, size: 48, color: Color(0xFF94A3B8)),
-      const SizedBox(height: 12),
-      Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFF64748B))),
-      const SizedBox(height: 12),
-      ElevatedButton.icon(onPressed: _load, icon: const Icon(LucideIcons.refreshCw), label: const Text('Retry'),
-          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D9488), foregroundColor: Colors.white)),
-    ]),
-  );
+  Widget _buildError() {
+    final sessionExpired = isSessionExpiredResult({
+      if (_errorCode != null) 'code': _errorCode,
+      'message': _error ?? '',
+    });
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              sessionExpired ? LucideIcons.logOut : LucideIcons.wifiOff,
+              size: 48,
+              color: const Color(0xFF94A3B8),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              _error!,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Color(0xFF64748B)),
+            ),
+            const SizedBox(height: 12),
+            if (sessionExpired)
+              ElevatedButton.icon(
+                onPressed: () => Navigator.pushNamed(context, '/login'),
+                icon: const Icon(LucideIcons.logIn),
+                label: const Text('Sign in'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF0D9488),
+                  foregroundColor: Colors.white,
+                ),
+              )
+            else
+              ElevatedButton.icon(
+                onPressed: _loadIfAllowed,
+                icon: const Icon(LucideIcons.refreshCw),
+                label: const Text('Retry'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF0D9488),
+                  foregroundColor: Colors.white,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 
   Widget _buildBalanceCard() {
     return Container(

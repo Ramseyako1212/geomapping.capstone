@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import supabase from '../config/supabase';
 import { verifyToken } from '../utils/auth';
 import { AuditService } from '../services/audit';
 
@@ -17,9 +18,8 @@ declare global {
 /**
  * Middleware to verify JWT token from Authorization header or cookies
  */
-export function authMiddleware(req: Request, res: Response, next: NextFunction) {
+export async function authMiddleware(req: Request, res: Response, next: NextFunction) {
   try {
-    // Extract token from Authorization header (Bearer token) or cookies
     const token =
       req.headers.authorization?.replace('Bearer ', '') ||
       (req.cookies && req.cookies.auth_token);
@@ -33,7 +33,25 @@ export function authMiddleware(req: Request, res: Response, next: NextFunction) 
       return res.status(401).json({ error: 'Invalid or expired token' });
     }
 
-    // Attach user info to request
+    const { data: userRow, error: userErr } = await supabase
+      .from('users')
+      .select('is_active')
+      .eq('user_id', decoded.user_id)
+      .maybeSingle();
+
+    if (userErr) {
+      console.error('[Auth Middleware] is_active lookup failed:', userErr.message);
+      return res.status(500).json({ error: 'Authentication check failed' });
+    }
+
+    if (!userRow?.is_active) {
+      return res.status(403).json({
+        error: 'Account suspended',
+        message: 'Your account has been suspended. Contact support or sign in again after reactivation.',
+        accountSuspended: true,
+      });
+    }
+
     req.user = {
       user_id: decoded.user_id,
       email: decoded.email,
@@ -43,9 +61,9 @@ export function authMiddleware(req: Request, res: Response, next: NextFunction) 
     next();
   } catch (error: any) {
     console.error('[Auth Middleware] Authentication error:', error.message || error);
-    return res.status(401).json({ 
-      error: 'Unauthorized', 
-      message: process.env.NODE_ENV === 'development' ? error.message : undefined 
+    return res.status(401).json({
+      error: 'Unauthorized',
+      message: process.env.NODE_ENV === 'development' ? error.message : undefined,
     });
   }
 }
@@ -63,8 +81,15 @@ export function roleMiddleware(allowedRoles: string[]) {
       void AuditService.logSecurityEvent(
         req.user.user_id,
         'ROLE_ACCESS_DENIED',
-        { path: req.path, required: allowedRoles, actual: req.user.role },
-        'warning'
+        {
+          path: req.path,
+          route: req.originalUrl || req.path,
+          method: req.method,
+          required: allowedRoles,
+          actual: req.user.role,
+        },
+        'warning',
+        req.user.role,
       );
       return res.status(403).json({ error: 'Forbidden: insufficient permissions' });
     }

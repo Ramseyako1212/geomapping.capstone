@@ -13,9 +13,15 @@ const google_auth_library_1 = require("google-auth-library");
 const email_1 = require("../config/email");
 const validation_1 = require("../middleware/validation");
 const schemas_1 = require("../validators/schemas");
+const audit_1 = require("../services/audit");
+const phone_1 = require("../utils/phone");
 const router = (0, express_1.Router)();
-// Initialize Google OAuth Client
-const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '795576483722-g733gnnvaoi0lad56u2bb4vgco7ag4n4.apps.googleusercontent.com';
+const clientIp = (req) => (req.headers['x-forwarded-for']?.toString().split(',')[0] || req.socket.remoteAddress || '').trim() || undefined;
+// Initialize Google OAuth Client (Android / server default)
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID?.trim() || '';
+/** Web OAuth client — must match Flutter PWA `index.html` + redirect flow */
+const GOOGLE_WEB_CLIENT_ID = process.env.GOOGLE_WEB_CLIENT_ID?.trim() ||
+    '795576483722-kune07tc23bnps6p61d6rivcq1a8fime.apps.googleusercontent.com';
 const oauthClient = new google_auth_library_1.OAuth2Client(GOOGLE_CLIENT_ID);
 /**
  * GET /api/auth/check-email
@@ -49,6 +55,40 @@ router.get('/check-email', rateLimit_1.rateLimitEmailCheck, async (req, res) => 
     catch (error) {
         console.error('Check email error:', error);
         res.status(500).json({ error: 'Failed to check email' });
+    }
+});
+/**
+ * POST /api/auth/google-oauth-exchange
+ * PWA redirect flow: exchange authorization code for id_token (requires GOOGLE_CLIENT_SECRET).
+ * Body: { code, redirect_uri }
+ */
+router.post('/google-oauth-exchange', rateLimit_1.rateLimitGoogleLogin, async (req, res) => {
+    try {
+        const { code, redirect_uri } = req.body;
+        if (!code || typeof code !== 'string') {
+            return res.status(400).json({ error: 'Authorization code required' });
+        }
+        if (!redirect_uri || typeof redirect_uri !== 'string') {
+            return res.status(400).json({ error: 'redirect_uri required' });
+        }
+        const secret = process.env.GOOGLE_CLIENT_SECRET?.trim();
+        if (!secret || !GOOGLE_WEB_CLIENT_ID) {
+            return res.status(503).json({
+                error: 'Web Google sign-in is not configured. Add GOOGLE_CLIENT_SECRET to packages/backend/.env (from the Web OAuth client in Google Cloud Console).',
+            });
+        }
+        const client = new google_auth_library_1.OAuth2Client(GOOGLE_WEB_CLIENT_ID, secret, redirect_uri);
+        const { tokens } = await client.getToken(code);
+        if (!tokens.id_token) {
+            return res.status(401).json({ error: 'Google did not return an ID token' });
+        }
+        return res.json({ id_token: tokens.id_token });
+    }
+    catch (error) {
+        console.error('Google OAuth code exchange error:', error);
+        return res.status(400).json({
+            error: error.message || 'Failed to exchange Google authorization code',
+        });
     }
 });
 /**
@@ -119,6 +159,12 @@ router.post('/google-login', rateLimit_1.rateLimitGoogleLogin, async (req, res) 
             throw selectError;
         }
         if (existingUser) {
+            if (!existingUser.is_active) {
+                return res.status(403).json({
+                    error: 'Account has been suspended',
+                    accountSuspended: true,
+                });
+            }
             // User exists - verify Google ID matches if already set
             if (existingUser.google_id && existingUser.google_id !== google_id) {
                 return res.status(400).json({ error: 'Email already registered with different account' });
@@ -414,15 +460,39 @@ router.post('/email-login', rateLimit_1.rateLimitLogin, (0, validation_1.validat
             throw selectError;
         }
         if (!user) {
+            void audit_1.AuditService.log({
+                action_type: 'LOGIN_FAILED',
+                actor_id: emailLower,
+                actor_role: 'system',
+                details: { reason: 'unknown_email', email: emailLower },
+                severity: 'warning',
+                ip_address: clientIp(req),
+            });
             return res.status(401).json({ error: 'Email or password incorrect' });
         }
         // Check if user registered with password
         if (!user.password_hash) {
+            void audit_1.AuditService.log({
+                action_type: 'LOGIN_FAILED',
+                actor_id: user.user_id,
+                actor_role: 'system',
+                details: { reason: 'wrong_provider', email: emailLower },
+                severity: 'warning',
+                ip_address: clientIp(req),
+            });
             return res.status(401).json({ error: 'Please use Google Sign-In for this account' });
         }
         // Verify password
         const passwordValid = await (0, auth_1.verifyPassword)(password, user.password_hash);
         if (!passwordValid) {
+            void audit_1.AuditService.log({
+                action_type: 'LOGIN_FAILED',
+                actor_id: user.user_id,
+                actor_role: 'system',
+                details: { reason: 'bad_password', email: emailLower },
+                severity: 'warning',
+                ip_address: clientIp(req),
+            });
             return res.status(401).json({ error: 'Email or password incorrect' });
         }
         // Check if email is verified
@@ -435,6 +505,14 @@ router.post('/email-login', rateLimit_1.rateLimitLogin, (0, validation_1.validat
         }
         // Check if account is active
         if (!user.is_active) {
+            void audit_1.AuditService.log({
+                action_type: 'LOGIN_FAILED',
+                actor_id: user.user_id,
+                actor_role: 'system',
+                details: { reason: 'account_deactivated', email: emailLower },
+                severity: 'critical',
+                ip_address: clientIp(req),
+            });
             return res.status(401).json({ error: 'Account has been deactivated' });
         }
         // Generate tokens
@@ -457,6 +535,14 @@ router.post('/email-login', rateLimit_1.rateLimitLogin, (0, validation_1.validat
                 expires_at: refreshTokenExpiry.toISOString(),
             },
         ]);
+        void audit_1.AuditService.log({
+            action_type: 'LOGIN_SUCCESS',
+            actor_id: user.user_id,
+            actor_role: user.role,
+            details: { email: user.email, method: 'email' },
+            severity: 'info',
+            ip_address: clientIp(req),
+        });
         res.json({
             success: true,
             token,
@@ -922,6 +1008,14 @@ router.post('/forgot-password', rateLimit_1.rateLimitPasswordReset, async (req, 
         const resetLink = `${email_1.emailConfig.frontendUrl}/reset-password?token=${resetToken}`;
         const emailTemplate = email_1.emailTemplates.resetPasswordEmail(resetLink);
         await (0, email_1.sendEmail)(emailLower, emailTemplate.subject, emailTemplate.html, emailTemplate.text);
+        void audit_1.AuditService.log({
+            action_type: 'PASSWORD_RESET_REQUESTED',
+            actor_id: user.user_id,
+            actor_role: user.role,
+            details: { email: emailLower },
+            severity: 'warning',
+            ip_address: clientIp(req),
+        });
         res.json({
             success: true,
             message: 'If account exists, password reset email sent',
@@ -993,6 +1087,14 @@ router.post('/reset-password', async (req, res) => {
             .from('refresh_tokens')
             .update({ revoked_at: new Date().toISOString() })
             .eq('user_id', tokenRecord.user_id);
+        void audit_1.AuditService.log({
+            action_type: 'PASSWORD_RESET_COMPLETED',
+            actor_id: tokenRecord.user_id,
+            actor_role: 'system',
+            details: { reason: 'reset_via_token' },
+            severity: 'critical',
+            ip_address: clientIp(req),
+        });
         res.json({
             success: true,
             message: 'Password reset successfully. Please log in.',
@@ -1278,10 +1380,20 @@ router.put('/profile', auth_2.authMiddleware, async (req, res) => {
         if (full_name !== undefined && (!full_name || full_name.trim().length < 2)) {
             return res.status(400).json({ error: 'Full name must be at least 2 characters' });
         }
-        if (normalizedContactNumber !== undefined &&
-            normalizedContactNumber &&
-            !/^\d{10,}$/.test(normalizedContactNumber.replace(/\D/g, ''))) {
-            return res.status(400).json({ error: 'Invalid contact number' });
+        let storedContact = undefined;
+        if (normalizedContactNumber !== undefined) {
+            if (normalizedContactNumber === null || String(normalizedContactNumber).trim() === '') {
+                storedContact = null;
+            }
+            else {
+                const normalized = (0, phone_1.normalizePhilippinePhone)(String(normalizedContactNumber));
+                if (!normalized) {
+                    return res.status(400).json({
+                        error: 'Invalid contact number. Use 10-digit Philippine mobile (9XXXXXXXXX).',
+                    });
+                }
+                storedContact = normalized;
+            }
         }
         // Get user's role to determine which profile table to update
         const { data: user, error: userError } = await supabase_1.default
@@ -1297,8 +1409,8 @@ router.put('/profile', auth_2.authMiddleware, async (req, res) => {
         const updateData = {};
         if (full_name !== undefined)
             updateData.full_name = full_name.trim();
-        if (normalizedContactNumber !== undefined)
-            updateData.contact_number = normalizedContactNumber;
+        if (storedContact !== undefined)
+            updateData.contact_number = storedContact;
         // Support multiple field names for profile images across different tables
         const imageField = user.role === 'customer' ? 'profile_image_url' : 'profile_picture';
         if (req.body.profile_picture !== undefined)

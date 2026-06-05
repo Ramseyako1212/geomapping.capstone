@@ -1,9 +1,9 @@
+import 'phone_util.dart';
+
 class AppValidators {
   static final RegExp _emailRegExp = RegExp(
     r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$',
   );
-
-  static final RegExp _phoneRegExp = RegExp(r'^(9\d{9}|\+639\d{9})$');
   
   static final RegExp _passwordRegExp = RegExp(
     r'^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]{8,}$',
@@ -22,13 +22,7 @@ class AppValidators {
   }
 
   static String? validatePhone(String? value) {
-    if (value == null || value.isEmpty) {
-      return 'This field is required';
-    }
-    if (!_phoneRegExp.hasMatch(value)) {
-      return 'Format must be 9XXXXXXXXX';
-    }
-    return null;
+    return validatePhilippinePhone(value, required: true);
   }
 
   static String? validatePassword(String? value) {

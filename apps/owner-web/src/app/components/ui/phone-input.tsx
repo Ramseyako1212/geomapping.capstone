@@ -1,57 +1,61 @@
 import * as React from "react"
 import { Input } from "./input"
 import { cn } from "./utils"
+import { nationalFromStored, normalizePhilippinePhone } from "@/lib/phone"
 
 export interface PhoneInputProps
-  extends Omit<React.InputHTMLAttributes<HTMLInputElement>, "type"> {
+  extends Omit<React.InputHTMLAttributes<HTMLInputElement>, "type" | "value" | "onChange" | "maxLength"> {
   error?: boolean;
+  value?: string;
+  onChange?: (e: React.ChangeEvent<HTMLInputElement>) => void;
 }
 
 const PhoneInput = React.forwardRef<HTMLInputElement, PhoneInputProps>(
-  ({ className, error, onChange, value, ...props }, ref) => {
-    
-    // Controlled value handling to enforce +639
-    const displayValue = value ? String(value) : "+639";
+  ({ className, error, onChange, value, disabled, ...props }, ref) => {
+    const national = nationalFromStored(value);
 
     const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-      let val = e.target.value;
-      
-      // Ensure it always starts with +639
-      if (!val.startsWith("+639")) {
-        // If user tries to delete the prefix, reset it
-        val = "+639";
+      let suffix = e.target.value.replace(/\D/g, "");
+      if (suffix.length > 10) {
+        suffix = suffix.slice(0, 10);
       }
 
-      // Restrict to digits after the prefix and max length 13 (+639 + 9 digits)
-      const prefix = "+639";
-      let suffix = val.slice(4).replace(/\D/g, ""); // strip non-digits
-      if (suffix.length > 9) {
-        suffix = suffix.slice(0, 9);
-      }
-      
-      const finalValue = prefix + suffix;
-      
-      // Call standard onChange with modified event
+      const e164 = suffix ? normalizePhilippinePhone(suffix) ?? `+63${suffix}` : "";
+
       if (onChange) {
-        e.target.value = finalValue;
-        onChange(e);
+        const synthetic = {
+          ...e,
+          target: { ...e.target, value: e164 },
+        } as React.ChangeEvent<HTMLInputElement>;
+        onChange(synthetic);
       }
     };
 
     return (
-      <div className="relative">
+      <div className="flex items-stretch gap-0 overflow-hidden rounded-xl border-2 border-gray-200 focus-within:ring-2 focus-within:ring-teal-500 focus-within:border-transparent">
+        <span
+          className={cn(
+            "flex items-center px-3 bg-gray-50 border-r border-gray-200 font-mono font-bold text-gray-700 text-sm shrink-0",
+            error && "border-red-300"
+          )}
+          aria-hidden
+        >
+          +63
+        </span>
         <Input
           type="tel"
+          inputMode="numeric"
           className={cn(
-            "pl-3 font-mono",
-            error && "border-red-500 focus-visible:ring-red-500",
+            "border-0 rounded-none focus-visible:ring-0 font-mono flex-1",
+            error && "border-red-500",
             className
           )}
           ref={ref}
-          value={displayValue}
+          value={national}
           onChange={handleChange}
-          maxLength={13}
-          placeholder="+639XXXXXXXXX"
+          maxLength={10}
+          placeholder="9XXXXXXXXX"
+          disabled={disabled}
           {...props}
         />
       </div>

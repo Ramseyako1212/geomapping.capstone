@@ -187,12 +187,24 @@ CREATE TABLE add_on_map_layers (
     latitude NUMERIC(10, 8) NOT NULL,
     longitude NUMERIC(11, 8) NOT NULL,
     notes TEXT,
+    photo_url TEXT,
     is_active BOOLEAN DEFAULT TRUE,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 CREATE INDEX idx_add_on_map_layers_admin_id ON add_on_map_layers(admin_id);
 CREATE INDEX idx_add_on_map_layers_type ON add_on_map_layers(layer_type);
 CREATE INDEX idx_add_on_map_layers_coordinates ON add_on_map_layers(latitude, longitude);
+
+-- Gallery photos for restrooms / peso vendo (swipe on customer map)
+CREATE TABLE infrastructure_gallery_photos (
+    photo_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    layer_id UUID NOT NULL REFERENCES add_on_map_layers(layer_id) ON DELETE CASCADE,
+    photo_url TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE INDEX idx_infra_gallery_layer_id ON infrastructure_gallery_photos(layer_id);
+CREATE INDEX idx_infra_gallery_sort ON infrastructure_gallery_photos(layer_id, sort_order);
 
 -- ============================================================================
 -- QUEUE CLUSTER (4 entities) - Teal Theme
@@ -358,6 +370,8 @@ CREATE TABLE feedbacks (
     -- Nullable when the visit has no service_records row yet (legacy completion path);
     -- reviews still show for the owner by shop_id and for the customer via bookings logic.
     service_record_id UUID UNIQUE REFERENCES service_records(service_record_id) ON DELETE CASCADE,
+    -- Ties a review to one booking so "Review Submitted" survives new appointments.
+    appointment_id UUID REFERENCES appointments(appointment_id) ON DELETE SET NULL,
     customer_id UUID NOT NULL REFERENCES customer_profile(customer_id) ON DELETE CASCADE,
     shop_id UUID NOT NULL REFERENCES shop_profiles(shop_id) ON DELETE CASCADE,
     emoji_rating TEXT,
@@ -366,6 +380,8 @@ CREATE TABLE feedbacks (
 );
 CREATE INDEX idx_feedbacks_customer_id ON feedbacks(customer_id);
 CREATE INDEX idx_feedbacks_shop_id ON feedbacks(shop_id);
+CREATE UNIQUE INDEX idx_feedbacks_appointment_id_unique ON feedbacks(appointment_id) WHERE appointment_id IS NOT NULL;
+CREATE INDEX idx_feedbacks_appointment_id ON feedbacks(appointment_id);
 
 -- 20. Analysis_Results (Consolidated sentiment and descriptive analysis)
 CREATE TABLE analysis_results (
@@ -541,6 +557,11 @@ ALTER TABLE add_on_map_layers ENABLE ROW LEVEL SECURITY;
 CREATE POLICY public_read_active_map_layers ON add_on_map_layers
   FOR SELECT TO anon
   USING (is_active = true);
+
+ALTER TABLE infrastructure_gallery_photos ENABLE ROW LEVEL SECURITY;
+CREATE POLICY public_read_infra_gallery ON infrastructure_gallery_photos
+  FOR SELECT TO anon, authenticated
+  USING (true);
 
 -- Shop list for map discovery: approved shops with coordinates only
 CREATE POLICY public_read_approved_shops ON shop_profiles

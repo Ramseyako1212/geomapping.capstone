@@ -80,24 +80,41 @@ class _OperatingHoursScreenState extends State<OperatingHoursScreen> {
     setState(() => _isLoading = false);
   }
 
-  Future<void> _saveHours() async {
+  Future<bool> _persistHours({bool popOnSuccess = false, bool quiet = false}) async {
+    if (_isSaving) return false;
     setState(() => _isSaving = true);
     final hoursJson = _days.map((d) => d.toJson()).toList();
     final result = await _service.setOperatingHours(hoursJson);
-    
-    if (!mounted) return;
+
+    if (!mounted) return false;
     setState(() => _isSaving = false);
 
     if (result['status'] == 'success') {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Operating hours updated!'), backgroundColor: Color(0xFF10B981)),
-      );
-      Navigator.pop(context);
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(result['message'] ?? 'Failed to save'), backgroundColor: Colors.red),
-      );
+      if (!quiet) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Schedule saved — customers see this on the map.'),
+            backgroundColor: Color(0xFF10B981),
+          ),
+        );
+      }
+      if (popOnSuccess) Navigator.pop(context);
+      return true;
     }
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(result['message'] ?? 'Failed to save'), backgroundColor: Colors.red),
+    );
+    return false;
+  }
+
+  Future<void> _saveHours() async {
+    await _persistHours(popOnSuccess: true);
+  }
+
+  void _onDayOpenChanged(_DayConfig day, bool open) {
+    setState(() => day.isClosed = !open);
+    _persistHours(quiet: true);
   }
 
   void _copyToAll(_DayConfig source) {
@@ -140,6 +157,9 @@ class _OperatingHoursScreenState extends State<OperatingHoursScreen> {
           day.closingTime = picked;
         }
       });
+      if (!day.isClosed) {
+        await _persistHours(quiet: true);
+      }
     }
   }
 
@@ -164,7 +184,7 @@ class _OperatingHoursScreenState extends State<OperatingHoursScreen> {
                 const Padding(
                   padding: EdgeInsets.symmetric(horizontal: 4, vertical: 8),
                   child: Text(
-                    'Set your weekly schedule. Customers will see these hours on the map.',
+                    'Turn a day off/on to update the map immediately. Tap Save when you change open/close times.',
                     style: TextStyle(color: Color(0xFF64748B), fontSize: 13),
                   ),
                 ),
@@ -229,7 +249,7 @@ class _OperatingHoursScreenState extends State<OperatingHoursScreen> {
                 activeTrackColor: const Color(0xFF0D9488),
                 inactiveThumbColor: Colors.white,
                 inactiveTrackColor: const Color(0xFFE2E8F0),
-                onChanged: (v) => setState(() => day.isClosed = !v),
+                onChanged: _isSaving ? null : (v) => _onDayOpenChanged(day, v),
               ),
               IconButton(
                 icon: const Icon(LucideIcons.copy, size: 18, color: Color(0xFF64748B)),

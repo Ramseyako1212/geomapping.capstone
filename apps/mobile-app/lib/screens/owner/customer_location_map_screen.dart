@@ -5,9 +5,14 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../config/live_location_config.dart';
 import '../../config/map_tiles.dart';
+import '../../services/map_route_service.dart';
 import '../../services/owner_dashboard_service.dart';
+import '../../utils/map_geo.dart';
 import '../../services/supabase_service.dart';
+import '../../widgets/map_location_dot.dart';
+
 class CustomerLocationMapScreen extends StatefulWidget {
   final String queueId;
   final String customerName;
@@ -23,58 +28,287 @@ class CustomerLocationMapScreen extends StatefulWidget {
 }
 
 class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
-    with SingleTickerProviderStateMixin {
-  static const Color _shopColor = Color(0xFF0D9488); // teal
-  static const Color _customerColor = Color(0xFF8B5CF6); // violet — live customer pin
+    with WidgetsBindingObserver {
+  static const Color _shopColor = Color(0xFF0D9488);
+  static const Color _customerColor = Color(0xFF2563EB);
+  static const double _shopMarkerW = 48;
+  static const double _shopMarkerH = 54;
+  static const double _customerMarkerBox = 40;
+  static Duration get _liveMaxAge => LiveLocationConfig.liveMaxAge;
 
   final OwnerDashboardService _service = OwnerDashboardService();
+  final MapRouteService _routeService = MapRouteService();
   final MapController _mapCtrl = MapController();
 
   SupabaseClient? get _sb => SupabaseService.clientOrNull;
 
   LatLng? _shopLocation;
   LatLng? _customerLocation;
-  double? _distance;
+  List<LatLng> _routePoints = [];
+  double? _routeDistanceMeters;
+  double? _routeDurationSeconds;
+  LatLng? _lastRouteOrigin;
+  int _routeRequestId = 0;
+  bool _isLoadingRoute = false;
   bool _isLoading = true;
   bool _isWalkin = false;
   bool _hasCustomerId = false;
   String? _errorMessage;
   DateTime? _lastUpdate;
+  DateTime? _lastSeenAt;
+  LatLng? _lastSeenLocation;
   RealtimeChannel? _channel;
+  Timer? _pollTimer;
+  Timer? _routeDebounce;
+  Timer? _routeRetryTimer;
+  bool _appInForeground = true;
+  bool _mapReady = false;
+  bool _useFallbackTiles = false;
 
-  // Pulse animation for the live customer marker.
-  late final AnimationController _pulseCtrl;
+  bool _isLocationLive(DateTime? updatedAt) {
+    if (updatedAt == null) return false;
+    return DateTime.now().difference(updatedAt) <= _liveMaxAge;
+  }
+
+  LatLng get _mapInitialCenter {
+    final c = _customerLocation ?? _shopLocation ?? const LatLng(10.3157, 123.8854);
+    return MapGeo.sanitizeLatLng(c) ?? const LatLng(10.3157, 123.8854);
+  }
 
   @override
   void initState() {
     super.initState();
-    _pulseCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1600),
-    )..repeat();
+    WidgetsBinding.instance.addObserver(this);
     _fetchInitialData();
+    _pollTimer = Timer.periodic(
+      LiveLocationConfig.ownerPollInterval,
+      (_) {
+        if (_appInForeground) _pollCustomerLocation();
+      },
+    );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final wasForeground = _appInForeground;
+    _appInForeground = state == AppLifecycleState.resumed;
+    if (!wasForeground && _appInForeground) {
+      _pollCustomerLocation();
+    }
   }
 
   @override
   void dispose() {
-    _pulseCtrl.dispose();
-    if (_channel != null) {
-      _sb?.removeChannel(_channel!);
+    WidgetsBinding.instance.removeObserver(this);
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    _routeDebounce?.cancel();
+    _routeDebounce = null;
+    _routeRetryTimer?.cancel();
+    _routeRetryTimer = null;
+    _mapReady = false;
+    final channel = _channel;
+    _channel = null;
+    if (channel != null) {
+      _sb?.removeChannel(channel);
     }
+    _mapCtrl.dispose();
     super.dispose();
   }
 
+  Future<void> _pollCustomerLocation() async {
+    if (!mounted || _isWalkin || !_hasCustomerId) return;
+    final res = await _service.getCustomerLocationData(widget.queueId);
+    if (res['status'] != 'success' || !mounted) return;
+    final loc = (res['data'] as Map<String, dynamic>?)?['customer_location']
+        as Map<String, dynamic>?;
+    if (loc == null) {
+      if (!mounted) return;
+      setState(() {
+        _customerLocation = null;
+        _lastSeenLocation = null;
+        _lastSeenAt = null;
+        _lastUpdate = null;
+        _routePoints = [];
+      });
+      return;
+    }
+    _applyLocationPayload(loc);
+  }
+
+  void _applyLocationPayload(Map<String, dynamic>? loc, {bool forceLive = false}) {
+    if (loc == null) {
+      if (!mounted) return;
+      setState(() {
+        _customerLocation = null;
+        _lastSeenLocation = null;
+        _lastSeenAt = null;
+        _lastUpdate = null;
+        _routePoints = [];
+      });
+      return;
+    }
+    final lat = double.tryParse(loc['latitude']?.toString() ?? '');
+    final lng = double.tryParse(loc['longitude']?.toString() ?? '');
+    if (lat == null || lng == null || !MapGeo.isValidCoord(lat, lng)) return;
+    DateTime? updatedAt;
+    final raw = loc['location_updated_at']?.toString();
+    if (raw != null && raw.isNotEmpty) {
+      updatedAt = DateTime.tryParse(raw);
+    }
+    final serverLive = loc['is_live'] == true;
+    _setCustomerLocation(
+      lat,
+      lng,
+      updatedAt: updatedAt,
+      forceLive: forceLive || serverLive,
+    );
+  }
+
+  bool _positionMoved(LatLng? previous, double lat, double lng) {
+    if (previous == null) return true;
+    final moved = const Distance().as(
+      LengthUnit.Meter,
+      previous,
+      LatLng(lat, lng),
+    );
+    return moved >= 1;
+  }
+
+  void _setCustomerLocation(
+    double lat,
+    double lng, {
+    DateTime? updatedAt,
+    bool forceLive = false,
+  }) {
+    if (!mounted) return;
+    final at = updatedAt ?? (forceLive ? DateTime.now() : null);
+    final live = forceLive || _isLocationLive(at);
+    final wasEmpty = _customerLocation == null;
+    final moved = _positionMoved(_customerLocation, lat, lng);
+    final timestampChanged = at != _lastUpdate;
+    if (!wasEmpty && !moved && !timestampChanged && live == (_customerLocation != null)) {
+      return;
+    }
+    setState(() {
+      _lastSeenAt = at;
+      _lastSeenLocation = LatLng(lat, lng);
+      _lastUpdate = at;
+      if (live) {
+        _customerLocation = LatLng(lat, lng);
+      } else {
+        _customerLocation = null;
+        _routePoints = [];
+        _routeDistanceMeters = null;
+        _routeDurationSeconds = null;
+      }
+    });
+    if (live) {
+      if (wasEmpty) _scheduleMapCamera();
+      _scheduleDrivingRouteFetch();
+    } else {
+      _scheduleMapCamera(shopOnly: true);
+    }
+  }
+
+  void _scheduleMapCamera({bool shopOnly = false}) {
+    if (!_mapReady) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_mapReady) return;
+      try {
+        if (shopOnly && _shopLocation != null) {
+          final center = MapGeo.sanitizeLatLng(_shopLocation!);
+          if (center != null) {
+            _mapCtrl.move(center, MapGeo.sanitizeZoom(15.0) ?? 15.0);
+          }
+          return;
+        }
+        _fitToBounds();
+      } catch (e) {
+        debugPrint('[TrackingMap] camera move failed: $e');
+      }
+    });
+  }
+
+  void _onMapReady() {
+    if (_mapReady) return;
+    _mapReady = true;
+    _scheduleMapCamera(shopOnly: _customerLocation == null && _shopLocation != null);
+  }
+
+  void _scheduleDrivingRouteFetch() {
+    _routeDebounce?.cancel();
+    _routeDebounce = Timer(const Duration(milliseconds: 350), () {
+      if (mounted) _fetchDrivingRoute();
+    });
+  }
+
+  void _scheduleRouteRetry() {
+    _routeRetryTimer?.cancel();
+    _routeRetryTimer = Timer(const Duration(seconds: 2), () {
+      if (!mounted) return;
+      _fetchDrivingRoute(force: true);
+    });
+  }
+
+  Future<void> _fetchDrivingRoute({bool force = false}) async {
+    final shop = _shopLocation;
+    final customer = _customerLocation;
+    if (shop == null || customer == null) return;
+
+    if (!force && _lastRouteOrigin != null) {
+      final moved = const Distance().as(
+        LengthUnit.Meter,
+        _lastRouteOrigin!,
+        customer,
+      );
+      if (moved < LiveLocationConfig.ownerRouteRefetchMeters && _routePoints.length >= 2) {
+        return;
+      }
+    }
+
+    final requestId = ++_routeRequestId;
+    final hadRoute = _routePoints.length >= 2;
+    if (mounted && !hadRoute) setState(() => _isLoadingRoute = true);
+
+    final result = await _routeService.fetchDrivingRoute(
+      from: customer,
+      to: shop,
+    );
+
+    if (!mounted || requestId != _routeRequestId) return;
+
+    if (result != null) {
+      _routeRetryTimer?.cancel();
+      _routeRetryTimer = null;
+      setState(() {
+        _isLoadingRoute = false;
+        _routePoints = result.points;
+        _routeDistanceMeters = result.distanceMeters;
+        _routeDurationSeconds = result.durationSeconds;
+        _lastRouteOrigin = customer;
+      });
+      return;
+    }
+
+    if (!hadRoute) {
+      setState(() => _isLoadingRoute = false);
+      _scheduleRouteRetry();
+    }
+  }
+
   Future<void> _fetchInitialData() async {
+    if (!mounted) return;
     setState(() {
       _isLoading = true;
       _errorMessage = null;
     });
 
-    // Clean up any prior subscription before re-subscribing (refresh use case).
     if (_channel != null) {
       await _sb?.removeChannel(_channel!);
       _channel = null;
     }
+    if (!mounted) return;
 
     final res = await _service.getCustomerLocationData(widget.queueId);
 
@@ -94,65 +328,94 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
     _hasCustomerId = customerId != null && customerId.isNotEmpty;
 
     if (shop != null && shop['latitude'] != null && shop['longitude'] != null) {
-      _shopLocation = LatLng(
-        double.parse(shop['latitude'].toString()),
-        double.parse(shop['longitude'].toString()),
-      );
+      final slat = double.tryParse(shop['latitude'].toString());
+      final slng = double.tryParse(shop['longitude'].toString());
+      if (slat != null && slng != null && MapGeo.isValidCoord(slat, slng)) {
+        _shopLocation = MapGeo.sanitizeLatLng(LatLng(slat, slng));
+      }
     }
 
+    final loc = data['customer_location'] as Map<String, dynamic>?;
+    if (loc != null && loc['latitude'] != null && loc['longitude'] != null) {
+      final lat = double.parse(loc['latitude'].toString());
+      final lng = double.parse(loc['longitude'].toString());
+      DateTime? updatedAt;
+      final raw = loc['location_updated_at']?.toString();
+      if (raw != null && raw.isNotEmpty) updatedAt = DateTime.tryParse(raw);
+      _lastSeenAt = updatedAt;
+      _lastSeenLocation = LatLng(lat, lng);
+      _lastUpdate = updatedAt;
+      if (loc['is_live'] == true || _isLocationLive(updatedAt)) {
+        _customerLocation = LatLng(lat, lng);
+      } else {
+        _customerLocation = null;
+      }
+    } else {
+      _customerLocation = null;
+      _lastSeenAt = null;
+      _lastSeenLocation = null;
+      _lastUpdate = null;
+    }
+
+    if (!mounted) return;
     if (customerId != null && customerId.isNotEmpty) {
       _subscribeToLocation(customerId);
     }
 
-    if (mounted) {
-      setState(() => _isLoading = false);
-      // Centre on the shop while we wait for the first customer ping.
-      if (_shopLocation != null && _customerLocation == null) {
-        _mapCtrl.move(_shopLocation!, 15.0);
-      }
+    if (!mounted) return;
+    setState(() => _isLoading = false);
+    if (_customerLocation != null) {
+      await _fetchDrivingRoute();
+      if (!mounted) return;
+      _scheduleMapCamera();
+    } else {
+      _scheduleMapCamera(shopOnly: _shopLocation != null);
     }
   }
 
   void _subscribeToLocation(String customerId) {
+    if (!mounted) return;
     final sb = _sb;
     if (sb == null) {
+      if (!mounted) return;
       setState(() {
-        _errorMessage = 'Live tracking requires Supabase. Rebuild with SUPABASE_URL and SUPABASE_ANON_KEY.';
+        _errorMessage =
+            'Live tracking requires Supabase. Rebuild with SUPABASE_URL and SUPABASE_ANON_KEY.';
       });
       return;
     }
     final channelName = 'customer-location:$customerId';
     _channel = sb.channel(channelName);
 
-    _channel!.onBroadcast(
-      event: 'location_update',
-      callback: (payload) {
-        if (!mounted) return;
-        final lat = double.tryParse(payload['latitude']?.toString() ?? '');
-        final lng = double.tryParse(payload['longitude']?.toString() ?? '');
-        if (lat == null || lng == null) return;
-        final wasEmpty = _customerLocation == null;
-        setState(() {
-          _customerLocation = LatLng(lat, lng);
-          _lastUpdate = DateTime.now();
-          if (_shopLocation != null) {
-            _distance = const Distance().as(
-              LengthUnit.Meter,
-              _shopLocation!,
-              _customerLocation!,
-            );
-          }
-        });
-        // First fix: fit both points so the owner immediately sees the route.
-        if (wasEmpty) _fitToBounds();
-      },
-    ).subscribe();
+    _channel!
+        .onBroadcast(
+          event: 'location_update',
+          callback: (payload) {
+            if (!mounted) return;
+            final lat = double.tryParse(payload['latitude']?.toString() ?? '');
+            final lng = double.tryParse(payload['longitude']?.toString() ?? '');
+            if (lat == null || lng == null) return;
+            _setCustomerLocation(lat, lng, updatedAt: DateTime.now(), forceLive: true);
+          },
+        )
+        .subscribe();
   }
 
-  /// Camera fits to show shop + customer with padding. Falls back gracefully
-  /// when only one of them is available.
   void _fitToBounds() {
+    if (!mounted || !_mapReady) return;
     if (_shopLocation == null && _customerLocation == null) return;
+
+    final routeFit = MapGeo.filterValidPoints(_routePoints);
+    if (routeFit.length >= 2) {
+      _mapCtrl.fitCamera(
+        CameraFit.bounds(
+          bounds: LatLngBounds.fromPoints(routeFit),
+          padding: const EdgeInsets.fromLTRB(60, 140, 60, 160),
+        ),
+      );
+      return;
+    }
+
     if (_shopLocation != null && _customerLocation != null) {
       final bounds = LatLngBounds.fromPoints([_shopLocation!, _customerLocation!]);
       _mapCtrl.fitCamera(
@@ -162,14 +425,32 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
         ),
       );
     } else {
-      _mapCtrl.move(_customerLocation ?? _shopLocation!, 15.0);
+      final target = MapGeo.sanitizeLatLng(_customerLocation ?? _shopLocation!);
+      if (target != null) {
+        _mapCtrl.move(target, MapGeo.sanitizeZoom(15.0) ?? 15.0);
+      }
     }
+  }
+
+  List<LatLng> get _polylinePoints {
+    final route = _routePoints;
+    if (route.length < 2) return const [];
+    final customer = _customerLocation;
+    if (customer == null) return route;
+    final gap = const Distance().as(LengthUnit.Meter, route.first, customer);
+    if (gap > 20) return [customer, ...route];
+    return route;
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading: false,
+        leading: IconButton(
+          icon: const Icon(LucideIcons.arrowLeft),
+          onPressed: () => Navigator.of(context).pop(),
+        ),
         title: Text('Tracking: ${widget.customerName}'),
         backgroundColor: Colors.white,
         foregroundColor: const Color(0xFF0F172A),
@@ -188,27 +469,57 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
               ? _buildErrorState()
               : Stack(
                   children: [
-                    FlutterMap(
-                      mapController: _mapCtrl,
-                      options: MapOptions(
-                        initialCenter: _customerLocation ?? _shopLocation ?? const LatLng(10.3157, 123.8854),
-                        initialZoom: 15.0,
-                      ),
-                      children: [
-                        TileLayer(
-                          urlTemplate: MapTiles.urlFor('satellite'),
-                          subdomains: MapTiles.subdomainsFor('satellite'),
-                          userAgentPackageName: 'com.washqueue.app',
-                          tileDisplay: const TileDisplay.instantaneous(),
-                          retinaMode: false,
+                    Positioned.fill(
+                      child: FlutterMap(
+                        mapController: _mapCtrl,
+                        options: MapOptions(
+                          initialCenter: _mapInitialCenter,
+                          initialZoom: MapGeo.sanitizeZoom(15.0) ?? 15.0,
+                          minZoom: MapGeo.minZoom,
+                          maxZoom: MapGeo.maxZoom,
+                          onMapReady: _onMapReady,
+                          interactionOptions: const InteractionOptions(
+                            flags: InteractiveFlag.all,
+                          ),
                         ),
-                        if (_shopLocation != null && _customerLocation != null)
+                        children: [
+                          TileLayer(
+                            key: ValueKey(_useFallbackTiles ? 'osm-fallback' : 'carto'),
+                            urlTemplate: _useFallbackTiles
+                                ? MapTiles.osmFallbackUrlTemplate
+                                : MapTiles.streetUrlTemplate,
+                            subdomains: _useFallbackTiles
+                                ? const <String>[]
+                                : MapTiles.streetSubdomains,
+                            userAgentPackageName: 'com.washqueue.app',
+                            tileDisplay: const TileDisplay.instantaneous(),
+                            keepBuffer: 2,
+                            panBuffer: 1,
+                            retinaMode: false,
+                            tileProvider: NetworkTileProvider(
+                              cachingProvider: kIsWeb
+                                  ? const DisabledMapCachingProvider()
+                                  : BuiltInMapCachingProvider.getOrCreateInstance(
+                                      maxCacheSize: 80 * 1024 * 1024,
+                                    ),
+                            ),
+                            errorTileCallback: (tile, error, stack) {
+                              if (!mounted || _useFallbackTiles) return;
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
+                                if (!mounted || _useFallbackTiles) return;
+                                setState(() => _useFallbackTiles = true);
+                              });
+                            },
+                          ),
+                        if (_polylinePoints.length >= 2)
                           PolylineLayer(
                             polylines: [
                               Polyline(
-                                points: [_shopLocation!, _customerLocation!],
-                                color: const Color(0xFF8B5CF6).withOpacity(0.5),
-                                strokeWidth: 4.0,
+                                points: _polylinePoints,
+                                color: _customerColor.withValues(alpha: 0.85),
+                                strokeWidth: 4.5,
+                                borderStrokeWidth: 1.5,
+                                borderColor: Colors.white.withValues(alpha: 0.7),
                               ),
                             ],
                           ),
@@ -217,22 +528,28 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
                             if (_shopLocation != null)
                               Marker(
                                 point: _shopLocation!,
-                                width: 76,
-                                height: 92,
-                                alignment: Alignment.bottomCenter,
-                                child: _buildShopMarker(),
+                                width: _shopMarkerW,
+                                height: _shopMarkerH,
+                                alignment: Marker.computePixelAlignment(
+                                  width: _shopMarkerW,
+                                  height: _shopMarkerH,
+                                  left: _shopMarkerW / 2,
+                                  top: _shopMarkerH - 6,
+                                ),
+                                child: RepaintBoundary(child: _buildShopMarker()),
                               ),
                             if (_customerLocation != null)
                               Marker(
                                 point: _customerLocation!,
-                                width: 96,
-                                height: 108,
-                                alignment: Alignment.bottomCenter,
-                                child: _buildCustomerMarker(),
+                                width: _customerMarkerBox,
+                                height: _customerMarkerBox,
+                                alignment: Alignment.center,
+                                child: RepaintBoundary(child: _buildCustomerMarker()),
                               ),
                           ],
                         ),
                       ],
+                      ),
                     ),
                     Positioned(
                       top: 20,
@@ -243,19 +560,14 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
                     Positioned(
                       bottom: 24,
                       right: 20,
-                      child: Column(
-                        children: [
-                          FloatingActionButton(
-                            heroTag: 'fit_bounds',
-                            mini: true,
-                            backgroundColor: Colors.white,
-                            onPressed:
-                                (_shopLocation == null && _customerLocation == null)
-                                    ? null
-                                    : _fitToBounds,
-                            child: const Icon(LucideIcons.scan, color: Color(0xFF0F172A), size: 18),
-                          ),
-                        ],
+                      child: FloatingActionButton(
+                        heroTag: 'fit_bounds',
+                        mini: true,
+                        backgroundColor: Colors.white,
+                        onPressed: (_shopLocation == null && _customerLocation == null)
+                            ? null
+                            : _fitToBounds,
+                        child: const Icon(LucideIcons.scan, color: Color(0xFF0F172A), size: 18),
                       ),
                     ),
                   ],
@@ -263,33 +575,103 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
     );
   }
 
-  /// Centralised banner: shows distance + last-update time when tracking is
-  /// active, or a clear explanation when it cannot start (walk-in, missing
-  /// customer_id, or simply waiting for the customer's first GPS ping).
+  Widget _shopPinLabel() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+      decoration: BoxDecoration(
+        color: _shopColor,
+        borderRadius: BorderRadius.circular(6),
+        boxShadow: const [
+          BoxShadow(color: Color(0x22000000), blurRadius: 3, offset: Offset(0, 1)),
+        ],
+      ),
+      child: const Text(
+        'SHOP',
+        style: TextStyle(
+          fontSize: 7,
+          fontWeight: FontWeight.w900,
+          color: Colors.white,
+          letterSpacing: 0.5,
+          height: 1.1,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildShopMarker() {
+    return SizedBox(
+      width: _shopMarkerW,
+      height: _shopMarkerH,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          _shopPinLabel(),
+          const SizedBox(height: 3),
+          Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              shape: BoxShape.circle,
+              border: Border.all(color: _shopColor, width: 2),
+              boxShadow: [
+                BoxShadow(
+                  color: _shopColor.withValues(alpha: 0.35),
+                  blurRadius: 8,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+            ),
+            child: Icon(LucideIcons.droplets, color: _shopColor, size: 17),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCustomerMarker() {
+    return MapLocationDot(
+      color: _customerColor,
+      showPulse: _isLocationLive(_lastUpdate),
+      dotSize: 18,
+      compact: true,
+    );
+  }
+
   Widget _buildStatusBanner() {
     if (_isWalkin) {
-      return _MessageBanner(
+      return const _MessageBanner(
         icon: LucideIcons.userX,
-        color: const Color(0xFFF59E0B),
+        color: Color(0xFFF59E0B),
         title: 'WALK-IN ENTRY',
         body: 'Walk-in customers do not share their live location.',
       );
     }
     if (!_hasCustomerId) {
-      return _MessageBanner(
+      return const _MessageBanner(
         icon: LucideIcons.alertCircle,
-        color: const Color(0xFFEF4444),
+        color: Color(0xFFEF4444),
         title: 'NO CUSTOMER PROFILE',
         body: 'This booking has no linked customer account, so GPS sharing is unavailable.',
       );
     }
-    if (_customerLocation == null) {
+    if (_customerLocation == null && _lastSeenLocation != null) {
+      final ago = _formatAgo(_lastSeenAt);
       return _MessageBanner(
-        icon: LucideIcons.satellite,
-        color: const Color(0xFF0D9488),
+        icon: LucideIcons.locateOff,
+        color: const Color(0xFFF59E0B),
+        title: 'GPS UNAVAILABLE',
+        body:
+            'Customer location is off or not updating. Last seen $ago. Live GPS must update within ${LiveLocationConfig.liveMaxAgeSeconds} seconds.',
+      );
+    }
+    if (_customerLocation == null) {
+      return const _MessageBanner(
+        icon: LucideIcons.locate,
+        color: Color(0xFF2563EB),
         title: 'WAITING FOR GPS',
         body:
-            'Tracking is live. The customer\'s position will appear here as soon as their phone sends the first update.',
+            'Ask the customer to open their app with GPS on while in the queue. Their blue dot appears here when location is actively shared.',
       );
     }
     return _buildInfoCard();
@@ -324,111 +706,6 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
     );
   }
 
-  Widget _buildShopMarker() {
-    return _buildPin(
-      color: _shopColor,
-      glyph: LucideIcons.droplets,
-      label: 'SHOP',
-    );
-  }
-
-  Widget _buildCustomerMarker() {
-    return Stack(
-      alignment: Alignment.bottomCenter,
-      children: [
-        Positioned(
-          bottom: 0,
-          child: AnimatedBuilder(
-            animation: _pulseCtrl,
-            builder: (context, _) {
-              final t = _pulseCtrl.value;
-              final size = 14 + (32 * t);
-              final opacity = (1.0 - t).clamp(0.0, 1.0) * 0.45;
-              return Container(
-                width: size,
-                height: size,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: _customerColor.withOpacity(opacity),
-                ),
-              );
-            },
-          ),
-        ),
-        _buildPin(
-          color: _customerColor,
-          glyph: LucideIcons.user,
-          label: 'LIVE',
-        ),
-      ],
-    );
-  }
-
-  Widget _buildPin({
-    required Color color,
-    required IconData glyph,
-    required String label,
-  }) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: color, width: 1.2),
-            boxShadow: const [
-              BoxShadow(color: Color(0x22000000), blurRadius: 4, offset: Offset(0, 2)),
-            ],
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 9,
-              fontWeight: FontWeight.w900,
-              color: color,
-              letterSpacing: 0.8,
-            ),
-          ),
-        ),
-        const SizedBox(height: 2),
-        SizedBox(
-          width: 64,
-          height: 64,
-          child: Stack(
-            alignment: Alignment.topCenter,
-            children: [
-              Icon(
-                Icons.location_on,
-                size: 64,
-                color: color,
-                shadows: const [
-                  Shadow(color: Color(0x55000000), blurRadius: 6, offset: Offset(0, 3)),
-                ],
-              ),
-              Positioned(
-                top: 9,
-                child: Container(
-                  width: 30,
-                  height: 30,
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    shape: BoxShape.circle,
-                    boxShadow: const [
-                      BoxShadow(color: Color(0x22000000), blurRadius: 2, offset: Offset(0, 1)),
-                    ],
-                  ),
-                  child: Icon(glyph, size: 16, color: color),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
   String _formatAgo(DateTime? t) {
     if (t == null) return '';
     final secs = DateTime.now().difference(t).inSeconds;
@@ -440,11 +717,23 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
   }
 
   Widget _buildInfoCard() {
-    final distText = _distance != null
-        ? (_distance! > 1000
-            ? '${(_distance! / 1000).toStringAsFixed(1)} km'
-            : '${_distance!.round()} m')
+    final meters = _routeDistanceMeters ??
+        (_shopLocation != null && _customerLocation != null
+            ? const Distance().as(
+                LengthUnit.Meter,
+                _shopLocation!,
+                _customerLocation!,
+              )
+            : null);
+    final distText = meters != null
+        ? (meters > 1000
+            ? '${(meters / 1000).toStringAsFixed(1)} km'
+            : '${meters.round()} m')
         : '---';
+    final etaText = _routeDurationSeconds != null
+        ? '~${(_routeDurationSeconds! / 60).ceil()} min drive'
+        : (_isLoadingRoute ? 'Calculating route…' : null);
+    final live = _isLocationLive(_lastUpdate);
     final ageText = _formatAgo(_lastUpdate);
 
     return Container(
@@ -461,10 +750,10 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
           Container(
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: _customerColor.withOpacity(0.12),
+              color: _customerColor.withValues(alpha: 0.12),
               shape: BoxShape.circle,
             ),
-            child: const Icon(LucideIcons.navigation, color: _customerColor, size: 18),
+            child: const Icon(LucideIcons.locate, color: _customerColor, size: 18),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -485,35 +774,49 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
                     ),
                     const SizedBox(width: 6),
                     const Text(
-                      'to shop',
-                      style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8), fontWeight: FontWeight.w600),
+                      'to shop by road',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Color(0xFF94A3B8),
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ],
                 ),
+                if (etaText != null) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    etaText,
+                    style: const TextStyle(
+                      fontSize: 10.5,
+                      color: Color(0xFF64748B),
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 2),
                 Row(
                   children: [
-                    AnimatedBuilder(
-                      animation: _pulseCtrl,
-                      builder: (context, _) {
-                        final t = _pulseCtrl.value;
-                        final scale = 0.6 + (0.4 * (1 - (t - 0.5).abs() * 2));
-                        return Container(
-                          width: 8 * scale,
-                          height: 8 * scale,
-                          decoration: const BoxDecoration(
-                            color: Color(0xFF10B981),
-                            shape: BoxShape.circle,
-                          ),
-                        );
-                      },
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: live ? const Color(0xFF10B981) : const Color(0xFFF59E0B),
+                        shape: BoxShape.circle,
+                      ),
                     ),
                     const SizedBox(width: 6),
                     Text(
-                      ageText.isEmpty
-                          ? 'Live update from customer device'
-                          : 'Live • last update $ageText',
-                      style: const TextStyle(fontSize: 10.5, color: Color(0xFF94A3B8)),
+                      live
+                          ? (ageText.isEmpty
+                              ? 'Live GPS from customer device'
+                              : 'Live GPS • updated $ageText')
+                          : 'GPS signal lost',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        color: live ? const Color(0xFF64748B) : const Color(0xFFF59E0B),
+                        fontWeight: live ? FontWeight.w600 : FontWeight.w700,
+                      ),
                     ),
                   ],
                 ),
@@ -526,10 +829,6 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
   }
 }
 
-/// Compact informational banner used when there's no live customer location
-/// to show (walk-in, missing customer profile, or simply waiting for the
-/// first GPS ping). Keeps the owner from staring at a blank map with no
-/// explanation of what's going on.
 class _MessageBanner extends StatelessWidget {
   final IconData icon;
   final Color color;
@@ -548,9 +847,9 @@ class _MessageBanner extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: color.withOpacity(0.3)),
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: color.withValues(alpha: 0.3)),
         boxShadow: const [
           BoxShadow(color: Color(0x14000000), blurRadius: 14, offset: Offset(0, 6)),
         ],
@@ -560,7 +859,7 @@ class _MessageBanner extends StatelessWidget {
           Container(
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: color.withOpacity(0.12),
+              color: color.withValues(alpha: 0.12),
               shape: BoxShape.circle,
             ),
             child: Icon(icon, color: color, size: 18),

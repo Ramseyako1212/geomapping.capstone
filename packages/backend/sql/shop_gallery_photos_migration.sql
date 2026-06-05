@@ -1,4 +1,5 @@
--- Run in Supabase SQL editor if shop_gallery_photos does not exist yet
+-- Shop gallery for map carousel (owner + customer photos per shop)
+-- Run once in Supabase → SQL Editor, then wait ~30s or restart the API.
 
 CREATE TABLE IF NOT EXISTS shop_gallery_photos (
     photo_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -14,7 +15,20 @@ CREATE INDEX IF NOT EXISTS idx_shop_gallery_photos_created ON shop_gallery_photo
 ALTER TABLE shop_gallery_photos ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS public_read_shop_gallery ON shop_gallery_photos;
-CREATE POLICY public_read_shop_gallery ON shop_gallery_photos FOR SELECT TO anon USING (true);
+CREATE POLICY public_read_shop_gallery ON shop_gallery_photos
+  FOR SELECT TO anon, authenticated USING (true);
 
 DROP POLICY IF EXISTS deny_anon_shop_gallery_write ON shop_gallery_photos;
-CREATE POLICY deny_anon_shop_gallery_write ON shop_gallery_photos FOR INSERT TO anon WITH CHECK (false);
+CREATE POLICY deny_anon_shop_gallery_write ON shop_gallery_photos
+  FOR INSERT TO anon WITH CHECK (false);
+
+DROP POLICY IF EXISTS deny_anon_shop_gallery_update ON shop_gallery_photos;
+CREATE POLICY deny_anon_shop_gallery_update ON shop_gallery_photos
+  FOR UPDATE TO anon USING (false);
+
+DROP POLICY IF EXISTS deny_anon_shop_gallery_delete ON shop_gallery_photos;
+CREATE POLICY deny_anon_shop_gallery_delete ON shop_gallery_photos
+  FOR DELETE TO anon USING (false);
+
+-- Refresh PostgREST schema cache (fixes "Could not find table in schema cache")
+NOTIFY pgrst, 'reload schema';

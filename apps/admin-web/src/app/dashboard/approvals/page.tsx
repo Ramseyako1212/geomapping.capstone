@@ -3,11 +3,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ShieldCheck, CheckCircle2, XCircle, MapPin, Loader2, AlertCircle,
-  ChevronRight, Activity, Zap, ExternalLink, FileText,
+  ChevronRight, Activity, Car, ExternalLink, FileText,
   Image as ImageIcon, History as HistoryIcon, Search, Calendar,
   ChevronDown, ChevronUp, RefreshCw, User as UserIcon
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
+import { apiFetch } from "@/lib/api";
 import DashboardSelect from "@/components/DashboardSelect";
 
 const HISTORY_STATUS_OPTIONS = [
@@ -58,6 +59,8 @@ type ApprovalPayload = {
     total_pending: number;
     approved_today: number;
     rejected_total: number;
+    approved_total: number;
+    live_shops: number;
   };
   approvals: ApprovalItem[];
 };
@@ -104,12 +107,11 @@ export default function ApprovalsPage() {
   const [expandedRow, setExpandedRow] = useState<string | null>(null);
 
   const fetchApprovals = useCallback(async () => {
-    const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api";
     if (!token) return;
     setIsLoading(true);
     setError(null);
     try {
-      const response = await fetch(`${API_URL}/admin/approvals?status=all`, {
+      const response = await apiFetch("/admin/approvals?status=all", {
         cache: "no-store",
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -124,7 +126,6 @@ export default function ApprovalsPage() {
   }, [token]);
 
   const fetchHistory = useCallback(async () => {
-    const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api";
     if (!token) return;
     setHistoryLoading(true);
     setHistoryError(null);
@@ -140,7 +141,7 @@ export default function ApprovalsPage() {
         end.setHours(23, 59, 59, 999);
         params.set("date_to", end.toISOString());
       }
-      const response = await fetch(`${API_URL}/admin/approvals/history?${params.toString()}`, {
+      const response = await apiFetch(`/admin/approvals/history?${params.toString()}`, {
         cache: "no-store",
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -163,11 +164,10 @@ export default function ApprovalsPage() {
   );
 
   const handleDecision = async (pendingId: string, decision: "approve" | "reject") => {
-    const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api";
     try {
       setIsMutating(true);
       setError(null);
-      const response = await fetch(`${API_URL}/admin/approvals/${pendingId}/${decision}`, {
+      const response = await apiFetch(`/admin/approvals/${pendingId}/${decision}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({
@@ -185,10 +185,16 @@ export default function ApprovalsPage() {
   };
 
   const statsMatrix = [
-    { label: "PENDING NODES", value: payload?.stats.total_pending ?? 0, icon: Activity, color: "text-teal-400" },
-    { label: "AUTHORIZED TODAY", value: payload?.stats.approved_today ?? 0, icon: ShieldCheck, color: "text-white" },
-    { label: "REJECTED TOTAL", value: payload?.stats.rejected_total ?? 0, icon: XCircle, color: "text-red-400" },
-    { label: "NETWORK UPTIME", value: "99.9%", icon: Zap, color: "text-teal-500" },
+    { label: "PENDING NODES", value: payload?.stats.total_pending ?? 0, icon: Activity, color: "text-teal-400", badge: "LIVE" },
+    { label: "AUTHORIZED TODAY", value: payload?.stats.approved_today ?? 0, icon: ShieldCheck, color: "text-white", badge: "TODAY" },
+    { label: "REJECTED TOTAL", value: payload?.stats.rejected_total ?? 0, icon: XCircle, color: "text-red-400", badge: "ALL TIME" },
+    {
+      label: "LIVE ON MAP",
+      value: payload?.stats.live_shops ?? 0,
+      icon: Car,
+      color: "text-green-400",
+      badge: "ACTIVE",
+    },
   ];
 
   const totalHistoryPages = history ? Math.max(1, Math.ceil(history.total / historyPageSize)) : 1;
@@ -270,7 +276,7 @@ export default function ApprovalsPage() {
                   <div className="w-12 h-12 rounded-xl bg-white/5 flex items-center justify-center">
                     <stat.icon className={`w-6 h-6 ${stat.color}`} />
                   </div>
-                  <span className="text-[9px] font-black text-white/20 tracking-widest uppercase">REAL-TIME</span>
+                  <span className="text-[9px] font-black text-white/20 tracking-widest uppercase">{stat.badge}</span>
                 </div>
                 <div className="dashboard-stat-value mb-1 leading-none">{stat.value}</div>
                 <div className="text-[10px] font-black text-white/30 tracking-[0.2em] uppercase">{stat.label}</div>

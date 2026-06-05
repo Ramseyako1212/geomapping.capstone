@@ -1,9 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Zap, ShieldCheck, Loader2, AlertCircle, Lock } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
+import { getApiBaseUrl } from "@/lib/api";
+
+type ApiLinkStatus = "checking" | "online" | "offline";
 
 export default function AdminLoginPage() {
   const [email, setEmail] = useState("");
@@ -11,8 +14,30 @@ export default function AdminLoginPage() {
   const [error, setError] = useState("");
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   
-  const { login } = useAuth();
+  const { login, isLoading: authBootstrapping } = useAuth();
   const router = useRouter();
+  const [apiStatus, setApiStatus] = useState<ApiLinkStatus>("checking");
+
+  useEffect(() => {
+    let cancelled = false;
+    const check = async () => {
+      try {
+        const base = getApiBaseUrl().replace(/\/api\/?$/, "");
+        const res = await fetch(`${base}/health`, {
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!cancelled) setApiStatus(res.ok ? "online" : "offline");
+      } catch {
+        if (!cancelled) setApiStatus("offline");
+      }
+    };
+    void check();
+    const id = setInterval(check, 20000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, []);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -30,7 +55,7 @@ export default function AdminLoginPage() {
   };
 
   return (
-    <main className="min-h-screen flex items-center justify-center p-6 relative overflow-hidden">
+    <main className="admin-app min-h-screen flex items-center justify-center p-6 relative overflow-hidden text-white">
       {/* Background Ambience */}
       <div className="absolute inset-0 z-0">
         <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] bg-teal-500/20 rounded-full blur-[120px] animate-pulse" />
@@ -117,13 +142,33 @@ export default function AdminLoginPage() {
           </form>
         </div>
 
-        {/* Footer Metrics */}
-        <div className="mt-12 flex justify-between px-2 opacity-20 text-[9px] font-black tracking-widest uppercase">
-          <div className="flex items-center gap-2">
-            <div className="w-1.5 h-1.5 bg-teal-500 rounded-full animate-ping" />
+        {/* Footer Metrics — real API status (avoids looking “stuck on rendering”) */}
+        <div className="mt-12 flex justify-between px-2 text-[9px] font-black tracking-widest uppercase">
+          <div
+            className={`flex items-center gap-2 ${
+              apiStatus === "online" ? "text-teal-400/80" : "text-white/25"
+            }`}
+          >
+            <div
+              className={`w-1.5 h-1.5 rounded-full ${
+                apiStatus === "online"
+                  ? "bg-teal-500"
+                  : apiStatus === "checking"
+                    ? "bg-amber-400 animate-pulse"
+                    : "bg-red-500"
+              }`}
+            />
             V.2.4.0 NODE_SYNC
           </div>
-          <div>ESTABLISHING ENCRYPTED LINK...</div>
+          <div className="text-white/30 text-right max-w-[55%]">
+            {authBootstrapping
+              ? "CHECKING SESSION..."
+              : apiStatus === "checking"
+                ? "LINKING API..."
+                : apiStatus === "online"
+                  ? "API ONLINE — READY"
+                  : "API OFFLINE — START BACKEND :3001"}
+          </div>
         </div>
       </div>
     </main>

@@ -12,6 +12,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'config/backend_config.dart';
+import 'config/live_location_config.dart';
 import 'config/map_tiles.dart';
 import 'utils/app_messenger.dart';
 import 'utils/map_navigation.dart';
@@ -22,7 +23,10 @@ import 'services/notification_service.dart';
 import 'services/notification_alert_helper.dart';
 import 'services/auth_service.dart';
 import 'widgets/auth_required_sheet.dart';
+import 'widgets/washqueue_brand.dart';
 import 'widgets/shop_gallery_carousel.dart';
+import 'widgets/infra_photo_carousel.dart';
+import 'widgets/map/map_pin_marker.dart';
 class _BackendShopMarker {
   final String shopName;
   final String shopAddress;
@@ -34,6 +38,7 @@ class _BackendShopMarker {
   final int queueCount;
   final int queueCapacity;
   final String? shopPhotoUrl;
+  final List<String> photoUrls;
   final String avgRating;
   final bool isOpen;
   final DateTime createdAt;
@@ -50,6 +55,7 @@ class _BackendShopMarker {
     this.queueCount = 0,
     this.queueCapacity = 0,
     this.shopPhotoUrl,
+    this.photoUrls = const [],
     this.avgRating = 'Good',
     this.isOpen = true,
     required this.createdAt,
@@ -67,38 +73,45 @@ class _BackendShopMarker {
 }
 
 class _AddOnLayerMarker {
+  final String layerId;
   final String name;
   final String type;
   final String address;
   final double latitude;
   final double longitude;
   final String notes;
+  final List<String> photoUrls;
 
   const _AddOnLayerMarker({
+    this.layerId = '',
     required this.name,
     required this.type,
     required this.address,
     required this.latitude,
     required this.longitude,
     this.notes = '',
+    this.photoUrls = const [],
   });
 
   IconData get iconData {
     switch (type) {
-      case 'public_restroom': return LucideIcons.droplets;
-      case 'peso_vendo': return LucideIcons.monitor;
-      default: return LucideIcons.mapPin;
+      case 'public_restroom':
+        return LucideIcons.droplets;
+      case 'peso_vendo':
+        return LucideIcons.coins;
+      default:
+        return LucideIcons.mapPin;
     }
   }
 
   Color get color {
     switch (type) {
       case 'public_restroom':
-        return Colors.blue;
+        return MapPinColors.restroom;
       case 'peso_vendo':
-        return Colors.indigo;
+        return MapPinColors.pesoVendo;
       default:
-        return const Color(0xFFDC2626);
+        return MapPinColors.carwash;
     }
   }
 }
@@ -111,7 +124,8 @@ class ExploreMapScreen extends StatefulWidget {
   State<ExploreMapScreen> createState() => _ExploreMapScreenState();
 }
 
-class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProviderStateMixin {
+class _ExploreMapScreenState extends State<ExploreMapScreen>
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   final MapController _mapController = MapController();
   LatLng? _currentLocation;
   final List<_BackendShopMarker> _shopMarkers = [];
@@ -130,6 +144,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
   double _currentZoom = 14.0;
   double _currentRotation = 0.0;
   Timer? _syncTimer;
+  int _shopSheetGeneration = 0;
   bool _isSyncing = false;
   double _userHeading = 0.0;
   StreamSubscription? _compassSubscription;
@@ -137,11 +152,6 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
   String _debugMessage = 'Initializing...';
   String _apiUrl = '';
   int _failCount = 0;
-  String _mapStyle = 'satellite';
-
-  String get _tileUrlTemplate => MapTiles.urlFor(_mapStyle);
-
-  List<String> get _tileSubdomains => MapTiles.subdomainsFor(_mapStyle);
   // Used to snap-on-first-fix only; subsequent location updates just refresh
   // the marker without yanking the camera around.
   bool _didInitialSnap = false;
@@ -196,9 +206,12 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
     }
   }
 
+  bool _appInForeground = true;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // Hydrate the map's initial center from the last persisted fix BEFORE
     // FlutterMap is built. Reads SharedPreferences synchronously after the
     // first frame; if it's already initialized in another part of the app
@@ -228,9 +241,9 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
     // first fix triggers a single instant snap (see _startLocationTracking).
     _startLocationTracking();
 
-    // Background sync. 30s is plenty for shop list / notifications and
-    // halves the rebuild churn vs the previous 15s cadence.
-    _syncTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+    // Background sync while Explore is visible (paused when app is backgrounded).
+    _syncTimer = Timer.periodic(LiveLocationConfig.exploreMapSyncInterval, (_) {
+      if (!_appInForeground) return;
       _fetchMapData();
       _checkNotifications();
     });
@@ -278,7 +291,18 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final wasForeground = _appInForeground;
+    _appInForeground = state == AppLifecycleState.resumed;
+    if (!wasForeground && _appInForeground) {
+      _fetchMapData();
+      _checkNotifications();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _camThrottle?.cancel();
     _mapMoveAnimController?.dispose();
     _syncTimer?.cancel();
@@ -327,7 +351,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
 
       final token = await AuthService().getAuthToken();
       final headers = {
-        'Content-Type': 'application/json',
+        ...BackendConfig.jsonApiHeaders,
         if (token != null) 'Authorization': 'Bearer $token',
       };
 
@@ -374,6 +398,12 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
             debugPrint('[Map] ⚠️ Skipping shop with invalid coordinates: ${s['shop_name']}');
             continue;
           }
+          final rawShopPhotos = s['photo_urls'];
+          final List<String> shopPhotoUrls = rawShopPhotos is List
+              ? rawShopPhotos.map((e) => e.toString()).where((u) => u.isNotEmpty).toList()
+              : s['shop_photo_url'] != null && s['shop_photo_url'].toString().isNotEmpty
+                  ? [s['shop_photo_url'].toString()]
+                  : [];
           shops.add(_BackendShopMarker(
             shopName: s['shop_name'] ?? 'Carwash',
             shopAddress: s['shop_address'] ?? '',
@@ -385,6 +415,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
             queueCount: s['queue_count'] ?? 0,
             queueCapacity: s['queue_capacity'] ?? 0,
             shopPhotoUrl: s['shop_photo_url'],
+            photoUrls: shopPhotoUrls,
             avgRating: s['avg_rating'] ?? 'Good',
             isOpen: s['is_open'] ?? true,
             createdAt: s['created_at'] != null ? DateTime.parse(s['created_at']) : DateTime.now(),
@@ -405,13 +436,21 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
           final double lat = (item['latitude'] as num).toDouble();
           final double lng = (item['longitude'] as num).toDouble();
           if (lat.isNaN || lat.isInfinite || lng.isNaN || lng.isInfinite) continue;
+          final rawUrls = item['photo_urls'];
+          final List<String> photoUrls = rawUrls is List
+              ? rawUrls.map((e) => e.toString()).where((u) => u.isNotEmpty).toList()
+              : item['photo_url'] != null && item['photo_url'].toString().isNotEmpty
+                  ? [item['photo_url'].toString()]
+                  : [];
           layers.add(_AddOnLayerMarker(
+            layerId: item['id']?.toString() ?? '',
             name: item['name']?.toString() ?? '',
             type: item['marker_type']?.toString() ?? '',
             address: item['address']?.toString() ?? '',
             latitude: lat,
             longitude: lng,
             notes: item['notes']?.toString() ?? '',
+            photoUrls: photoUrls,
           ));
         }
         dataChanged = true;
@@ -716,167 +755,93 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
     );
   }
 
-  /// Builds a zoom-aware shop marker. At low zoom: compact dot only.
-  /// Low zoom: dot. From 11.5: icon + shop name. From 14.5: + queue badge.
+  /// Circle markers — same colors/icons as admin filter chips (red car, blue droplet, amber coins).
   Marker _buildShopMarker(_BackendShopMarker m) {
     final zoom = _currentZoom;
-    final showQueueBadge = zoom >= 14.5;
+    final showQueueBadge = zoom >= 14.5 && m.queueCapacity > 0 && m.isOpen;
+    final showLabel = zoom < 16;
+    // Carwash pins always use category red; open/closed is shown in the detail badge only.
+    const pinColor = MapPinColors.carwash;
 
     if (zoom < 11.5) {
       return Marker(
         point: LatLng(m.latitude, m.longitude),
-        width: 12,
-        height: 12,
+        width: _dotMarkerSize,
+        height: _dotMarkerSize,
+        alignment: _dotPinAlignment,
         child: RepaintBoundary(
           child: GestureDetector(
             onTap: () => _showShopPreview(context, m),
-            child: Container(
-              decoration: BoxDecoration(
-                color: m.loadColor,
-                shape: BoxShape.circle,
-                border: Border.all(color: Colors.white, width: 1.5),
-              ),
-            ),
-          ),
-        ),
-      );
-    } else {
-      return Marker(
-        point: LatLng(m.latitude, m.longitude),
-        width: 140,
-        height: 100,
-        child: RepaintBoundary(
-          child: GestureDetector(
-            onTap: () => _showShopPreview(context, m),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Stack(
-                  alignment: Alignment.topRight,
-                  clipBehavior: Clip.none,
-                  children: [
-                    Container(
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        shape: BoxShape.circle,
-                        boxShadow: [BoxShadow(color: m.loadColor.withOpacity(0.4), blurRadius: 14, spreadRadius: 2)],
-                        border: Border.all(color: m.loadColor, width: 2),
-                      ),
-                      padding: const EdgeInsets.all(10),
-                      child: Icon(LucideIcons.droplets, color: m.loadColor, size: 22),
-                    ),
-                    if (showQueueBadge && m.queueCapacity > 0)
-                      Positioned(
-                        right: -10,
-                        top: -5,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: m.isOpen ? m.loadColor : const Color(0xFFEF4444),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: Colors.white, width: 1.5),
-                            boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.2), blurRadius: 4)],
-                          ),
-                          child: Text(
-                            m.isOpen ? '${m.queueCount}/${m.queueCapacity}' : 'OFF',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 10,
-                              fontWeight: FontWeight.w900,
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: m.isOpen ? const Color(0xFF0F172A).withOpacity(0.9) : const Color(0xFF334155).withOpacity(0.9),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: m.isOpen ? Colors.white12 : Colors.transparent),
-                    boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 6, offset: const Offset(0, 3))],
-                  ),
-                  child: Text(
-                    m.shopName.toUpperCase(),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w900, letterSpacing: 1.0),
-                  ),
-                ),
-              ],
-            ),
+            child: FacilityCircleMarker.dot(color: pinColor),
           ),
         ),
       );
     }
+
+    return Marker(
+      point: LatLng(m.latitude, m.longitude),
+      width: _shopMarkerBaseW,
+      height: _shopMarkerBaseH,
+      alignment: _shopPinAlignment,
+      child: RepaintBoundary(
+        child: GestureDetector(
+          onTap: () => _showShopPreview(context, m),
+          child: FacilityCircleMarker(
+            color: pinColor,
+            icon: LucideIcons.car,
+            circleSize: _shopCircleSize,
+            boxWidth: _shopMarkerBaseW,
+            boxHeight: _shopMarkerBaseH,
+            label: showLabel ? m.shopName.toUpperCase() : null,
+            showLabel: showLabel,
+            badgeText: showQueueBadge ? '${m.queueCount}/${m.queueCapacity}' : null,
+            badgeColor: m.loadColor,
+          ),
+        ),
+      ),
+    );
   }
 
   Marker _buildLayerMarker(_AddOnLayerMarker l) {
     final zoom = _currentZoom;
-    final color = l.type == 'public_restroom' ? Colors.blue : Colors.indigo;
+    final color = l.color;
+    final showLabel = zoom < 16;
 
     if (zoom < 11.5) {
       return Marker(
         point: LatLng(l.latitude, l.longitude),
-        width: 10,
-        height: 10,
+        width: _dotMarkerSize,
+        height: _dotMarkerSize,
+        alignment: _dotPinAlignment,
         child: RepaintBoundary(
           child: GestureDetector(
             onTap: () => _showLayerPreview(context, l),
-            child: Container(
-              decoration: BoxDecoration(
-                color: color.withOpacity(0.8),
-                shape: BoxShape.circle,
-                border: Border.all(color: Colors.white, width: 1),
-              ),
-            ),
-          ),
-        ),
-      );
-    } else {
-      return Marker(
-        point: LatLng(l.latitude, l.longitude),
-        width: 130,
-        height: 90,
-        child: RepaintBoundary(
-          child: GestureDetector(
-            onTap: () => _showLayerPreview(context, l),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    shape: BoxShape.circle,
-                    boxShadow: [BoxShadow(color: color.withOpacity(0.4), blurRadius: 14, spreadRadius: 2)],
-                    border: Border.all(color: color, width: 3),
-                  ),
-                  padding: const EdgeInsets.all(8),
-                  child: Icon(l.iconData, color: color, size: 24),
-                ),
-                const SizedBox(height: 4),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: color,
-                    borderRadius: BorderRadius.circular(100),
-                    boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.15), blurRadius: 6, offset: const Offset(0, 3))],
-                  ),
-                  child: Text(
-                    l.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w900, letterSpacing: 0.3),
-                  ),
-                ),
-              ],
-            ),
+            child: FacilityCircleMarker.dot(color: color),
           ),
         ),
       );
     }
+
+    return Marker(
+      point: LatLng(l.latitude, l.longitude),
+      width: _layerMarkerBaseW,
+      height: _layerMarkerBaseH,
+      alignment: _layerPinAlignment,
+      child: RepaintBoundary(
+        child: GestureDetector(
+          onTap: () => _showLayerPreview(context, l),
+          child: FacilityCircleMarker(
+            color: color,
+            icon: l.iconData,
+            circleSize: _layerCircleSize,
+            boxWidth: _layerMarkerBaseW,
+            boxHeight: _layerMarkerBaseH,
+            label: showLabel ? l.name : null,
+            showLabel: showLabel,
+          ),
+        ),
+      ),
+    );
   }
 
   void _fitRoute() {
@@ -1001,6 +966,8 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
 
     if (zoomChanged && _markerZoomBucket(prevZoom) != _markerZoomBucket(newZoom)) {
       _rebuildVisibleMarkers();
+    } else if (zoomChanged && (prevZoom < 16) != (newZoom < 16)) {
+      _rebuildVisibleMarkers();
     }
 
     // Coalesce setStates: one update at most every ~120ms while the user
@@ -1019,21 +986,94 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
     return 2;
   }
 
+  static const double _shopMarkerBaseW = 140;
+  static const double _shopMarkerBaseH = 100;
+  static const double _shopCircleSize = 42;
+  static const double _shopCircleCenterX = _shopMarkerBaseW / 2;
+  static const double _shopCircleCenterY = _shopCircleSize / 2;
+
+  static const double _layerMarkerBaseW = 130;
+  static const double _layerMarkerBaseH = 90;
+  static const double _layerCircleSize = 46;
+  static const double _layerCircleCenterX = _layerMarkerBaseW / 2;
+  static const double _layerCircleCenterY = _layerCircleSize / 2;
+
+  static const double _dotMarkerSize = 12;
+
+  static final Alignment _shopPinAlignment = Marker.computePixelAlignment(
+    width: _shopMarkerBaseW,
+    height: _shopMarkerBaseH,
+    left: _shopCircleCenterX,
+    top: _shopCircleCenterY,
+  );
+
+  static final Alignment _layerPinAlignment = Marker.computePixelAlignment(
+    width: _layerMarkerBaseW,
+    height: _layerMarkerBaseH,
+    left: _layerCircleCenterX,
+    top: _layerCircleCenterY,
+  );
+
+  static final Alignment _dotPinAlignment = Marker.computePixelAlignment(
+    width: _dotMarkerSize,
+    height: _dotMarkerSize,
+    left: _dotMarkerSize / 2,
+    top: _dotMarkerSize / 2,
+  );
+
+  static const double _userMarkerSize = 56;
+  static const double _userDotCenter = _userMarkerSize / 2;
+
+  static final Alignment _userPinAlignment = Marker.computePixelAlignment(
+    width: _userMarkerSize,
+    height: _userMarkerSize,
+    left: _userDotCenter,
+    top: _userDotCenter,
+  );
+
+  Future<void> _applyLocationFix(LatLng fix, {bool snapIfFirst = false}) async {
+    if (!mounted) return;
+    setState(() => _currentLocation = fix);
+    await _persistLastLocation(fix);
+    if (snapIfFirst && !_didInitialSnap) {
+      _didInitialSnap = true;
+      _snapToLocation(fix, 15.5);
+    }
+  }
+
   Future<void> _startLocationTracking() async {
     LocationPermission permission;
 
     if (!kIsWeb) {
       final serviceEnabled = await Geolocator.isLocationServiceEnabled();
-      if (!serviceEnabled) return;
+      if (!serviceEnabled) {
+        _mapToast(
+          'Location is off',
+          body: 'Turn on location services to see the blue dot on the map.',
+        );
+        return;
+      }
     }
 
     permission = await Geolocator.checkPermission();
     if (permission == LocationPermission.denied) {
       permission = await Geolocator.requestPermission();
-      if (permission == LocationPermission.denied) return;
+      if (permission == LocationPermission.denied) {
+        _mapToast(
+          'Location permission needed',
+          body: 'Allow location access to show your position on the map.',
+        );
+        return;
+      }
     }
 
-    if (permission == LocationPermission.deniedForever) return;
+    if (permission == LocationPermission.deniedForever) {
+      _mapToast(
+        'Location blocked',
+        body: 'Enable location for WashQueue in your device settings.',
+      );
+      return;
+    }
 
     // .high (~10m) is plenty for a customer-facing map and avoids the
     // battery / rebuild churn of LocationAccuracy.best. distanceFilter
@@ -1050,11 +1090,10 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
       if (!mounted) return;
       final fix = MapGeo.sanitizeLatLng(LatLng(position.latitude, position.longitude));
       if (fix == null) return;
-      setState(() {
-        _currentLocation = fix;
-      });
-      _persistLastLocation(fix);
+      _applyLocationFix(fix);
       _syncLocationToBackend(position.latitude, position.longitude);
+    }, onError: (Object e) {
+      debugPrint('[Map] position stream error: $e');
     });
 
     // Get an initial position fix immediately (faster than waiting for the
@@ -1064,23 +1103,30 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
     // unless the user explicitly taps the GPS button.
     try {
       final initialPosition = await Geolocator.getCurrentPosition(
-        desiredAccuracy: LocationAccuracy.high,
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 12),
+        ),
       );
       if (!mounted) return;
       final fix = MapGeo.sanitizeLatLng(
         LatLng(initialPosition.latitude, initialPosition.longitude),
       );
-      if (fix == null) return;
-      setState(() {
-        _currentLocation = fix;
-      });
-      _persistLastLocation(fix);
-      if (!_didInitialSnap) {
-        _didInitialSnap = true;
-        _snapToLocation(fix, 15.5);
+      if (fix != null) {
+        await _applyLocationFix(fix, snapIfFirst: true);
       }
     } catch (e) {
       debugPrint('Error getting initial location: $e');
+      try {
+        final last = await Geolocator.getLastKnownPosition();
+        if (!mounted || last == null) return;
+        final fix = MapGeo.sanitizeLatLng(LatLng(last.latitude, last.longitude));
+        if (fix != null) {
+          await _applyLocationFix(fix, snapIfFirst: true);
+        }
+      } catch (e2) {
+        debugPrint('Error getting last known location: $e2');
+      }
     }
   }
 
@@ -1102,6 +1148,11 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
     }
     if (_currentLocation != null) {
       _animatedMapMove(_currentLocation!, 15.5);
+    } else {
+      _mapToast(
+        'Location unavailable',
+        body: 'Allow location access or wait a moment for GPS, then try again.',
+      );
     }
   }
 
@@ -1201,6 +1252,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
   }
 
   void _showShopPreview(BuildContext mapContext, _BackendShopMarker marker) {
+    final hoursFetchGen = ++_shopSheetGeneration;
 
     showModalBottomSheet(
       context: mapContext,
@@ -1239,25 +1291,47 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                           ShopGalleryCarousel(
                             shopId: marker.shopId,
                             fallbackPhotoUrl: marker.shopPhotoUrl,
+                            initialPhotoUrls: marker.photoUrls,
                             allowUpload: false,
                           ),
                           const SizedBox(height: 16),
 
-                          // Badge
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF0D9488).withOpacity(0.1),
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: const Text(
-                              'Featured Car Wash',
-                              style: TextStyle(
-                                color: Color(0xFF0D9488),
-                                fontWeight: FontWeight.bold,
-                                fontSize: 11,
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: marker.isOpen
+                                      ? const Color(0xFF10B981).withOpacity(0.12)
+                                      : Colors.red.withOpacity(0.1),
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
+                                child: Text(
+                                  marker.isOpen ? 'Open now' : 'Closed now',
+                                  style: TextStyle(
+                                    color: marker.isOpen ? const Color(0xFF10B981) : Colors.red.shade600,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 11,
+                                  ),
+                                ),
                               ),
-                            ),
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF0D9488).withOpacity(0.1),
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
+                                child: const Text(
+                                  'Featured Car Wash',
+                                  style: TextStyle(
+                                    color: Color(0xFF0D9488),
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                           const SizedBox(height: 8),
 
@@ -1406,6 +1480,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                           const Text('OPERATING HOURS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF94A3B8), letterSpacing: 1.2)),
                           const SizedBox(height: 12),
                           FutureBuilder<List<Map<String, dynamic>>>(
+                            key: ValueKey('hours-${marker.shopId}-$hoursFetchGen'),
                             future: _fetchShopHours(marker.shopId),
                             builder: (_, snapshot) {
                               if (snapshot.connectionState == ConnectionState.waiting) {
@@ -1418,9 +1493,18 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                                   child: Text('Hours not set yet.', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13, fontStyle: FontStyle.italic)),
                                 );
                               }
-                              
-                              final dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-                              
+
+                              const dayLabels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+                              const displayOrder = [1, 2, 3, 4, 5, 6, 0];
+                              final sorted = List<Map<String, dynamic>>.from(hours);
+                              sorted.sort((a, b) {
+                                final da = a['day_of_week'] as int? ?? 0;
+                                final db = b['day_of_week'] as int? ?? 0;
+                                return displayOrder.indexOf(da).compareTo(displayOrder.indexOf(db));
+                              });
+                              final wk = DateTime.now().weekday;
+                              final today = wk == 7 ? 0 : wk;
+
                               return Container(
                                 padding: const EdgeInsets.all(12),
                                 decoration: BoxDecoration(
@@ -1428,26 +1512,35 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                                   borderRadius: BorderRadius.circular(12),
                                 ),
                                 child: Column(
-                                  children: hours.map((h) {
-                                    final dayIdx = h['day_of_week'] ?? 0;
-                                    final dayName = dayIdx < dayNames.length ? dayNames[dayIdx] : 'Day';
+                                  children: sorted.map((h) {
+                                    final dayIdx = h['day_of_week'] as int? ?? 0;
+                                    final dayName = dayIdx >= 0 && dayIdx < dayLabels.length
+                                        ? dayLabels[dayIdx]
+                                        : 'Day';
                                     final isClosed = h['is_closed'] == true;
-                                    final isOpen = !isClosed;
                                     final openTime = h['opening_time']?.toString().substring(0, 5) ?? '--:--';
                                     final closeTime = h['closing_time']?.toString().substring(0, 5) ?? '--:--';
-                                    
+                                    final isToday = dayIdx == today;
+
                                     return Padding(
                                       padding: const EdgeInsets.symmetric(vertical: 4),
                                       child: Row(
                                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                         children: [
-                                          Text(dayName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1E293B))),
                                           Text(
-                                            isOpen ? '$openTime - $closeTime' : 'Closed',
+                                            isToday ? '$dayName (today)' : dayName,
                                             style: TextStyle(
-                                              fontSize: 13, 
-                                              color: isOpen ? const Color(0xFF0D9488) : Colors.red.shade400,
-                                              fontWeight: isOpen ? FontWeight.bold : FontWeight.normal,
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 13,
+                                              color: isToday ? const Color(0xFF0D9488) : const Color(0xFF1E293B),
+                                            ),
+                                          ),
+                                          Text(
+                                            isClosed ? 'Closed' : '$openTime - $closeTime',
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              color: isClosed ? Colors.red.shade400 : const Color(0xFF0D9488),
+                                              fontWeight: isClosed ? FontWeight.normal : FontWeight.bold,
                                             ),
                                           ),
                                         ],
@@ -1658,7 +1751,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                                 shape: BoxShape.circle,
                               ),
                               child: Icon(
-                                layer.type == 'public_restroom' ? LucideIcons.droplets : LucideIcons.monitor,
+                                layer.type == 'public_restroom' ? LucideIcons.droplets : LucideIcons.coins,
                                 color: layer.type == 'public_restroom' ? Colors.blue : Colors.indigo,
                                 size: 24,
                               ),
@@ -1681,7 +1774,13 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                             ),
                           ],
                         ),
-                        const SizedBox(height: 16),
+                        if (layer.photoUrls.isNotEmpty) ...[
+                          InfraPhotoCarousel(
+                            photoUrls: layer.photoUrls,
+                            isRestroom: layer.type == 'public_restroom',
+                          ),
+                          const SizedBox(height: 16),
+                        ],
                         if (layer.address.isNotEmpty)
                           Row(
                             children: [
@@ -1775,8 +1874,10 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
   Future<List<Map<String, dynamic>>> _fetchShopHours(String shopId) async {
     try {
       final response = await http.get(
-        Uri.parse(BackendConfig.getApiUrl(path: '/maps/shops/$shopId/hours')),
-        headers: {'Content-Type': 'application/json'},
+        Uri.parse(
+          '${BackendConfig.getApiUrl(path: '/maps/shops/$shopId/hours')}?_=${DateTime.now().millisecondsSinceEpoch}',
+        ),
+        headers: BackendConfig.jsonApiHeaders,
       );
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
@@ -2012,8 +2113,8 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
               ),
               children: [
                 TileLayer(
-                  urlTemplate: _tileUrlTemplate,
-                  subdomains: _tileSubdomains,
+                  urlTemplate: MapTiles.streetUrlTemplate,
+                  subdomains: MapTiles.streetSubdomains,
                   userAgentPackageName: 'com.washqueue.app',
                   // Instant display avoids faded overlap while tiles load (grey wash).
                   tileDisplay: const TileDisplay.instantaneous(),
@@ -2053,19 +2154,6 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                       );
                     },
                   ),
-                if (_currentLocation != null && _currentLocation!.latitude.isFinite && _currentLocation!.longitude.isFinite)
-                  MarkerLayer(
-                    markers: [
-                      Marker(
-                        point: _currentLocation!,
-                        width: 120,
-                        height: 120,
-                        child: _UserLocationMarker(
-                          heading: _userHeading.isFinite ? _userHeading : 0.0,
-                        ),
-                      ),
-                    ],
-                  ),
                 RepaintBoundary(
                   child: MarkerLayer(
                     // Use the memoized list so panning/zooming doesn't
@@ -2076,6 +2164,21 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                     rotate: false,
                   ),
                 ),
+                // User location on top so carwash pins never hide the blue dot.
+                if (_currentLocation != null && MapGeo.isValidLatLng(_currentLocation))
+                  MarkerLayer(
+                    markers: [
+                      Marker(
+                        point: _currentLocation!,
+                        width: _userMarkerSize,
+                        height: _userMarkerSize,
+                        alignment: _userPinAlignment,
+                        child: _UserLocationMarker(
+                          heading: _userHeading.isFinite ? _userHeading : 0.0,
+                        ),
+                      ),
+                    ],
+                  ),
 
               ],
             ),
@@ -2144,20 +2247,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                         ),
                       ),
                       const Expanded(
-                        child: Text(
-                          'WashQueue',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 24,
-                            fontWeight: FontWeight.w900,
-                            color: Colors.white,
-                            letterSpacing: 0.3,
-                            shadows: [
-                              Shadow(color: Color(0xCC0F172A), blurRadius: 10, offset: Offset(0, 2)),
-                              Shadow(color: Color(0x99000000), blurRadius: 18),
-                            ],
-                          ),
-                        ),
+                        child: Center(child: WashQueueMapHeaderBrand()),
                       ),
                       Container(
                         key: ValueKey(_userPhotoUrl),
@@ -2479,7 +2569,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                     _LayerToggle(
                       title: 'Car Wash Businesses',
                       subtitle: 'Full-service shops',
-                      icon: Icons.local_car_wash,
+                      icon: LucideIcons.car,
                       value: _showCarWash,
                       onChanged: (val) {
                         setModalState(() => _showCarWash = val);
@@ -2492,7 +2582,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                     _LayerToggle(
                       title: 'Public Pee Stations',
                       subtitle: 'Visibility only',
-                      icon: Icons.wc,
+                      icon: LucideIcons.droplets,
                       value: _showPeeStations,
                       onChanged: (val) {
                         setModalState(() => _showPeeStations = val);
@@ -2505,7 +2595,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                     _LayerToggle(
                       title: 'Peso Vendo / Self-Service',
                       subtitle: 'Coin-operated carwash',
-                      icon: LucideIcons.monitor,
+                      icon: LucideIcons.coins,
                       value: _showPisonet,
                       onChanged: (val) {
                         setModalState(() => _showPisonet = val);
@@ -2514,37 +2604,6 @@ class _ExploreMapScreenState extends State<ExploreMapScreen> with TickerProvider
                           _rebuildVisibleMarkers();
                         });
                       },
-                    ),
-                    const SizedBox(height: 24),
-                    const Divider(color: Colors.white12),
-                    const SizedBox(height: 24),
-                    const Text(
-                      'Map Style',
-                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: Colors.white),
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      children: [
-                        _StyleCard(
-                          label: 'Satellite',
-                          icon: Icons.satellite_alt,
-                          isActive: _mapStyle == 'satellite',
-                          onTap: () {
-                            setModalState(() => _mapStyle = 'satellite');
-                            setState(() => _mapStyle = 'satellite');
-                          },
-                        ),
-                        const SizedBox(width: 16),
-                        _StyleCard(
-                          label: 'Street',
-                          icon: Icons.map_outlined,
-                          isActive: _mapStyle == 'street',
-                          onTap: () {
-                            setModalState(() => _mapStyle = 'street');
-                            setState(() => _mapStyle = 'street');
-                          },
-                        ),
-                      ],
                     ),
                   ],
                 ),
@@ -2616,54 +2675,6 @@ class _LayerToggle extends StatelessWidget {
     );
   }
 }
-
-class _StyleCard extends StatelessWidget {
-  final String label;
-  final IconData icon;
-  final bool isActive;
-  final VoidCallback onTap;
-
-  const _StyleCard({
-    required this.label,
-    required this.icon,
-    required this.isActive,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Expanded(
-      child: GestureDetector(
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 16),
-          decoration: BoxDecoration(
-            color: isActive ? const Color(0xFF0D9488) : Colors.white.withOpacity(0.05),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: isActive ? const Color(0xFF0D9488) : Colors.white12,
-            ),
-          ),
-          child: Column(
-            children: [
-              Icon(icon, color: isActive ? Colors.white : Colors.white38, size: 24),
-              const SizedBox(height: 8),
-              Text(
-                label,
-                style: TextStyle(
-                  color: isActive ? Colors.white : Colors.white38,
-                  fontWeight: FontWeight.w900,
-                  fontSize: 12,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 
 /// One row inside the search auto-suggest dropdown. Renders a small icon,
 /// the shop name with highlighted query span, an address subtitle, queue load
@@ -2781,23 +2792,22 @@ class _SearchSuggestionTile extends StatelessWidget {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: shop.isOpen ? loadPillColor : const Color(0xFF475569),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      shop.isOpen
-                          ? '${shop.queueCount}/${shop.queueCapacity == 0 ? '∞' : shop.queueCapacity}'
-                          : 'OFF',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 9,
+                  if (shop.isOpen)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: loadPillColor,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        '${shop.queueCount}/${shop.queueCapacity == 0 ? '∞' : shop.queueCapacity}',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 9,
+                        ),
                       ),
                     ),
-                  ),
                   if (dist.isNotEmpty) ...[
                     const SizedBox(height: 2),
                     Text(
@@ -2848,40 +2858,54 @@ class _UserLocationMarkerState extends State<_UserLocationMarker> with SingleTic
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      alignment: Alignment.center,
-      clipBehavior: Clip.none,
-      children: [
-        ScaleTransition(
-          scale: Tween(begin: 1.0, end: 2.2).animate(
-            CurvedAnimation(parent: _pulseController, curve: Curves.easeOut),
-          ),
-          child: FadeTransition(
-            opacity: Tween(begin: 0.5, end: 0.0).animate(
+    return SizedBox(
+      width: _ExploreMapScreenState._userMarkerSize,
+      height: _ExploreMapScreenState._userMarkerSize,
+      child: Stack(
+        clipBehavior: Clip.none,
+        alignment: Alignment.center,
+        children: [
+          ScaleTransition(
+            scale: Tween(begin: 1.0, end: 2.0).animate(
               CurvedAnimation(parent: _pulseController, curve: Curves.easeOut),
             ),
-            child: Container(
-              width: 18, height: 18,
-              decoration: const BoxDecoration(color: Colors.blue, shape: BoxShape.circle),
+            child: FadeTransition(
+              opacity: Tween(begin: 0.45, end: 0.0).animate(
+                CurvedAnimation(parent: _pulseController, curve: Curves.easeOut),
+              ),
+              child: Container(
+                width: 20,
+                height: 20,
+                decoration: const BoxDecoration(color: Color(0xFF2563EB), shape: BoxShape.circle),
+              ),
             ),
           ),
-        ),
-        Transform.rotate(
-          angle: widget.heading * (3.14159 / 180),
-          child: Transform.translate(
-            offset: const Offset(0, -16),
-            child: const Icon(Icons.arrow_drop_up, size: 32, color: Colors.blue, shadows: [Shadow(color: Colors.white, blurRadius: 4)]),
+          Transform.rotate(
+            angle: widget.heading * (3.14159 / 180),
+            child: Transform.translate(
+              offset: const Offset(0, -16),
+              child: const Icon(
+                Icons.arrow_drop_up,
+                size: 30,
+                color: Color(0xFF2563EB),
+                shadows: [Shadow(color: Colors.white, blurRadius: 4)],
+              ),
+            ),
           ),
-        ),
-        Container(
-          width: 16, height: 16,
-          decoration: BoxDecoration(
-            color: Colors.blue, shape: BoxShape.circle,
-            border: Border.all(color: Colors.white, width: 3),
-            boxShadow: [BoxShadow(color: Colors.blue.withOpacity(0.5), blurRadius: 8, offset: const Offset(0, 2))],
+          Container(
+            width: 20,
+            height: 20,
+            decoration: BoxDecoration(
+              color: const Color(0xFF2563EB),
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.white, width: 3),
+              boxShadow: const [
+                BoxShadow(color: Color(0x992563EB), blurRadius: 10, offset: Offset(0, 2)),
+              ],
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 } // _UserLocationMarkerState

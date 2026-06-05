@@ -108,8 +108,21 @@ app.use(
   })
 );
 
-app.use(express.json({ limit: '100kb' }));
-app.use(express.urlencoded({ extended: true, limit: '100kb' }));
+/** Large photo uploads use route-level parser (28mb) on admin infrastructure upload. */
+const isInfrastructurePhotoUpload = (req: express.Request) =>
+  req.method === 'POST' && req.path === '/api/admin/infrastructure/upload-photo';
+
+const jsonDefault = express.json({ limit: '100kb' });
+const urlencodedDefault = express.urlencoded({ extended: true, limit: '100kb' });
+
+app.use((req, res, next) => {
+  if (isInfrastructurePhotoUpload(req)) return next();
+  return jsonDefault(req, res, next);
+});
+app.use((req, res, next) => {
+  if (isInfrastructurePhotoUpload(req)) return next();
+  return urlencodedDefault(req, res, next);
+});
 
 app.use(safeRequestLog);
 

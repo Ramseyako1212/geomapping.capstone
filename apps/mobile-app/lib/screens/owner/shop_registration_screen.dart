@@ -2,9 +2,12 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb, Tar
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../services/document_upload_service.dart';
 import '../../services/owner_registration_service.dart';
+import '../../utils/web_image_picker.dart';
 import '../../utils/validators.dart';
+import '../../utils/phone_util.dart';
+import '../../widgets/philippine_phone_field.dart';
 import 'package:geolocator/geolocator.dart';
 
 class ShopRegistrationScreen extends StatefulWidget {
@@ -23,6 +26,7 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
   final _longitudeController = TextEditingController();
   
   final _service = OwnerRegistrationService();
+  final _documentUpload = DocumentUploadService();
   static final ImagePicker _picker = ImagePicker();
 
   XFile? _businessPermitFile;
@@ -101,8 +105,13 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
       // Small delay to allow UI to update
       await Future.delayed(const Duration(milliseconds: 100));
       
-      final XFile? image = await _picker.pickImage(
+      XFile? image;
+      if (kIsWeb) {
+        image = await pickWebImageFile();
+      }
+      image ??= await _picker.pickImage(
         source: ImageSource.gallery,
+        imageQuality: 85,
       );
       
       if (image != null && mounted) {
@@ -115,14 +124,13 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
         });
       }
     } catch (e) {
-      if (e.toString().contains('already_active')) {
-        debugPrint('Image picker already active, ignoring request');
-      } else {
-        if (!mounted) return;
-        setState(() {
-          _errorMessage = 'Failed to pick image: $e';
-        });
-      }
+      if (!mounted) return;
+      final msg = e.toString().contains('already_active')
+          ? 'Photo picker is still open. Close it and try again.'
+          : 'Failed to pick image: $e';
+      setState(() {
+        _errorMessage = msg;
+      });
     } finally {
       // Give the platform a moment to breathe before allowing another pick
       await Future.delayed(const Duration(milliseconds: 500));
@@ -134,26 +142,13 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
     }
   }
 
-  Future<String> _uploadImageToSupabase(XFile file, String folder) async {
-    final fileName = '${folder}/${DateTime.now().millisecondsSinceEpoch}_${file.name}';
+  Future<String> _uploadImageViaApi(XFile file, String folder) async {
     final fileBytes = await file.readAsBytes();
-    if (fileBytes.lengthInBytes > 8 * 1024 * 1024) {
-      throw Exception('Image is too large. Please choose a photo smaller than 8 MB.');
-    }
-    
-    await Supabase.instance.client.storage
-        .from('documents')
-        .uploadBinary(
-          fileName,
-          fileBytes,
-          fileOptions: const FileOptions(cacheControl: '3600', upsert: false),
-        );
-        
-    final String publicUrl = Supabase.instance.client.storage
-        .from('documents')
-        .getPublicUrl(fileName);
-        
-    return publicUrl;
+    return _documentUpload.uploadOwnerDocument(
+      bytes: fileBytes,
+      contentType: contentTypeForFileName(file.name, mimeType: file.mimeType),
+      folder: folder,
+    );
   }
 
   Future<void> _useCurrentLocation() async {
@@ -220,19 +215,23 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
     }
 
     try {
-      // 1. Upload files
-      final permitUrl = await _uploadImageToSupabase(_businessPermitFile!, 'business_permits');
-      final idFrontUrl = await _uploadImageToSupabase(_idFrontFile!, 'personal_ids');
-      final idBackUrl = await _uploadImageToSupabase(_idBackFile!, 'personal_ids');
+      // 1. Upload files through API (service role) — required for PWA/web
+      final permitUrl = await _uploadImageViaApi(_businessPermitFile!, 'business_permits');
+      final idFrontUrl = await _uploadImageViaApi(_idFrontFile!, 'personal_ids');
+      final idBackUrl = await _uploadImageViaApi(_idBackFile!, 'personal_ids');
       String? shopPhotoUrl;
       if (_shopPhotoFile != null) {
-        shopPhotoUrl = await _uploadImageToSupabase(_shopPhotoFile!, 'shop_photos');
+        shopPhotoUrl = await _uploadImageViaApi(_shopPhotoFile!, 'shop_photos');
       }
 
       // 2. Submit form
-      String finalPhone = _contactNumberController.text.trim();
-      if (!finalPhone.startsWith('+63')) {
-        finalPhone = '+63$finalPhone';
+      final finalPhone = normalizePhilippinePhone(_contactNumberController.text.trim());
+      if (finalPhone == null) {
+        setState(() {
+          _isSubmitting = false;
+          _errorMessage = 'Invalid contact number. Use 10-digit mobile (9XXXXXXXXX).';
+        });
+        return;
       }
 
       final result = await _service.submitShopRegistration(
@@ -290,12 +289,12 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
     );
   }
 
-  Widget _buildFilePicker(String label, String type, XFile? currentFile) {
+  Widget _buildFilePicker(String label, String type, XFile? currentFile, {bool required = true}) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          '$label *',
+          required ? '$label *' : label,
           style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF475569)),
         ),
         const SizedBox(height: 8),
@@ -378,25 +377,11 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
                   validator: (v) => (v == null || v.trim().isEmpty) ? 'Shop address is required' : null,
                 ),
                 const SizedBox(height: 12),
-                TextFormField(
+                PhilippinePhoneField(
                   controller: _contactNumberController,
-                  keyboardType: TextInputType.phone,
+                  validator: AppValidators.validatePhone,
                   decoration: InputDecoration(
                     hintText: '9XXXXXXXXX',
-                    prefixIcon: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(LucideIcons.phone, color: Color(0xFF94A3B8), size: 20),
-                          const SizedBox(width: 8),
-                          const Text('+63', style: TextStyle(color: Color(0xFF475569), fontWeight: FontWeight.bold, fontSize: 16)),
-                          const SizedBox(width: 8),
-                          Container(width: 1, height: 24, color: const Color(0xFFE2E8F0)),
-                          const SizedBox(width: 8),
-                        ],
-                      ),
-                    ),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(14),
                       borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
@@ -414,7 +399,6 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
                       borderSide: const BorderSide(color: Colors.red, width: 2),
                     ),
                   ),
-                  validator: AppValidators.validatePhone,
                 ),
                 const SizedBox(height: 12),
                 Row(
@@ -461,7 +445,7 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
                   style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
                 ),
                 const SizedBox(height: 12),
-                _buildFilePicker('Shop Photo (Optional)', 'shopPhoto', _shopPhotoFile),
+                _buildFilePicker('Shop Photo (Optional)', 'shopPhoto', _shopPhotoFile, required: false),
                 const SizedBox(height: 24),
                 
                 // --- Verification Documents ---

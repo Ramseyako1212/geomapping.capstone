@@ -3,7 +3,7 @@ import supabase from '../config/supabase';
 import { authMiddleware, roleMiddleware } from '../middleware/auth';
 import { validateRequest } from '../middleware/validation';
 import { SubmitFeedbackSchema } from '../validators/schemas';
-import { AnalysisService } from '../services/analysis';
+import { AnalysisService, type AnalysisOutput } from '../services/analysis';
 import { getCustomerIdForUser, getOwnerShopIdForUser } from '../utils/ownership';
 
 const router = Router();
@@ -22,9 +22,14 @@ router.post(
     if (!customer_id) return res.status(404).json({ error: 'Customer profile not found' });
 
     let { service_record_id, shop_id, emoji_rating, review_text } = req.body;
+    let appointmentId: string | null = null;
 
     if (!service_record_id || !shop_id) {
       return res.status(400).json({ error: 'service_record_id and shop_id are required' });
+    }
+
+    if (service_record_id.startsWith('pending_')) {
+      appointmentId = service_record_id.replace('pending_', '');
     }
 
     // ── Verify service_record_id exists (non-pending IDs may still be invalid) ──
@@ -45,7 +50,7 @@ router.post(
     // ── Placeholder ID Recovery ──
     // If we receive a placeholder ID (e.g., 'pending_123'), we find the REAL service_record
     if (service_record_id.startsWith('pending_')) {
-      const apptId = service_record_id.replace('pending_', '');
+      const apptId = appointmentId!;
       console.log(`[Feedback Recovery] Resolving placeholder for Appt ${apptId}...`);
 
       // 1. Try to find via queue link
@@ -79,39 +84,57 @@ router.post(
       ? null
       : service_record_id;
 
-    console.log(`[Feedback] Saving with service_record_id: ${finalServiceRecordId ?? 'null (unlinked)'}`);
+    console.log(
+      `[Feedback] Saving with service_record_id: ${finalServiceRecordId ?? 'null (unlinked)'}, appointment_id: ${appointmentId ?? 'none'}`,
+    );
+
+    if (appointmentId) {
+      const { data: existingApptReview, error: existingErr } = await supabase
+        .from('feedbacks')
+        .select('feedback_id')
+        .eq('appointment_id', appointmentId)
+        .maybeSingle();
+
+      if (!existingErr?.message?.includes('appointment_id does not exist') && existingApptReview) {
+        return res.status(409).json({ error: 'Feedback already submitted for this booking' });
+      }
+    }
 
     // 1. Save feedback
     let feedbackData: any;
     let fbErr: any;
 
+    const feedbackPayload = {
+      customer_id,
+      shop_id,
+      emoji_rating,
+      review_text: review_text?.trim() || '',
+      ...(appointmentId ? { appointment_id: appointmentId } : {}),
+    };
+
     if (finalServiceRecordId) {
       // Upsert by service_record_id to prevent duplicate reviews for the same service
       const result = await supabase
         .from('feedbacks')
-        .upsert({
-          service_record_id: finalServiceRecordId,
-          customer_id,
-          shop_id,
-          emoji_rating,
-          review_text: review_text?.trim() || '',
-        }, { onConflict: 'service_record_id' })
+        .upsert(
+          {
+            ...feedbackPayload,
+            service_record_id: finalServiceRecordId,
+          },
+          { onConflict: 'service_record_id' },
+        )
         .select()
         .single();
       feedbackData = result.data;
       fbErr = result.error;
     } else {
       // No service record yet — insert directly (service_record_id is nullable)
-      const result = await supabase
-        .from('feedbacks')
-        .insert({
-          customer_id,
-          shop_id,
-          emoji_rating,
-          review_text: review_text?.trim() || '',
-        })
-        .select()
-        .single();
+      let result = await supabase.from('feedbacks').insert(feedbackPayload).select().single();
+      if (result.error?.message?.includes('appointment_id does not exist') && appointmentId) {
+        const withoutAppt = { ...feedbackPayload };
+        delete (withoutAppt as { appointment_id?: string }).appointment_id;
+        result = await supabase.from('feedbacks').insert(withoutAppt).select().single();
+      }
       feedbackData = result.data;
       fbErr = result.error;
     }
@@ -167,6 +190,207 @@ router.post(
   }
 });
 
+const INSIGHT_THEME_KEYS = [
+  'Staff Behavior',
+  'Service Quality',
+  'Service Speed',
+  'Payment',
+  'Shop Facility',
+  'Place Ambiance',
+  'Booking & Queue',
+  'Customer Experience',
+  'Other',
+] as const;
+
+type InsightReviewSnippet = {
+  feedback_id: string;
+  customer_name: string | null;
+  emoji_rating: string | null;
+  review_text: string | null;
+  submitted_at: string;
+  sentiment_category: string | null;
+  tone: 'compliment' | 'complaint';
+  matched_themes: string[];
+  matched_keywords: string[];
+};
+
+function customerNameFromRow(
+  row: {
+    customer_id?: string;
+    customer_profile?: { full_name?: string } | { full_name?: string }[] | null;
+  },
+  nameByCustomerId?: Map<string, string>
+): string | null {
+  const cp = row.customer_profile;
+  if (cp) {
+    if (Array.isArray(cp)) {
+      const n = cp[0]?.full_name?.trim();
+      if (n) return n;
+    } else {
+      const n = cp.full_name?.trim();
+      if (n) return n;
+    }
+  }
+  const cid = row.customer_id;
+  if (cid && nameByCustomerId?.has(cid)) {
+    return nameByCustomerId.get(cid) ?? null;
+  }
+  return null;
+}
+
+async function loadCustomerNameMap(customerIds: string[]): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  const ids = [...new Set(customerIds.filter(Boolean))];
+  if (ids.length === 0) return map;
+
+  const { data } = await supabase
+    .from('customer_profile')
+    .select('customer_id, full_name')
+    .in('customer_id', ids);
+
+  for (const p of data ?? []) {
+    const name = (p.full_name as string)?.trim();
+    if (name) map.set(p.customer_id as string, name);
+  }
+  return map;
+}
+
+function buildCategoryComments(
+  rows: Array<{
+    feedback_id: string;
+    customer_id?: string;
+    emoji_rating: string | null;
+    review_text: string | null;
+    submitted_at: string;
+    analysis_results: unknown;
+    customer_profile?: { full_name?: string } | { full_name?: string }[] | null;
+  }>,
+  nameByCustomerId?: Map<string, string>
+): Record<string, { compliments: InsightReviewSnippet[]; complaints: InsightReviewSnippet[] }> {
+  const out: Record<string, { compliments: InsightReviewSnippet[]; complaints: InsightReviewSnippet[] }> =
+    {};
+  for (const key of INSIGHT_THEME_KEYS) {
+    out[key] = { compliments: [], complaints: [] };
+  }
+
+  for (const row of rows) {
+    const ar = Array.isArray(row.analysis_results)
+      ? (row.analysis_results[0] as Record<string, unknown> | undefined)
+      : (row.analysis_results as Record<string, unknown> | null);
+    if (!ar) continue;
+
+    const complaintThemes = (ar.complaint_themes ?? {}) as Record<string, number>;
+    const complimentThemes = (ar.compliment_themes ?? {}) as Record<string, number>;
+    const complimentKeywords = ((ar.compliment_categories as string[]) ?? []).filter(Boolean);
+    const complaintKeywords = ((ar.complaint_categories as string[]) ?? []).filter(Boolean);
+    const customerName = customerNameFromRow(row, nameByCustomerId);
+
+    for (const theme of INSIGHT_THEME_KEYS) {
+      if ((complimentThemes[theme] ?? 0) > 0) {
+        out[theme].compliments.push({
+          feedback_id: row.feedback_id,
+          customer_name: customerName,
+          emoji_rating: row.emoji_rating,
+          review_text: row.review_text,
+          submitted_at: row.submitted_at,
+          sentiment_category: (ar.sentiment_category as string) ?? null,
+          tone: 'compliment',
+          matched_themes: [theme],
+          matched_keywords: complimentKeywords.slice(0, 12),
+        });
+      }
+      if ((complaintThemes[theme] ?? 0) > 0) {
+        out[theme].complaints.push({
+          feedback_id: row.feedback_id,
+          customer_name: customerName,
+          emoji_rating: row.emoji_rating,
+          review_text: row.review_text,
+          submitted_at: row.submitted_at,
+          sentiment_category: (ar.sentiment_category as string) ?? null,
+          tone: 'complaint',
+          matched_themes: [theme],
+          matched_keywords: complaintKeywords.slice(0, 12),
+        });
+      }
+    }
+  }
+
+  return out;
+}
+
+function analysisRowForDb(shop_id: string, feedback_id: string, analysis: AnalysisOutput) {
+  return {
+    feedback_id,
+    shop_id,
+    extracted_keywords: analysis.extracted_keywords,
+    detected_themes: analysis.detected_themes,
+    complaint_categories: analysis.complaint_categories,
+    compliment_categories: analysis.compliment_categories,
+    sentiment_score: analysis.sentiment_score,
+    sentiment_category: analysis.sentiment_category,
+    complaint_themes: analysis.complaint_themes,
+    compliment_themes: analysis.compliment_themes,
+    analyzed_at: new Date().toISOString(),
+  };
+}
+
+async function runFeedbackAnalysis(
+  review_text: string | null | undefined,
+  emoji_rating: string | null | undefined
+): Promise<AnalysisOutput | null> {
+  const trimmedText = review_text?.trim() ?? '';
+  if (trimmedText.length > 0) {
+    return AnalysisService.analyzeFeedback(trimmedText, { emojiRating: emoji_rating });
+  }
+  if (emoji_rating) {
+    return AnalysisService.analyzeFromEmoji(emoji_rating);
+  }
+  return null;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// OWNER: Re-run AI analysis on all shop feedback (fixes category tagging)
+// ═══════════════════════════════════════════════════════════════════════════
+router.post(
+  '/reanalyze',
+  authMiddleware,
+  roleMiddleware(['owner']),
+  async (req: Request, res: Response) => {
+    try {
+      const shop_id = await getOwnerShopIdForUser(req.user!.user_id);
+      if (!shop_id) return res.status(404).json({ error: 'No approved shop found' });
+
+      const { data: rows, error } = await supabase
+        .from('feedbacks')
+        .select('feedback_id, review_text, emoji_rating')
+        .eq('shop_id', shop_id);
+
+      if (error) throw error;
+
+      let updated = 0;
+      for (const row of rows ?? []) {
+        const analysis = await runFeedbackAnalysis(row.review_text, row.emoji_rating);
+        if (!analysis) continue;
+
+        const { error: upsertErr } = await supabase
+          .from('analysis_results')
+          .upsert(analysisRowForDb(shop_id, row.feedback_id, analysis), { onConflict: 'feedback_id' });
+
+        if (upsertErr) {
+          console.error('[reanalyze] upsert failed:', upsertErr.message, row.feedback_id);
+          continue;
+        }
+        updated += 1;
+      }
+
+      res.json({ shop_id, updated, total: (rows ?? []).length });
+    } catch (error: any) {
+      console.error('Reanalyze feedback error:', error);
+      res.status(500).json({ error: error.message || 'Failed to reanalyze feedback' });
+    }
+  }
+);
+
 // ═══════════════════════════════════════════════════════════════════════════
 // OWNER: Get Feedback Insights
 // ═══════════════════════════════════════════════════════════════════════════
@@ -183,13 +407,94 @@ router.get('/insights', authMiddleware, roleMiddleware(['owner']), async (req: R
 
     if (error) throw error;
 
-    // 2. Fetch Latest Raw Feedbacks
-    const { data: latestFeedbacks } = await supabase
+    // Feedbacks + analysis (for per-category customer comments)
+    const feedbackSelectWithProfile = `
+        feedback_id,
+        customer_id,
+        emoji_rating,
+        review_text,
+        submitted_at,
+        customer_profile (
+          full_name
+        ),
+        analysis_results (
+          sentiment_category,
+          complaint_themes,
+          compliment_themes,
+          compliment_categories,
+          complaint_categories,
+          detected_themes
+        )
+      `;
+    const feedbackSelectBase = `
+        feedback_id,
+        customer_id,
+        emoji_rating,
+        review_text,
+        submitted_at,
+        analysis_results (
+          sentiment_category,
+          complaint_themes,
+          compliment_themes,
+          compliment_categories,
+          complaint_categories,
+          detected_themes
+        )
+      `;
+
+    let feedbackRows: any[] | null = null;
+    const withProfile = await supabase
       .from('feedbacks')
-      .select('feedback_id, emoji_rating, review_text, submitted_at')
+      .select(feedbackSelectWithProfile)
       .eq('shop_id', shop_id)
       .order('submitted_at', { ascending: false })
-      .limit(20);
+      .limit(80);
+
+    if (withProfile.error) {
+      console.warn('[insights] feedbacks+profile query failed, retrying without profile:', withProfile.error.message);
+      const base = await supabase
+        .from('feedbacks')
+        .select(feedbackSelectBase)
+        .eq('shop_id', shop_id)
+        .order('submitted_at', { ascending: false })
+        .limit(80);
+      if (base.error) throw base.error;
+      feedbackRows = base.data ?? [];
+    } else {
+      feedbackRows = withProfile.data ?? [];
+    }
+
+    const nameByCustomerId = await loadCustomerNameMap(
+      (feedbackRows ?? []).map((r: any) => r.customer_id as string).filter(Boolean)
+    );
+
+    const latestFeedbacks = (feedbackRows ?? []).map((r: any) => ({
+      feedback_id: r.feedback_id,
+      customer_name: customerNameFromRow(r, nameByCustomerId),
+      emoji_rating: r.emoji_rating,
+      review_text: r.review_text,
+      submitted_at: r.submitted_at,
+    }));
+
+    const categoryComments = buildCategoryComments(feedbackRows ?? [], nameByCustomerId);
+
+    const analyzedFeedbacks = (feedbackRows ?? []).map((r: any) => {
+      const ar = Array.isArray(r.analysis_results)
+        ? r.analysis_results[0]
+        : r.analysis_results;
+      return {
+        feedback_id: r.feedback_id,
+        emoji_rating: r.emoji_rating,
+        review_text: r.review_text,
+        submitted_at: r.submitted_at,
+        customer_name: customerNameFromRow(r, nameByCustomerId),
+        sentiment_category: ar?.sentiment_category ?? null,
+        compliment_themes: ar?.compliment_themes ?? {},
+        complaint_themes: ar?.complaint_themes ?? {},
+        compliment_categories: ar?.compliment_categories ?? [],
+        complaint_categories: ar?.complaint_categories ?? [],
+      };
+    });
 
     // Aggregate sentiment and themes
     const sentimentCounts: Record<string, number> = {
@@ -249,9 +554,11 @@ router.get('/insights', authMiddleware, roleMiddleware(['owner']), async (req: R
       theme_summary: themeCounts,
       complaint_themes: complaintThemes,
       compliment_themes: complimentThemes,
-      latest_reviews: latestFeedbacks || [],
+      latest_reviews: latestFeedbacks,
+      category_comments: categoryComments,
+      analyzed_feedbacks: analyzedFeedbacks,
       total_analyzed: results.length,
-      total_feedbacks: (allFeedbacks || []).length
+      total_feedbacks: (allFeedbacks || []).length,
     });
 
   } catch (error: any) {

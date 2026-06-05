@@ -2,14 +2,11 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../services/auth_service.dart';
 import '../../services/rewards_service.dart';
 import '../../services/booking_service.dart';
-import '../../services/location_broadcast_service.dart';
-import '../../services/supabase_service.dart';
-import '../../config/upload_limits.dart';
-import 'package:supabase_flutter/supabase_flutter.dart' show FileOptions;
+import '../../services/document_upload_service.dart';
+import '../../utils/queue_helpers.dart';
 
 class UserDashboardScreen extends StatefulWidget {
   const UserDashboardScreen({super.key});
@@ -22,7 +19,7 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
   final AuthService _authService = AuthService();
   final RewardsService _rewardsService = RewardsService();
   final BookingService _bookingService = BookingService();
-  final LocationBroadcastService _locationService = LocationBroadcastService();
+  final DocumentUploadService _documentUpload = DocumentUploadService();
   
   String _userName = 'Loading...';
   String _photoUrl = '';
@@ -34,14 +31,16 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
   @override
   void initState() {
     super.initState();
-    _loadUserName();
-    _loadStats();
-    _loadQueueStatus();
+    _bootstrap();
+  }
+
+  Future<void> _bootstrap() async {
+    await _loadUserName();
+    await Future.wait([_loadStats(), _loadQueueStatus()]);
   }
 
   @override
   void dispose() {
-    _locationService.stop();
     super.dispose();
   }
 
@@ -77,31 +76,17 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
       if (res['status'] == 'success' && res['active'] is List) {
         final List<dynamic> active = res['active'];
         if (active.isNotEmpty) {
-          // Find the first booking that is actually in the live queue
-          _activeQueueEntry = active.firstWhere(
-            (a) => a is Map && a['queue'] != null && ['waiting', 'called', 'in_service'].contains(a['queue']['queue_status']),
-            orElse: () => null,
-          );
+          Map<String, dynamic>? found;
+          for (final a in active) {
+            if (QueueHelpers.appointmentInLiveQueue(a)) {
+              found = Map<String, dynamic>.from(a as Map);
+              break;
+            }
+          }
+          _activeQueueEntry = found;
         }
       }
     });
-
-    // ── Auto-manage location broadcasting based on queue_status ──────────
-    final q = _activeQueueEntry?['queue'];
-    Map<String, dynamic>? queue;
-    if (q is List && q.isNotEmpty) queue = q[0] as Map<String, dynamic>?;
-    else if (q is Map<String, dynamic>) queue = q;
-
-    final status = queue?['queue_status'] as String?;
-    final customerId = _activeQueueEntry?['customer_id'] as String?;
-
-    if ((status == 'called' || status == 'in_service') && customerId != null) {
-      // Start broadcasting so owner can see our location on the map
-      _locationService.start(customerId);
-    } else {
-      // Stop broadcasting when served, abandoned, or no active queue
-      if (_locationService.isActive) _locationService.stop();
-    }
   }
 
   @override
@@ -179,10 +164,7 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
   }
 
   Widget _buildQueueStatusText() {
-    final q = _activeQueueEntry?['queue'];
-    Map<String, dynamic>? queue;
-    if (q is List && q.isNotEmpty) queue = q[0];
-    else if (q is Map<String, dynamic>) queue = q;
+    final queue = QueueHelpers.queueMap(_activeQueueEntry?['queue']);
 
     if (queue == null) return const Text('Waiting for update...', style: TextStyle(color: Color(0xFF64748B), fontSize: 13));
 
@@ -587,25 +569,13 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                       if (pickedFile != null) {
                         try {
                           final bytes = pickedBytes ?? await pickedFile!.readAsBytes();
-                          if (!isPhotoWithinLimit(bytes.length)) {
-                            throw Exception(photoSizeErrorMessage());
-                          }
-                          final sb = SupabaseService.clientOrNull;
-                          if (sb == null) {
-                            throw Exception('Photo upload is not configured on this device.');
-                          }
-                          final storagePath =
-                              'profiles/${DateTime.now().millisecondsSinceEpoch}_${pickedFile!.name}';
-                          await sb.storage.from('documents').uploadBinary(
-                                storagePath,
-                                bytes,
-                                fileOptions: const FileOptions(
-                                  cacheControl: '3600',
-                                  upsert: true,
-                                ),
-                              );
-                          finalPhotoUrl =
-                              sb.storage.from('documents').getPublicUrl(storagePath);
+                          finalPhotoUrl = await _documentUpload.uploadProfilePhoto(
+                            bytes: bytes,
+                            contentType: contentTypeForFileName(
+                              pickedFile!.name,
+                              mimeType: pickedFile!.mimeType,
+                            ),
+                          );
                         } catch (e) {
                           photoWarning = e.toString().replaceFirst('Exception: ', '');
                         }

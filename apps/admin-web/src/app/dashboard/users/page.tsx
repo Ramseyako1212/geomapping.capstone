@@ -1,14 +1,17 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useCallback } from "react";
+import { createPortal } from "react-dom";
 import {
   UserCog, ShieldAlert, Search, LayoutGrid,
   User, CheckCircle2, XCircle, X,
   Shield, Mail, Calendar, Activity, Zap,
   Store, MapPin, Phone, Award, Coins, Hash, FileBadge,
-  ClipboardList, Inbox, BadgeCheck, KeyRound
+  ClipboardList, Inbox, BadgeCheck, KeyRound,
+  Trash2, Loader2, AlertTriangle
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
+import { apiFetch } from "@/lib/api";
 
 type Role = 'customer' | 'owner' | 'admin';
 
@@ -118,8 +121,14 @@ const maskGovId = (val: string | null | undefined) => {
   return `•••• ${val.slice(-4)}`;
 };
 
+
+type ConfirmAction =
+  | { type: "suspend"; user: PlatformUser }
+  | { type: "reactivate"; user: PlatformUser }
+  | { type: "delete"; user: PlatformUser };
+
 export default function PlatformUsersPage() {
-  const { token } = useAuth();
+  const { token, user: currentUser } = useAuth();
   const [users, setUsers] = useState<PlatformUser[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
@@ -131,13 +140,22 @@ export default function PlatformUsersPage() {
   const [detailError, setDetailError] = useState<string | null>(null);
   const [revealedIdFor, setRevealedIdFor] = useState<string | null>(null);
 
-  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
+  const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
+  const [deleteConfirmText, setDeleteConfirmText] = useState("");
+  const [actionLoading, setActionLoading] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
+
+  const isSelf = useCallback(
+    (userId: string) => currentUser?.user_id === userId,
+    [currentUser?.user_id]
+  );
 
   const fetchUsers = async () => {
     setIsLoading(true);
     try {
-      const response = await fetch(`${API_URL}/admin/users`, {
-        headers: { 'Authorization': `Bearer ${token}` }
+      const response = await apiFetch('/admin/users', {
+        headers: { Authorization: `Bearer ${token}` },
       });
       const data = await response.json();
       if (data.success) {
@@ -154,6 +172,20 @@ export default function PlatformUsersPage() {
     if (token) fetchUsers();
   }, [token]);
 
+  useEffect(() => {
+    if (!selectedUser) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeDetails();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prev;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [selectedUser]);
+
   const openDetails = async (user: PlatformUser) => {
     setSelectedUser(user);
     setDetail(null);
@@ -161,7 +193,7 @@ export default function PlatformUsersPage() {
     setDetailLoading(true);
     setRevealedIdFor(null);
     try {
-      const response = await fetch(`${API_URL}/admin/users/${user.user_id}`, {
+      const response = await apiFetch(`/admin/users/${user.user_id}`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       const data = await response.json();
@@ -185,30 +217,97 @@ export default function PlatformUsersPage() {
     setRevealedIdFor(null);
   };
 
-  const toggleUserStatus = async (user_id: string, currentStatus: boolean) => {
+  const refreshDetail = async (userId: string) => {
     try {
-      const response = await fetch(`${API_URL}/admin/users/${user_id}/status`, {
-        method: 'PATCH',
-        headers: { 
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify({ is_active: !currentStatus })
+      const response = await apiFetch(`/admin/users/${userId}`, {
+        headers: { Authorization: `Bearer ${token}` },
       });
       const data = await response.json();
       if (data.success) {
-        setUsers(users.map(u => u.user_id === user_id ? { ...u, is_active: !currentStatus } : u));
-        if (selectedUser?.user_id === user_id) {
-          setSelectedUser({ ...selectedUser, is_active: !currentStatus });
-        }
-        if (detail?.user?.user_id === user_id) {
-          setDetail({ ...detail, user: { ...detail.user, is_active: !currentStatus } });
-        }
+        setDetail(data.data);
+        setSelectedUser((prev) => {
+          if (!prev || prev.user_id !== userId) return prev;
+          return {
+            ...prev,
+            full_name: data.data.profile?.full_name || prev.full_name,
+            contact_number: data.data.profile?.contact_number ?? prev.contact_number,
+            role: data.data.user.role,
+            is_active: data.data.user.is_active,
+          };
+        });
       }
-    } catch (err) {
-      alert("Failed to update status.");
+    } catch {
+      /* drawer may stay on stale data */
     }
   };
+
+  const setStatus = async (user: PlatformUser, is_active: boolean) => {
+    if (!token) return;
+    setActionLoading(true);
+    setFormError(null);
+    try {
+      const response = await apiFetch(`/admin/users/${user.user_id}/status`, {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ is_active }),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.success) {
+        setFormError(data.error || "Failed to update account status");
+        return;
+      }
+      setSaveNotice(is_active ? "Account reactivated" : "Account suspended");
+      setConfirmAction(null);
+      await fetchUsers();
+      if (selectedUser?.user_id === user.user_id) {
+        await refreshDetail(user.user_id);
+      }
+    } catch {
+      setFormError("Network error while updating status");
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleDeleteUser = async () => {
+    if (!token || !confirmAction || confirmAction.type !== "delete") return;
+    const target = confirmAction.user;
+    if (deleteConfirmText !== "DELETE") {
+      setFormError('Type DELETE to confirm permanent removal');
+      return;
+    }
+    setActionLoading(true);
+    setFormError(null);
+    try {
+      const response = await apiFetch(`/admin/users/${target.user_id}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok || !data.success) {
+        setFormError(data.error || "Failed to remove user");
+        return;
+      }
+      setSaveNotice("User permanently removed");
+      setConfirmAction(null);
+      setDeleteConfirmText("");
+      closeDetails();
+      await fetchUsers();
+    } catch {
+      setFormError("Network error while removing user");
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!saveNotice) return;
+    const t = setTimeout(() => setSaveNotice(null), 4000);
+    return () => clearTimeout(t);
+  }, [saveNotice]);
 
   const filteredUsers = useMemo(() => {
     return users.filter(user => {
@@ -248,6 +347,13 @@ export default function PlatformUsersPage() {
           <p className="text-white/40 text-xs font-bold tracking-widest uppercase">Global Identity & Access Management</p>
         </div>
       </div>
+
+      {saveNotice && (
+        <div className="glass-card px-5 py-3 border border-green-500/30 text-green-400 text-[10px] font-black tracking-widest uppercase flex items-center gap-2">
+          <CheckCircle2 size={14} />
+          {saveNotice}
+        </div>
+      )}
 
       {/* Telemetry Cards */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-2 dashboard-grid">
@@ -338,19 +444,11 @@ export default function PlatformUsersPage() {
                       </span>
                     </td>
                     <td className="dashboard-table-cell">
-                      <label className="flex items-center gap-3 cursor-pointer group/toggle">
-                        <div className={`w-10 h-5 rounded-full p-1 transition-all ${user.is_active ? 'bg-green-500/50 border border-green-500/50' : 'bg-red-500/20 border border-red-500/30'}`}>
-                          <div className={`w-3 h-3 rounded-full bg-white shadow-sm transition-all ${user.is_active ? 'translate-x-5' : 'translate-x-0'}`} />
-                        </div>
-                        <input 
-                          type="checkbox" className="hidden"
-                          checked={user.is_active}
-                          onChange={() => toggleUserStatus(user.user_id, user.is_active)}
-                        />
-                        <span className={`text-[10px] font-black tracking-widest uppercase ${user.is_active ? 'text-green-400' : 'text-red-400'}`}>
-                          {user.is_active ? 'ACTIVE' : 'SUSPENDED'}
-                        </span>
-                      </label>
+                      <span className={`text-[10px] font-black tracking-widest uppercase ${
+                        user.is_active ? 'text-green-400' : 'text-red-400'
+                      }`}>
+                        {user.is_active ? 'ACTIVE' : 'SUSPENDED'}
+                      </span>
                     </td>
                     <td className="dashboard-table-cell">
                       <div className="text-[11px] font-bold text-white/60">
@@ -358,12 +456,37 @@ export default function PlatformUsersPage() {
                       </div>
                     </td>
                     <td className="dashboard-table-cell text-right">
-                      <button 
-                        onClick={() => openDetails(user)}
-                        className="px-4 py-2 bg-white/5 hover:bg-white text-white/50 hover:text-teal-900 rounded-xl text-[10px] font-black tracking-widest uppercase transition-all"
-                      >
-                        Details
-                      </button>
+                      <div className="flex items-center justify-end gap-2">
+                        {!isSelf(user.user_id) && (
+                          user.is_active ? (
+                            <button
+                              onClick={() => {
+                                setFormError(null);
+                                setConfirmAction({ type: "suspend", user });
+                              }}
+                              className="px-3 py-2 bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded-xl text-[9px] font-black tracking-widest uppercase transition-all"
+                            >
+                              Suspend
+                            </button>
+                          ) : (
+                            <button
+                              onClick={() => {
+                                setFormError(null);
+                                setConfirmAction({ type: "reactivate", user });
+                              }}
+                              className="px-3 py-2 bg-green-500/10 hover:bg-green-500/20 text-green-400 rounded-xl text-[9px] font-black tracking-widest uppercase transition-all"
+                            >
+                              Reactivate
+                            </button>
+                          )
+                        )}
+                        <button 
+                          onClick={() => openDetails(user)}
+                          className="px-4 py-2 bg-white/5 hover:bg-white text-white/50 hover:text-teal-900 rounded-xl text-[10px] font-black tracking-widest uppercase transition-all"
+                        >
+                          Details
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -378,14 +501,14 @@ export default function PlatformUsersPage() {
         )}
       </div>
 
-      {/* Details Drawer */}
-      {selectedUser && (
+      {/* Details Drawer — full-height, wide panel */}
+      {selectedUser && createPortal(
         <div className="fixed inset-0 z-[2000] flex items-stretch justify-end bg-teal-950/80 backdrop-blur-sm transition-all duration-500">
-          <div className="absolute inset-0" onClick={closeDetails} />
-          <div className="relative glass-card w-full md:w-[560px] overflow-hidden animate-in slide-in-from-right duration-300 flex flex-col md:rounded-l-3xl border-r-0">
+          <div className="absolute inset-0" onClick={closeDetails} aria-hidden />
+          <div className="relative glass-card w-full sm:w-[min(920px,72vw)] h-full min-h-0 overflow-hidden animate-in slide-in-from-right duration-300 flex flex-col md:rounded-l-3xl border-r-0 shadow-2xl">
 
             {/* Drawer Header */}
-            <div className="p-5 border-b border-white/5 flex items-start justify-between bg-white/5">
+            <div className="shrink-0 p-8 border-b border-white/5 flex items-start justify-between bg-white/5">
               <div className="flex items-center gap-4">
                 <div className="w-16 h-16 rounded-2xl bg-teal-500 flex items-center justify-center text-white font-black text-2xl shadow-xl shadow-teal-500/20">
                   {selectedUser.full_name.charAt(0).toUpperCase()}
@@ -407,7 +530,7 @@ export default function PlatformUsersPage() {
             </div>
 
             {/* Drawer Body */}
-            <div className="p-5 space-y-5 overflow-y-auto flex-1">
+            <div className="infra-modal-body p-8 space-y-8 flex-1">
               {detailLoading && (
                 <div className="flex flex-col items-center justify-center gap-4 py-20 opacity-50">
                   <Activity className="w-10 h-10 animate-pulse text-teal-500" />
@@ -564,43 +687,187 @@ export default function PlatformUsersPage() {
                     </DetailSection>
                   )}
 
-                  {/* Network Control (always last) */}
+                  {/* Network Control */}
                   <DetailSection icon={Activity} label="Network Control">
-                    <div className="glass-card p-5 border-white/5 flex items-center justify-between">
-                      <div>
-                        <div className="text-sm font-black uppercase">Account Status</div>
-                        <div className="text-[10px] text-white/40 font-bold mt-1">Suspend access instantly</div>
-                      </div>
-                      <label className="flex items-center gap-3 cursor-pointer">
-                        <div className={`w-12 h-6 rounded-full p-1 transition-all ${detail.user.is_active ? 'bg-green-500/50' : 'bg-red-500/50'}`}>
-                          <div className={`w-4 h-4 rounded-full bg-white shadow-sm transition-all ${detail.user.is_active ? 'translate-x-6' : 'translate-x-0'}`} />
+                    <div className="glass-card p-5 border-white/5 space-y-4">
+                      <div className="flex items-center justify-between gap-4">
+                        <div>
+                          <div className="text-[9px] font-black tracking-widest uppercase text-white/40">Account Status</div>
+                          <div className={`text-sm font-black uppercase mt-1 ${
+                            detail.user.is_active ? 'text-green-400' : 'text-red-400'
+                          }`}>
+                            {detail.user.is_active ? 'Active' : 'Suspended'}
+                          </div>
                         </div>
-                        <input
-                          type="checkbox" className="hidden"
-                          checked={detail.user.is_active}
-                          onChange={() => toggleUserStatus(detail.user.user_id, detail.user.is_active)}
-                        />
-                      </label>
+                        <span className={`shrink-0 px-3 py-1.5 rounded-lg text-[9px] font-black tracking-widest uppercase ${
+                          detail.user.is_active
+                            ? 'bg-green-500/15 text-green-400 border border-green-500/25'
+                            : 'bg-red-500/15 text-red-400 border border-red-500/25'
+                        }`}>
+                          {detail.user.is_active ? 'Online' : 'Offline'}
+                        </span>
+                      </div>
+                      {!isSelf(detail.user.user_id) && (
+                        <div className="grid grid-cols-2 gap-2 pt-3 border-t border-white/10">
+                          {detail.user.is_active ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setFormError(null);
+                                setConfirmAction({ type: "suspend", user: selectedUser! });
+                              }}
+                              className="w-full py-3 rounded-xl bg-red-500/15 hover:bg-red-500/25 text-red-400 border border-red-500/20 text-[9px] font-black tracking-widest uppercase transition-all"
+                            >
+                              Suspend
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setFormError(null);
+                                setConfirmAction({ type: "reactivate", user: selectedUser! });
+                              }}
+                              className="w-full py-3 rounded-xl bg-green-500/15 hover:bg-green-500/25 text-green-400 border border-green-500/20 text-[9px] font-black tracking-widest uppercase transition-all"
+                            >
+                              Reactivate
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFormError(null);
+                              setDeleteConfirmText("");
+                              setConfirmAction({ type: "delete", user: selectedUser! });
+                            }}
+                            className="w-full py-3 rounded-xl bg-white/5 hover:bg-red-500/15 text-red-400/90 hover:text-red-400 border border-white/10 hover:border-red-500/25 text-[9px] font-black tracking-widest uppercase transition-all flex items-center justify-center gap-1.5"
+                          >
+                            <Trash2 size={12} />
+                            Remove
+                          </button>
+                        </div>
+                      )}
+                      {isSelf(detail.user.user_id) && (
+                        <p className="text-[10px] text-white/35 font-bold pt-2 border-t border-white/5">
+                          You cannot change your own account from this panel.
+                        </p>
+                      )}
                     </div>
                   </DetailSection>
                 </>
               )}
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
+
+      {/* Confirm Modal (suspend / reactivate / delete) */}
+      {confirmAction && createPortal(
+        <div className="fixed inset-0 z-[3000] flex items-center justify-center bg-teal-950/80 backdrop-blur-sm p-4">
+          <div className="glass-card w-full max-w-md p-6 space-y-5 border border-white/10">
+            <div className="flex items-center gap-3 text-amber-400">
+              <AlertTriangle size={20} />
+              <h2 className="text-lg font-black italic uppercase tracking-tight">
+                {confirmAction.type === "delete"
+                  ? "Permanent Remove"
+                  : confirmAction.type === "suspend"
+                    ? "Suspend Account"
+                    : "Reactivate Account"}
+              </h2>
+            </div>
+            <p className="text-sm text-white/70">
+              {confirmAction.type === "delete" ? (
+                <>
+                  Permanently remove <strong>{confirmAction.user.full_name}</strong> ({confirmAction.user.email})?
+                  This cannot be undone. Owners with shops or pending registrations will be blocked.
+                </>
+              ) : confirmAction.type === "suspend" ? (
+                <>
+                  Suspend <strong>{confirmAction.user.full_name}</strong>? They will not be able to sign in until reactivated.
+                  {confirmAction.user.role === "admin" && " Extra caution: this is an admin account."}
+                </>
+              ) : (
+                <>
+                  Reactivate <strong>{confirmAction.user.full_name}</strong>? They will regain access to the platform.
+                </>
+              )}
+            </p>
+            {confirmAction.type === "delete" && (
+              <FormField label='Type DELETE to confirm'>
+                <input
+                  type="text"
+                  value={deleteConfirmText}
+                  onChange={(e) => setDeleteConfirmText(e.target.value)}
+                  className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-red-500/30"
+                  placeholder="DELETE"
+                />
+              </FormField>
+            )}
+            {formError && confirmAction && (
+              <p className="text-red-400 text-xs font-bold">{formError}</p>
+            )}
+            <div className="flex gap-3">
+              <button
+                onClick={() => {
+                  setConfirmAction(null);
+                  setDeleteConfirmText("");
+                  setFormError(null);
+                }}
+                className="flex-1 py-3 bg-white/10 rounded-xl text-[10px] font-black tracking-widest uppercase"
+              >
+                Cancel
+              </button>
+              <button
+                disabled={actionLoading}
+                onClick={() => {
+                  if (confirmAction.type === "delete") {
+                    handleDeleteUser();
+                  } else {
+                    setStatus(confirmAction.user, confirmAction.type === "reactivate");
+                  }
+                }}
+                className={`flex-1 py-3 rounded-xl text-[10px] font-black tracking-widest uppercase flex items-center justify-center gap-2 disabled:opacity-50 ${
+                  confirmAction.type === "reactivate"
+                    ? "bg-green-500 text-white"
+                    : "bg-red-500 text-white"
+                }`}
+              >
+                {actionLoading ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : confirmAction.type === "reactivate" ? (
+                  "Reactivate"
+                ) : confirmAction.type === "suspend" ? (
+                  "Suspend"
+                ) : (
+                  "Remove"
+                )}
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+    </div>
+  );
+}
+
+function FormField({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="space-y-2">
+      <label className="text-[9px] font-black tracking-widest uppercase text-white/40">{label}</label>
+      {children}
     </div>
   );
 }
 
 function DetailSection({ icon: Icon, label, children }: { icon: any; label: string; children: React.ReactNode }) {
   return (
-    <div className="space-y-3">
-      <h3 className="flex items-center gap-2 text-[10px] font-black text-white/40 tracking-[0.2em] uppercase border-b border-white/5 pb-2">
+    <div className="space-y-4">
+      <h3 className="flex items-center gap-2 text-[10px] font-black text-white/40 tracking-[0.2em] uppercase border-b border-white/5 pb-3">
         <Icon size={12} className="text-teal-400" />
         {label}
       </h3>
-      <div className="space-y-3">
+      <div className="space-y-4">
         {children}
       </div>
     </div>
@@ -611,7 +878,7 @@ function DetailRow({ icon: Icon, label, value, trailing }: {
   icon: any; label: string; value: React.ReactNode; trailing?: React.ReactNode;
 }) {
   return (
-    <div className="glass-card p-4 flex items-center gap-4 border-white/5">
+    <div className="glass-card p-5 flex items-center gap-4 border-white/5 min-h-[80px]">
       <Icon className="text-white/20 shrink-0" size={16} />
       <div className="flex-1 min-w-0">
         <div className="text-[9px] text-white/40 font-black tracking-widest uppercase">{label}</div>
@@ -642,7 +909,7 @@ function EmptyHint({ icon: Icon, text }: { icon: any; text: string }) {
 
 function ShopCard({ shop }: { shop: ShopDetail }) {
   return (
-    <div className="glass-card p-5 border-white/5 space-y-4">
+    <div className="glass-card p-6 border-white/5 space-y-5">
       <div className="flex items-start gap-4">
         <div className="w-14 h-14 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center overflow-hidden shrink-0">
           {shop.shop_photo_url ? (
@@ -761,7 +1028,7 @@ function MiniStat({ label, value }: { label: string; value: number | string }) {
 
 function ShopMetaPill({ icon: Icon, label, value }: { icon: any; label: string; value: React.ReactNode }) {
   return (
-    <div className="flex items-center gap-2 px-2.5 py-2 rounded-lg bg-white/5 border border-white/5 min-w-0">
+    <div className="flex items-center gap-2 px-3 py-3 rounded-lg bg-white/5 border border-white/5 min-w-0 min-h-[64px]">
       <Icon size={11} className="text-white/30 shrink-0" />
       <div className="min-w-0">
         <div className="text-[8px] font-black uppercase tracking-widest text-white/40">{label}</div>
@@ -799,12 +1066,13 @@ function PendingShopRow({ pending }: { pending: PendingShopDetail }) {
   const hasCoords = pending.latitude != null && pending.longitude != null;
 
   return (
-    <div className="glass-card p-4 border-white/5 space-y-3">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="font-black text-sm truncate">{pending.shop_name}</div>
-          <div className="text-[10px] text-white/40 font-bold flex items-center gap-1.5 mt-0.5">
-            <MapPin size={10} /><span className="truncate">{pending.shop_address}</span>
+    <div className="glass-card p-6 border-white/5 space-y-5">
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0 flex-1">
+          <div className="font-black text-base tracking-tight">{pending.shop_name}</div>
+          <div className="text-[11px] text-white/50 font-bold flex items-start gap-1.5 mt-1.5 leading-relaxed">
+            <MapPin size={12} className="shrink-0 mt-0.5" />
+            <span>{pending.shop_address}</span>
           </div>
         </div>
         <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[9px] font-black uppercase tracking-widest shrink-0 ${statusColor}`}>
@@ -812,7 +1080,7 @@ function PendingShopRow({ pending }: { pending: PendingShopDetail }) {
         </span>
       </div>
 
-      <div className="grid grid-cols-2 gap-2 text-[10px]">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-[10px]">
         <ShopMetaPill icon={Phone} label="Contact" value={pending.contact_number || '—'} />
         <ShopMetaPill icon={Calendar} label="Submitted" value={formatDate(pending.submission_date, true)} />
         <ShopMetaPill icon={Hash} label="Capacity" value={pending.queue_capacity ?? '—'} />
@@ -834,11 +1102,11 @@ function PendingShopRow({ pending }: { pending: PendingShopDetail }) {
       </div>
 
       {docs.length > 0 && (
-        <div className="space-y-2">
+        <div className="space-y-3">
           <div className="text-[9px] font-black tracking-widest uppercase text-white/40 flex items-center gap-1.5">
             <FileBadge size={11} className="text-teal-400" /> Submitted Documents
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             {docs.map(d => <DocumentThumb key={d.label} label={d.label} url={d.url} />)}
           </div>
         </div>
@@ -881,7 +1149,7 @@ function DocumentThumb({ label, url }: { label: string; url: string }) {
         className="block w-full text-left rounded-lg bg-white/5 border border-white/5 overflow-hidden hover:border-teal-500/40 transition-colors cursor-zoom-in"
         title={`Preview ${label}`}
       >
-        <div className="aspect-[4/3] bg-black/30 flex items-center justify-center overflow-hidden">
+        <div className="aspect-[4/5] min-h-[140px] bg-black/30 flex items-center justify-center overflow-hidden">
           {isImage ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={url} alt={label} className="w-full h-full object-cover" />
@@ -889,14 +1157,14 @@ function DocumentThumb({ label, url }: { label: string; url: string }) {
             <FileBadge size={20} className="text-white/40" />
           )}
         </div>
-        <div className="px-2 py-1.5 text-[9px] font-black uppercase tracking-widest text-white/60 truncate">
+        <div className="px-3 py-2 text-[9px] font-black uppercase tracking-widest text-white/60 truncate">
           {label}
         </div>
       </button>
 
       {open && (
         <div
-          className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-sm flex items-center justify-center p-5"
+          className="fixed inset-0 z-[2100] bg-black/85 backdrop-blur-sm flex items-center justify-center p-5"
           onClick={() => setOpen(false)}
           role="dialog"
           aria-modal="true"

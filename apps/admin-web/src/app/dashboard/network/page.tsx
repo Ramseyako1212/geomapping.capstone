@@ -11,21 +11,32 @@ import {
   Minus,
   LocateFixed,
   Car,
+  RefreshCw,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import "leaflet/dist/leaflet.css";
 
 import { useAuth } from "@/contexts/AuthContext";
-import { createCarwashLeafletIcon } from "@/lib/leaflet-carwash-icon";
+import MapPlaceDetailPanel, {
+  type PlaceDetailField,
+  type SelectedPlace,
+} from "@/components/MapPlaceDetailPanel";
+import { attachMapPopup, buildMapPopupHtmlFromPlace } from "@/lib/map-leaflet-popup";
+import { apiFetch } from "@/lib/api";
+import {
+  ADMIN_BACKGROUND_POLL_MS,
+  useVisibilityAwarePoll,
+} from "@/lib/useVisibilityAwarePoll";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api";
+const DETAIL_PANEL_W = 400;
 
+const PIN_RED = "#DC2626";
 const PIN_BLUE = "#0284C7";
 const PIN_AMBER = "#D97706";
-const PIN_PENDING = "#F59E0B";
 
 const teardropSvg = (fill: string) => `
-  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 40" width="28" height="40" style="display:block;filter:drop-shadow(0 2px 5px rgba(0,0,0,0.35))">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 40" width="28" height="40" style="display:block;position:relative;z-index:1">
     <path d="M14 38 C5.5 27.5 2 21.5 2 14 A12 12 0 0 1 26 14 C26 21.5 22.5 27.5 14 38 Z" fill="${fill}"/>
     <circle cx="14" cy="14" r="5.2" fill="white"/>
   </svg>`;
@@ -37,7 +48,7 @@ const createTeardropIcon = (L: any, color: string, label: string) =>
         ${teardropSvg(color)}
         ${
           label
-            ? `<div style="margin-top:2px;font-weight:700;font-size:9px;color:#0f172a;background:rgba(255,255,255,0.95);padding:2px 5px;border-radius:4px;box-shadow:0 1px 3px rgba(0,0,0,0.15);white-space:nowrap;max-width:120px;overflow:hidden;text-overflow:ellipsis;pointer-events:none;">${label}</div>`
+            ? `<div style="margin-top:2px;font-weight:700;font-size:9px;color:#0f172a;background:rgba(255,255,255,0.95);padding:2px 5px;border-radius:4px;white-space:nowrap;max-width:120px;overflow:hidden;text-overflow:ellipsis;pointer-events:none;">${label}</div>`
             : ""
         }
       </div>
@@ -47,26 +58,164 @@ const createTeardropIcon = (L: any, color: string, label: string) =>
     iconAnchor: [14, 40],
   });
 
-type PendingShop = {
-  pending_id: string;
-  shop_name: string;
-  shop_address: string;
-  latitude: number;
-  longitude: number;
-  status: string;
-};
-
 type ApprovedShop = {
   shop_id: string;
+  business_id?: string;
   shop_name: string;
+  shop_description?: string | null;
   shop_address: string;
   latitude: number;
   longitude: number;
+  contact_number?: string | null;
+  queue_capacity?: number | null;
+  rules_description?: string | null;
+  grants_reward_points?: boolean;
+  accepts_point_redemption?: boolean;
+  min_points_for_redemption?: number | null;
+  reward_type?: string | null;
+  reward_value?: number | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+  shop_photo_url?: string | null;
+  photo_urls?: string[];
+};
+
+const toCoord = (value: unknown): number => {
+  const n = typeof value === "number" ? value : parseFloat(String(value ?? ""));
+  return Number.isFinite(n) ? n : NaN;
+};
+
+const photoUrlsFrom = (urls?: string[] | null, fallback?: string | null) => {
+  if (urls?.length) return urls.filter(Boolean);
+  if (fallback) return [fallback];
+  return [];
+};
+
+const pushField = (
+  fields: PlaceDetailField[],
+  label: string,
+  value: unknown,
+  opts?: { mono?: boolean; fullWidth?: boolean }
+) => {
+  if (value == null || value === "") return;
+  const text = typeof value === "boolean" ? (value ? "Yes" : "No") : String(value).trim();
+  if (!text) return;
+  fields.push({ label, value: text, ...opts });
+};
+
+const formatMapDate = (iso?: string | null) => {
+  if (!iso) return null;
+  try {
+    return new Date(iso).toLocaleString(undefined, {
+      dateStyle: "medium",
+      timeStyle: "short",
+    });
+  } catch {
+    return iso;
+  }
+};
+
+const shortId = (id: string) => (id.length > 14 ? `${id.slice(0, 8)}…` : id);
+
+const rewardSummary = (node: ApprovedShop) => {
+  const parts: string[] = [];
+  if (node.grants_reward_points) parts.push("Earn points");
+  if (node.accepts_point_redemption) {
+    parts.push(`Redeem (${node.min_points_for_redemption ?? 100}+ pts)`);
+  }
+  if (node.reward_type != null && node.reward_value != null) {
+    const val =
+      node.reward_type === "percent" ? `${node.reward_value}%` : `${node.reward_value} pts`;
+    parts.push(`Default reward: ${val}`);
+  }
+  return parts.length ? parts.join(" · ") : null;
+};
+
+const approvedDetailFields = (node: ApprovedShop, photoCount: number): PlaceDetailField[] => {
+  const fields: PlaceDetailField[] = [];
+  pushField(fields, "Contact", node.contact_number);
+  pushField(fields, "Queue capacity", node.queue_capacity);
+  pushField(fields, "Description", node.shop_description, { fullWidth: true });
+  pushField(fields, "Shop rules", node.rules_description, { fullWidth: true });
+  pushField(fields, "Rewards", rewardSummary(node), { fullWidth: true });
+  pushField(fields, "Gallery", photoCount > 0 ? `${photoCount} photo${photoCount === 1 ? "" : "s"}` : null);
+  pushField(fields, "Shop ID", shortId(node.shop_id), { mono: true });
+  pushField(fields, "Business ID", node.business_id ? shortId(node.business_id) : null, {
+    mono: true,
+  });
+  pushField(fields, "Listed", formatMapDate(node.created_at));
+  pushField(fields, "Last updated", formatMapDate(node.updated_at));
+  return fields;
+};
+
+const layerDetailFields = (
+  node: {
+    id: string;
+    notes?: string;
+    photo_urls?: string[];
+    photo_url?: string;
+  },
+  photoCount: number
+): PlaceDetailField[] => {
+  const fields: PlaceDetailField[] = [];
+  pushField(fields, "Notes", node.notes, { fullWidth: true });
+  pushField(fields, "Gallery", photoCount > 0 ? `${photoCount} photo${photoCount === 1 ? "" : "s"}` : null);
+  pushField(fields, "Layer ID", shortId(node.id), { mono: true });
+  return fields;
+};
+
+const placeFromApproved = (node: ApprovedShop): SelectedPlace => {
+  const photoUrls = photoUrlsFrom(node.photo_urls, node.shop_photo_url);
+  return {
+    rowId: `approved-${node.shop_id}`,
+    id: node.shop_id,
+    type: "approved",
+    name: node.shop_name,
+    statusLabel: "Approved carwash",
+    address: node.shop_address,
+    contact: node.contact_number,
+    queueCapacity: node.queue_capacity,
+    photoUrls,
+    latitude: toCoord(node.latitude),
+    longitude: toCoord(node.longitude),
+    fields: approvedDetailFields(node, photoUrls.length),
+  };
+};
+
+const placeFromLayer = (node: {
+  id: string;
+  name: string;
+  marker_type: string;
+  address?: string;
+  notes?: string;
+  photo_urls?: string[];
+  photo_url?: string;
+  latitude: unknown;
+  longitude: unknown;
+}): SelectedPlace => {
+  const isPee = node.marker_type === "public_restroom";
+  const photoUrls = photoUrlsFrom(
+    Array.isArray(node.photo_urls) ? node.photo_urls : undefined,
+    node.photo_url
+  );
+  return {
+    rowId: `${isPee ? "pee" : "vendo"}-${node.id}`,
+    id: node.id,
+    type: isPee ? "pee" : "vendo",
+    name: node.name,
+    statusLabel: isPee ? "Public restroom" : "Pisonet / vendo",
+    address: node.address || "",
+    notes: node.notes || "",
+    photoUrls,
+    latitude: toCoord(node.latitude),
+    longitude: toCoord(node.longitude),
+    fields: layerDetailFields(node, photoUrls.length),
+  };
 };
 
 type DisplayNode = {
   id: string;
-  type: "approved" | "pending" | "pee" | "vendo";
+  type: "approved" | "pee" | "vendo";
   name: string;
   area: string;
   latitude: number;
@@ -75,45 +224,220 @@ type DisplayNode = {
 
 const CENTER: [number, number] = [10.69, 122.95];
 
-const LEGEND = [
-  { key: "approved", color: "bg-red-600", icon: Car, label: "Carwash shops" },
-  { key: "pending", color: "bg-amber-500", icon: Droplets, label: "Pending approval" },
-  { key: "pee", color: "bg-sky-600", icon: Droplets, label: "Public restrooms" },
-  { key: "vendo", color: "bg-amber-600", icon: Coins, label: "Vendo machines" },
-] as const;
+const collectMapPoints = (
+  approved: ApprovedShop[],
+  layers: { latitude: unknown; longitude: unknown }[]
+): [number, number][] => {
+  const points: [number, number][] = [];
+  const push = (lat: unknown, lng: unknown) => {
+    const la = toCoord(lat);
+    const lo = toCoord(lng);
+    if (Number.isFinite(la) && Number.isFinite(lo)) points.push([la, lo]);
+  };
+  approved.forEach((n) => push(n.latitude, n.longitude));
+  layers.forEach((n) => push(n.latitude, n.longitude));
+  return points;
+};
+
+type MapCategoryFilter = "all" | "approved" | "pee" | "vendo";
+
+const CATEGORY_FILTERS: {
+  key: MapCategoryFilter;
+  color: string;
+  activeBorder: string;
+  icon: typeof Car;
+  label: string;
+  shortLabel: string;
+}[] = [
+  { key: "all", color: "bg-teal-600", activeBorder: "border-teal-400", icon: Layers, label: "All facilities", shortLabel: "All" },
+  { key: "approved", color: "bg-red-600", activeBorder: "border-red-400", icon: Car, label: "Carwash shops", shortLabel: "Carwash" },
+  { key: "pee", color: "bg-sky-600", activeBorder: "border-sky-400", icon: Droplets, label: "Public restrooms", shortLabel: "Restrooms" },
+  { key: "vendo", color: "bg-amber-600", activeBorder: "border-amber-400", icon: Coins, label: "Vendo machines", shortLabel: "Vendo" },
+];
+
+function MapCategoryFilterGrid({
+  categoryFilter,
+  onSelect,
+  counts,
+}: {
+  categoryFilter: MapCategoryFilter;
+  onSelect: (key: MapCategoryFilter) => void;
+  counts: { approved: number; pee: number; vendo: number };
+}) {
+  return (
+    <div className="grid grid-cols-2 gap-1.5 w-full">
+      {CATEGORY_FILTERS.map((item) => {
+        const Icon = item.icon;
+        const active = categoryFilter === item.key;
+        const count =
+          item.key === "all"
+            ? counts.approved + counts.pee + counts.vendo
+            : item.key === "approved"
+              ? counts.approved
+              : item.key === "pee"
+                ? counts.pee
+                : counts.vendo;
+        return (
+          <button
+            key={item.key}
+            type="button"
+            onClick={() => onSelect(item.key)}
+            aria-pressed={active}
+            title={item.label}
+            className={[
+              "flex flex-col items-center justify-center gap-1 min-h-[56px] w-full rounded-xl px-2 py-2 transition-colors border-2",
+              active
+                ? `bg-white/15 ${item.activeBorder} text-white`
+                : "bg-white/5 border-transparent text-white/60 hover:bg-white/10 hover:text-white/90",
+            ].join(" ")}
+          >
+            <span
+              className={`w-6 h-6 rounded-full ${item.color} flex items-center justify-center shrink-0`}
+            >
+              <Icon className="w-3 h-3 text-white" />
+            </span>
+            <span className="text-[9px] font-black uppercase tracking-wide leading-none">
+              {item.shortLabel}
+            </span>
+            <span className="text-[8px] font-bold text-white/40 tabular-nums">{count}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 export default function NetworkPage() {
   const { token } = useAuth();
+  const searchParams = useSearchParams();
   const mapRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<any>(null);
   const markerLayerRef = useRef<any>(null);
+  const markerByRowIdRef = useRef<Map<string, any>>(new Map());
+  const didInitialFitRef = useRef(false);
+  const didUrlFlyRef = useRef(false);
+  const selectPlaceRef = useRef<(place: SelectedPlace | null) => void>(() => {});
 
+  const [mapReady, setMapReady] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  const [pending, setPending] = useState<PendingShop[]>([]);
   const [approved, setApproved] = useState<ApprovedShop[]>([]);
   const [layers, setLayers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [layersError, setLayersError] = useState<string | null>(null);
+  const [selectedPlace, setSelectedPlace] = useState<SelectedPlace | null>(null);
   const [showList, setShowList] = useState(true);
+  const [categoryFilter, setCategoryFilter] = useState<MapCategoryFilter>("all");
 
-  const flyTo = useCallback((lat: number, lng: number) => {
-    const map = mapInstanceRef.current;
-    if (!map) return;
-    map.flyTo([lat, lng], 14, { duration: 0.8 });
+  const selectedId = selectedPlace?.rowId ?? null;
+
+  const mapPadLeft = useCallback(() => {
+    if (typeof window === "undefined") return 48;
+    if (window.innerWidth >= 1024 && selectedPlace) return DETAIL_PANEL_W + 24;
+    return 48;
+  }, [selectedPlace]);
+
+  const selectPlace = useCallback((place: SelectedPlace | null) => {
+    setSelectedPlace(place);
+    if (place) {
+      const marker = markerByRowIdRef.current.get(place.rowId);
+      marker?.openPopup?.();
+    } else {
+      markerByRowIdRef.current.forEach((m) => m.closePopup?.());
+    }
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
+  const zoomToPlace = useCallback(
+    (place: SelectedPlace) => {
+      const map = mapInstanceRef.current;
+      if (!map || typeof window === "undefined") return;
+      const la = place.latitude;
+      const lo = place.longitude;
+      if (!Number.isFinite(la) || !Number.isFinite(lo)) return;
+      const L = require("leaflet");
+      map.flyTo([la, lo], 15, {
+        duration: 0.6,
+        paddingTopLeft: L.point(mapPadLeft(), 48),
+        paddingTopRight: L.point(300, 48),
+        paddingBottomRight: L.point(48, 48),
+      });
+    },
+    [mapPadLeft]
+  );
 
-    const fetchMapData = async () => {
+  selectPlaceRef.current = selectPlace;
+
+  const resolvePlaceFromDisplayNode = useCallback(
+    (node: DisplayNode): SelectedPlace | null => {
+      if (node.type === "approved") {
+        const n = approved.find((s) => s.shop_id === node.id);
+        return n ? placeFromApproved(n) : null;
+      }
+      const layer = layers.find((l) => l.id === node.id);
+      return layer ? placeFromLayer(layer) : null;
+    },
+    [approved, layers]
+  );
+
+  const filteredApproved = useMemo(() => {
+    if (categoryFilter !== "all" && categoryFilter !== "approved") return [];
+    return approved;
+  }, [approved, categoryFilter]);
+
+  const filteredLayers = useMemo(() => {
+    if (categoryFilter === "all") return layers;
+    if (categoryFilter === "pee") {
+      return layers.filter((l) => l.marker_type === "public_restroom");
+    }
+    if (categoryFilter === "vendo") {
+      return layers.filter((l) => l.marker_type === "peso_vendo");
+    }
+    return [];
+  }, [layers, categoryFilter]);
+
+  const fitAllMarkers = useCallback(() => {
+    const map = mapInstanceRef.current;
+    if (!map || typeof window === "undefined") return;
+    const L = require("leaflet");
+    const points = collectMapPoints(filteredApproved, filteredLayers);
+    const pad = L.point(mapPadLeft(), 48);
+    if (points.length === 0) {
+      map.flyTo(CENTER, 11, {
+        duration: 0.6,
+        paddingTopLeft: pad,
+        paddingBottomRight: L.point(48, 48),
+      });
+      return;
+    }
+    if (points.length === 1) {
+      map.flyTo(points[0], 14, {
+        duration: 0.6,
+        paddingTopLeft: pad,
+        paddingBottomRight: L.point(48, 48),
+      });
+      return;
+    }
+    map.fitBounds(L.latLngBounds(points), {
+      paddingTopLeft: pad,
+      paddingBottomRight: L.point(48, 48),
+      maxZoom: 14,
+      duration: 0.6,
+    });
+  }, [filteredApproved, filteredLayers, mapPadLeft]);
+
+  const fetchMapData = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      if (!token) return;
       try {
+        if (!opts?.silent) setRefreshing(true);
         setError(null);
+        setLayersError(null);
         const [shopRes, layerRes] = await Promise.all([
-          fetch(`${API_URL}/admin/maps/shops`, {
+          apiFetch("/admin/maps/shops", {
             headers: { Authorization: `Bearer ${token}` },
           }),
-          fetch(`${API_URL}/maps/layers`),
+          apiFetch("/maps/layers"),
         ]);
 
         const shopData = await shopRes.json();
@@ -121,29 +445,35 @@ export default function NetworkPage() {
 
         if (!shopRes.ok) throw new Error(shopData.error || "Failed to fetch map records");
 
-        if (cancelled) return;
-
-        setPending(Array.isArray(shopData.pending) ? shopData.pending : []);
         setApproved(Array.isArray(shopData.approved) ? shopData.approved : []);
-        setLayers(Array.isArray(layerData.markers) ? layerData.markers : []);
+
+        if (!layerRes.ok) {
+          setLayers([]);
+          setLayersError(layerData.error || "Could not load restrooms / vendo pins");
+        } else {
+          setLayers(Array.isArray(layerData.markers) ? layerData.markers : []);
+        }
       } catch (err) {
-        if (cancelled) return;
         setError(err instanceof Error ? err.message : "Failed to fetch map records");
       } finally {
-        if (!cancelled) setLoading(false);
+        setLoading(false);
+        setRefreshing(false);
       }
-    };
+    },
+    [token]
+  );
 
+  useEffect(() => {
     if (token) fetchMapData();
-    const interval = setInterval(() => {
-      if (token) fetchMapData();
-    }, 15000);
+  }, [token, fetchMapData]);
 
-    return () => {
-      cancelled = true;
-      clearInterval(interval);
-    };
-  }, [token]);
+  useVisibilityAwarePoll(
+    () => {
+      if (token) void fetchMapData({ silent: true });
+    },
+    ADMIN_BACKGROUND_POLL_MS,
+    Boolean(token)
+  );
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -159,11 +489,11 @@ export default function NetworkPage() {
 
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
       attribution: "&copy; OpenStreetMap",
-      className: "network-map-tiles",
     }).addTo(map);
 
     markerLayerRef.current = L.layerGroup().addTo(map);
     mapInstanceRef.current = map;
+    setMapReady(true);
 
     const invalidate = () => map.invalidateSize();
     setTimeout(invalidate, 150);
@@ -176,92 +506,128 @@ export default function NetworkPage() {
       mapInstanceRef.current?.remove();
       mapInstanceRef.current = null;
       markerLayerRef.current = null;
+      setMapReady(false);
     };
   }, []);
 
   useEffect(() => {
-    if (typeof window === "undefined" || !markerLayerRef.current) return;
+    if (typeof window === "undefined" || !mapReady || loading || !markerLayerRef.current) return;
 
     const L = require("leaflet");
     markerLayerRef.current.clearLayers();
+    markerByRowIdRef.current.clear();
 
-    const carwashIcon = createCarwashLeafletIcon(L);
+    const addMarker = (place: SelectedPlace, icon: any) => {
+      const la = place.latitude;
+      const lo = place.longitude;
+      if (!Number.isFinite(la) || !Number.isFinite(lo)) return;
+      const marker = L.marker([la, lo], { icon }).addTo(markerLayerRef.current!);
+      markerByRowIdRef.current.set(place.rowId, marker);
+      attachMapPopup(L, marker, buildMapPopupHtmlFromPlace(place), {
+        onClick: () => selectPlaceRef.current(place),
+        paddingTopLeft: DETAIL_PANEL_W + 24,
+      });
+    };
 
-    approved.forEach((node) => {
-      L.marker([node.latitude, node.longitude], { icon: carwashIcon })
-        .bindPopup(`<strong>${node.shop_name}</strong><br/>Approved carwash`)
-        .addTo(markerLayerRef.current!);
+    filteredApproved.forEach((node) => {
+      const icon = createTeardropIcon(L, PIN_RED, node.shop_name);
+      addMarker(placeFromApproved(node), icon);
     });
 
-    pending.forEach((node) => {
-      const icon = createTeardropIcon(L, PIN_PENDING, node.shop_name);
-      L.marker([node.latitude, node.longitude], { icon })
-        .bindPopup(`<strong>${node.shop_name}</strong><br/>Pending review`)
-        .addTo(markerLayerRef.current!);
-    });
-
-    layers.forEach((node) => {
+    filteredLayers.forEach((node) => {
       const isPee = node.marker_type === "public_restroom";
       const color = isPee ? PIN_BLUE : PIN_AMBER;
       const icon = createTeardropIcon(L, color, node.name);
-      L.marker([node.latitude, node.longitude], { icon })
-        .bindPopup(`<strong>${node.name}</strong>`)
-        .addTo(markerLayerRef.current!);
+      addMarker(placeFromLayer(node), icon);
     });
-  }, [approved, pending, layers]);
+  }, [filteredApproved, filteredLayers, mapReady, loading]);
+
+  useEffect(() => {
+    if (loading || typeof window === "undefined") return;
+    const map = mapInstanceRef.current;
+    if (!map) return;
+
+    const urlLat = searchParams.get("lat");
+    const urlLng = searchParams.get("lng");
+    if (urlLat && urlLng && !didUrlFlyRef.current) {
+      const la = toCoord(urlLat);
+      const lo = toCoord(urlLng);
+      if (Number.isFinite(la) && Number.isFinite(lo)) {
+        didUrlFlyRef.current = true;
+        map.flyTo([la, lo], 15, { duration: 0.8 });
+        return;
+      }
+    }
+
+    if (!didInitialFitRef.current) {
+      const points = collectMapPoints(filteredApproved, filteredLayers);
+      if (points.length > 0) {
+        didInitialFitRef.current = true;
+        const L = require("leaflet");
+        if (points.length === 1) map.flyTo(points[0], 14, { duration: 0.6 });
+        else map.fitBounds(L.latLngBounds(points), { padding: [48, 48], maxZoom: 14 });
+      }
+    }
+  }, [loading, filteredApproved, filteredLayers, searchParams]);
+
+  useEffect(() => {
+    if (categoryFilter === "all") return;
+    if (selectedPlace && selectedPlace.type !== categoryFilter) {
+      setSelectedPlace(null);
+    }
+    if (!loading && mapReady) {
+      fitAllMarkers();
+    }
+  }, [categoryFilter, selectedPlace, loading, mapReady, fitAllMarkers]);
 
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map) return;
-    const t = setTimeout(() => map.invalidateSize(), 200);
+    const t = setTimeout(() => {
+      map.invalidateSize({ pan: false, animate: false });
+    }, 200);
     return () => clearTimeout(t);
-  }, [showList]);
+  }, [showList, selectedPlace]);
 
   const allNodes = useMemo<DisplayNode[]>(() => {
     const rows: DisplayNode[] = [
-      ...approved.map((n) => ({
+      ...filteredApproved.map((n) => ({
         id: n.shop_id,
         type: "approved" as const,
         name: n.shop_name,
         area: n.shop_address,
-        latitude: n.latitude,
-        longitude: n.longitude,
+        latitude: toCoord(n.latitude),
+        longitude: toCoord(n.longitude),
       })),
-      ...pending.map((n) => ({
-        id: n.pending_id,
-        type: "pending" as const,
-        name: n.shop_name,
-        area: n.shop_address,
-        latitude: n.latitude,
-        longitude: n.longitude,
-      })),
-      ...layers.map((n) => ({
+      ...filteredLayers.map((n) => ({
         id: n.id,
         type: (n.marker_type === "public_restroom" ? "pee" : "vendo") as "pee" | "vendo",
         name: n.name,
         area: n.address || "",
-        latitude: n.latitude,
-        longitude: n.longitude,
+        latitude: toCoord(n.latitude),
+        longitude: toCoord(n.longitude),
       })),
     ];
 
+    const valid = rows.filter(
+      (n) => Number.isFinite(n.latitude) && Number.isFinite(n.longitude)
+    );
     const query = searchQuery.trim().toLowerCase();
-    if (!query) return rows;
-    return rows.filter(
+    if (!query) return valid;
+    return valid.filter(
       (n) =>
         n.name.toLowerCase().includes(query) ||
         n.area.toLowerCase().includes(query)
     );
-  }, [approved, pending, layers, searchQuery]);
+  }, [filteredApproved, filteredLayers, searchQuery]);
 
   const counts = useMemo(
     () => ({
       approved: approved.length,
-      pending: pending.length,
       pee: layers.filter((l) => l.marker_type === "public_restroom").length,
       vendo: layers.filter((l) => l.marker_type === "peso_vendo").length,
     }),
-    [approved, pending, layers]
+    [approved, layers]
   );
 
   const handleZoom = (delta: number) => {
@@ -271,17 +637,13 @@ export default function NetworkPage() {
   };
 
   const handleRecenter = () => {
-    const map = mapInstanceRef.current;
-    if (!map) return;
-    map.flyTo(CENTER, 11, { duration: 0.6 });
+    fitAllMarkers();
   };
 
   const nodeTypeStyle = (type: DisplayNode["type"]) => {
     switch (type) {
       case "approved":
         return { bg: "bg-blue-600", badge: "text-blue-300", dot: "bg-blue-400" };
-      case "pending":
-        return { bg: "bg-amber-500", badge: "text-amber-300", dot: "bg-amber-400" };
       case "pee":
         return { bg: "bg-cyan-600", badge: "text-cyan-300", dot: "bg-cyan-400" };
       default:
@@ -299,10 +661,10 @@ export default function NetworkPage() {
           </div>
           <div className="min-w-0">
             <h1 className="text-sm font-black italic tracking-tight uppercase text-white truncate">
-              Fleet Map
+              Facilities
             </h1>
             <p className="text-[9px] text-teal-400/80 font-bold uppercase tracking-widest">
-              Negros Occidental · Live nodes
+              Negros Occidental · Live facilities
             </p>
           </div>
         </div>
@@ -315,8 +677,17 @@ export default function NetworkPage() {
             </span>
             <span className="text-white/20">|</span>
             <span className="text-[10px] font-bold text-blue-300">{counts.approved} shops</span>
-            <span className="text-[10px] font-bold text-amber-300">{counts.pending} pending</span>
           </div>
+          <button
+            type="button"
+            onClick={() => fetchMapData()}
+            disabled={refreshing}
+            className="network-map-overlay px-3 py-1.5 text-[10px] font-black uppercase tracking-wider text-white/80 flex items-center gap-1.5 disabled:opacity-50"
+            aria-label="Refresh map data"
+          >
+            <RefreshCw className={`w-3 h-3 ${refreshing ? "animate-spin" : ""}`} />
+            Refresh
+          </button>
           <button
             type="button"
             onClick={() => setShowList((v) => !v)}
@@ -328,6 +699,15 @@ export default function NetworkPage() {
       </div>
 
       <div className="flex flex-1 min-h-0 gap-2 p-2">
+        {/* Place details — hidden until a pin is clicked; node list stays on the right */}
+        {selectedPlace ? (
+          <aside
+            className="network-map-detail-panel shrink-0 flex flex-col w-[min(92vw,400px)] lg:w-[400px] min-h-0 self-stretch overflow-hidden animate-in fade-in slide-in-from-left-4 duration-200 max-lg:fixed max-lg:z-[60] max-lg:left-2 max-lg:bottom-3 max-lg:rounded-[20px] max-lg:shadow-2xl"
+          >
+            <MapPlaceDetailPanel place={selectedPlace} onClose={() => selectPlace(null)} />
+          </aside>
+        ) : null}
+
         {/* Map canvas */}
         <div className="network-map-frame flex-1 min-w-0 min-h-0">
           <div ref={mapRef} className="absolute inset-0 w-full h-full" />
@@ -354,47 +734,27 @@ export default function NetworkPage() {
               type="button"
               onClick={handleRecenter}
               className="network-map-overlay w-9 h-9 flex items-center justify-center text-teal-400 hover:bg-white/10 transition-colors"
-              aria-label="Recenter map"
+              aria-label="Fit map to all pins"
+              title="Fit all pins"
             >
               <LocateFixed className="w-4 h-4" />
             </button>
           </div>
 
-          {/* Legend */}
-          <div className="absolute bottom-3 left-3 z-[1000] pointer-events-auto max-w-[220px]">
-            <div className="network-map-overlay p-3">
-              <div className="flex items-center gap-2 mb-2">
-                <Layers className="w-3.5 h-3.5 text-teal-400" />
+          {/* Category filters */}
+          <div className="absolute bottom-3 left-3 z-[1000] pointer-events-auto w-[220px] max-w-[calc(100vw-1.5rem)]">
+            <div className="network-map-overlay p-3 space-y-2.5">
+              <div className="flex items-center gap-2 border-b border-white/10 pb-2">
+                <Layers className="w-3.5 h-3.5 text-teal-400 shrink-0" />
                 <span className="text-[9px] font-black text-white/50 uppercase tracking-widest">
-                  Map layers
+                  Show on map
                 </span>
               </div>
-              <div className="space-y-2">
-                {LEGEND.map((item) => {
-                  const Icon = item.icon;
-                  const count =
-                    item.key === "approved"
-                      ? counts.approved
-                      : item.key === "pending"
-                        ? counts.pending
-                        : item.key === "pee"
-                          ? counts.pee
-                          : counts.vendo;
-                  return (
-                    <div key={item.key} className="flex items-center gap-2">
-                      <div
-                        className={`w-6 h-6 rounded-full ${item.color} flex items-center justify-center shrink-0`}
-                      >
-                        <Icon className="w-3 h-3 text-white" />
-                      </div>
-                      <span className="text-[10px] font-bold text-white/80 leading-tight">
-                        {item.label}
-                        <span className="text-white/40 ml-1">({count})</span>
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
+              <MapCategoryFilterGrid
+                categoryFilter={categoryFilter}
+                onSelect={setCategoryFilter}
+                counts={counts}
+              />
             </div>
           </div>
 
@@ -407,7 +767,7 @@ export default function NetworkPage() {
           )}
         </div>
 
-        {/* Node list — dark glass panel */}
+        {/* Node list — right sidebar (original position) */}
         <aside
           className={`${
             showList ? "flex" : "hidden"
@@ -427,8 +787,24 @@ export default function NetworkPage() {
                 className="w-full pl-9 pr-3 py-2 bg-white/5 border border-white/10 rounded-xl text-xs font-bold text-white placeholder:text-white/25 focus:outline-none focus:ring-2 focus:ring-teal-500/40"
               />
             </div>
-            {error ? (
-              <p className="text-[10px] text-red-400 font-bold">{error}</p>
+            <div className="pt-1">
+              <p className="text-[8px] font-black text-white/30 uppercase tracking-widest mb-1.5">
+                Filter by type
+              </p>
+              <MapCategoryFilterGrid
+                categoryFilter={categoryFilter}
+                onSelect={setCategoryFilter}
+                counts={counts}
+              />
+            </div>
+            {error ? <p className="text-[10px] text-red-400 font-bold">{error}</p> : null}
+            {layersError ? (
+              <p className="text-[10px] text-amber-400 font-bold">{layersError}</p>
+            ) : null}
+            {!loading && counts.pee + counts.vendo > 0 ? (
+              <p className="text-[9px] text-white/35 font-bold">
+                Tip: click a row to zoom the map and open details; click a pin on the map for details only.
+              </p>
             ) : null}
           </div>
 
@@ -450,8 +826,10 @@ export default function NetworkPage() {
                     key={rowId}
                     type="button"
                     onClick={() => {
-                      setSelectedId(rowId);
-                      flyTo(node.latitude, node.longitude);
+                      const place = resolvePlaceFromDisplayNode(node);
+                      if (!place) return;
+                      selectPlace(place);
+                      zoomToPlace(place);
                     }}
                     className={`w-full text-left p-2.5 rounded-xl border transition-all ${
                       isSelected
@@ -473,21 +851,15 @@ export default function NetworkPage() {
                       </div>
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center justify-between gap-1 mb-0.5">
-                          <span className="text-xs font-bold text-white truncate">
-                            {node.name}
-                          </span>
-                          <span
-                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${style.dot}`}
-                          />
+                          <span className="text-xs font-bold text-white truncate">{node.name}</span>
+                          <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${style.dot}`} />
                         </div>
                         <p className={`text-[9px] font-black uppercase tracking-wider ${style.badge}`}>
                           {node.type === "approved"
-                            ? "Live shop"
-                            : node.type === "pending"
-                              ? "Pending"
-                              : node.type === "pee"
-                                ? "Public restroom"
-                                : "Vendo machine"}
+                            ? "Active carwash"
+                            : node.type === "pee"
+                              ? "Public restroom"
+                              : "Vendo machine"}
                         </p>
                         <p className="text-[9px] text-white/35 truncate mt-0.5 flex items-center gap-1">
                           <Navigation className="w-2.5 h-2.5 shrink-0" />

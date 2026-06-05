@@ -4,6 +4,12 @@ import { authMiddleware, roleMiddleware } from '../middleware/auth';
 import { validateRequest } from '../middleware/validation';
 import { AddShopGalleryPhotoSchema } from '../validators/schemas';
 import { createNotification } from './notifications';
+import {
+  enrichShopsWithGallery,
+  GALLERY_TABLE_SETUP_HINT,
+  isShopGalleryTableMissing,
+} from '../utils/shop-gallery';
+import { normalizePhilippinePhone } from '../utils/phone';
 
 
 const router = Router();
@@ -88,9 +94,11 @@ router.get(
 
       if (servicesErr) throw servicesErr;
 
+      const [enrichedShop] = await enrichShopsWithGallery([ctx.shop]);
+
       res.json({
         owner: ctx.ownerProfile,
-        shop: ctx.shop,
+        shop: enrichedShop,
         operating_hours: hours ?? [],
         services: services ?? [],
       });
@@ -131,7 +139,15 @@ router.put(
       if (shop_address !== undefined) updates.shop_address = shop_address.trim();
       if (latitude !== undefined) updates.latitude = Number(latitude);
       if (longitude !== undefined) updates.longitude = Number(longitude);
-      if (contact_number !== undefined) updates.contact_number = contact_number.trim();
+      if (contact_number !== undefined) {
+        const normalized = normalizePhilippinePhone(String(contact_number));
+        if (!normalized) {
+          return res.status(400).json({
+            error: 'Invalid contact number. Use 10-digit Philippine mobile (9XXXXXXXXX).',
+          });
+        }
+        updates.contact_number = normalized;
+      }
       if (queue_capacity !== undefined) updates.queue_capacity = queue_capacity === null ? null : Number(queue_capacity);
       if (rules_description !== undefined) updates.rules_description = rules_description?.trim() || null;
 
@@ -761,16 +777,69 @@ router.get(
         .filter(t => t.transaction_type === 'redeemed')
         .reduce((sum, t) => sum + t.point_amount, 0);
 
-      // 3. Revenue Summary (Last 30 days)
+      // 3. Revenue Summary (Last 30 days) — actual collected (final_amount_paid),
+      // with fallback to served queue service prices when no service_record exists.
       const { data: records } = await supabase
         .from('service_records')
-        .select('service_id, services(price)')
+        .select('queue_id, final_amount_paid, original_price')
         .eq('shop_id', shop_id)
         .eq('final_status', 'completed')
         .gte('service_end_time', thirtyDaysAgo.toISOString());
 
-      const totalRevenue = (records ?? [])
-        .reduce((sum, r) => sum + Number((r.services as any)?.price || 0), 0);
+      const recordedQueueIds = new Set<string>();
+      let totalRevenue = (records ?? []).reduce((sum, r) => {
+        if (r.queue_id) recordedQueueIds.add(r.queue_id as string);
+        const paid = Number(r.final_amount_paid);
+        if (Number.isFinite(paid) && paid >= 0) return sum + paid;
+        const orig = Number(r.original_price);
+        if (Number.isFinite(orig) && orig >= 0) return sum + orig;
+        return sum;
+      }, 0);
+
+      const addServedQueueRevenue = async (
+        rows: Array<{
+          queue_id: string;
+          appointments?: { services?: { price?: unknown } | null } | null;
+          walk_ins?: { services?: { price?: unknown } | null } | null;
+        }> | null
+      ) => {
+        for (const row of rows ?? []) {
+          if (recordedQueueIds.has(row.queue_id)) continue;
+          recordedQueueIds.add(row.queue_id);
+          const price =
+            Number((row as any).appointments?.services?.price) ||
+            Number((row as any).walk_ins?.services?.price) ||
+            0;
+          if (price > 0) totalRevenue += price;
+        }
+      };
+
+      const servedSelect = `
+        queue_id,
+        appointments ( services ( price ) ),
+        walk_ins ( services ( price ) )
+      `;
+
+      const { data: servedWithLeft } = await supabase
+        .from('queue')
+        .select(servedSelect)
+        .eq('shop_id', shop_id)
+        .eq('queue_status', 'served')
+        .gte('left_queue_at', thirtyDaysAgo.toISOString());
+
+      await addServedQueueRevenue(servedWithLeft as any);
+
+      const { data: servedLegacy } = await supabase
+        .from('queue')
+        .select(servedSelect)
+        .eq('shop_id', shop_id)
+        .eq('queue_status', 'served')
+        .is('left_queue_at', null)
+        .gte('joined_at', thirtyDaysAgo.toISOString());
+
+      await addServedQueueRevenue(servedLegacy as any);
+
+      totalRevenue = Math.round(totalRevenue * 100) / 100;
 
       // 4. Pending Bookings Count (booked but not yet confirmed)
       const { count: pendingCount } = await supabase
@@ -779,33 +848,58 @@ router.get(
         .eq('shop_id', shop_id)
         .eq('status', 'booked');
 
-      // 5. Weekly Activity (Completed services per day for the last 7 days)
+      // 5. Weekly Activity (Completed washes per day for the last 7 days)
+      // Use served queue entries — same source as served_today — not service_records
+      // (records are skipped when no employee is assigned).
+      const WEEKLY_TZ = 'Asia/Manila';
+      const manilaDateKey = (d: Date) =>
+        new Intl.DateTimeFormat('en-CA', { timeZone: WEEKLY_TZ }).format(d);
+
       const weeklyActivity = [0, 0, 0, 0, 0, 0, 0];
-      const today = new Date();
-      today.setHours(23, 59, 59, 999);
-      const sevenDaysAgo = new Date(today);
-      sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
-      sevenDaysAgo.setHours(0, 0, 0, 0);
-
-      const { data: weeklyRecords } = await supabase
-        .from('service_records')
-        .select('service_end_time')
-        .eq('shop_id', shop_id)
-        .eq('final_status', 'completed')
-        .gte('service_end_time', sevenDaysAgo.toISOString())
-        .lte('service_end_time', today.toISOString());
-
-      if (weeklyRecords) {
-        weeklyRecords.forEach(r => {
-          if (!r.service_end_time) return;
-          const recordDate = new Date(r.service_end_time);
-          const diffTime = recordDate.getTime() - sevenDaysAgo.getTime();
-          const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
-          if (diffDays >= 0 && diffDays < 7) {
-            weeklyActivity[diffDays]++;
-          }
-        });
+      const now = new Date();
+      const dayKeys: string[] = [];
+      for (let i = 0; i < 7; i++) {
+        const d = new Date(now);
+        d.setDate(d.getDate() - (6 - i));
+        dayKeys.push(manilaDateKey(d));
       }
+
+      const rangeStart = new Date(now);
+      rangeStart.setDate(rangeStart.getDate() - 6);
+      rangeStart.setHours(0, 0, 0, 0);
+      const rangeEnd = new Date(now);
+      rangeEnd.setHours(23, 59, 59, 999);
+
+      const { data: servedQueue } = await supabase
+        .from('queue')
+        .select('left_queue_at, joined_at')
+        .eq('shop_id', shop_id)
+        .eq('queue_status', 'served')
+        .gte('left_queue_at', rangeStart.toISOString())
+        .lte('left_queue_at', rangeEnd.toISOString());
+
+      (servedQueue ?? []).forEach((row) => {
+        const ts = row.left_queue_at ?? row.joined_at;
+        if (!ts) return;
+        const idx = dayKeys.indexOf(manilaDateKey(new Date(ts)));
+        if (idx >= 0) weeklyActivity[idx]++;
+      });
+
+      // Fallback for legacy rows served before left_queue_at was stamped
+      const { data: legacyServed } = await supabase
+        .from('queue')
+        .select('joined_at')
+        .eq('shop_id', shop_id)
+        .eq('queue_status', 'served')
+        .is('left_queue_at', null)
+        .gte('joined_at', rangeStart.toISOString())
+        .lte('joined_at', rangeEnd.toISOString());
+
+      (legacyServed ?? []).forEach((row) => {
+        if (!row.joined_at) return;
+        const idx = dayKeys.indexOf(manilaDateKey(new Date(row.joined_at)));
+        if (idx >= 0) weeklyActivity[idx]++;
+      });
 
       res.json({
         productivity_summary: topStaff ?? [],
@@ -821,6 +915,55 @@ router.get(
     } catch (error: any) {
       console.error('Get dashboard stats error:', error);
       res.status(500).json({ error: error.message || 'Failed to fetch dashboard stats' });
+    }
+  }
+);
+
+const GALLERY_MAX_PHOTOS = 12;
+
+// ───────────────────────────────────────────────────────────────────────────
+// GET /api/owner/shop/gallery-photos
+// ───────────────────────────────────────────────────────────────────────────
+router.get(
+  '/gallery-photos',
+  authMiddleware,
+  roleMiddleware(['owner']),
+  async (req: Request, res: Response) => {
+    try {
+      const ctx = await getOwnerShopData(req.user!.user_id);
+      if (!ctx) return res.status(404).json({ error: 'No approved shop found' });
+
+      const shopId = ctx.shop.shop_id;
+      const { data, error } = await supabase
+        .from('shop_gallery_photos')
+        .select('photo_id, photo_url, created_at')
+        .eq('shop_id', shopId)
+        .order('created_at', { ascending: false });
+
+      if (error) {
+        if (isShopGalleryTableMissing(error)) {
+          return res.status(503).json({
+            error: 'Shop gallery is not set up yet.',
+            setup_hint: GALLERY_TABLE_SETUP_HINT,
+            photos: [],
+            photo_urls: ctx.shop.shop_photo_url ? [ctx.shop.shop_photo_url] : [],
+          });
+        }
+        throw error;
+      }
+
+      const [enriched] = await enrichShopsWithGallery([
+        { shop_id: shopId, shop_photo_url: ctx.shop.shop_photo_url },
+      ]);
+
+      res.json({
+        photos: data ?? [],
+        photo_urls: enriched.photo_urls ?? [],
+        max_photos: GALLERY_MAX_PHOTOS,
+      });
+    } catch (error: any) {
+      console.error('Owner list gallery photos error:', error);
+      res.status(500).json({ error: error.message || 'Failed to list gallery photos' });
     }
   }
 );
@@ -846,11 +989,19 @@ router.post(
         .select('photo_id', { count: 'exact', head: true })
         .eq('shop_id', shopId);
 
-      if (countErr) throw countErr;
+      if (countErr) {
+        if (isShopGalleryTableMissing(countErr)) {
+          return res.status(503).json({
+            error: 'Shop gallery table is missing.',
+            setup_hint: GALLERY_TABLE_SETUP_HINT,
+          });
+        }
+        throw countErr;
+      }
 
-      if ((count ?? 0) >= 12) {
+      if ((count ?? 0) >= GALLERY_MAX_PHOTOS) {
         return res.status(429).json({
-          error: 'Gallery limit reached (12 photos). Remove old photos in Supabase or contact support.',
+          error: `Gallery limit reached (${GALLERY_MAX_PHOTOS} photos). Remove a photo first.`,
         });
       }
 
@@ -864,12 +1015,90 @@ router.post(
         .select('photo_id, photo_url, created_at')
         .single();
 
-      if (error) throw error;
+      if (error) {
+        if (isShopGalleryTableMissing(error)) {
+          return res.status(503).json({
+            error: 'Shop gallery table is missing.',
+            setup_hint: GALLERY_TABLE_SETUP_HINT,
+          });
+        }
+        throw error;
+      }
 
-      res.status(201).json({ success: true, photo: data });
+      await supabase
+        .from('shop_profiles')
+        .update({ updated_at: new Date().toISOString() })
+        .eq('shop_id', shopId);
+
+      const [enriched] = await enrichShopsWithGallery([
+        { shop_id: shopId, shop_photo_url: ctx.shop.shop_photo_url },
+      ]);
+
+      res.status(201).json({
+        success: true,
+        photo: data,
+        photo_urls: enriched.photo_urls ?? [],
+      });
     } catch (error: any) {
       console.error('Owner add gallery photo error:', error);
+      if (isShopGalleryTableMissing(error)) {
+        return res.status(503).json({
+          error: 'Shop gallery table is missing.',
+          setup_hint: GALLERY_TABLE_SETUP_HINT,
+        });
+      }
       res.status(500).json({ error: error.message || 'Failed to add photo' });
+    }
+  }
+);
+
+// ───────────────────────────────────────────────────────────────────────────
+// DELETE /api/owner/shop/gallery-photos/:photo_id
+// ───────────────────────────────────────────────────────────────────────────
+router.delete(
+  '/gallery-photos/:photo_id',
+  authMiddleware,
+  roleMiddleware(['owner']),
+  async (req: Request, res: Response) => {
+    try {
+      const ctx = await getOwnerShopData(req.user!.user_id);
+      if (!ctx) return res.status(404).json({ error: 'No approved shop found' });
+
+      const shopId = ctx.shop.shop_id;
+      const { photo_id } = req.params;
+
+      const { error } = await supabase
+        .from('shop_gallery_photos')
+        .delete()
+        .eq('photo_id', photo_id)
+        .eq('shop_id', shopId);
+
+      if (error) {
+        if (isShopGalleryTableMissing(error)) {
+          return res.status(503).json({
+            error: 'Shop gallery table is missing.',
+            setup_hint: GALLERY_TABLE_SETUP_HINT,
+          });
+        }
+        throw error;
+      }
+
+      await supabase
+        .from('shop_profiles')
+        .update({ updated_at: new Date().toISOString() })
+        .eq('shop_id', shopId);
+
+      const [enriched] = await enrichShopsWithGallery([
+        { shop_id: shopId, shop_photo_url: ctx.shop.shop_photo_url },
+      ]);
+
+      res.json({
+        success: true,
+        photo_urls: enriched.photo_urls ?? [],
+      });
+    } catch (error: any) {
+      console.error('Owner delete gallery photo error:', error);
+      res.status(500).json({ error: error.message || 'Failed to delete photo' });
     }
   }
 );

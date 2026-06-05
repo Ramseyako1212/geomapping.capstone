@@ -1,11 +1,24 @@
-import { Router, Request, Response } from 'express';
+import express, { Router, Request, Response } from 'express';
+import { randomUUID } from 'crypto';
 import supabase from '../config/supabase';
+import { MAX_PHOTO_UPLOAD_BYTES } from '../config/env';
 import { authMiddleware, roleMiddleware } from '../middleware/auth';
 import { validateRequest } from '../middleware/validation';
-import { OwnerProfileSchema, ShopRegistrationSchema, UpdateShopLocationSchema } from '../validators/schemas';
+import {
+  OwnerDocumentUploadSchema,
+  OwnerProfileSchema,
+  ShopRegistrationSchema,
+  UpdateShopLocationSchema,
+} from '../validators/schemas';
 import { AuditService } from '../services/audit';
+import {
+  extensionForMime,
+  parseBase64Image,
+  uploadToDocumentsBucket,
+} from '../utils/image-storage';
 
 const router = Router();
+const documentUploadParser = express.json({ limit: '28mb' });
 
 router.use(authMiddleware, roleMiddleware(['owner']));
 
@@ -25,6 +38,82 @@ const isValidUrl = (url: any) => {
 };
 
 const normalizeContactNumber = (contactNumber: string) => contactNumber.trim();
+
+/**
+ * POST /api/owners/upload-document
+ * Upload registration documents via service role (PWA/mobile cannot use anon storage).
+ */
+router.post(
+  '/upload-document',
+  documentUploadParser,
+  validateRequest(OwnerDocumentUploadSchema),
+  async (req: Request, res: Response) => {
+    try {
+      const user_id = req.user?.user_id;
+      if (!user_id) {
+        return res.status(401).json({ error: 'Unauthorized' });
+      }
+
+      const { image_data, content_type, folder, shop_id } = req.body;
+      const buffer = parseBase64Image(image_data);
+
+      if (buffer.length > MAX_PHOTO_UPLOAD_BYTES) {
+        return res.status(400).json({
+          error: `Image exceeds maximum size (${MAX_PHOTO_UPLOAD_BYTES / (1024 * 1024)} MB)`,
+        });
+      }
+
+      const ext = extensionForMime(content_type);
+      let objectPath: string;
+
+      if (folder === 'shop_gallery') {
+        const { data: ownerProfile } = await supabase
+          .from('owner_profile')
+          .select('owner_id')
+          .eq('user_id', user_id)
+          .maybeSingle();
+
+        if (!ownerProfile) {
+          return res.status(404).json({ error: 'Owner profile not found' });
+        }
+
+        const { data: shopRow } = await supabase
+          .from('shop_profiles')
+          .select('shop_id, business_id')
+          .eq('shop_id', shop_id)
+          .maybeSingle();
+
+        if (!shopRow) {
+          return res.status(404).json({ error: 'Shop not found' });
+        }
+
+        const { data: business } = await supabase
+          .from('approved_business_records')
+          .select('owner_id')
+          .eq('business_id', shopRow.business_id)
+          .maybeSingle();
+
+        if (!business || business.owner_id !== ownerProfile.owner_id) {
+          return res.status(403).json({ error: 'You do not own this shop' });
+        }
+
+        objectPath = `shop_gallery/${shop_id}/${randomUUID()}.${ext}`;
+      } else {
+        objectPath = `${folder}/${user_id}/${randomUUID()}.${ext}`;
+      }
+
+      const publicUrl = await uploadToDocumentsBucket(objectPath, buffer, content_type);
+
+      res.json({
+        success: true,
+        document_url: publicUrl,
+      });
+    } catch (error: any) {
+      console.error('Owner document upload error:', error);
+      res.status(500).json({ error: error.message || 'Failed to upload document' });
+    }
+  },
+);
 
 /**
  * POST /api/owners/profile

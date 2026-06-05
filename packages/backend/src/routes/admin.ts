@@ -1,11 +1,40 @@
-import { Router, Request, Response } from 'express';
+import express, { Router, Request, Response } from 'express';
+import { randomUUID } from 'crypto';
 import supabase from '../config/supabase';
 import { authMiddleware, roleMiddleware } from '../middleware/auth';
+import { validateRequest } from '../middleware/validation';
+import { MAX_PHOTO_UPLOAD_BYTES } from '../config/env';
 import { SystemSettingsService } from '../services/system-settings';
 import { AuditService } from '../services/audit';
 import { hashPassword, verifyPassword, validatePassword } from '../utils/auth';
+import {
+  InfrastructureNodeSchema,
+  InfrastructureNodeUpdateSchema,
+  InfrastructurePhotoUploadSchema,
+} from '../validators/schemas';
+import { enrichLayersWithGallery, syncInfrastructureGallery } from '../utils/infrastructure-gallery';
+import { enrichShopsWithGallery, pendingShopPhotoUrls } from '../utils/shop-gallery';
+import { filterShopProfilesToActiveOwners, getActiveOwnerProfileIds } from '../utils/shop-visibility';
+import { createNotification } from './notifications';
 
 const router = Router();
+const infrastructureUploadParser = express.json({ limit: '28mb' });
+
+const INFRA_PHOTO_BUCKET = 'documents';
+const INFRA_PHOTO_PREFIX = 'infrastructure';
+
+function parseBase64Image(imageData: string): Buffer {
+  const raw = imageData.includes(',') ? imageData.split(',')[1]! : imageData;
+  return Buffer.from(raw, 'base64');
+}
+
+function extensionForMime(mime: string): string {
+  const normalized = mime.toLowerCase();
+  if (normalized.includes('png')) return 'png';
+  if (normalized.includes('webp')) return 'webp';
+  if (normalized.includes('gif')) return 'gif';
+  return 'jpg';
+}
 
 const getAdminId = async (adminUserId?: string): Promise<string> => {
   try {
@@ -184,6 +213,15 @@ router.get('/approvals', authMiddleware, roleMiddleware(['admin']), async (req: 
         new Date(item.submitted_at).toDateString() === new Date().toDateString()
     ).length;
     const rejectedCount = approvals.filter((item: any) => item.status === 'rejected').length;
+    const approvedTotalCount = approvals.filter((item: any) => item.status === 'approved').length;
+
+    const { count: liveShopsCount, error: liveShopsError } = await supabase
+      .from('shop_profiles')
+      .select('*', { count: 'exact', head: true });
+
+    if (liveShopsError) {
+      throw liveShopsError;
+    }
 
     res.json({
       success: true,
@@ -191,6 +229,8 @@ router.get('/approvals', authMiddleware, roleMiddleware(['admin']), async (req: 
         total_pending: pendingCount,
         approved_today: approvedTodayCount,
         rejected_total: rejectedCount,
+        approved_total: approvedTotalCount,
+        live_shops: liveShopsCount ?? 0,
       },
       approvals,
     });
@@ -639,33 +679,90 @@ router.post('/approvals/:pendingId/reject', authMiddleware, roleMiddleware(['adm
   }
 });
 
+const isMissingColumnError = (err: { message?: string } | null) =>
+  Boolean(err?.message?.includes('does not exist'));
+
+type SupabaseSelectResult = { data: Record<string, unknown>[] | null; error: { message?: string } | null };
+
+/** Run a Supabase select; retry with fewer columns if the DB is missing optional fields. */
+async function selectWithColumnFallback(
+  run: (columns: string) => PromiseLike<SupabaseSelectResult>,
+  fullColumns: string,
+  coreColumns: string,
+): Promise<SupabaseSelectResult> {
+  let result = await run(fullColumns);
+  if (isMissingColumnError(result.error)) {
+    result = await run(coreColumns);
+  }
+  return result;
+}
+
 /**
  * GET /api/admin/maps/shops
  * Returns pending + approved shops for admin map synchronization view.
  */
 router.get('/maps/shops', authMiddleware, roleMiddleware(['admin']), async (_req: Request, res: Response) => {
   try {
-    const { data: pendingRows, error: pendingError } = await supabase
-      .from('pending_shop_registrations')
-      .select('pending_id, owner_id, shop_name, shop_address, latitude, longitude, status, submission_date')
-      .in('status', ['pending', 'under_review']);
+    const pendingSelectFull =
+      'pending_id, owner_id, shop_name, shop_address, latitude, longitude, status, submission_date, shop_photo_url, contact_number, queue_capacity, review_notes';
+    const pendingSelectCore =
+      'pending_id, owner_id, shop_name, shop_address, latitude, longitude, status, submission_date, shop_photo_url, contact_number';
 
-    if (pendingError) {
-      throw pendingError;
+    const pendingResult = await selectWithColumnFallback(
+      async (columns) =>
+        (await supabase
+          .from('pending_shop_registrations')
+          .select(columns)
+          .in('status', ['pending', 'under_review'])) as SupabaseSelectResult,
+      pendingSelectFull,
+      pendingSelectCore,
+    );
+
+    if (pendingResult.error) {
+      throw pendingResult.error;
     }
 
-    const { data: approvedRows, error: approvedError } = await supabase
-      .from('shop_profiles')
-      .select('shop_id, business_id, shop_name, shop_address, latitude, longitude, updated_at');
+    const approvedSelectFull =
+      'shop_id, business_id, shop_name, shop_description, shop_address, latitude, longitude, updated_at, created_at, shop_photo_url, contact_number, queue_capacity, rules_description, grants_reward_points, accepts_point_redemption, min_points_for_redemption, reward_type, reward_value';
+    const approvedSelectCore =
+      'shop_id, business_id, shop_name, shop_address, latitude, longitude, updated_at, shop_photo_url, contact_number, queue_capacity';
 
-    if (approvedError) {
-      throw approvedError;
+    const approvedResult = await selectWithColumnFallback(
+      async (columns) =>
+        (await supabase.from('shop_profiles').select(columns)) as SupabaseSelectResult,
+      approvedSelectFull,
+      approvedSelectCore,
+    );
+
+    if (approvedResult.error) {
+      throw approvedResult.error;
     }
+
+    const pendingRows = pendingResult.data;
+    const approvedRows = approvedResult.data;
+
+    const activeOwnerIds = await getActiveOwnerProfileIds();
+    const pendingFiltered = (pendingRows || []).filter((row: { owner_id?: string }) =>
+      row.owner_id ? activeOwnerIds.has(row.owner_id) : false,
+    );
+
+    const approvedVisible = await filterShopProfilesToActiveOwners(
+      (approvedRows || []) as { business_id?: string | null }[],
+    );
+
+    const approvedEnriched = await enrichShopsWithGallery(
+      approvedVisible as { shop_id: string; shop_photo_url?: string | null }[],
+    );
+
+    const pending = pendingFiltered.map((row: any) => ({
+      ...row,
+      photo_urls: pendingShopPhotoUrls(row.shop_photo_url),
+    }));
 
     res.json({
       success: true,
-      pending: pendingRows || [],
-      approved: approvedRows || [],
+      pending,
+      approved: approvedEnriched,
     });
   } catch (error: any) {
     console.error('Admin map shops fetch error:', error);
@@ -696,6 +793,10 @@ router.get('/dashboard-stats', authMiddleware, roleMiddleware(['admin']), async 
     }
     const bucketIndex = new Map(signupBuckets.map((b, idx) => [b.date, idx]));
 
+    const registrationBuckets: { date: string; label: string; count: number }[] = signupBuckets.map(
+      (b) => ({ ...b, count: 0 }),
+    );
+
     const [
       totalUsersRes,
       activeShopsRes,
@@ -708,6 +809,7 @@ router.get('/dashboard-stats', authMiddleware, roleMiddleware(['admin']), async 
       logs24Res,
       mapLayersRes,
       pendingByStatusRes,
+      registrationsWeekRes,
     ] = await Promise.all([
       supabase.from('users').select('*', { count: 'exact', head: true }),
       supabase.from('shop_profiles').select('*', { count: 'exact', head: true }),
@@ -730,6 +832,10 @@ router.get('/dashboard-stats', authMiddleware, roleMiddleware(['admin']), async 
       supabase.from('system_logs').select('severity').gte('created_at', dayAgo),
       supabase.from('add_on_map_layers').select('layer_type'),
       supabase.from('pending_shop_registrations').select('status'),
+      supabase
+        .from('pending_shop_registrations')
+        .select('submission_date')
+        .gte('submission_date', weekAgo),
     ]);
 
     const errors = [
@@ -744,6 +850,7 @@ router.get('/dashboard-stats', authMiddleware, roleMiddleware(['admin']), async 
       logs24Res.error,
       mapLayersRes.error,
       pendingByStatusRes.error,
+      registrationsWeekRes.error,
     ].filter(Boolean);
     if (errors.length) throw errors[0];
 
@@ -786,6 +893,12 @@ router.get('/dashboard-stats', authMiddleware, roleMiddleware(['admin']), async 
       if (s in shopQueue) shopQueue[s]++;
     }
 
+    for (const row of registrationsWeekRes.data || []) {
+      const day = String(row.submission_date).slice(0, 10);
+      const idx = bucketIndex.get(day);
+      if (idx !== undefined) registrationBuckets[idx].count++;
+    }
+
     res.json({
       success: true,
       stats: {
@@ -802,6 +915,7 @@ router.get('/dashboard-stats', authMiddleware, roleMiddleware(['admin']), async 
         signups_last_7_days: signupBuckets,
         signups_by_role_week: signupsByRoleWeek,
         shop_queue: shopQueue,
+        registrations_last_7_days: registrationBuckets,
         logs_24h: logs24h,
         infrastructure_by_type: infrastructureByType,
         map_layers_total: (mapLayersRes.data || []).length,
@@ -911,6 +1025,59 @@ router.get(
 );
 
 /**
+ * POST /api/admin/infrastructure/upload-photo
+ * Upload restroom / vendo photo via service role (base64 JSON body).
+ */
+router.post(
+  '/infrastructure/upload-photo',
+  authMiddleware,
+  roleMiddleware(['admin']),
+  infrastructureUploadParser,
+  validateRequest(InfrastructurePhotoUploadSchema),
+  async (req: Request, res: Response) => {
+    try {
+      const { image_data, content_type, layer_type } = req.body;
+      const buffer = parseBase64Image(image_data);
+
+      if (buffer.length > MAX_PHOTO_UPLOAD_BYTES) {
+        return res.status(400).json({
+          error: `Image exceeds maximum size (${MAX_PHOTO_UPLOAD_BYTES / (1024 * 1024)} MB)`,
+        });
+      }
+
+      const ext = extensionForMime(content_type);
+      const folder = layer_type === 'public_restroom' ? 'restrooms' : 'peso-vendo';
+      const objectPath = `${INFRA_PHOTO_PREFIX}/${folder}/${randomUUID()}.${ext}`;
+
+      const { error: uploadError } = await supabase.storage
+        .from(INFRA_PHOTO_BUCKET)
+        .upload(objectPath, buffer, {
+          contentType: content_type,
+          cacheControl: '3600',
+          upsert: false,
+        });
+
+      if (uploadError) {
+        console.error('[Admin] Infrastructure photo upload error:', uploadError);
+        throw uploadError;
+      }
+
+      const { data: publicData } = supabase.storage
+        .from(INFRA_PHOTO_BUCKET)
+        .getPublicUrl(objectPath);
+
+      res.json({
+        success: true,
+        photo_url: publicData.publicUrl,
+      });
+    } catch (error: any) {
+      console.error('Admin infrastructure photo upload error:', error);
+      res.status(500).json({ error: error.message || 'Failed to upload photo' });
+    }
+  }
+);
+
+/**
  * GET /api/admin/infrastructure
  * Returns all add-on map layers for management
  */
@@ -923,9 +1090,11 @@ router.get('/infrastructure', authMiddleware, roleMiddleware(['admin']), async (
 
     if (error) throw error;
 
+    const enriched = await enrichLayersWithGallery(data || []);
+
     res.json({
       success: true,
-      data: data || [],
+      data: enriched,
     });
   } catch (error: any) {
     console.error('Admin infrastructure fetch error:', error);
@@ -934,89 +1103,181 @@ router.get('/infrastructure', authMiddleware, roleMiddleware(['admin']), async (
 });
 
 /**
+ * GET /api/admin/infrastructure/:id
+ * Returns a single map layer node
+ */
+router.get('/infrastructure/:id', authMiddleware, roleMiddleware(['admin']), async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const { data, error } = await supabase
+      .from('add_on_map_layers')
+      .select('*')
+      .eq('layer_id', id)
+      .maybeSingle();
+
+    if (error) throw error;
+    if (!data) {
+      return res.status(404).json({ success: false, error: 'Infrastructure node not found' });
+    }
+
+    const [enriched] = await enrichLayersWithGallery([data]);
+    res.json({ success: true, data: enriched });
+  } catch (error: any) {
+    console.error('Admin infrastructure fetch-by-id error:', error);
+    res.status(500).json({ error: error.message || 'Failed to fetch infrastructure node' });
+  }
+});
+
+/**
  * POST /api/admin/infrastructure
  * Create a new infrastructure node
  */
-router.post('/infrastructure', authMiddleware, roleMiddleware(['admin']), async (req: Request, res: Response) => {
-  try {
-    console.log('[Admin] Infrastructure creation request received:', req.body);
-    const { name, layer_type, address, latitude, longitude, notes, is_active, admin_user_id } = req.body;
+router.post(
+  '/infrastructure',
+  authMiddleware,
+  roleMiddleware(['admin']),
+  validateRequest(InfrastructureNodeSchema),
+  async (req: Request, res: Response) => {
+    try {
+      const { name, layer_type, address, latitude, longitude, notes, photo_url, photo_urls, is_active, admin_user_id } =
+        req.body;
 
-    console.log('[Admin] Resolving admin_id for user:', admin_user_id || 'Fallback Search');
-    const adminId = await getAdminId(admin_user_id);
-    console.log('[Admin] Resolved admin_id:', adminId);
+      const adminId = await getAdminId(admin_user_id);
+      const urls: string[] =
+        Array.isArray(photo_urls) && photo_urls.length > 0
+          ? photo_urls
+          : photo_url
+            ? [photo_url]
+            : [];
 
-    const { data, error } = await supabase
-      .from('add_on_map_layers')
-      .insert([
-        {
-          admin_id: adminId,
-          name,
-          layer_type,
-          address,
-          latitude,
-          longitude,
-          notes,
-          is_active: is_active ?? true,
-        },
-      ])
-      .select()
-      .single();
+      const { data, error } = await supabase
+        .from('add_on_map_layers')
+        .insert([
+          {
+            admin_id: adminId,
+            name,
+            layer_type,
+            address,
+            latitude,
+            longitude,
+            notes: notes ?? null,
+            photo_url: urls[0] ?? null,
+            is_active: is_active ?? true,
+          },
+        ])
+        .select()
+        .single();
 
-    if (error) {
-      console.error('[Admin] Database insert error:', error);
-      throw error;
+      if (error) {
+        console.error('[Admin] Database insert error:', error);
+        throw error;
+      }
+
+      if (urls.length > 0) {
+        await syncInfrastructureGallery(data.layer_id, urls);
+      }
+
+      const [enriched] = await enrichLayersWithGallery([data]);
+
+      await AuditService.logAdminAction(req.user!.user_id, 'MAP_LAYER_ADDED', data.layer_id, {
+        name: data.name,
+        type: data.layer_type,
+        address: data.address,
+        is_active: data.is_active ?? true,
+      });
+
+      res.json({
+        success: true,
+        message: 'Infrastructure node created successfully',
+        data: enriched,
+      });
+    } catch (error: any) {
+      console.error('Admin infrastructure create error:', error);
+      res.status(500).json({ error: error.message || 'Failed to create infrastructure node' });
     }
-
-    console.log('[Admin] Infrastructure node created successfully:', data.layer_id);
-    res.json({
-      success: true,
-      message: 'Infrastructure node created successfully',
-      data,
-    });
-  } catch (error: any) {
-    console.error('Admin infrastructure create error:', error);
-    res.status(500).json({ error: error.message || 'Failed to create infrastructure node' });
   }
-});
+);
 
 /**
  * PATCH /api/admin/infrastructure/:id
  * Update an existing infrastructure node
  */
-router.patch('/infrastructure/:id', authMiddleware, roleMiddleware(['admin']), async (req: Request, res: Response) => {
-  try {
-    const { id } = req.params;
-    const { name, layer_type, address, latitude, longitude, notes, is_active } = req.body;
+router.patch(
+  '/infrastructure/:id',
+  authMiddleware,
+  roleMiddleware(['admin']),
+  validateRequest(InfrastructureNodeUpdateSchema),
+  async (req: Request, res: Response) => {
+    try {
+      const layerId = String(req.params.id);
+      const { name, layer_type, address, latitude, longitude, notes, photo_url, photo_urls, is_active } =
+        req.body;
 
-    const { data, error } = await supabase
-      .from('add_on_map_layers')
-      .update({
-        name,
-        layer_type,
-        address,
-        latitude,
-        longitude,
-        notes,
-        is_active,
-        created_at: new Date().toISOString(), // Optional: track update
-      })
-      .eq('layer_id', id)
-      .select()
-      .single();
+      const patch: Record<string, unknown> = {};
+      if (name !== undefined) patch.name = name;
+      if (layer_type !== undefined) patch.layer_type = layer_type;
+      if (address !== undefined) patch.address = address;
+      if (latitude !== undefined) patch.latitude = latitude;
+      if (longitude !== undefined) patch.longitude = longitude;
+      if (notes !== undefined) patch.notes = notes;
+      if (is_active !== undefined) patch.is_active = is_active;
 
-    if (error) throw error;
+      const galleryUpdate = Array.isArray(photo_urls);
+      if (galleryUpdate) {
+        patch.photo_url = photo_urls.length > 0 ? photo_urls[0] : null;
+      } else if (photo_url !== undefined) {
+        patch.photo_url = photo_url;
+      }
 
-    res.json({
-      success: true,
-      message: 'Infrastructure node updated successfully',
-      data,
-    });
-  } catch (error: any) {
-    console.error('Admin infrastructure update error:', error);
-    res.status(500).json({ error: error.message || 'Failed to update infrastructure node' });
+      if (Object.keys(patch).length === 0 && !galleryUpdate) {
+        return res.status(400).json({ error: 'No fields to update' });
+      }
+
+      if (Object.keys(patch).length > 0) {
+        const { error: patchErr } = await supabase
+          .from('add_on_map_layers')
+          .update(patch)
+          .eq('layer_id', layerId);
+        if (patchErr) throw patchErr;
+      }
+
+      if (galleryUpdate) {
+        await syncInfrastructureGallery(layerId, photo_urls);
+      } else if (photo_url !== undefined && !galleryUpdate) {
+        const urls = photo_url ? [photo_url] : [];
+        await syncInfrastructureGallery(layerId, urls);
+      }
+
+      const { data, error } = await supabase
+        .from('add_on_map_layers')
+        .select('*')
+        .eq('layer_id', layerId)
+        .single();
+
+      if (error) throw error;
+
+      const [enriched] = await enrichLayersWithGallery([data]);
+
+      await AuditService.logAdminAction(req.user!.user_id, 'MAP_LAYER_UPDATED', layerId, {
+        name: data.name,
+        type: data.layer_type,
+        address: data.address,
+        is_active: data.is_active,
+        changed_fields: Object.keys(patch),
+        gallery_updated: galleryUpdate,
+      });
+
+      res.json({
+        success: true,
+        message: 'Infrastructure node updated successfully',
+        data: enriched,
+      });
+    } catch (error: any) {
+      console.error('Admin infrastructure update error:', error);
+      res.status(500).json({ error: error.message || 'Failed to update infrastructure node' });
+    }
   }
-});
+);
 
 /**
  * DELETE /api/admin/infrastructure/:id
@@ -1026,12 +1287,28 @@ router.delete('/infrastructure/:id', authMiddleware, roleMiddleware(['admin']), 
   try {
     const { id } = req.params;
 
+    const { data: existing, error: fetchErr } = await supabase
+      .from('add_on_map_layers')
+      .select('layer_id, name, layer_type, address')
+      .eq('layer_id', id)
+      .maybeSingle();
+
+    if (fetchErr) throw fetchErr;
+
     const { error } = await supabase
       .from('add_on_map_layers')
       .delete()
       .eq('layer_id', id);
 
     if (error) throw error;
+
+    if (existing) {
+      await AuditService.logAdminAction(req.user!.user_id, 'MAP_LAYER_REMOVED', id, {
+        name: existing.name,
+        type: existing.layer_type,
+        address: existing.address,
+      });
+    }
 
     res.json({
       success: true,
@@ -1042,6 +1319,18 @@ router.delete('/infrastructure/:id', authMiddleware, roleMiddleware(['admin']), 
     res.status(500).json({ error: error.message || 'Failed to delete infrastructure node' });
   }
 });
+
+const USER_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function countActiveAdmins(excludeUserId?: string): Promise<number> {
+  const { data, error } = await supabase
+    .from('users')
+    .select('user_id')
+    .eq('role', 'admin')
+    .eq('is_active', true);
+  if (error) throw error;
+  return (data || []).filter((u) => u.user_id !== excludeUserId).length;
+}
 
 /**
  * GET /api/admin/users
@@ -1088,31 +1377,146 @@ router.get('/users', authMiddleware, roleMiddleware(['admin']), async (req: Requ
  */
 router.patch('/users/:id/status', authMiddleware, roleMiddleware(['admin']), async (req: Request, res: Response) => {
   try {
-    const { id } = req.params;
+    const id = String(req.params.id || '');
     const { is_active } = req.body;
 
     if (typeof is_active !== 'boolean') {
       return res.status(400).json({ error: 'is_active must be a boolean' });
     }
 
+    if (req.user!.user_id === id && !is_active) {
+      return res.status(403).json({ error: 'You cannot suspend your own account' });
+    }
+
+    const { data: targetUser } = await supabase
+      .from('users')
+      .select('role, is_active')
+      .eq('user_id', id)
+      .maybeSingle();
+
+    if (!targetUser) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+
+    if (!is_active && targetUser.role === 'admin' && targetUser.is_active) {
+      const remaining = await countActiveAdmins(id);
+      if (remaining === 0) {
+        return res.status(409).json({ error: 'Cannot suspend the last active admin' });
+      }
+    }
+
     const { data, error } = await supabase
       .from('users')
       .update({ is_active })
       .eq('user_id', id)
-      .select('user_id, is_active')
+      .select('user_id, is_active, role, email')
       .single();
 
     if (error) throw error;
 
+    if (!is_active) {
+      await supabase.from('refresh_tokens').delete().eq('user_id', id);
+    }
+
+    if (targetUser.role === 'owner') {
+      const { data: ownerProfile } = await supabase
+        .from('owner_profile')
+        .select('owner_id')
+        .eq('user_id', id)
+        .maybeSingle();
+
+      if (ownerProfile) {
+        if (!is_active) {
+          await supabase
+            .from('owner_profile')
+            .update({ registration_status: 'suspended' })
+            .eq('owner_id', ownerProfile.owner_id);
+        } else {
+          const { data: approvedBiz } = await supabase
+            .from('approved_business_records')
+            .select('business_id')
+            .eq('owner_id', ownerProfile.owner_id)
+            .maybeSingle();
+          await supabase
+            .from('owner_profile')
+            .update({
+              registration_status: approvedBiz ? 'approved' : 'pending',
+            })
+            .eq('owner_id', ownerProfile.owner_id);
+        }
+      }
+    }
+
+    const notifyTitle = is_active ? 'Account reactivated' : 'Account suspended';
+    const notifyBody =
+      targetUser.role === 'owner'
+        ? is_active
+          ? 'Your owner account is active again. Your carwash can appear on the map when approved.'
+          : 'Your owner account was suspended by an administrator. Your carwash is hidden from the map and you cannot sign in until reactivated.'
+        : is_active
+          ? 'Your customer account is active again. You can book and use the app as usual.'
+          : 'Your customer account was suspended by an administrator. You cannot sign in until your account is reactivated.';
+
+    await createNotification(id, notifyTitle, notifyBody, 'system');
+
     await AuditService.logAdminAction(req.user!.user_id, 'USER_STATUS_TOGGLE', String(id), {
       is_active,
-      target_user_id: id
+      target_user_id: id,
+      role: targetUser.role,
     });
 
     res.json({ success: true, data });
   } catch (error: any) {
     console.error('Admin update user status error:', error);
     res.status(500).json({ error: error.message || 'Failed to update user status' });
+  }
+});
+
+/**
+ * DELETE /api/admin/users/:id
+ * Permanently remove a user (guarded)
+ */
+router.delete('/users/:id', authMiddleware, roleMiddleware(['admin']), async (req: Request, res: Response) => {
+  try {
+    const id = String(req.params.id || '');
+    if (!USER_UUID_RE.test(id)) {
+      return res.status(400).json({ error: 'Invalid user id' });
+    }
+
+    if (req.user!.user_id === id) {
+      return res.status(403).json({ error: 'You cannot delete your own account' });
+    }
+
+    const { data: userRow, error: userErr } = await supabase
+      .from('users')
+      .select('user_id, email, role, is_active')
+      .eq('user_id', id)
+      .maybeSingle();
+
+    if (userErr) throw userErr;
+    if (!userRow) return res.status(404).json({ error: 'User not found' });
+
+    if (userRow.role === 'admin' && userRow.is_active) {
+      const remaining = await countActiveAdmins(id);
+      if (remaining === 0) {
+        return res.status(409).json({ error: 'Cannot delete the last active admin' });
+      }
+    }
+
+    // Owner delete cascades owner_profile → approved_business_records → shop_profiles (DB FKs).
+
+    const { error: deleteErr } = await supabase.from('users').delete().eq('user_id', id);
+    if (deleteErr) throw deleteErr;
+
+    await AuditService.logAdminAction(req.user!.user_id, 'USER_DELETED', id, {
+      email: userRow.email,
+      role: userRow.role,
+    });
+
+    res.json({ success: true, message: 'User permanently removed' });
+  } catch (error: any) {
+    console.error('Admin delete user error:', error);
+    res.status(500).json({ error: error.message || 'Failed to delete user' });
   }
 });
 

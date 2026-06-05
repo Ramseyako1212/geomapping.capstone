@@ -1,7 +1,25 @@
 import { z } from 'zod';
+import { normalizePhilippinePhone, phoneRegex } from '../utils/phone';
 
-// Shared regex patterns
-export const phoneRegex = /^\+639\d{9}$/;
+export { phoneRegex };
+
+const phoneFieldMessage =
+  'Phone must be a 10-digit Philippine mobile (9XXXXXXXXX)';
+
+function preprocessPhone(val: unknown): unknown {
+  if (val === undefined || val === null || val === '') return val;
+  return normalizePhilippinePhone(String(val)) ?? val;
+}
+
+const zPhoneOptionalNullable = z.preprocess(
+  preprocessPhone,
+  z.string().regex(phoneRegex, phoneFieldMessage).optional().nullable()
+);
+
+const zPhoneOptional = z.preprocess(
+  preprocessPhone,
+  z.string().regex(phoneRegex, phoneFieldMessage).optional()
+);
 export const passwordRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]{8,}$/;
 export const nameRegex = /^[a-zA-Z\s\-']+$/;
 
@@ -9,14 +27,14 @@ export const nameRegex = /^[a-zA-Z\s\-']+$/;
 
 export const CustomerProfileSchema = z.object({
   full_name: z.string().min(2, 'Name must be at least 2 characters').regex(nameRegex, 'Name contains invalid characters').trim(),
-  contact_number: z.string().regex(phoneRegex, 'Phone number must follow the format +639XXXXXXXXX').optional().nullable(),
-  phone: z.string().regex(phoneRegex, 'Phone number must follow the format +639XXXXXXXXX').optional().nullable(),
+  contact_number: zPhoneOptionalNullable,
+  phone: zPhoneOptionalNullable,
 });
 
 export const OwnerProfileSchema = z.object({
   full_name: z.string().min(2, 'Name must be at least 2 characters').regex(nameRegex, 'Name contains invalid characters').trim(),
-  contact_number: z.string().regex(phoneRegex, 'Phone number must follow the format +639XXXXXXXXX').optional().nullable(),
-  phone: z.string().regex(phoneRegex, 'Phone number must follow the format +639XXXXXXXXX').optional().nullable(),
+  contact_number: zPhoneOptionalNullable,
+  phone: zPhoneOptionalNullable,
 });
 
 // ── Authentication Schemas ──
@@ -39,8 +57,8 @@ export const ShopRegistrationSchema = z.object({
   shop_address: z.string().min(5, 'Address is too short').trim(),
   latitude: z.number().min(-90).max(90),
   longitude: z.number().min(-180).max(180),
-  contact_number: z.string().regex(phoneRegex, 'Phone number must follow the format +639XXXXXXXXX').optional(),
-  phone: z.string().regex(phoneRegex, 'Phone number must follow the format +639XXXXXXXXX').optional(),
+  contact_number: zPhoneOptional,
+  phone: zPhoneOptional,
   queue_capacity: z.preprocess((val) => Number(val), z.number().int().positive('Queue capacity must be a positive whole number').optional()),
   business_permit_url: z.string().url('Must be a valid URL'),
   personal_id_type: z.string().optional(),
@@ -48,7 +66,7 @@ export const ShopRegistrationSchema = z.object({
   personal_id_back_url: z.string().url('Must be a valid URL'),
   shop_photo_url: z.string().url('Must be a valid URL').optional(),
 }).refine(data => data.contact_number || data.phone, {
-  message: "Contact number is required and must follow the format +639XXXXXXXXX",
+  message: 'Contact number is required (10-digit mobile: 9XXXXXXXXX)',
   path: ["contact_number"],
 });
 
@@ -104,4 +122,62 @@ export const SubmitFeedbackSchema = z.object({
   shop_id: z.string().uuid('Invalid shop_id'),
   emoji_rating: z.enum(['Very Poor', 'Poor', 'Neutral', 'Good', 'Excellent']),
   review_text: z.string().max(2000).optional().nullable(),
+});
+
+// ── Infrastructure map nodes (restrooms, peso vendo) ──
+
+const mapLayerTypeSchema = z.enum([
+  'public_restroom',
+  'peso_vendo',
+  'fuel_station',
+  'atm',
+  'convenience_store',
+]);
+
+export const InfrastructureNodeSchema = z.object({
+  name: z.string().min(1, 'Name is required').max(120).trim(),
+  layer_type: mapLayerTypeSchema,
+  address: z.string().min(1, 'Address is required').max(300).trim(),
+  latitude: z.number().min(-90).max(90),
+  longitude: z.number().min(-180).max(180),
+  notes: z.string().max(2000).optional().nullable(),
+  photo_url: z.string().url('Must be a valid image URL').optional().nullable(),
+  photo_urls: z.array(z.string().url()).max(20).optional(),
+  is_active: z.boolean().optional(),
+  admin_user_id: z.string().uuid().optional(),
+});
+
+export const InfrastructureNodeUpdateSchema = InfrastructureNodeSchema.partial().extend({
+  name: z.string().min(1).max(120).trim().optional(),
+  layer_type: mapLayerTypeSchema.optional(),
+  address: z.string().min(1).max(300).trim().optional(),
+});
+
+export const InfrastructurePhotoUploadSchema = z.object({
+  image_data: z.string().min(32, 'Image data is required'),
+  content_type: z
+    .string()
+    .regex(/^image\/(jpeg|jpg|png|webp|gif)$/i, 'Only JPEG, PNG, WebP, or GIF images are allowed'),
+  layer_type: z.enum(['public_restroom', 'peso_vendo']),
+});
+
+export const OwnerDocumentUploadSchema = z
+  .object({
+    image_data: z.string().min(32, 'Image data is required'),
+    content_type: z
+      .string()
+      .regex(/^image\/(jpeg|jpg|png|webp|gif)$/i, 'Only JPEG, PNG, WebP, or GIF images are allowed'),
+    folder: z.enum(['business_permits', 'personal_ids', 'shop_photos', 'shop_gallery']),
+    shop_id: z.string().uuid().optional(),
+  })
+  .refine((data) => data.folder !== 'shop_gallery' || !!data.shop_id, {
+    message: 'shop_id is required for shop_gallery uploads',
+    path: ['shop_id'],
+  });
+
+export const ProfilePhotoUploadSchema = z.object({
+  image_data: z.string().min(32, 'Image data is required'),
+  content_type: z
+    .string()
+    .regex(/^image\/(jpeg|jpg|png|webp|gif)$/i, 'Only JPEG, PNG, WebP, or GIF images are allowed'),
 });

@@ -135,6 +135,7 @@ export interface AddOnMapLayers {
     latitude: number;
     longitude: number;
     notes: string | null;
+    photo_url: string | null;
     is_active: boolean;
     created_at: string;
 }
@@ -152,6 +153,12 @@ export interface Appointments {
     status: AppointmentStatus;
     payment_method: string | null;
     points_spent: number | null;
+    /**
+     * Customer-locked partial-discount redemption (10 pts = 1%, max 100 pts = 10%).
+     * Set on the booking form and deducted from rewards only at Service Complete.
+     * Distinct from `points_spent`, which is reserved for full pay-with-points.
+     */
+    points_to_redeem: number;
     created_at: string;
     updated_at: string;
 }
@@ -192,6 +199,11 @@ export interface Queue {
     joined_at: string;
     grace_period_ends_at: string | null;
     left_queue_at: string | null;
+    employee_id?: string | null;
+    /** Up to 5 employee UUIDs assigned while on-site (persisted in DB). */
+    assigned_staff_ids?: string[];
+    /** Populated by GET /owner/queue — denormalized staff rows for the UI. */
+    assigned_staff?: Pick<Employees, 'employee_id' | 'full_name' | 'position'>[];
 }
 /** Employee position types */
 export type EmployeePosition = 'manager' | 'cashier' | 'washer' | 'attendant' | string;

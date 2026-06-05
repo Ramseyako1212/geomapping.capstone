@@ -20,8 +20,11 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
     _loadInsights();
   }
 
-  Future<void> _loadInsights() async {
+  Future<void> _loadInsights({bool reanalyze = false}) async {
     setState(() => _isLoading = true);
+    if (reanalyze) {
+      await _service.reanalyzeShopFeedback();
+    }
     final result = await _service.getShopInsights();
     if (mounted) {
       setState(() {
@@ -42,7 +45,10 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
         backgroundColor: Colors.white,
         elevation: 0,
         actions: [
-          IconButton(onPressed: _loadInsights, icon: const Icon(LucideIcons.refreshCw, size: 20)),
+          IconButton(
+            onPressed: () => _loadInsights(reanalyze: true),
+            icon: const Icon(LucideIcons.refreshCw, size: 20),
+          ),
         ],
       ),
       body: _isLoading
@@ -364,9 +370,17 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Padding(
+          padding: EdgeInsets.only(left: 4, bottom: 8),
+          child: Text('Performance Categories',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: Color(0xFF0F172A))),
+        ),
+        const Padding(
           padding: EdgeInsets.only(left: 4, bottom: 12),
-          child: Text('Performance Categories', 
-            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: Color(0xFF0F172A))),
+          child: Text(
+            'Use View compliments / View complaints on each card to see the exact customer '
+            'feedback the AI assigned to that category.',
+            style: TextStyle(fontSize: 12, color: Color(0xFF64748B), height: 1.35),
+          ),
         ),
         _buildCategoryCard('Staff & Hospitality', [
           'Staff Behavior'
@@ -391,6 +405,185 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
     );
   }
 
+  List<Map<String, dynamic>> _mergeCategoryComments(
+    List<String> themeKeys,
+    String tone,
+  ) {
+    final bucket = _insights['category_comments'] as Map? ?? {};
+    final seen = <String>{};
+    final merged = <Map<String, dynamic>>[];
+
+    for (final key in themeKeys) {
+      final block = bucket[key] as Map?;
+      if (block == null) continue;
+      final list = (block[tone] as List?) ?? [];
+      for (final raw in list) {
+        final item = Map<String, dynamic>.from(raw as Map);
+        final id = item['feedback_id']?.toString() ?? '';
+        if (id.isEmpty || seen.contains(id)) continue;
+        seen.add(id);
+        merged.add(item);
+      }
+    }
+
+    if (merged.isEmpty) {
+      merged.addAll(_mergeFromAnalyzedFeedbacks(themeKeys, tone));
+    }
+
+    merged.sort((a, b) {
+      final da = DateTime.tryParse(a['submitted_at']?.toString() ?? '') ?? DateTime(2000);
+      final db = DateTime.tryParse(b['submitted_at']?.toString() ?? '') ?? DateTime(2000);
+      return db.compareTo(da);
+    });
+    return merged;
+  }
+
+  List<Map<String, dynamic>> _mergeFromAnalyzedFeedbacks(
+    List<String> themeKeys,
+    String tone,
+  ) {
+    final rows = (_insights['analyzed_feedbacks'] as List?) ?? [];
+    final isPraise = tone == 'compliments';
+    final themeField = isPraise ? 'compliment_themes' : 'complaint_themes';
+    final keywordField = isPraise ? 'compliment_categories' : 'complaint_categories';
+    final seen = <String>{};
+    final out = <Map<String, dynamic>>[];
+
+    for (final raw in rows) {
+      final row = Map<String, dynamic>.from(raw as Map);
+      final id = row['feedback_id']?.toString() ?? '';
+      if (id.isEmpty || seen.contains(id)) continue;
+
+      final themes = Map<String, dynamic>.from(row[themeField] as Map? ?? {});
+      final matched = themeKeys.where((k) => (themes[k] as num? ?? 0) > 0).toList();
+      if (matched.isEmpty) continue;
+
+      seen.add(id);
+      final keywords = (row[keywordField] as List?)?.map((e) => e.toString()).where((k) => k.isNotEmpty).toList() ?? [];
+      out.add({
+        'feedback_id': id,
+        'customer_name': row['customer_name'],
+        'emoji_rating': row['emoji_rating'],
+        'review_text': row['review_text'],
+        'submitted_at': row['submitted_at'],
+        'sentiment_category': row['sentiment_category'],
+        'tone': isPraise ? 'compliment' : 'complaint',
+        'matched_themes': matched,
+        'matched_keywords': keywords,
+      });
+    }
+    return out;
+  }
+
+  void _showTransparencySheet({
+    required String categoryTitle,
+    required bool isPraise,
+    required List<Map<String, dynamic>> comments,
+    required int signalCount,
+  }) {
+    final accent = isPraise ? const Color(0xFF10B981) : const Color(0xFFEF4444);
+    final title = isPraise ? 'Compliments' : 'Complaints';
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) {
+        final sheetHeight = MediaQuery.sizeOf(ctx).height * 0.82;
+        return SizedBox(
+          height: sheetHeight,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const SizedBox(height: 10),
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE2E8F0),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 12, 8),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: accent.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Icon(
+                        isPraise ? LucideIcons.thumbsUp : LucideIcons.thumbsDown,
+                        size: 18,
+                        color: accent,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '$title · $categoryTitle',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 16,
+                              color: Color(0xFF0F172A),
+                            ),
+                          ),
+                          Text(
+                            comments.isEmpty
+                                ? '$signalCount AI signal(s) — no linked review text yet'
+                                : '${comments.length} review(s) · $signalCount AI signal(s)',
+                            style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      icon: const Icon(LucideIcons.x, size: 20),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              Expanded(
+                child: comments.isEmpty
+                    ? Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Center(
+                          child: Text(
+                            isPraise
+                                ? 'Counts include AI keyword matches from analyzed reviews. '
+                                    'Ask customers to leave a short written comment for full transparency.'
+                                : 'No written complaints are linked to this category yet.',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(fontSize: 13, color: Color(0xFF64748B), height: 1.45),
+                          ),
+                        ),
+                      )
+                    : ListView.builder(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                        itemCount: comments.length,
+                        itemBuilder: (_, i) => _buildCommentTile(comments[i], isPraise, showIndex: i + 1),
+                      ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildCategoryCard(String title, List<String> subCategories, IconData icon, Color color) {
     final compliments = _insights['compliment_themes'] as Map? ?? {};
     final complaints = _insights['complaint_themes'] as Map? ?? {};
@@ -398,9 +591,6 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
     int positiveCount = 0;
     int negativeCount = 0;
 
-    // Filter themes for this category
-    // For Ambiance vs Facility, we split based on keywords if needed, 
-    // but for now we'll use the themes returned by backend.
     for (var cat in subCategories) {
       positiveCount += (compliments[cat] ?? 0) as int;
       negativeCount += (complaints[cat] ?? 0) as int;
@@ -408,6 +598,8 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
 
     final total = positiveCount + negativeCount;
     final posPercent = total > 0 ? positiveCount / total : 0.0;
+    final praiseComments = _mergeCategoryComments(subCategories, 'compliments');
+    final issueComments = _mergeCategoryComments(subCategories, 'complaints');
 
     return Container(
       width: double.infinity,
@@ -436,6 +628,27 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
                   children: [
                     Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F172A))),
                     Text('$total feedback signals', style: const TextStyle(color: Color(0xFF64748B), fontSize: 12)),
+                    if (subCategories.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: subCategories
+                              .map((t) => Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFF1F5F9),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Text(
+                                      t,
+                                      style: const TextStyle(fontSize: 10, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                                    ),
+                                  ))
+                              .toList(),
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -443,14 +656,16 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   decoration: BoxDecoration(
-                    color: posPercent > 0.7 ? Colors.green.withOpacity(0.1) : (posPercent < 0.4 ? Colors.red.withOpacity(0.1) : Colors.amber.withOpacity(0.1)),
+                    color: posPercent > 0.7
+                        ? Colors.green.withOpacity(0.1)
+                        : (posPercent < 0.4 ? Colors.red.withOpacity(0.1) : Colors.amber.withOpacity(0.1)),
                     borderRadius: BorderRadius.circular(100),
                   ),
                   child: Text(
-                    posPercent > 0.7 ? 'Excel' : (posPercent < 0.4 ? 'Alert' : 'Fair'),
+                    posPercent > 0.7 ? 'Strong' : (posPercent < 0.4 ? 'Alert' : 'Fair'),
                     style: TextStyle(
-                      fontSize: 10, 
-                      fontWeight: FontWeight.bold, 
+                      fontSize: 10,
+                      fontWeight: FontWeight.bold,
                       color: posPercent > 0.7 ? Colors.green : (posPercent < 0.4 ? Colors.red : Colors.amber[800]),
                     ),
                   ),
@@ -495,8 +710,67 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
           ] else ...[
             const SizedBox(height: 16),
             const Center(
-              child: Text('No categorical data available', 
-                style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12, fontStyle: FontStyle.italic)),
+              child: Text(
+                'No feedback in this category yet.\nCustomer comments will appear here after reviews.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12, fontStyle: FontStyle.italic, height: 1.35),
+              ),
+            ),
+          ],
+          if (total > 0) ...[
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () {
+                      final list = _mergeCategoryComments(subCategories, 'compliments');
+                      _showTransparencySheet(
+                        categoryTitle: title,
+                        isPraise: true,
+                        comments: list,
+                        signalCount: positiveCount,
+                      );
+                    },
+                    icon: const Icon(LucideIcons.eye, size: 16, color: Color(0xFF10B981)),
+                    label: Text(
+                      'View compliments (${praiseComments.isNotEmpty ? praiseComments.length : positiveCount})',
+                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF10B981)),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFF10B981),
+                      side: const BorderSide(color: Color(0xFFBBF7D0)),
+                      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () {
+                      final list = _mergeCategoryComments(subCategories, 'complaints');
+                      _showTransparencySheet(
+                        categoryTitle: title,
+                        isPraise: false,
+                        comments: list,
+                        signalCount: negativeCount,
+                      );
+                    },
+                    icon: const Icon(LucideIcons.eye, size: 16, color: Color(0xFFEF4444)),
+                    label: Text(
+                      'View complaints (${issueComments.isNotEmpty ? issueComments.length : negativeCount})',
+                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFFEF4444)),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFEF4444),
+                      side: const BorderSide(color: Color(0xFFFECDD3)),
+                      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ],
         ],
@@ -504,45 +778,258 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
     );
   }
 
+  Widget _buildCommentTile(Map<String, dynamic> c, bool isPraise, {int? showIndex}) {
+    final text = c['review_text']?.toString().trim() ?? '';
+    final emoji = c['emoji_rating']?.toString() ?? '';
+    final themes = (c['matched_themes'] as List?)?.map((e) => e.toString()).join(', ') ?? '';
+    final keywords = (c['matched_keywords'] as List?)?.map((e) => e.toString()).where((k) => k.isNotEmpty).toList() ?? [];
+    final customer = c['customer_name']?.toString().trim() ?? '';
+    final sentiment = c['sentiment_category']?.toString() ?? '';
+    final date = _formatDate(c['submitted_at']?.toString());
+    final displayText = text.isEmpty ? '(No written comment — emoji rating only)' : text;
+    final emojiDisplay = _emojiLabel(emoji);
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: isPraise ? const Color(0xFFF0FDF4) : const Color(0xFFFFF1F2),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isPraise ? const Color(0xFFBBF7D0) : const Color(0xFFFECDD3),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              if (showIndex != null)
+                Container(
+                  width: 22,
+                  height: 22,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: isPraise ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    '$showIndex',
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white),
+                  ),
+                ),
+              if (showIndex != null) const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  customer.isNotEmpty ? customer : 'Customer',
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+                ),
+              ),
+              if (date.isNotEmpty)
+                Text(date, style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8))),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              if (emojiDisplay.isNotEmpty)
+                _chip(emojiDisplay, isPraise ? const Color(0xFFDCFCE7) : const Color(0xFFFEE2E2)),
+              if (sentiment.isNotEmpty)
+                _chip('Sentiment: $sentiment', const Color(0xFFF1F5F9)),
+              if (themes.isNotEmpty) _chip('Category: $themes', const Color(0xFFE0F2FE)),
+            ],
+          ),
+          if (keywords.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              'AI matched: ${keywords.take(6).join(', ')}',
+              style: const TextStyle(fontSize: 10, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+            ),
+          ],
+          const SizedBox(height: 8),
+          Text(
+            isPraise ? 'What they praised' : 'What they complained about',
+            style: TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w800,
+              color: isPraise ? const Color(0xFF059669) : const Color(0xFFDC2626),
+              letterSpacing: 0.2,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            displayText,
+            style: TextStyle(
+              fontSize: 14,
+              color: text.isEmpty ? const Color(0xFF94A3B8) : const Color(0xFF334155),
+              height: 1.45,
+              fontStyle: text.isEmpty ? FontStyle.italic : FontStyle.normal,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _chip(String label, Color bg) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(8)),
+      child: Text(label, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xFF475569))),
+    );
+  }
+
+  String _emojiLabel(String emoji) {
+    const map = {
+      'Excellent': '🤩 Excellent',
+      'Good': '🙂 Good',
+      'Neutral': '😐 Neutral',
+      'Poor': '🙁 Poor',
+      'Very Poor': '😡 Very Poor',
+    };
+    return map[emoji] ?? emoji;
+  }
+
+  String _customerNameForReview(Map<String, dynamic> r) {
+    final direct = r['customer_name']?.toString().trim() ?? '';
+    if (direct.isNotEmpty) return direct;
+
+    final id = r['feedback_id']?.toString();
+    if (id != null) {
+      for (final raw in (_insights['analyzed_feedbacks'] as List? ?? [])) {
+        final row = Map<String, dynamic>.from(raw as Map);
+        if (row['feedback_id']?.toString() == id) {
+          final name = row['customer_name']?.toString().trim() ?? '';
+          if (name.isNotEmpty) return name;
+        }
+      }
+    }
+    return 'Customer';
+  }
+
+  Color _ratingColor(String? rating) {
+    switch (rating?.trim()) {
+      case 'Excellent':
+      case 'Good':
+        return const Color(0xFF10B981);
+      case 'Poor':
+      case 'Very Poor':
+        return const Color(0xFFEF4444);
+      default:
+        return const Color(0xFF0D9488);
+    }
+  }
+
   Widget _buildLatestReviewsSection() {
     final reviews = (_insights['latest_reviews'] as List? ?? []);
-    
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: Colors.white, borderRadius: BorderRadius.circular(20),
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(color: const Color(0xFFE2E8F0)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text('Latest Customer Reviews', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+          const SizedBox(height: 4),
+          const Text(
+            'Who left each review and what they said',
+            style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+          ),
           const SizedBox(height: 16),
           if (reviews.isEmpty)
             const Text('No reviews yet.', style: TextStyle(color: Color(0xFF64748B), fontSize: 13))
           else
-            ...reviews.map((r) => Padding(
-              padding: const EdgeInsets.only(bottom: 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(r['emoji_rating'] ?? 'No Rating', 
-                        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF0D9488))),
-                      Text(_formatDate(r['submitted_at']), 
-                        style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Text(r['review_text']?.toString().isEmpty ?? true ? '(No comment)' : r['review_text'],
-                    style: const TextStyle(fontSize: 13, color: Color(0xFF334155), height: 1.4)),
-                  const Divider(height: 24),
-                ],
-              ),
-            )),
+            ...reviews.map((raw) {
+              final r = Map<String, dynamic>.from(raw as Map);
+              final name = _customerNameForReview(r);
+              final rating = r['emoji_rating']?.toString() ?? 'No Rating';
+              final ratingColor = _ratingColor(r['emoji_rating']?.toString());
+              final comment = r['review_text']?.toString().trim() ?? '';
+              final initial = name.isNotEmpty ? name[0].toUpperCase() : '?';
+
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        CircleAvatar(
+                          radius: 18,
+                          backgroundColor: const Color(0xFF0D9488).withValues(alpha: 0.1),
+                          child: Text(
+                            initial,
+                            style: const TextStyle(
+                              color: Color(0xFF0D9488),
+                              fontWeight: FontWeight.bold,
+                              fontSize: 14,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      name,
+                                      style: const TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w800,
+                                        color: Color(0xFF0F172A),
+                                      ),
+                                    ),
+                                  ),
+                                  Text(
+                                    _formatDate(r['submitted_at']?.toString()),
+                                    style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                _emojiLabel(rating),
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: ratingColor,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Padding(
+                      padding: const EdgeInsets.only(left: 48),
+                      child: Text(
+                        comment.isEmpty ? '(No written comment)' : comment,
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: comment.isEmpty ? const Color(0xFF94A3B8) : const Color(0xFF334155),
+                          height: 1.4,
+                          fontStyle: comment.isEmpty ? FontStyle.italic : FontStyle.normal,
+                        ),
+                      ),
+                    ),
+                    const Divider(height: 24),
+                  ],
+                ),
+              );
+            }),
         ],
       ),
     );

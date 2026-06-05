@@ -210,21 +210,28 @@ export class AnalysisService {
 
     const complaintThemes: Record<string, number> = {};
     const complimentThemes: Record<string, number> = {};
+    const tone = AnalysisService.themeToneFromSentiment(sentimentCategory, opts?.emojiRating);
+
+    // Map descriptive themes (e.g. "staff") to complaint/compliment buckets using overall review tone.
+    // Previously only sentiment-lexicon hits counted, so "staff" alone never reached Staff Behavior.
+    for (const [theme, count] of Object.entries(detectedThemes)) {
+      if (tone === 'complaint') {
+        complaintThemes[theme] = (complaintThemes[theme] || 0) + count;
+      } else if (tone === 'compliment') {
+        complimentThemes[theme] = (complimentThemes[theme] || 0) + count;
+      }
+    }
 
     for (const word of negativeWords) {
-      if (descriptiveLex.has(word)) {
-        const cat = descriptiveLex.get(word)!;
-        complaintThemes[cat] = (complaintThemes[cat] || 0) + 1;
-      } else {
+      if (descriptiveLex.has(word)) continue;
+      if (tone === 'complaint' || tone === 'neutral') {
         complaintThemes['Other'] = (complaintThemes['Other'] || 0) + 1;
       }
     }
 
     for (const word of positiveWords) {
-      if (descriptiveLex.has(word)) {
-        const cat = descriptiveLex.get(word)!;
-        complimentThemes[cat] = (complimentThemes[cat] || 0) + 1;
-      } else {
+      if (descriptiveLex.has(word)) continue;
+      if (tone === 'compliment' || tone === 'neutral') {
         complimentThemes['Other'] = (complimentThemes['Other'] || 0) + 1;
       }
     }
@@ -245,6 +252,17 @@ export class AnalysisService {
   static analyzeFromEmoji(emojiRating: string): AnalysisOutput {
     const prior = emojiRatingToPrior(emojiRating) ?? 0;
     const category = this.classifySentiment(prior, 0, 0, emojiRating);
+    const label = emojiRating.trim();
+    const complimentThemes: Record<string, number> = {};
+    const complaintThemes: Record<string, number> = {};
+    const experienceTheme = 'Customer Experience';
+
+    if (label === 'Excellent' || label === 'Good') {
+      complimentThemes[experienceTheme] = 1;
+    } else if (label === 'Poor' || label === 'Very Poor') {
+      complaintThemes[experienceTheme] = 1;
+    }
+
     return {
       sentiment_score: parseFloat(prior.toFixed(4)),
       sentiment_category: category,
@@ -252,9 +270,23 @@ export class AnalysisService {
       complaint_categories: [],
       compliment_categories: [],
       detected_themes: {},
-      complaint_themes: {},
-      compliment_themes: {},
+      complaint_themes: complaintThemes,
+      compliment_themes: complimentThemes,
     };
+  }
+
+  /** Whether detected themes should count as complaints or compliments on category cards. */
+  static themeToneFromSentiment(
+    sentimentCategory: AnalysisOutput['sentiment_category'],
+    emojiRating?: string | null
+  ): 'complaint' | 'compliment' | 'neutral' {
+    if (sentimentCategory === 'very_negative' || sentimentCategory === 'negative') return 'complaint';
+    if (sentimentCategory === 'very_positive' || sentimentCategory === 'positive') return 'compliment';
+
+    const emoji = emojiRating?.trim();
+    if (emoji === 'Very Poor' || emoji === 'Poor') return 'complaint';
+    if (emoji === 'Excellent' || emoji === 'Good') return 'compliment';
+    return 'neutral';
   }
 
   private static classifySentiment(

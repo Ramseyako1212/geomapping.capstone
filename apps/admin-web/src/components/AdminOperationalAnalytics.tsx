@@ -62,6 +62,7 @@ export type AdminAnalyticsPayload = {
   signups_last_7_days: { date: string; label: string; count: number }[];
   signups_by_role_week: { customer: number; owner: number; admin: number };
   shop_queue: { pending: number; under_review: number; approved: number; rejected: number };
+  registrations_last_7_days: { date: string; label: string; count: number }[];
   logs_24h: { total: number; info: number; warning: number; critical: number };
   infrastructure_by_type: { layer_type: string; count: number }[];
   map_layers_total: number;
@@ -87,16 +88,20 @@ export default function AdminOperationalAnalytics({ analytics }: Props) {
     [analytics]
   );
 
-  const shopQueue = useMemo(() => {
-    if (!analytics) return [];
-    const q = analytics.shop_queue;
-    return [
-      { name: "Pending", value: q.pending, fill: "#fbbf24" },
-      { name: "In review", value: q.under_review, fill: "#38bdf8" },
-      { name: "Approved", value: q.approved, fill: "#34d399" },
-      { name: "Rejected", value: q.rejected, fill: "#f87171" },
-    ].filter((d) => d.value > 0);
-  }, [analytics]);
+  const registrationTrend = useMemo(
+    () =>
+      analytics?.registrations_last_7_days?.map((d) => ({
+        day: d.label,
+        date: d.date,
+        registrations: d.count,
+      })) ?? [],
+    [analytics]
+  );
+
+  const weekRegistrations = useMemo(
+    () => registrationTrend.reduce((sum, d) => sum + d.registrations, 0),
+    [registrationTrend]
+  );
 
   const logBars = useMemo(() => {
     if (!analytics) return [];
@@ -153,7 +158,7 @@ export default function AdminOperationalAnalytics({ analytics }: Props) {
           },
           {
             icon: Layers,
-            label: "Map nodes",
+            label: "Add-on map layers",
             value: analytics.map_layers_total,
             sub: "Restrooms, vendo & add-ons",
           },
@@ -234,36 +239,41 @@ export default function AdminOperationalAnalytics({ analytics }: Props) {
         </div>
 
         <div className="glass-card p-4 space-y-3">
-          <span className="text-[10px] font-black text-white/40 uppercase tracking-widest">
-            Carwash registration queue
-          </span>
-          <div className="h-[200px]">
-            {shopQueue.length === 0 ? (
-              <div className="h-full flex items-center justify-center text-[10px] text-white/20 font-bold uppercase tracking-widest">
-                No registrations
-              </div>
-            ) : (
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={shopQueue} layout="vertical" margin={{ left: 8, right: 16 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke={GRID_STROKE} horizontal={false} />
-                  <XAxis type="number" tick={AXIS_TICK} axisLine={false} tickLine={false} />
-                  <YAxis
-                    type="category"
-                    dataKey="name"
-                    tick={AXIS_TICK}
-                    width={72}
-                    axisLine={false}
-                    tickLine={false}
-                  />
-                  <Tooltip contentStyle={TOOLTIP_STYLE} cursor={false} />
-                  <Bar dataKey="value" radius={[0, 6, 6, 0]} maxBarSize={28}>
-                    {shopQueue.map((entry, index) => (
-                      <Cell key={index} fill={entry.fill} />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            )}
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] font-black text-white/40 uppercase tracking-widest">
+              Carwash registrations (7 days)
+            </span>
+            <span className="text-[10px] font-bold text-emerald-400">{weekRegistrations} submitted</span>
+          </div>
+          <div className="h-[220px]">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={registrationTrend} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke={GRID_STROKE} vertical={false} />
+                <XAxis dataKey="day" tick={AXIS_TICK} axisLine={false} tickLine={false} />
+                <YAxis tick={AXIS_TICK} axisLine={false} tickLine={false} allowDecimals={false} />
+                <Tooltip
+                  contentStyle={TOOLTIP_STYLE}
+                  cursor={TOOLTIP_CURSOR}
+                  labelFormatter={(_, payload) => {
+                    const row = payload?.[0]?.payload as { date?: string; day?: string } | undefined;
+                    if (row?.date) {
+                      try {
+                        return new Date(`${row.date}T12:00:00`).toLocaleDateString(undefined, {
+                          weekday: "short",
+                          month: "short",
+                          day: "numeric",
+                        });
+                      } catch {
+                        return row.day ?? "";
+                      }
+                    }
+                    return row?.day ?? "";
+                  }}
+                  formatter={(value) => [`${value}`, "Registrations"]}
+                />
+                <Bar dataKey="registrations" fill="#34d399" radius={[6, 6, 0, 0]} maxBarSize={40} />
+              </BarChart>
+            </ResponsiveContainer>
           </div>
         </div>
 

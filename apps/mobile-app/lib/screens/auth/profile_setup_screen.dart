@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../services/auth_service.dart';
 import '../../utils/validators.dart';
+import '../../utils/phone_util.dart';
+import '../../widgets/philippine_phone_field.dart';
 
 class ProfileSetupScreen extends StatefulWidget {
   const ProfileSetupScreen({super.key});
@@ -45,10 +47,19 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
 
     final fullName = '${_firstNameController.text.trim()} ${_secondNameController.text.trim()}';
 
+    final phone = normalizePhilippinePhone(_phoneController.text.trim());
+    if (phone == null) {
+      setState(() {
+        _isLoading = false;
+        _errorMessage = 'Invalid phone number. Use 10-digit mobile (9XXXXXXXXX).';
+      });
+      return;
+    }
+
     final result = await _authService.createProfile(
       userId: userId,
       fullName: fullName,
-      phone: '+63' + _phoneController.text.trim(),
+      phone: phone,
       token: token,
       role: role,
     );
@@ -210,43 +221,9 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  TextFormField(
+                  PhilippinePhoneField(
                     controller: _phoneController,
-                    keyboardType: TextInputType.phone,
                     validator: AppValidators.validatePhone,
-                    decoration: InputDecoration(
-                      hintText: '9XXXXXXXXX',
-                      prefixIcon: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(LucideIcons.phone, color: Color(0xFF94A3B8), size: 20),
-                            const SizedBox(width: 8),
-                            const Text('+63', style: TextStyle(color: Color(0xFF475569), fontWeight: FontWeight.bold, fontSize: 16)),
-                            const SizedBox(width: 8),
-                            Container(width: 1, height: 24, color: const Color(0xFFE2E8F0)),
-                            const SizedBox(width: 8),
-                          ],
-                        ),
-                      ),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(16),
-                        borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(16),
-                        borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(16),
-                        borderSide: const BorderSide(color: Color(0xFF0D9488), width: 2),
-                      ),
-                      errorBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(16),
-                        borderSide: const BorderSide(color: Colors.red, width: 2),
-                      ),
-                    ),
                   ),
                 ],
               ),

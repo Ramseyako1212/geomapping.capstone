@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../services/owner_dashboard_service.dart';
+import '../../utils/phone_util.dart';
+import '../../widgets/philippine_phone_field.dart';
 
 class StaffManagementScreen extends StatefulWidget {
   const StaffManagementScreen({super.key});
@@ -37,7 +39,9 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
   void _showAddEditDialog({Map<String, dynamic>? employee}) {
     final isEdit = employee != null;
     final nameCtrl = TextEditingController(text: employee?['full_name'] ?? '');
-    final contactCtrl = TextEditingController(text: (employee?['contact_number'] ?? '').toString().replaceFirst('+63', ''));
+    final contactCtrl = TextEditingController(
+      text: nationalFromStored((employee?['contact_number'] ?? '').toString()),
+    );
     final positionCtrl = TextEditingController(text: employee?['position'] ?? '');
     final taskCtrl = TextEditingController(text: employee?['assigned_task'] ?? '');
 
@@ -69,7 +73,13 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
               const SizedBox(height: 20),
               TextField(controller: nameCtrl, decoration: _inputDecor('Full Name *')),
               const SizedBox(height: 12),
-              TextField(controller: contactCtrl, decoration: _inputDecor('Contact Number (9XXXXXXXXX)', isPhone: true), keyboardType: TextInputType.phone),
+              PhilippinePhoneField(
+                controller: contactCtrl,
+                label: 'Contact Number (9XXXXXXXXX)',
+                dense: true,
+                decoration: _inputDecor('Contact Number (9XXXXXXXXX)', isPhone: true),
+                validator: (v) => validatePhilippinePhone(v, required: false),
+              ),
               const SizedBox(height: 12),
               TextField(controller: positionCtrl, decoration: _inputDecor('Position (e.g. Washer, Detailer)')),
               const SizedBox(height: 12),
@@ -91,16 +101,9 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
                     }
 
                     final contactRaw = contactCtrl.text.trim();
-                    String? formattedContact;
-                    if (contactRaw.isNotEmpty) {
-                      final digitsOnly = contactRaw.replaceAll(RegExp(r'[^0-9]'), '');
-                      final national = digitsOnly.startsWith('0')
-                          ? digitsOnly.substring(1)
-                          : digitsOnly;
-                      if (RegExp(r'^9\d{9}$').hasMatch(national)) {
-                        formattedContact = '+63$national';
-                      }
-                    }
+                    final formattedContact = contactRaw.isNotEmpty
+                        ? normalizePhilippinePhone(contactRaw)
+                        : null;
 
                     if (contactRaw.isNotEmpty && formattedContact == null) {
                       ScaffoldMessenger.of(ctx).showSnackBar(

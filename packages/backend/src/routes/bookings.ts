@@ -6,6 +6,7 @@ import { BookingSchema } from '../validators/schemas';
 import { createNotification } from './notifications';
 import { getAvailableSlots } from '../utils/booking-discovery';
 import { AuditService } from '../services/audit';
+import { appointmentHasFeedback, buildLegacyFeedbackClaims } from '../utils/feedback-linkage';
 
 const router = Router();
 
@@ -59,6 +60,89 @@ async function resolveStaffForBooking(
     full_name: e.full_name,
     position: e.position ?? null,
   }));
+}
+
+/** Attach service_records receipt fields to a history row (appointment or walk-in). */
+async function enrichHistoryWithServiceSummary(appt: any): Promise<void> {
+  const isWalkin = appt.is_walkin === true;
+  const rowId = appt.appointment_id as string;
+
+  let queueEntry: { queue_id: string } | null = null;
+  if (isWalkin) {
+    const { data } = await supabase
+      .from('queue')
+      .select('queue_id')
+      .eq('walkin_id', rowId)
+      .order('joined_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    queueEntry = data;
+  } else {
+    const { data } = await supabase
+      .from('queue')
+      .select('queue_id')
+      .eq('appointment_id', rowId)
+      .order('joined_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    queueEntry = data;
+  }
+
+  let svcRec: any = null;
+  if (queueEntry?.queue_id) {
+    const { data } = await supabase
+      .from('service_records')
+      .select(
+        'service_record_id, final_amount_paid, discount_amount, points_redeemed, original_price, points_granted, service_end_time, employee_id'
+      )
+      .eq('queue_id', queueEntry.queue_id)
+      .maybeSingle();
+    svcRec = data;
+  }
+  if (!svcRec && isWalkin) {
+    const { data } = await supabase
+      .from('service_records')
+      .select(
+        'service_record_id, final_amount_paid, discount_amount, points_redeemed, original_price, points_granted, service_end_time, employee_id'
+      )
+      .eq('walkin_id', rowId)
+      .order('service_end_time', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    svcRec = data;
+  }
+
+  if (svcRec) {
+    appt.service_record_id = svcRec.service_record_id;
+    appt.final_amount_paid = svcRec.final_amount_paid;
+    appt.discount_amount = svcRec.discount_amount ?? 0;
+    appt.points_redeemed = svcRec.points_redeemed ?? 0;
+    appt.original_price = svcRec.original_price ?? appt.services?.price ?? null;
+    appt.points_granted = svcRec.points_granted ?? 0;
+    appt.service_end_time = svcRec.service_end_time ?? null;
+    appt.assigned_staff = await resolveStaffForBooking(
+      queueEntry?.queue_id ?? null,
+      svcRec.employee_id ?? null
+    );
+    return;
+  }
+
+  if (appt.status === 'completed') {
+    const basePrice = Number(appt.services?.price) || 0;
+    const lockedRedeem = isWalkin
+      ? 0
+      : Math.min(Number(appt.points_to_redeem) || 0, 100);
+    const fallbackDiscount = basePrice * (lockedRedeem / 1000);
+    const grantedPoints = Number(appt.services?.reward_points) || 1;
+
+    appt.service_record_id = `pending_${rowId}`;
+    appt.original_price = basePrice;
+    appt.discount_amount = fallbackDiscount;
+    appt.points_redeemed = lockedRedeem;
+    appt.points_granted = isWalkin ? 0 : grantedPoints;
+    appt.final_amount_paid = Math.max(0, basePrice - fallbackDiscount);
+    appt.assigned_staff = await resolveStaffForBooking(queueEntry?.queue_id ?? null, null);
+  }
 }
 
 
@@ -547,6 +631,12 @@ router.get(
       if (error) throw error;
 
       const appointments: any[] = data ?? [];
+      // Expose customer_id on each row so the mobile app can start live GPS broadcast.
+      for (const appt of appointments) {
+        appt.customer_id = customer_id;
+      }
+
+      const legacyFeedbackClaims = await buildLegacyFeedbackClaims(appointments, customer_id);
 
       // ── Enrich completed appointments with service_record + feedback info ──
       for (const appt of appointments) {
@@ -571,19 +661,6 @@ router.get(
             svcRec = data;
           }
 
-          // 2. Fallback: Search by service_id and customer_id if queue link is missing
-          if (!svcRec) {
-            const { data } = await supabase
-              .from('service_records')
-              .select('service_record_id, final_amount_paid, discount_amount, points_redeemed, original_price, points_granted, service_end_time, employee_id')
-              .eq('customer_id', customer_id)
-              .eq('service_id', appt.services?.service_id)
-              .order('service_end_time', { ascending: false })
-              .limit(1)
-              .maybeSingle();
-            svcRec = data;
-          }
-
           const shopId = (appt.shop_profiles as any)?.shop_id || appt.shop_id;
 
           if (svcRec) {
@@ -603,16 +680,9 @@ router.get(
               (svcRec as any).employee_id ?? null
             );
 
-            // Only check feedback linked directly to this service record.
-            // No time-window fallback — that causes cross-booking false positives
-            // when multiple bookings exist at the same shop on the same day.
-            const { data: fb } = await supabase
-              .from('feedbacks')
-              .select('feedback_id')
-              .eq('service_record_id', svcRec.service_record_id)
-              .maybeSingle();
-
-            appt.has_feedback = !!fb;
+            appt.has_feedback =
+              (await appointmentHasFeedback(appt.appointment_id, svcRec.service_record_id)) ||
+              legacyFeedbackClaims.get(appt.appointment_id) === true;
           } else {
             appt.service_record_id = `pending_${appt.appointment_id}`;
 
@@ -634,27 +704,9 @@ router.get(
             appt.final_amount_paid = Math.max(0, basePrice - fallbackDiscount);
             appt.assigned_staff    = await resolveStaffForBooking(queueId, null);
 
-            // No service record row: reviews are stored with service_record_id = NULL.
-            // Match only those rows in a bounded window after the appointment time so
-            // late reviews still count (the old 2-hour cap hid valid submissions).
-            if (shopId && appt.scheduled_datetime) {
-              const apptTime = new Date(appt.scheduled_datetime).getTime();
-              const windowEnd = new Date(apptTime + 366 * 24 * 60 * 60 * 1000).toISOString();
-              const { data: fb } = await supabase
-                .from('feedbacks')
-                .select('feedback_id')
-                .eq('customer_id', customer_id)
-                .eq('shop_id', shopId)
-                .is('service_record_id', null)
-                .gte('submitted_at', appt.scheduled_datetime)
-                .lte('submitted_at', windowEnd)
-                .order('submitted_at', { ascending: false })
-                .limit(1)
-                .maybeSingle();
-              appt.has_feedback = !!fb;
-            } else {
-              appt.has_feedback = false;
-            }
+            appt.has_feedback =
+              (await appointmentHasFeedback(appt.appointment_id)) ||
+              legacyFeedbackClaims.get(appt.appointment_id) === true;
           }
         }
       }
@@ -864,13 +916,13 @@ router.get(
         confirmed.push(appt); // show all confirmed, let UI decide what to display
       }
       
-      // Fetch walk-ins for history
-      const { data: walkinsHistory } = await supabase
+      // Fetch walk-ins for history (column is entry_datetime, not created_at)
+      const { data: walkinsHistory, error: walkinsHistoryErr } = await supabase
         .from('walk_ins')
         .select(`
           walkin_id,
           status,
-          created_at,
+          entry_datetime,
           customer_name,
           customer_contact,
           plate_number,
@@ -879,8 +931,12 @@ router.get(
           services ( service_id, service_name, price, estimated_duration_minutes, reward_points )
         `)
         .eq('shop_id', shop_id)
-        .in('status', ['completed', 'cancelled', 'no_show'])
-        .order('created_at', { ascending: false });
+        .in('status', ['completed', 'no_show'])
+        .order('entry_datetime', { ascending: false });
+
+      if (walkinsHistoryErr) {
+        console.error('Get walk-in history error:', walkinsHistoryErr);
+      }
 
       // Combine appointment history with walk-in history
       const apptHistory = (data ?? []).filter(a => ['completed', 'cancelled', 'no_show'].includes(a.status));
@@ -889,11 +945,11 @@ router.get(
       const transformedWalkins = (walkinsHistory ?? []).map(w => ({
         appointment_id: w.walkin_id,
         status: w.status,
-        scheduled_datetime: w.created_at, // Use created_at as reference time
+        scheduled_datetime: w.entry_datetime,
         vehicle_type: w.vehicle_type,
         plate_number: w.plate_number,
         notes: w.notes,
-        created_at: w.created_at,
+        entry_datetime: w.entry_datetime,
         is_walkin: true,
         customer_profile: {
           full_name: w.customer_name,
@@ -906,63 +962,9 @@ router.get(
         new Date(b.scheduled_datetime).getTime() - new Date(a.scheduled_datetime).getTime()
       );
 
-      // Enrich appointment history with the full Service Summary breakdown
-      // (base price, discount, points redeemed, points granted, total paid).
-      // These are the same numbers the owner saw on the "Service Complete"
-      // confirmation dialog, persisted to service_records when the wash ended.
+      // Enrich history (appointments + walk-ins) with Service Summary / receipt fields.
       for (const appt of history) {
-        if ((appt as any).is_walkin) continue;
-        const { data: queueEntry } = await supabase
-          .from('queue')
-          .select('queue_id')
-          .eq('appointment_id', appt.appointment_id)
-          .order('joined_at', { ascending: false })
-          .limit(1)
-          .maybeSingle();
-
-        let svcRec: any = null;
-        if (queueEntry?.queue_id) {
-          const { data } = await supabase
-            .from('service_records')
-            .select('service_record_id, final_amount_paid, discount_amount, points_redeemed, original_price, points_granted, service_end_time, employee_id')
-            .eq('queue_id', queueEntry.queue_id)
-            .maybeSingle();
-          svcRec = data;
-        }
-
-        if (svcRec) {
-          (appt as any).service_record_id = svcRec.service_record_id;
-          (appt as any).final_amount_paid = svcRec.final_amount_paid;
-          (appt as any).discount_amount   = svcRec.discount_amount ?? 0;
-          (appt as any).points_redeemed   = svcRec.points_redeemed ?? 0;
-          (appt as any).original_price    = svcRec.original_price ?? (appt as any).services?.price ?? null;
-          (appt as any).points_granted    = svcRec.points_granted ?? 0;
-          (appt as any).service_end_time  = svcRec.service_end_time ?? null;
-          (appt as any).assigned_staff    = await resolveStaffForBooking(
-            queueEntry?.queue_id ?? null,
-            (svcRec as any).employee_id ?? null
-          );
-        } else if (appt.status === 'completed') {
-          // No service_records row (e.g. legacy completion or insert skipped
-          // because no active employee was available). Compute a self-
-          // consistent receipt from the customer-locked points_to_redeem so
-          // the owner's "Total Collected" matches Base − Discount.
-          const basePrice = Number((appt as any).services?.price) || 0;
-          const lockedRedeem = Math.min(Number((appt as any).points_to_redeem) || 0, 100);
-          const fallbackDiscount = basePrice * (lockedRedeem / 1000);
-          const grantedPoints = Number((appt as any).services?.reward_points) || 1;
-
-          (appt as any).service_record_id = `pending_${appt.appointment_id}`;
-          (appt as any).original_price    = basePrice;
-          (appt as any).discount_amount   = fallbackDiscount;
-          (appt as any).points_redeemed   = lockedRedeem;
-          (appt as any).points_granted    = grantedPoints;
-          (appt as any).final_amount_paid = Math.max(0, basePrice - fallbackDiscount);
-          (appt as any).assigned_staff    = await resolveStaffForBooking(
-            queueEntry?.queue_id ?? null,
-            null
-          );
-        }
+        await enrichHistoryWithServiceSummary(appt);
       }
 
       res.json({

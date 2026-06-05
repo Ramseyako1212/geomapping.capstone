@@ -5,6 +5,7 @@ import '../../services/auth_service.dart';
 import '../../utils/app_messenger.dart';
 import '../../utils/responsive.dart';
 import '../../utils/web_typography.dart';
+import '../../widgets/washqueue_brand.dart';
 import '../../widgets/web_cta_button.dart';
 import 'package:geolocator/geolocator.dart';
 import './maintenance_screen.dart';
@@ -406,44 +407,15 @@ class _LogoBlock extends StatelessWidget {
   Widget build(BuildContext context) {
     return Column(
       children: [
-        Container(
-          width: logoSize,
-          height: logoSize,
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(logoSize * 0.28),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x33000000),
-                blurRadius: 24,
-                offset: Offset(0, 8),
-              ),
-            ],
-          ),
-          child: Icon(LucideIcons.car, color: const Color(0xFF0D9488), size: logoSize * 0.5),
-        ),
+        WashQueueLogoMark(size: logoSize, iconScale: 0.5),
         SizedBox(height: logoSize * 0.28),
         FittedBox(
           fit: BoxFit.scaleDown,
-          child: Text(
-            'WASHQUEUE',
-            style: TextStyle(
-              color: Colors.white,
-              fontSize: titleSize,
-              fontWeight: FontWeight.w900,
-              letterSpacing: -0.5,
-            ),
-          ),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          'Precision Fleet Service',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            color: Colors.white.withValues(alpha: 0.75),
-            fontSize: titleSize * 0.38,
-            fontWeight: FontWeight.w600,
-            letterSpacing: 2,
+          child: WashQueueWordmark(
+            titleSize: titleSize,
+            titleColor: Colors.white,
+            showTagline: true,
+            taglineColor: const Color(0xFF5EEAD4),
           ),
         ),
       ],

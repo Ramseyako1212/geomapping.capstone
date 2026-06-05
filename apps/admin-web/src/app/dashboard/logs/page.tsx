@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   History, Search, ChevronDown, ChevronUp,
   ShieldCheck, ShieldAlert, AlertTriangle, Info,
@@ -8,6 +8,11 @@ import {
   RefreshCw, Download, Filter, X, Copy, Check
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
+import { apiFetch } from "@/lib/api";
+import {
+  ADMIN_BACKGROUND_POLL_MS,
+  useVisibilityAwarePoll,
+} from "@/lib/useVisibilityAwarePoll";
 import DashboardSelect from "@/components/DashboardSelect";
 
 const SEVERITY_OPTIONS = [
@@ -80,6 +85,7 @@ const ACTION_LABELS: Record<string, string> = {
   MAINTENANCE_TOGGLE: 'Maintenance toggled',
   ANNOUNCEMENT_BROADCAST: 'Announcement broadcast',
   MAP_LAYER_ADDED: 'Map layer added',
+  MAP_LAYER_UPDATED: 'Map layer updated',
   MAP_LAYER_REMOVED: 'Map layer removed',
 };
 
@@ -192,9 +198,17 @@ const summarizePayload = (
       return out;
     }
     case 'MAP_LAYER_ADDED':
+    case 'MAP_LAYER_UPDATED':
     case 'MAP_LAYER_REMOVED': {
       if (details.type) out.push({ label: 'Type', value: String(details.type) });
       if (details.name) out.push({ label: 'Name', value: String(details.name) });
+      if (details.address) out.push({ label: 'Address', value: String(details.address) });
+      if (details.is_active !== undefined) {
+        out.push({ label: 'Active', value: details.is_active ? 'Yes' : 'No' });
+      }
+      if (Array.isArray(details.changed_fields) && details.changed_fields.length) {
+        out.push({ label: 'Changed', value: details.changed_fields.join(', ') });
+      }
       return out;
     }
     case 'ADMIN_PROFILE_UPDATED': {
@@ -203,6 +217,18 @@ const summarizePayload = (
     }
     case 'ADMIN_SESSIONS_REVOKED': {
       if (details.count !== undefined) out.push({ label: 'Sessions revoked', value: String(details.count) });
+      return out;
+    }
+    case 'ROLE_ACCESS_DENIED': {
+      if (details.actual) out.push({ label: 'Signed-in as', value: String(details.actual) });
+      if (details.required) {
+        const req = Array.isArray(details.required) ? details.required.join(', ') : String(details.required);
+        out.push({ label: 'Route requires', value: req });
+      }
+      if (details.method) out.push({ label: 'Method', value: String(details.method) });
+      if (details.route || details.path) {
+        out.push({ label: 'API path', value: String(details.route || details.path) });
+      }
       return out;
     }
   }
@@ -274,10 +300,8 @@ export default function SystemLogsPage() {
 
   // Auto-refresh
   const [autoRefresh, setAutoRefresh] = useState(false);
-  const refreshRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const fetchLogs = useCallback(async () => {
-    const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api";
     if (!token) return;
     setError(null);
     try {
@@ -295,7 +319,7 @@ export default function SystemLogsPage() {
         params.set("date_to", end.toISOString());
       }
 
-      const res = await fetch(`${apiUrl}/admin/logs?${params.toString()}`, {
+      const res = await apiFetch(`/admin/logs?${params.toString()}`, {
         cache: "no-store",
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -315,10 +339,9 @@ export default function SystemLogsPage() {
   }, [token, pageSize, page, searchTerm, severity, actorRole, actionType, dateFrom, dateTo]);
 
   const fetchStats = useCallback(async () => {
-    const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api";
     if (!token) return;
     try {
-      const res = await fetch(`${apiUrl}/admin/logs/stats`, {
+      const res = await apiFetch("/admin/logs/stats", {
         cache: "no-store",
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -340,21 +363,12 @@ export default function SystemLogsPage() {
     void fetchStats();
   }, [fetchStats, page, severity, actorRole, actionType]);
 
-  useEffect(() => {
-    if (refreshRef.current) {
-      clearInterval(refreshRef.current);
-      refreshRef.current = null;
-    }
-    if (autoRefresh) {
-      refreshRef.current = setInterval(() => {
-        void fetchLogs();
-        void fetchStats();
-      }, 15000);
-    }
-    return () => {
-      if (refreshRef.current) clearInterval(refreshRef.current);
-    };
-  }, [autoRefresh, fetchLogs, fetchStats]);
+  const pollLogsAndStats = useCallback(() => {
+    void fetchLogs();
+    void fetchStats();
+  }, [fetchLogs, fetchStats]);
+
+  useVisibilityAwarePoll(pollLogsAndStats, ADMIN_BACKGROUND_POLL_MS, autoRefresh);
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 

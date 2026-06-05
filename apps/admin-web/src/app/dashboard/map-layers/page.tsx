@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
+import { apiFetch } from "@/lib/api";
 
 type PendingShop = {
   pending_id: string;
@@ -21,8 +22,6 @@ type ApprovedShop = {
   updated_at: string;
 };
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api";
-
 export default function MapLayersPage() {
   const { token } = useAuth();
   const [pending, setPending] = useState<PendingShop[]>([]);
@@ -35,7 +34,7 @@ export default function MapLayersPage() {
       setLoading(true);
       setError(null);
       try {
-        const response = await fetch(`${API_URL}/admin/maps/shops`, { 
+        const response = await apiFetch("/admin/maps/shops", { 
           cache: "no-store",
           headers: {
             'Authorization': `Bearer ${token}`

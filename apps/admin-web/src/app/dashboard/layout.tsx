@@ -26,11 +26,11 @@ import { useAuth } from "@/contexts/AuthContext";
 
 const NAV_ITEMS = [
   { href: "/dashboard", label: "Overview", icon: Grid2x2 },
-  { href: "/dashboard/network", label: "Fleet Map", icon: MapPin, sublabel: "LIVE LOCATIONS" },
+  { href: "/dashboard/network", label: "Facilities", icon: MapPin },
   { href: "/dashboard/announcements", label: "Announcements", icon: Megaphone },
-  { href: "/dashboard/approvals", label: "Carwash Shops", icon: Car, sublabel: "REGISTRATIONS" },
+  { href: "/dashboard/approvals", label: "Carwash Shops", icon: Car, sublabel: "APPROVAL" },
   { href: "/dashboard/users", label: "Platform Users", icon: UserCog },
-  { href: "/dashboard/infrastructure", label: "Map Nodes", icon: Layers, sublabel: "RESTROOMS & VENDO" },
+  { href: "/dashboard/infrastructure", label: "Add-on Map Layers", icon: Layers, sublabel: "RESTROOMS & VENDO" },
   { href: "/dashboard/settings", label: "Settings", icon: SettingsIcon },
   { href: "/dashboard/settings/maintenance", label: "Maintenance", icon: ShieldAlert, sublabel: "SYSTEM LOCKDOWN" },
   { href: "/dashboard/logs", label: "System Logs", icon: History, sublabel: "AUDIT TRAIL" },
@@ -52,12 +52,23 @@ export default function DashboardLayout({
     }
   }, [isLoading, isAuthenticated, router]);
 
-  const isActive = (path: string) => {
-    if (path === "/dashboard") {
-      return pathname === "/dashboard";
+  /** Only the most specific nav path is active (avoids Settings + Maintenance both lit). */
+  const activeNavHref = (() => {
+    let best: string | null = null;
+    for (const item of NAV_ITEMS) {
+      const href = item.href;
+      const matches =
+        href === "/dashboard"
+          ? pathname === "/dashboard"
+          : pathname === href || pathname.startsWith(`${href}/`);
+      if (matches && (!best || href.length > best.length)) {
+        best = href;
+      }
     }
-    return pathname.startsWith(path);
-  };
+    return best;
+  })();
+
+  const isActive = (path: string) => activeNavHref === path;
 
   const isFullBleedMap = pathname.startsWith("/dashboard/network");
 
@@ -78,7 +89,7 @@ export default function DashboardLayout({
   if (!isAuthenticated) return null;
 
   return (
-    <div className="flex h-screen overflow-hidden text-white selection:bg-teal-500/30 relative">
+    <div className="admin-app flex h-screen overflow-hidden text-white selection:bg-teal-500/30 relative">
       {/* Mobile Toggle */}
       <button 
         onClick={() => setIsSidebarOpen(!isSidebarOpen)}
@@ -107,7 +118,7 @@ export default function DashboardLayout({
 
         {/* Navigation Nexus */}
         <div className="px-4 mb-1">
-          <div className="text-[10px] text-white/30 tracking-[0.3em] font-black uppercase">Command Nexus</div>
+          <div className="text-[10px] text-white/30 tracking-[0.3em] font-black uppercase">Map Control Center</div>
         </div>
 
         <nav className="flex-1 px-3 space-y-1 overflow-y-auto scrollbar-hide">

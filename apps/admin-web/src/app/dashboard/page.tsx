@@ -10,6 +10,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import AdminOperationalAnalytics, {
   type AdminAnalyticsPayload,
 } from "@/components/AdminOperationalAnalytics";
+import { apiFetch } from "@/lib/api";
 
 export default function DashboardOverview() {
   const { token } = useAuth();
@@ -19,12 +20,10 @@ export default function DashboardOverview() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
-
   useEffect(() => {
     const fetchStats = async () => {
       try {
-        const response = await fetch(`${API_URL}/admin/dashboard-stats`, {
+        const response = await apiFetch("/admin/dashboard-stats", {
           headers: {
             'Authorization': `Bearer ${token}`
           }
@@ -45,7 +44,7 @@ export default function DashboardOverview() {
     };
 
     if (token) fetchStats();
-  }, [token, API_URL]);
+  }, [token]);
 
   const dashboardStats = [
     {
@@ -102,7 +101,7 @@ export default function DashboardOverview() {
             <Activity size={16} className="animate-pulse" />
             <span className="text-[10px] font-black tracking-[0.4em] uppercase">System Status: Operational</span>
           </div>
-          <h1 className="dashboard-title">Command Center</h1>
+          <h1 className="dashboard-title">System Dashboard</h1>
           <p className="text-white/40 text-xs font-bold tracking-widest uppercase">Negros Regional Fleet Control Nexus</p>
         </div>
       </div>
@@ -152,8 +151,8 @@ export default function DashboardOverview() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {[
               { href: "/dashboard/approvals", icon: ShieldCheck, label: "Carwash Shops", desc: "Approve registrations", color: "bg-teal-500" },
-              { href: "/dashboard/infrastructure", icon: Layers, label: "Map Nodes", desc: "Restrooms & vendo machines", color: "bg-cyan-600" },
-              { href: "/dashboard/network", icon: MapPin, label: "Fleet Map", desc: "Shops, restrooms & vendo", color: "bg-blue-600" },
+              { href: "/dashboard/infrastructure", icon: Layers, label: "Add-on Map Layers", desc: "Restrooms & vendo on the map", color: "bg-cyan-600" },
+              { href: "/dashboard/network", icon: MapPin, label: "Facilities", desc: "Shops, restrooms & vendo", color: "bg-blue-600" },
               { href: "/dashboard/map-layers", icon: Map, label: "Layer Config", desc: "Manage Pisonet layers", color: "bg-teal-700" },
               { href: "/dashboard/announcements", icon: Megaphone, label: "Broadcaster", desc: "System-wide notices", color: "bg-slate-700" },
             ].map((link, idx) => (

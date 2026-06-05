@@ -360,9 +360,127 @@ router.get(
   }
 );
 
+type LoyaltyVisitAgg = {
+  visit_count: number;
+  last_visit_at: string | null;
+  first_visit_at: string | null;
+  last_points_earned_at: string | null;
+  points_earned_at_shop: number;
+  points_redeemed_at_shop: number;
+};
+
+async function buildShopLoyaltyCustomers(shop_id: string) {
+  const agg = new Map<string, LoyaltyVisitAgg>();
+
+  const touch = (customerId: string) => {
+    if (!agg.has(customerId)) {
+      agg.set(customerId, {
+        visit_count: 0,
+        last_visit_at: null,
+        first_visit_at: null,
+        last_points_earned_at: null,
+        points_earned_at_shop: 0,
+        points_redeemed_at_shop: 0,
+      });
+    }
+    return agg.get(customerId)!;
+  };
+
+  const { data: serviceRows } = await supabase
+    .from('service_records')
+    .select('customer_id, service_end_time')
+    .eq('shop_id', shop_id)
+    .eq('final_status', 'completed')
+    .not('customer_id', 'is', null);
+
+  for (const row of serviceRows ?? []) {
+    const cid = row.customer_id as string;
+    const at = row.service_end_time as string;
+    const slot = touch(cid);
+    slot.visit_count += 1;
+    if (!slot.last_visit_at || at > slot.last_visit_at) slot.last_visit_at = at;
+    if (!slot.first_visit_at || at < slot.first_visit_at) slot.first_visit_at = at;
+  }
+
+  const { data: pointRows } = await supabase
+    .from('point_transactions')
+    .select('customer_id, point_amount, transaction_type, transaction_date')
+    .eq('shop_id', shop_id);
+
+  for (const row of pointRows ?? []) {
+    const cid = row.customer_id as string;
+    const slot = touch(cid);
+    const amt = Number(row.point_amount) || 0;
+    const at = row.transaction_date as string;
+    if (row.transaction_type === 'earned') {
+      slot.points_earned_at_shop += amt;
+      if (at && (!slot.last_points_earned_at || at > slot.last_points_earned_at)) {
+        slot.last_points_earned_at = at;
+      }
+    }
+    if (row.transaction_type === 'redeemed') slot.points_redeemed_at_shop += amt;
+  }
+
+  const customerIds = Array.from(agg.keys());
+  if (customerIds.length === 0) {
+    return [];
+  }
+
+  const { data: profiles } = await supabase
+    .from('customer_profile')
+    .select('customer_id, full_name')
+    .in('customer_id', customerIds);
+
+  const { data: rewardsRows } = await supabase
+    .from('rewards')
+    .select('customer_id, current_balance, total_points_earned, total_points_redeemed, last_updated')
+    .in('customer_id', customerIds);
+
+  const profileById = new Map((profiles ?? []).map((p) => [p.customer_id, p]));
+  const rewardsById = new Map((rewardsRows ?? []).map((r) => [r.customer_id, r]));
+
+  const customers = customerIds.map((customer_id) => {
+    const stats = agg.get(customer_id)!;
+    const profile = profileById.get(customer_id);
+    const rewards = rewardsById.get(customer_id);
+    return {
+      customer_id,
+      current_balance: rewards?.current_balance ?? 0,
+      total_points_earned: rewards?.total_points_earned ?? 0,
+      total_points_redeemed: rewards?.total_points_redeemed ?? 0,
+      rewards_last_updated: rewards?.last_updated ?? null,
+      visit_count: stats.visit_count,
+      last_visit_at: stats.last_visit_at,
+      first_visit_at: stats.first_visit_at,
+      last_points_earned_at: stats.last_points_earned_at,
+      points_earned_at_shop: stats.points_earned_at_shop,
+      points_redeemed_at_shop: stats.points_redeemed_at_shop,
+      customer_profile: profile
+        ? { customer_id: profile.customer_id, full_name: profile.full_name }
+        : { customer_id, full_name: 'Unknown Customer' },
+    };
+  });
+
+  customers.sort((a, b) => {
+    const ta = a.last_points_earned_at
+      ? new Date(a.last_points_earned_at).getTime()
+      : a.last_visit_at
+        ? new Date(a.last_visit_at).getTime()
+        : 0;
+    const tb = b.last_points_earned_at
+      ? new Date(b.last_points_earned_at).getTime()
+      : b.last_visit_at
+        ? new Date(b.last_visit_at).getTime()
+        : 0;
+    return tb - ta;
+  });
+
+  return customers;
+}
+
 // ───────────────────────────────────────────────────────────────────────────
 // GET /api/rewards/customers
-// Owner views all customers and their current stamp/point balances.
+// Owner views customers for their shop with visit dates and points.
 // ───────────────────────────────────────────────────────────────────────────
 router.get(
   '/customers',
@@ -370,21 +488,12 @@ router.get(
   roleMiddleware(['owner']),
   async (req: Request, res: Response) => {
     try {
-      const { data, error } = await supabase
-        .from('rewards')
-        .select(`
-          current_balance,
-          total_points_earned,
-          customer_profile (
-            customer_id,
-            full_name
-          )
-        `)
-        .order('current_balance', { ascending: false });
+      const shop_id = await getOwnerShopId(req.user!.user_id);
+      if (!shop_id) return res.status(404).json({ error: 'No approved shop found' });
 
-      if (error) throw error;
+      const customers = await buildShopLoyaltyCustomers(shop_id);
 
-      res.json({ customers: data || [] });
+      res.json({ shop_id, customers });
     } catch (error: any) {
       console.error('List loyalty customers error:', error);
       res.status(500).json({ error: error.message || 'Failed to list customers' });

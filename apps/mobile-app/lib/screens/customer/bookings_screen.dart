@@ -1,10 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import '../../services/auth_service.dart';
 import '../../services/booking_service.dart';
+import '../../utils/api_client.dart';
 import 'customer_feedback_screen.dart';
 
 class BookingsScreen extends StatefulWidget {
-  const BookingsScreen({super.key});
+  /// Bumped by [CustomerMainNavigator] when the tab is opened (e.g. after sign-in).
+  final int reloadNonce;
+
+  const BookingsScreen({super.key, this.reloadNonce = 0});
 
   @override
   State<BookingsScreen> createState() => _BookingsScreenState();
@@ -14,6 +19,7 @@ class _BookingsScreenState extends State<BookingsScreen> {
   final BookingService _bookingService = BookingService();
   bool _isLoading = true;
   String? _error;
+  String? _errorCode;
   List<dynamic> _active = [];
   List<dynamic> _history = [];
   // Tracks appointments reviewed this session so reload doesn't revert the button
@@ -22,7 +28,28 @@ class _BookingsScreenState extends State<BookingsScreen> {
   @override
   void initState() {
     super.initState();
-    _loadBookings();
+    _loadIfAllowed();
+  }
+
+  @override
+  void didUpdateWidget(BookingsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.reloadNonce != oldWidget.reloadNonce) {
+      _loadIfAllowed();
+    }
+  }
+
+  Future<void> _loadIfAllowed() async {
+    if (await AuthService().isGuestMode() || !await AuthService().isAuthenticated()) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _error = null;
+        _errorCode = null;
+      });
+      return;
+    }
+    await _loadBookings();
   }
 
   Future<void> _loadBookings() async {
@@ -49,7 +76,11 @@ class _BookingsScreenState extends State<BookingsScreen> {
         _isLoading = false;
       });
     } else {
-      setState(() { _error = res['message']; _isLoading = false; });
+      setState(() {
+        _error = res['message']?.toString();
+        _errorCode = res['code']?.toString();
+        _isLoading = false;
+      });
     }
   }
 
@@ -278,16 +309,54 @@ class _BookingsScreenState extends State<BookingsScreen> {
     );
   }
 
-  Widget _buildError() => Center(
-    child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-      const Icon(LucideIcons.wifiOff, size: 48, color: Color(0xFF94A3B8)),
-      const SizedBox(height: 16),
-      Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFF64748B))),
-      const SizedBox(height: 16),
-      ElevatedButton.icon(onPressed: _loadBookings, icon: const Icon(LucideIcons.refreshCw), label: const Text('Retry'),
-          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D9488), foregroundColor: Colors.white)),
-    ]),
-  );
+  Widget _buildError() {
+    final sessionExpired = isSessionExpiredResult({
+      if (_errorCode != null) 'code': _errorCode,
+      'message': _error ?? '',
+    });
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              sessionExpired ? LucideIcons.logOut : LucideIcons.wifiOff,
+              size: 48,
+              color: const Color(0xFF94A3B8),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              _error!,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Color(0xFF64748B)),
+            ),
+            const SizedBox(height: 16),
+            if (sessionExpired)
+              ElevatedButton.icon(
+                onPressed: () => Navigator.pushNamed(context, '/login'),
+                icon: const Icon(LucideIcons.logIn),
+                label: const Text('Sign in'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF0D9488),
+                  foregroundColor: Colors.white,
+                ),
+              )
+            else
+              ElevatedButton.icon(
+                onPressed: _loadIfAllowed,
+                icon: const Icon(LucideIcons.refreshCw),
+                label: const Text('Retry'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF0D9488),
+                  foregroundColor: Colors.white,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 
   Widget _buildNoActiveBooking() => Container(
     padding: const EdgeInsets.all(28),

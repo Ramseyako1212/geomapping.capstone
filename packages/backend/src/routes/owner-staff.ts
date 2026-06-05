@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import supabase from '../config/supabase';
 import { authMiddleware, roleMiddleware } from '../middleware/auth';
+import { normalizePhilippinePhone } from '../utils/phone';
 
 const router = Router();
 
@@ -133,8 +134,7 @@ router.post(
       // employees.contact_number CHECK is ^\+639\d{9}$ — anything else must be NULL
       // or the insert fails. Same behavior as walk-ins.
       const rawContact = contact_number ? String(contact_number).trim() : '';
-      const phRegex = /^\+639\d{9}$/;
-      const cleanContact = phRegex.test(rawContact) ? rawContact : null;
+      const cleanContact = normalizePhilippinePhone(rawContact);
 
       // ── Duplicate guard ───────────────────────────────────────────────────
       // Block adding two employees with the same name (case-insensitive) in
@@ -230,7 +230,7 @@ router.put(
       if (full_name !== undefined) updates.full_name = String(full_name).trim();
       if (contact_number !== undefined) {
         const raw = contact_number ? String(contact_number).trim() : '';
-        updates.contact_number = /^\+639\d{9}$/.test(raw) ? raw : null;
+        updates.contact_number = raw ? normalizePhilippinePhone(raw) : null;
       }
       if (position !== undefined) updates.position = position?.trim() || null;
       if (assigned_task !== undefined) updates.assigned_task = assigned_task?.trim() || null;

@@ -18,14 +18,54 @@ router.patch('/location', authMiddleware, async (req: Request, res: Response) =>
       return res.status(400).json({ error: 'latitude and longitude are required' });
     }
 
-    const { error } = await supabase
+    // Clear stored coordinates when customer turns GPS off / stops sharing.
+    if (latitude === null || longitude === null) {
+      const clearPayload: Record<string, unknown> = {
+        current_latitude: null,
+        current_longitude: null,
+        location_updated_at: null,
+      };
+      let { error: clearErr } = await supabase
+        .from('customer_profile')
+        .update(clearPayload)
+        .eq('user_id', user_id);
+
+      if (clearErr?.code === 'PGRST204' && String(clearErr.message).includes('location_updated_at')) {
+        ({ error: clearErr } = await supabase
+          .from('customer_profile')
+          .update({ current_latitude: null, current_longitude: null })
+          .eq('user_id', user_id));
+      }
+
+      if (clearErr) throw clearErr;
+      return res.json({ success: true, message: 'Location cleared' });
+    }
+
+    const lat = Number(latitude);
+    const lng = Number(longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+      return res.status(400).json({ error: 'latitude and longitude must be valid numbers' });
+    }
+
+    const payload: Record<string, unknown> = {
+      current_latitude: lat,
+      current_longitude: lng,
+      location_updated_at: new Date().toISOString(),
+    };
+
+    let { error } = await supabase
       .from('customer_profile')
-      .update({
-        current_latitude: latitude,
-        current_longitude: longitude,
-        location_updated_at: new Date().toISOString(),
-      })
+      .update(payload)
       .eq('user_id', user_id);
+
+    // Older DBs may not have location_updated_at yet — still save lat/lng.
+    if (error?.code === 'PGRST204' && String(error.message).includes('location_updated_at')) {
+      const { location_updated_at: _, ...fallback } = payload;
+      ({ error } = await supabase
+        .from('customer_profile')
+        .update(fallback)
+        .eq('user_id', user_id));
+    }
 
     if (error) throw error;
 

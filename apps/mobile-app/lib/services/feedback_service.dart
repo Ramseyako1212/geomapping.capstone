@@ -41,6 +41,26 @@ class FeedbackService {
     }
   }
 
+  Future<Map<String, dynamic>> reanalyzeShopFeedback() async {
+    try {
+      final token = await _authService.getAuthToken();
+      final response = await http.post(
+        Uri.parse(BackendConfig.getApiUrl(path: '/feedbacks/reanalyze')),
+        headers: {
+          'Authorization': 'Bearer $token',
+        },
+      );
+
+      final data = jsonDecode(response.body);
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        return {'status': 'success', 'data': data};
+      }
+      return {'status': 'error', 'message': data['error'] ?? 'Reanalyze failed'};
+    } catch (e) {
+      return {'status': 'error', 'message': e.toString()};
+    }
+  }
+
   Future<Map<String, dynamic>> getShopInsights() async {
     try {
       final token = await _authService.getAuthToken();

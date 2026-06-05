@@ -24,12 +24,16 @@ class ApiResponse {
 class ApiClient {
   static final AuthService _auth = AuthService();
 
-  static Future<Map<String, String>> _headers() async {
+  static Future<({Map<String, String> headers, bool hadAuth})> _requestHeaders() async {
     final token = await _auth.getAuthToken();
-    return {
-      'Content-Type': 'application/json',
-      if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
-    };
+    final hadAuth = token != null && token.isNotEmpty;
+    return (
+      headers: {
+        ...BackendConfig.jsonApiHeaders,
+        if (hadAuth) 'Authorization': 'Bearer $token',
+      },
+      hadAuth: hadAuth,
+    );
   }
 
   static Map<String, dynamic> toErrorMap(
@@ -57,13 +61,14 @@ class ApiClient {
     Duration timeout = const Duration(seconds: 15),
   }) async {
     try {
+      final req = await _requestHeaders();
       final response = await http
           .get(
             Uri.parse(BackendConfig.getApiUrl(path: path)),
-            headers: await _headers(),
+            headers: req.headers,
           )
           .timeout(timeout);
-      return _parse(response);
+      return _parse(response, hadAuth: req.hadAuth);
     } catch (e) {
       return ApiResponse(statusCode: 0, errorMessage: 'Connection error: $e');
     }
@@ -75,14 +80,15 @@ class ApiClient {
     Duration timeout = const Duration(seconds: 15),
   }) async {
     try {
+      final req = await _requestHeaders();
       final response = await http
           .post(
             Uri.parse(BackendConfig.getApiUrl(path: path)),
-            headers: await _headers(),
+            headers: req.headers,
             body: body != null ? jsonEncode(body) : null,
           )
           .timeout(timeout);
-      return _parse(response);
+      return _parse(response, hadAuth: req.hadAuth);
     } catch (e) {
       return ApiResponse(statusCode: 0, errorMessage: 'Connection error: $e');
     }
@@ -94,14 +100,15 @@ class ApiClient {
     Duration timeout = const Duration(seconds: 15),
   }) async {
     try {
+      final req = await _requestHeaders();
       final response = await http
           .patch(
             Uri.parse(BackendConfig.getApiUrl(path: path)),
-            headers: await _headers(),
+            headers: req.headers,
             body: body != null ? jsonEncode(body) : null,
           )
           .timeout(timeout);
-      return _parse(response);
+      return _parse(response, hadAuth: req.hadAuth);
     } catch (e) {
       return ApiResponse(statusCode: 0, errorMessage: 'Connection error: $e');
     }
@@ -112,19 +119,23 @@ class ApiClient {
     Duration timeout = const Duration(seconds: 15),
   }) async {
     try {
+      final req = await _requestHeaders();
       final response = await http
           .delete(
             Uri.parse(BackendConfig.getApiUrl(path: path)),
-            headers: await _headers(),
+            headers: req.headers,
           )
           .timeout(timeout);
-      return _parse(response);
+      return _parse(response, hadAuth: req.hadAuth);
     } catch (e) {
       return ApiResponse(statusCode: 0, errorMessage: 'Connection error: $e');
     }
   }
 
-  static Future<ApiResponse> _parse(http.Response response) async {
+  static Future<ApiResponse> _parse(
+    http.Response response, {
+    required bool hadAuth,
+  }) async {
     Map<String, dynamic>? body;
     try {
       final decoded = jsonDecode(response.body);
@@ -132,7 +143,8 @@ class ApiClient {
     } catch (_) {}
 
     if (response.statusCode == 401) {
-      await _auth.clearSession();
+      // Avoid wiping storage when the call was already unauthenticated (guest / preload).
+      if (hadAuth) await _auth.clearSession();
       return ApiResponse(
         statusCode: 401,
         body: body,

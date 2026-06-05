@@ -3,10 +3,11 @@ import 'package:nsd/nsd.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Backend Configuration
-/// On native: uses `--dart-define=API_BASE_URL=...` if provided, else
-/// falls back to ngrok / LAN IP for dev convenience.
-/// On web: ALWAYS uses `--dart-define=API_BASE_URL=...` (the only way the
-/// browser can reach the backend on a public host).
+///
+/// Dev default: **ngrok** (`useNgrok = true`) so phone + PWA work on any network
+/// without sharing the same Wi‑Fi / LAN IP as your PC.
+///
+/// Set `useNgrok = false` only when you intentionally want LAN + mDNS.
 class BackendConfig {
   // Supabase Configuration (anon key is safe for client apps; override via --dart-define if needed)
   static const String supabaseUrl = String.fromEnvironment(
@@ -19,48 +20,89 @@ class BackendConfig {
         'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxqdWlpb2RoZHN0aW90dGh3eHRuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYyMjg3NzEsImV4cCI6MjA5MTgwNDc3MX0.PD6M-sDwfbRum_RtzBgUsPoEc5WLFMLWYstSDncdR7w',
   );
 
-  /// Build-time override (set with `--dart-define=API_BASE_URL=https://your-host/api`).
-  /// When non-empty, this wins on every platform.
+  /// Optional override when [useNgrok] is false (LAN / custom host).
   static const String _envApiBaseUrl = String.fromEnvironment(
     'API_BASE_URL',
     defaultValue: '',
   );
 
-  // Backend Server Configuration (native dev fallbacks only)
-  /// Fallback only until mDNS finds the server or you save an IP in Network Configuration.
+  /// Match `npm run dev:ngrok` in the repo root package.json.
+  static const String ngrokUrl = String.fromEnvironment(
+    'NGROK_URL',
+    defaultValue: 'https://matcher-overbook-untwist.ngrok-free.dev',
+  );
+
+  /// `true` = always use [ngrokUrl]/api on mobile + web (any network).
+  /// `false` = LAN IP / mDNS / manual IP in Network Configuration.
+  static const bool useNgrok = true;
+
+  static String get ngrokApiBaseUrl => '$ngrokUrl/api';
+
+  /// README/example values accidentally passed to --dart-define must not win.
+  static bool _isPlaceholderApiBase(String url) {
+    final lower = url.toLowerCase();
+    return lower.contains('your-api-url') ||
+        lower.contains('your-public-api') ||
+        lower.contains('your-host') ||
+        lower.contains('example.com') ||
+        lower.contains('your_api');
+  }
+
+  static bool _isLocalOrLanApiBase(String url) {
+    final lower = url.toLowerCase();
+    if (lower.contains('localhost') ||
+        lower.contains('127.0.0.1') ||
+        lower.contains('0.0.0.0')) {
+      return true;
+    }
+    final host = Uri.tryParse(url)?.host ?? '';
+    if (host.isEmpty) return false;
+    if (host.startsWith('192.168.') ||
+        host.startsWith('10.') ||
+        host.startsWith('172.')) {
+      return true;
+    }
+    final parts = host.split('.');
+    if (parts.length == 4 && parts[0] == '172') {
+      final second = int.tryParse(parts[1]) ?? 0;
+      if (second >= 16 && second <= 31) return true;
+    }
+    return false;
+  }
+
+  // Backend Server Configuration (native LAN mode only)
   static String _currentIp = '';
 
-  /// `true` = API via ngrok — works on any Wi‑Fi; no PC IP setup on the phone.
-  /// `false` = same-WiFi LAN (`_currentIp:3001`) — set IP in Network Configuration when WiFi changes.
-  static const bool useNgrok = true;
-  static const String ngrokUrl = 'https://matcher-overbook-untwist.ngrok-free.dev';
-
   static String get apiBaseUrl {
-    // 1. Build-time override (e.g. --dart-define=API_BASE_URL=https://your-host/api).
-    if (_envApiBaseUrl.isNotEmpty) return _envApiBaseUrl;
-    // 2. Web/PWA: ngrok when enabled; else same origin (localhost:3001).
+    // Ngrok wins for both native app and Flutter web/PWA.
+    if (useNgrok) {
+      return ngrokApiBaseUrl;
+    }
+
+    if (_envApiBaseUrl.isNotEmpty &&
+        !_isPlaceholderApiBase(_envApiBaseUrl) &&
+        !_isLocalOrLanApiBase(_envApiBaseUrl)) {
+      return _envApiBaseUrl;
+    }
+
     if (kIsWeb) {
-      if (useNgrok) return '$ngrokUrl/api';
       final origin = Uri.base.origin;
       if (origin.isNotEmpty) return '$origin/api';
       return '/api';
     }
-    // 3. Native: ngrok or LAN (saved IP / mDNS / manual entry in Network Configuration).
-    return useNgrok ? '$ngrokUrl/api' : 'http://$lanHost:3001/api';
+
+    return 'http://$lanHost:3001/api';
   }
 
   static String get currentIp => _currentIp;
 
-  /// Host used for native LAN API calls (never empty — shows placeholder until configured).
   static String get lanHost =>
       _currentIp.isNotEmpty ? _currentIp : 'YOUR_PC_IP';
 
-  // Platform-specific configurations
   static String getApiUrl({String path = ''}) {
     return '$apiBaseUrl$path';
   }
 
-  /// Root health probe (not under `/api`).
   static String get healthCheckUrl {
     final base = apiBaseUrl;
     if (base.endsWith('/api')) {
@@ -69,7 +111,6 @@ class BackendConfig {
     return '$base/health';
   }
 
-  /// Headers for JSON API calls (includes ngrok bypass when using ngrok-free).
   static Map<String, String> get jsonApiHeaders => {
         'Content-Type': 'application/json',
         if (apiBaseUrl.contains('ngrok')) 'ngrok-skip-browser-warning': 'true',
@@ -77,9 +118,8 @@ class BackendConfig {
 
   static bool isDevelopment = true;
 
-  /// Load custom IP from storage (native only).
   static Future<void> loadConfig() async {
-    if (kIsWeb) return;
+    if (kIsWeb || useNgrok) return;
     final prefs = await SharedPreferences.getInstance();
     final savedIp = prefs.getString('custom_backend_ip');
     if (savedIp != null && savedIp.isNotEmpty) {
@@ -92,18 +132,14 @@ class BackendConfig {
     }
   }
 
-  /// Save custom IP to storage (native only).
   static Future<void> setCustomIp(String ip) async {
-    if (kIsWeb) return;
+    if (kIsWeb || useNgrok) return;
     _currentIp = ip;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('custom_backend_ip', ip);
     print('💾 [Config] Saved custom IP: $ip');
   }
 
-  /// Automatically discover the backend server on the local network (native only).
-  /// On web, this is a no-op — the browser can't do mDNS and the API URL must
-  /// come from `--dart-define=API_BASE_URL=...` at build time.
   static Future<void> discoverBackend() async {
     if (kIsWeb || useNgrok) {
       print('🌐 [Config] Using apiBaseUrl=$apiBaseUrl (mDNS skipped)');
@@ -163,13 +199,12 @@ class BackendConfig {
       await stopDiscovery(discovery);
     } catch (e) {
       print('❌ [NSD] Discovery Error: $e');
-      print('⚠️ [NSD] Using fallback IP: ${lanHost}');
+      print('⚠️ [NSD] Using fallback IP: $lanHost');
     }
   }
 
   static void _applyDiscoveredHost(String host) {
     _currentIp = host;
-    // Persist so the next launch works even if mDNS is slow or blocked.
     setCustomIp(host);
   }
 }

@@ -5,8 +5,8 @@ import { useRouter } from 'next/navigation';
 import { useAuth } from '@/app/contexts/AuthContext';
 import { Store, Phone, Mail, Clock, CheckCircle, AlertCircle, ArrowRight, ArrowLeft, Upload, FileText, Image as ImageIcon, FileCheck, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
-import { supabase } from '@/lib/supabase';
 import { PhoneInput } from '@/app/components/ui/phone-input';
+import { uploadOwnerDocument } from '@/lib/document-upload';
 import {
   isPhotoWithinLimit,
   photoSizeErrorMessage,
@@ -71,7 +71,7 @@ export default function ShopSetupPage() {
       else if (Number(details.longitude) < -180 || Number(details.longitude) > 180) newErrors.longitude = 'Longitude must be between -180 and 180';
     } else if (currentStep === 2) {
       if (!details.phone.trim()) newErrors.phone = 'Phone number is required';
-      else if (!/^\+639\d{9}$/.test(details.phone)) newErrors.phone = 'Phone number must be in +639XXXXXXXXX format';
+      else if (!/^\+639\d{9}$/.test(details.phone)) newErrors.phone = 'Enter a 10-digit mobile number (9XXXXXXXXX)';
       if (!details.email.trim()) newErrors.email = 'Email is required';
       else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(details.email)) newErrors.email = 'Invalid email';
     } else if (currentStep === 3) {
@@ -88,29 +88,6 @@ export default function ShopSetupPage() {
     if (validateStep(step)) {
       setStep(step + 1);
     }
-  };
-
-  const uploadFileToSupabase = async (file: File, folder: string, userId: string): Promise<string> => {
-    const fileExt = file.name.split('.').pop();
-    const fileName = `${folder}/${userId}_${Date.now()}.${fileExt}`;
-
-    const { data, error } = await supabase.storage
-      .from('documents') // Note: assuming 'documents' bucket exists
-      .upload(fileName, file, {
-        cacheControl: '3600',
-        upsert: false
-      });
-
-    if (error) {
-      console.error('Upload error:', error);
-      throw new Error(`Failed to upload ${folder}. Please try again.`);
-    }
-
-    const { data: publicData } = supabase.storage
-      .from('documents')
-      .getPublicUrl(fileName);
-
-    return publicData.publicUrl;
   };
 
   const handleSubmit = async () => {
@@ -132,13 +109,13 @@ export default function ShopSetupPage() {
       toast.loading('Uploading documents...', { id: 'upload' });
 
       if (details.businessPermit) {
-        permitUrl = await uploadFileToSupabase(details.businessPermit, 'business_permits', user.user_id);
+        permitUrl = await uploadOwnerDocument(token, details.businessPermit, 'business_permits');
       }
       if (details.idFront) {
-        idFrontUrl = await uploadFileToSupabase(details.idFront, 'personal_ids', user.user_id + '_front');
+        idFrontUrl = await uploadOwnerDocument(token, details.idFront, 'personal_ids');
       }
       if (details.idBack) {
-        idBackUrl = await uploadFileToSupabase(details.idBack, 'personal_ids', user.user_id + '_back');
+        idBackUrl = await uploadOwnerDocument(token, details.idBack, 'personal_ids');
       }
 
       toast.success('Documents uploaded successfully!', { id: 'upload' });

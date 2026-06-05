@@ -1,5 +1,7 @@
-import { Router, Request, Response } from 'express';
+import express, { Router, Request, Response } from 'express';
+import { randomUUID } from 'crypto';
 import supabase from '../config/supabase';
+import { MAX_PHOTO_UPLOAD_BYTES } from '../config/env';
 import {
   hashPassword,
   verifyPassword,
@@ -25,10 +27,17 @@ import { SystemSettingsService } from '../services/system-settings';
 import { OAuth2Client } from 'google-auth-library';
 import { sendEmail, emailTemplates, emailConfig } from '../config/email';
 import { validateRequest } from '../middleware/validation';
-import { RegisterEmailSchema, LoginEmailSchema } from '../validators/schemas';
+import { RegisterEmailSchema, LoginEmailSchema, ProfilePhotoUploadSchema } from '../validators/schemas';
 import { AuditService } from '../services/audit';
+import { normalizePhilippinePhone } from '../utils/phone';
+import {
+  extensionForMime,
+  parseBase64Image,
+  uploadToDocumentsBucket,
+} from '../utils/image-storage';
 
 const router = Router();
+const profilePhotoUploadParser = express.json({ limit: '28mb' });
 
 const clientIp = (req: Request) =>
   (req.headers['x-forwarded-for']?.toString().split(',')[0] || req.socket.remoteAddress || '').trim() || undefined;
@@ -196,6 +205,13 @@ router.post('/google-login', rateLimitGoogleLogin, async (req: Request, res: Res
     }
 
     if (existingUser) {
+      if (!existingUser.is_active) {
+        return res.status(403).json({
+          error: 'Account has been suspended',
+          accountSuspended: true,
+        });
+      }
+
       // User exists - verify Google ID matches if already set
       if (existingUser.google_id && existingUser.google_id !== google_id) {
         return res.status(400).json({ error: 'Email already registered with different account' });
@@ -1555,6 +1571,46 @@ router.post('/logout', (req: Request, res: Response) => {
 });
 
 /**
+ * POST /api/auth/upload-profile-photo
+ * Profile photo upload via service role (PWA/mobile — no direct anon storage).
+ */
+router.post(
+  '/upload-profile-photo',
+  authMiddleware,
+  profilePhotoUploadParser,
+  validateRequest(ProfilePhotoUploadSchema),
+  async (req: Request, res: Response) => {
+    try {
+      const user_id = req.user?.user_id;
+      if (!user_id) {
+        return res.status(401).json({ error: 'Unauthorized' });
+      }
+
+      const { image_data, content_type } = req.body;
+      const buffer = parseBase64Image(image_data);
+
+      if (buffer.length > MAX_PHOTO_UPLOAD_BYTES) {
+        return res.status(400).json({
+          error: `Image exceeds maximum size (${MAX_PHOTO_UPLOAD_BYTES / (1024 * 1024)} MB)`,
+        });
+      }
+
+      const ext = extensionForMime(content_type);
+      const objectPath = `profiles/${user_id}/${randomUUID()}.${ext}`;
+      const publicUrl = await uploadToDocumentsBucket(objectPath, buffer, content_type);
+
+      res.json({
+        success: true,
+        photo_url: publicUrl,
+      });
+    } catch (error: any) {
+      console.error('Profile photo upload error:', error);
+      res.status(500).json({ error: error.message || 'Failed to upload profile photo' });
+    }
+  },
+);
+
+/**
  * PUT /api/auth/profile
  * Update user profile (full_name, contact_number, profile_picture)
  * Protected: authMiddleware
@@ -1574,12 +1630,19 @@ router.put('/profile', authMiddleware, async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Full name must be at least 2 characters' });
     }
 
-    if (
-      normalizedContactNumber !== undefined &&
-      normalizedContactNumber &&
-      !/^\d{10,}$/.test(normalizedContactNumber.replace(/\D/g, ''))
-    ) {
-      return res.status(400).json({ error: 'Invalid contact number' });
+    let storedContact: string | null | undefined = undefined;
+    if (normalizedContactNumber !== undefined) {
+      if (normalizedContactNumber === null || String(normalizedContactNumber).trim() === '') {
+        storedContact = null;
+      } else {
+        const normalized = normalizePhilippinePhone(String(normalizedContactNumber));
+        if (!normalized) {
+          return res.status(400).json({
+            error: 'Invalid contact number. Use 10-digit Philippine mobile (9XXXXXXXXX).',
+          });
+        }
+        storedContact = normalized;
+      }
     }
 
     // Get user's role to determine which profile table to update
@@ -1598,7 +1661,7 @@ router.put('/profile', authMiddleware, async (req: Request, res: Response) => {
     const updateData: any = {};
 
     if (full_name !== undefined) updateData.full_name = full_name.trim();
-    if (normalizedContactNumber !== undefined) updateData.contact_number = normalizedContactNumber;
+    if (storedContact !== undefined) updateData.contact_number = storedContact;
     
     // Support multiple field names for profile images across different tables
     const imageField = user.role === 'customer' ? 'profile_image_url' : 'profile_picture';

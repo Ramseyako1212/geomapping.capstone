@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Bell, ShieldAlert, Send, Activity, CheckCircle2, Megaphone, Gift, Zap, Sparkles } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
+import { apiFetch } from "@/lib/api";
 import DashboardSelect from "@/components/DashboardSelect";
 
 const AUDIENCE_OPTIONS = [
@@ -20,8 +21,6 @@ export default function AnnouncementsPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [statusMessage, setStatusMessage] = useState<{ text: string, type: 'success' | 'error' } | null>(null);
 
-  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
-
   const handlePublish = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() || !body.trim()) {
@@ -33,7 +32,7 @@ export default function AnnouncementsPage() {
     setStatusMessage(null);
 
     try {
-      const response = await fetch(`${API_URL}/admin/announcements/broadcast`, {
+      const response = await apiFetch("/admin/announcements/broadcast", {
         method: 'POST',
         headers: { 
           'Content-Type': 'application/json',

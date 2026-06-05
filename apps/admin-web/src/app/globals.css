@@ -11,10 +11,71 @@
 body {
   background: linear-gradient(180deg, var(--background-start) 0%, var(--background-end) 100%);
   background-attachment: fixed;
-  color: white;
+  color: #ffffff;
   min-height: 100vh;
   font-family: 'Inter', system-ui, -apple-system, sans-serif;
   color-scheme: dark;
+}
+
+/* Admin app — high-contrast typography (muted grays → white) */
+.admin-app {
+  color: #ffffff;
+}
+
+.admin-app .dashboard-page,
+.admin-app .dashboard-page-header {
+  color: #ffffff;
+}
+
+.admin-app :is(
+  .text-white\/10,
+  .text-white\/20,
+  .text-white\/25,
+  .text-white\/30,
+  .text-white\/35,
+  .text-white\/40,
+  .text-white\/45,
+  .text-white\/50,
+  .text-white\/55,
+  .text-white\/60,
+  .text-white\/70,
+  .text-white\/80,
+  .text-white\/85
+) {
+  color: #ffffff !important;
+}
+
+.admin-app :is(.text-slate-300, .text-slate-400, .text-slate-500, .text-slate-600, .text-slate-700) {
+  color: #ffffff !important;
+}
+
+.admin-app :is(.text-teal-300, .text-teal-400, .text-teal-500, .text-teal-600) {
+  color: #ffffff !important;
+}
+
+.admin-app :is(.text-amber-300, .text-amber-400, .text-sky-300, .text-sky-400, .text-cyan-300, .text-cyan-400) {
+  color: #ffffff !important;
+}
+
+.admin-app input::placeholder,
+.admin-app textarea::placeholder {
+  color: rgba(255, 255, 255, 0.72) !important;
+}
+
+.admin-app .dashboard-input,
+.admin-app input:not([type="checkbox"]):not([type="radio"]),
+.admin-app textarea,
+.admin-app select {
+  color: #ffffff !important;
+}
+
+.admin-app label {
+  color: #ffffff;
+}
+
+/* Keep semantic error/warning text distinguishable */
+.admin-app :is(.text-red-300, .text-red-400, .text-red-500) {
+  color: #fca5a5 !important;
 }
 
 /* Themed inputs (dates, search) — avoids light native popups on Windows */
@@ -123,6 +184,35 @@ body {
 
 .dashboard-grid {
   gap: 0.5rem;
+}
+
+/* Map nodes — fixed-width cards, left-aligned grid */
+.infra-nodes-grid {
+  display: grid;
+  gap: 1rem;
+  width: 100%;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 280px));
+  justify-content: start;
+}
+
+.infra-node-card {
+  width: 100%;
+  max-width: 280px;
+}
+
+/* Infrastructure add/edit modal — portaled to body, scrollable body + pinned footer */
+.infra-modal-panel {
+  max-height: calc(100dvh - 2rem);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.infra-modal-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .dashboard-title {
@@ -250,13 +340,9 @@ body {
 .network-map-frame .leaflet-container {
   width: 100% !important;
   height: 100% !important;
-  background: #0f172a;
+  background: #ddd;
   z-index: 1;
   font-family: inherit;
-}
-
-.network-map-tiles {
-  filter: brightness(0.72) contrast(1.05) saturate(0.85) hue-rotate(12deg);
 }
 
 .network-map-overlay {
@@ -265,6 +351,226 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 12px;
   box-shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
+}
+
+/* Fleet Map — left detail panel (admin glass theme) */
+.network-map-detail-panel {
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.network-map-place-detail .network-map-popup__photo-hint,
+.network-map-place-detail {
+  border-radius: 20px;
+}
+
+.network-map-place-detail-empty {
+  min-height: 180px;
+}
+
+/* Fleet Map — landscape hover popups with photo carousel */
+.network-map-frame .network-map-leaflet-popup .leaflet-popup-content-wrapper {
+  border-radius: 16px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.28);
+  padding: 0;
+  max-width: min(96vw, 580px);
+}
+
+.network-map-frame .network-map-leaflet-popup .leaflet-popup-content {
+  margin: 0;
+  width: min(94vw, 560px) !important;
+  max-width: min(94vw, 560px);
+  max-height: min(72vh, 320px);
+  overflow: hidden;
+  padding: 14px 16px;
+}
+
+.network-map-popup--landscape .network-map-popup__body {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 14px;
+  min-height: min(42vh, 200px);
+  max-height: min(68vh, 280px);
+}
+
+.network-map-popup--no-media .network-map-popup__body {
+  min-height: auto;
+  max-height: none;
+}
+
+.network-map-popup--no-media .network-map-popup__info {
+  flex: 1 1 100%;
+  max-height: min(60vh, 260px);
+  overflow-y: auto;
+}
+
+.network-map-popup__media {
+  flex: 0 0 54%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.network-map-popup__carousel {
+  position: relative;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #e2e8f0;
+  aspect-ratio: 16 / 10;
+  max-height: 220px;
+}
+
+.network-map-popup__track {
+  display: flex;
+  height: 100%;
+  width: 100%;
+  transition: transform 0.28s ease;
+}
+
+.network-map-popup__slide {
+  flex: 0 0 100%;
+  height: 100%;
+}
+
+.network-map-popup__slide img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.network-map-popup__nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 2;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.72);
+  color: #fff;
+  font-size: 1.35rem;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.network-map-popup__nav:hover:not(:disabled) {
+  background: rgba(15, 23, 42, 0.9);
+}
+
+.network-map-popup__nav:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.network-map-popup__nav--prev {
+  left: 8px;
+}
+
+.network-map-popup__nav--next {
+  right: 8px;
+}
+
+.network-map-popup__counter {
+  position: absolute;
+  bottom: 8px;
+  right: 8px;
+  z-index: 2;
+  font-size: 0.65rem;
+  font-weight: 800;
+  color: #fff;
+  background: rgba(15, 23, 42, 0.65);
+  padding: 4px 8px;
+  border-radius: 999px;
+}
+
+.network-map-popup__info {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+}
+
+.network-map-popup__title {
+  margin: 0 0 6px;
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.network-map-popup__status {
+  margin: 0 0 10px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: #0d9488;
+}
+
+.network-map-popup__label {
+  display: block;
+  font-size: 0.6rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  color: #64748b;
+}
+
+.network-map-popup__details {
+  margin-bottom: 0;
+}
+
+.network-map-popup__detail {
+  margin: 0 0 8px;
+  font-size: 0.8125rem;
+  color: #475569;
+}
+
+.network-map-popup__detail:last-child {
+  margin-bottom: 0;
+}
+
+.network-map-popup__coords {
+  font-family: ui-monospace, monospace;
+  font-size: 0.75rem;
+}
+
+.network-map-popup__photo-hint {
+  margin: 0;
+  font-size: 0.65rem;
+  font-weight: 600;
+  color: #64748b;
+  text-align: center;
+}
+
+.network-map-frame .network-map-leaflet-popup .leaflet-popup-tip {
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+}
+
+@media (max-width: 520px) {
+  .network-map-frame .network-map-leaflet-popup .leaflet-popup-content {
+    max-height: min(80vh, 420px);
+    overflow-y: auto;
+  }
+
+  .network-map-popup--landscape .network-map-popup__body {
+    flex-direction: column;
+    max-height: none;
+  }
+
+  .network-map-popup__media {
+    flex: 0 0 auto;
+    width: 100%;
+  }
+
+  .network-map-popup__carousel {
+    max-height: 180px;
+  }
+
+  .network-map-popup__info {
+    max-height: 200px;
+  }
 }
 
 /* Recharts: default tooltip cursor is light gray on dark dashboards */

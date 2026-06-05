@@ -1,5 +1,10 @@
 import { Router, Request, Response } from 'express';
 import supabase from '../config/supabase';
+import { enrichLayersWithGallery } from '../utils/infrastructure-gallery';
+import { enrichShopsWithGallery, isShopGalleryTableMissing } from '../utils/shop-gallery';
+import { computeShopIsOpen } from '../utils/shop-hours';
+import { getActiveOwnerProfileIds, isShopVisibleToPublic } from '../utils/shop-visibility';
+
 const router = Router();
 
 /**
@@ -33,8 +38,14 @@ router.get('/shops', async (req: Request, res: Response) => {
       throw approvedError;
     }
 
-    const approvedBusinessIds = (approvedRecords || []).map((row: any) => row.business_id);
-    console.log(`✅ [Maps] Found ${approvedBusinessIds.length} approved businesses`);
+    const activeOwnerIds = await getActiveOwnerProfileIds();
+    const visibleApproved = (approvedRecords || []).filter((row: any) =>
+      activeOwnerIds.has(row.owner_id as string)
+    );
+    const approvedBusinessIds = visibleApproved.map((row: any) => row.business_id);
+    console.log(
+      `✅ [Maps] ${approvedBusinessIds.length} shops visible (${(approvedRecords || []).length - visibleApproved.length} hidden: suspended owner)`
+    );
 
     // If there are no approved businesses at all, return empty markers
     if (approvedBusinessIds.length === 0) {
@@ -42,7 +53,7 @@ router.get('/shops', async (req: Request, res: Response) => {
     }
 
     console.log('🔍 [Maps] Step 2: Fetching shop profiles...');
-    // Step 2: Fetch ONLY shops that belong to an approved business
+    // Step 2: Fetch ONLY shops that belong to an approved business with active owner
     const { data: shopRows, error: shopError } = await supabase
       .from('shop_profiles')
       .select('shop_id, business_id, shop_name, shop_address, latitude, longitude, contact_number, queue_capacity, shop_photo_url, updated_at, created_at')
@@ -55,8 +66,13 @@ router.get('/shops', async (req: Request, res: Response) => {
       throw shopError;
     }
 
-    const shopIds = (shopRows || []).map((s: any) => s.shop_id);
-    const ownerIds = Array.from(new Set((approvedRecords || []).map((row: any) => row.owner_id)));
+    const enrichedShopRows = await enrichShopsWithGallery(shopRows || []);
+    const shopPhotoUrlsById = new Map(
+      enrichedShopRows.map((s) => [s.shop_id, s.photo_urls ?? []] as const)
+    );
+
+    const shopIds = enrichedShopRows.map((s: any) => s.shop_id);
+    const ownerIds = Array.from(new Set(visibleApproved.map((row: any) => row.owner_id)));
 
     // Step 3-7: Parallelize independent lookups
     console.log(`🚀 [Maps] Parallelizing lookups for ${shopIds.length} shops...`);
@@ -109,7 +125,7 @@ router.get('/shops', async (req: Request, res: Response) => {
     });
 
     // Process Step 4: Owner map
-    const businessById = new Map((approvedRecords || []).map((row: any) => [row.business_id, row]));
+    const businessById = new Map(visibleApproved.map((row: any) => [row.business_id, row]));
     const ownerById = new Map((ownerRows || []).map((row: any) => [row.owner_id, row]));
 
     // Process Step 5: Rating map
@@ -139,33 +155,13 @@ router.get('/shops', async (req: Request, res: Response) => {
     const savedShopIds = new Set<string>();
     (savedData || []).forEach((s: any) => savedShopIds.add(s.shop_id));
 
-    const now = new Date();
-    const dayOfWeek = now.getDay(); // 0=Sun, 1=Mon...
-    const currentTime = now.getHours() * 100 + now.getMinutes(); 
-
-
     console.log('🛠️ [Maps] Finalizing markers...');
-    const markers = (shopRows || []).map((shop: any) => {
+    const markers = enrichedShopRows.map((shop: any) => {
       const business = businessById.get(shop.business_id);
       const owner = business ? ownerById.get(business.owner_id) : null;
 
-      // Calculate is_open
       const shopHours = hoursByShop.get(shop.shop_id) || [];
-      const todayHours = shopHours.find(h => h.day_of_week === dayOfWeek);
-      
-      let isOpen = false;
-      if (todayHours && !todayHours.is_closed && todayHours.opening_time && todayHours.closing_time) {
-        try {
-          const [openH, openM] = todayHours.opening_time.split(':').map(Number);
-          const [closeH, closeM] = todayHours.closing_time.split(':').map(Number);
-          const openVal = openH * 100 + openM;
-          const closeVal = closeH * 100 + closeM;
-          isOpen = currentTime >= openVal && currentTime <= closeVal;
-        } catch (e) {
-          console.error(`Error parsing hours for shop ${shop.shop_id}:`, e);
-          isOpen = false;
-        }
-      }
+      const isOpen = computeShopIsOpen(shopHours);
 
       return {
         marker_type: 'approved_shop',
@@ -179,6 +175,7 @@ router.get('/shops', async (req: Request, res: Response) => {
         queue_count: countMap.get(shop.shop_id) || 0,
         queue_capacity: shop.queue_capacity || 0,
         shop_photo_url: shop.shop_photo_url || null,
+        photo_urls: shopPhotoUrlsById.get(shop.shop_id) ?? [],
         avg_rating: ratingMap.get(shop.shop_id) || 'Good',
         updated_at: shop.updated_at,
         created_at: shop.created_at || shop.updated_at,
@@ -210,7 +207,14 @@ router.get('/layers', async (_req: Request, res: Response) => {
 
     if (error) throw error;
 
-    const markers = (data || []).map((row: any) => ({
+    let enriched = data || [];
+    try {
+      enriched = await enrichLayersWithGallery(data || []);
+    } catch (galleryErr) {
+      console.warn('Map layers gallery enrich failed, using cover photos only:', galleryErr);
+    }
+
+    const markers = enriched.map((row: any) => ({
       marker_type: row.layer_type,
       id: row.layer_id,
       name: row.name,
@@ -218,6 +222,8 @@ router.get('/layers', async (_req: Request, res: Response) => {
       latitude: row.latitude,
       longitude: row.longitude,
       notes: row.notes,
+      photo_url: row.photo_url ?? null,
+      photo_urls: row.photo_urls ?? [],
     }));
 
     res.json({
@@ -236,7 +242,10 @@ router.get('/layers', async (_req: Request, res: Response) => {
  */
 router.get('/shops/:shop_id/services', async (req: Request, res: Response) => {
   try {
-    const { shop_id } = req.params;
+    const shop_id = String(req.params.shop_id);
+    if (!(await isShopVisibleToPublic(shop_id))) {
+      return res.status(404).json({ error: 'Shop not found or unavailable' });
+    }
     const { data, error } = await supabase
       .from('services')
       .select('*')
@@ -261,7 +270,10 @@ router.get('/shops/:shop_id/services', async (req: Request, res: Response) => {
  */
 router.get('/shops/:shop_id/hours', async (req: Request, res: Response) => {
   try {
-    const { shop_id } = req.params;
+    const shop_id = String(req.params.shop_id);
+    if (!(await isShopVisibleToPublic(shop_id))) {
+      return res.status(404).json({ error: 'Shop not found or unavailable' });
+    }
     const { data, error } = await supabase
       .from('operating_hours')
       .select('*')
@@ -281,20 +293,7 @@ router.get('/shops/:shop_id/hours', async (req: Request, res: Response) => {
 });
 
 async function shopExistsOnMap(shopId: string): Promise<boolean> {
-  const { data: shop } = await supabase
-    .from('shop_profiles')
-    .select('shop_id, business_id, shop_photo_url')
-    .eq('shop_id', shopId)
-    .maybeSingle();
-  if (!shop) return false;
-
-  const { data: approved } = await supabase
-    .from('approved_business_records')
-    .select('business_id')
-    .eq('business_id', shop.business_id)
-    .maybeSingle();
-
-  return !!approved;
+  return isShopVisibleToPublic(shopId);
 }
 
 /**
@@ -320,7 +319,13 @@ router.get('/shops/:shop_id/photos', async (req: Request, res: Response) => {
       .eq('shop_id', shopId)
       .order('created_at', { ascending: false });
 
-    if (galErr) throw galErr;
+    if (galErr) {
+      if (isShopGalleryTableMissing(galErr)) {
+        console.warn('[Maps] shop_gallery_photos table missing; returning cover photo only');
+      } else {
+        throw galErr;
+      }
+    }
 
     const urls: string[] = [];
     const seen = new Set<string>();

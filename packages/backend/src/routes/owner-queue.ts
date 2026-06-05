@@ -3,6 +3,7 @@ import supabase from '../config/supabase';
 import { authMiddleware, roleMiddleware } from '../middleware/auth';
 import { updateEmployeeProductivity } from './owner-staff';
 import { createNotification } from './notifications';
+import { normalizePhilippinePhone } from '../utils/phone';
 
 
 const router = Router();
@@ -398,8 +399,7 @@ router.post(
       // that doesn't match (including bare "+63" sent by the mobile form when
       // the field is left blank) must be stored as NULL or the insert blows up.
       const rawContact = customer_contact ? String(customer_contact).trim() : '';
-      const phRegex = /^\+639\d{9}$/;
-      const cleanContact = phRegex.test(rawContact) ? rawContact : null;
+      const cleanContact = normalizePhilippinePhone(rawContact);
 
       // ── Step 0.1: Recovery — only run when plate is provided (name alone
       // is not unique enough; empty plate would match every plateless row). ──
@@ -1390,12 +1390,64 @@ router.get(
       const customer_id = appt?.customer_id ?? null;
       const customer_name = appt?.customer_profile?.full_name ?? walkin?.customer_name ?? 'Unknown';
 
+      /** Match mobile LiveLocationConfig.liveMaxAge (60s). */
+      const LIVE_LOCATION_MS = 60 * 1000;
+
+      let customer_location: {
+        latitude: number;
+        longitude: number;
+        location_updated_at: string | null;
+        is_live: boolean;
+      } | null = null;
+
+      if (customer_id) {
+        let profile: {
+          current_latitude: unknown;
+          current_longitude: unknown;
+          location_updated_at?: string | null;
+        } | null = null;
+
+        const full = await supabase
+          .from('customer_profile')
+          .select('current_latitude, current_longitude, location_updated_at')
+          .eq('customer_id', customer_id)
+          .maybeSingle();
+
+        if (full.error?.code === 'PGRST204') {
+          const lite = await supabase
+            .from('customer_profile')
+            .select('current_latitude, current_longitude')
+            .eq('customer_id', customer_id)
+            .maybeSingle();
+          if (!lite.error) profile = lite.data;
+        } else if (!full.error) {
+          profile = full.data;
+        }
+
+        if (
+          profile?.current_latitude != null &&
+          profile?.current_longitude != null
+        ) {
+          const updatedAt = profile.location_updated_at ?? null;
+          const isLive = updatedAt
+            ? Date.now() - new Date(updatedAt).getTime() <= LIVE_LOCATION_MS
+            : true; // legacy DB without location_updated_at — cannot detect staleness
+          customer_location = {
+            latitude: Number(profile.current_latitude),
+            longitude: Number(profile.current_longitude),
+            location_updated_at: updatedAt,
+            is_live: isLive,
+          };
+        }
+      }
+
       res.json({
         queue_id,
         shop_id,
         customer_id,
         customer_name,
         is_walkin: !!entry.walkin_id,
+        customer_location,
         shop: {
           name: shop.shop_name,
           address: shop.shop_address,

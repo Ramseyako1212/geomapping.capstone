@@ -3,8 +3,10 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useQueue } from '@/app/contexts/QueueContext';
-import { User, Car, Wrench, Phone, ArrowLeft, CheckCircle, AlertCircle, Users } from 'lucide-react';
+import { User, Car, Wrench, ArrowLeft, CheckCircle, AlertCircle, Users } from 'lucide-react';
 import { toast } from 'sonner';
+import { PhoneInput } from '@/app/components/ui/phone-input';
+import { isValidPhilippinePhone, normalizePhilippinePhone } from '@/lib/phone';
 
 const services = ['Basic Wash', 'Premium Wash', 'Deluxe Wash', 'Interior Detail', 'Exterior Detail', 'Full Detail'];
 
@@ -37,8 +39,8 @@ export default function AddWalkInPage() {
       newErrors.vehicle = 'Vehicle information is required';
     }
 
-    if (formData.phone && !/^\d{3}-?\d{3}-?\d{4}$/.test(formData.phone)) {
-      newErrors.phone = 'Invalid phone format (555-123-4567)';
+    if (formData.phone && !isValidPhilippinePhone(formData.phone)) {
+      newErrors.phone = 'Enter a 10-digit mobile number (9XXXXXXXXX)';
     }
 
     setErrors(newErrors);
@@ -57,11 +59,15 @@ export default function AddWalkInPage() {
     // Simulate API call
     await new Promise(resolve => setTimeout(resolve, 1000));
 
+    const normalizedPhone = formData.phone
+      ? normalizePhilippinePhone(formData.phone) ?? formData.phone
+      : '';
+
     addWalkIn({
       customer: formData.customer,
       vehicle: formData.vehicle,
       service: formData.service,
-      phone: formData.phone || 'N/A',
+      phone: normalizedPhone || 'N/A',
       time: new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
       location: 'Walk-In',
       distance: 'On-site',
@@ -171,19 +177,12 @@ export default function AddWalkInPage() {
               <label className="block text-sm font-semibold text-gray-700 mb-2">
                 Phone Number <span className="text-gray-400 text-xs">(Optional)</span>
               </label>
-              <div className="relative">
-                <Phone size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                <input
-                  type="tel"
-                  value={formData.phone}
-                  onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                  placeholder="555-123-4567"
-                  className={`w-full pl-10 pr-4 py-3 border-2 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 ${
-                    errors.phone ? 'border-red-300' : 'border-gray-200'
-                  }`}
-                  disabled={!isSlotAvailable}
-                />
-              </div>
+              <PhoneInput
+                value={formData.phone}
+                onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                error={!!errors.phone}
+                disabled={!isSlotAvailable}
+              />
               {errors.phone && (
                 <div className="flex items-center gap-1.5 mt-2 text-red-600">
                   <AlertCircle size={14} />

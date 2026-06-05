@@ -9,6 +9,7 @@ import {
   Server, RefreshCw, Activity, ChevronRight, Lock, Database
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
+import { apiFetch } from "@/lib/api";
 
 type Overview = {
   profile: {
@@ -70,12 +71,11 @@ export default function SettingsPage() {
   const [signOutSuccess, setSignOutSuccess] = useState(false);
 
   const fetchOverview = useCallback(async () => {
-    const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api";
     if (!token) return;
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`${apiUrl}/admin/profile/overview`, {
+      const res = await apiFetch("/admin/profile/overview", {
         cache: "no-store",
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -93,12 +93,11 @@ export default function SettingsPage() {
   useEffect(() => { void fetchOverview(); }, [fetchOverview]);
 
   const handleNameSave = async () => {
-    const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api";
     if (!token) return;
     setSavingName(true);
     setNameSuccess(false);
     try {
-      const res = await fetch(`${apiUrl}/admin/profile`, {
+      const res = await apiFetch("/admin/profile", {
         method: "PATCH",
         cache: "no-store",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
@@ -118,7 +117,6 @@ export default function SettingsPage() {
 
   const handlePasswordChange = async (e: React.FormEvent) => {
     e.preventDefault();
-    const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api";
     if (!token) return;
     setPwError(null);
     setPwSuccess(false);
@@ -128,7 +126,7 @@ export default function SettingsPage() {
     }
     setSavingPw(true);
     try {
-      const res = await fetch(`${apiUrl}/admin/profile/password`, {
+      const res = await apiFetch("/admin/profile/password", {
         method: "POST",
         cache: "no-store",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
@@ -152,12 +150,11 @@ export default function SettingsPage() {
   };
 
   const handleSignOutOthers = async () => {
-    const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api";
     if (!token) return;
     setSigningOut(true);
     setSignOutSuccess(false);
     try {
-      const res = await fetch(`${apiUrl}/admin/profile/sign-out-others`, {
+      const res = await apiFetch("/admin/profile/sign-out-others", {
         method: "POST",
         cache: "no-store",
         headers: { Authorization: `Bearer ${token}` },
@@ -400,7 +397,7 @@ export default function SettingsPage() {
         <OpsCard
           href="/dashboard/network"
           icon={MapPin}
-          title="Fleet Map"
+          title="Facilities"
           description="Spatial view of every approved shop and active queue."
         />
       </div>

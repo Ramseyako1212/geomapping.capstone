@@ -14,7 +14,7 @@
 | API | `roleMiddleware`, ownership helpers, Zod validation on key routes |
 | Network | CORS allowlist, Helmet headers, 100kb JSON body limit, global + login rate limits |
 | Rate limit | `packages/backend/src/middleware/rateLimit.ts` → applied on `/api/*` in `index.ts` |
-| Photo uploads | 25 MB max per file on mobile + owner-web (Supabase `documents` bucket) |
+| Photo uploads | 25 MB max; clients upload via API (`/owners/upload-document`, `/auth/upload-profile-photo`); backend uses service role into private `documents` bucket |
 | Database | RLS denies `anon` on sensitive tables; public read only for map layers/shops |
 | Clients | Session cookies for owner-web middleware, secure token storage on mobile (release) |
 | Ops | Audit logs for failed logins; redacted request logging |
@@ -63,12 +63,21 @@ Tune in `.env`: `RATE_LIMIT_MAX_REQUESTS`, `RATE_LIMIT_WINDOW_MS`.
 
 ## Photo uploads (25 MB)
 
-Photos go **directly to Supabase Storage** (not through Express). Size is checked in:
+Clients **never upload directly to Supabase Storage**. They POST base64 images to the API with their JWT; the backend uploads with the **service role** into the private `documents` bucket.
+
+| Client | Endpoint | Helper |
+|--------|----------|--------|
+| Mobile / PWA (owner docs) | `POST /api/owners/upload-document` | [`document_upload_service.dart`](apps/mobile-app/lib/services/document_upload_service.dart) |
+| Mobile / PWA (profile photo) | `POST /api/auth/upload-profile-photo` | same |
+| Owner-web shop setup | `POST /api/owners/upload-document` | [`document-upload.ts`](apps/owner-web/src/lib/document-upload.ts) |
+| Admin infrastructure | `POST /api/admin/infrastructure/upload` | service role in Express |
+
+Size is enforced in clients and again on the API (`MAX_PHOTO_UPLOAD_BYTES`):
 
 - [`apps/mobile-app/lib/config/upload_limits.dart`](apps/mobile-app/lib/config/upload_limits.dart)
 - [`apps/owner-web/src/lib/upload-limits.ts`](apps/owner-web/src/lib/upload-limits.ts)
 
-Also set Supabase Dashboard → Storage → `documents` bucket → **max file size 25 MB** (or higher) to match.
+Also set Supabase Dashboard → Storage → `documents` bucket → **private** and **max file size 25 MB** (or higher) to match.
 
 ## Known limitations
 

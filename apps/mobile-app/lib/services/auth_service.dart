@@ -812,12 +812,12 @@ class AuthService {
   Future<Map<String, dynamic>> updateLocation(double lat, double lng) async {
     final token = await getAuthToken();
     if (token == null) return {'status': 'error', 'message': 'No token'};
-    
+
     try {
       final response = await http.patch(
         Uri.parse(BackendConfig.getApiUrl(path: '/profile/location')),
         headers: {
-          'Content-Type': 'application/json',
+          ...BackendConfig.jsonApiHeaders,
           'Authorization': 'Bearer $token',
         },
         body: jsonEncode({'latitude': lat, 'longitude': lng}),
@@ -825,6 +825,25 @@ class AuthService {
       return {'status': response.statusCode == 200 ? 'success' : 'error'};
     } catch (e) {
       return {'status': 'error', 'message': e.toString()};
+    }
+  }
+
+  /// Removes saved coordinates when GPS is off or the customer leaves the queue.
+  Future<void> clearCustomerLocation() async {
+    final token = await getAuthToken();
+    if (token == null) return;
+
+    try {
+      await http.patch(
+        Uri.parse(BackendConfig.getApiUrl(path: '/profile/location')),
+        headers: {
+          ...BackendConfig.jsonApiHeaders,
+          'Authorization': 'Bearer $token',
+        },
+        body: jsonEncode({'latitude': null, 'longitude': null}),
+      );
+    } catch (e) {
+      print('[Auth] clearCustomerLocation failed: $e');
     }
   }
 }

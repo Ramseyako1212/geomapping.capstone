@@ -29,15 +29,20 @@ No changes needed for developer workflows.
 
 ```bash
 flutter pub get
-flutter build web --release \
-  --dart-define=API_BASE_URL=https://your-public-api.example.com/api
+# Default: uses ngrok from lib/config/backend_config.dart (useNgrok = true).
+# From repo root, keep the tunnel running: npm run dev:api
+flutter build web --release
+# Or from root: npm run build:mobile-web
 ```
 
 Output goes to `build/web/`. Upload that folder to any HTTPS static host
-(see "Hosting" below).
+(see "Hosting" below), or let the backend serve it (`SERVE_PWA` + `PWA_DIR`).
 
-`flutter run -d chrome --dart-define=API_BASE_URL=...` works for local
-development against a live backend.
+**Do not** pass placeholder `API_BASE_URL=https://your-api-url/api`. When
+`useNgrok` is true, mobile + web always call `https://matcher-overbook-untwist.ngrok-free.dev/api`
+(override tunnel host with `--dart-define=NGROK_URL=https://your-subdomain.ngrok-free.dev`).
+
+`flutter run -d chrome` works for local dev as long as `npm run dev:api` is running.
 
 ---
 

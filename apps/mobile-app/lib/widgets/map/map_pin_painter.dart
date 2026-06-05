@@ -4,8 +4,13 @@ import 'package:flutter/material.dart';
 class MapPinPainter extends CustomPainter {
   final Color color;
   final bool showHole;
+  final bool showShadow;
 
-  const MapPinPainter({required this.color, this.showHole = true});
+  const MapPinPainter({
+    required this.color,
+    this.showHole = true,
+    this.showShadow = false,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -27,12 +32,14 @@ class MapPinPainter extends CustomPainter {
     path.cubicTo(w * 0.98, bulbCenterY + bulbR * 0.3, w * 0.98, h * 0.58, cx, h - 1);
     path.close();
 
-    canvas.drawShadow(
-      path,
-      Colors.black.withValues(alpha: 0.35),
-      5,
-      true,
-    );
+    if (showShadow) {
+      canvas.drawShadow(
+        path,
+        Colors.black.withValues(alpha: 0.35),
+        5,
+        true,
+      );
+    }
     canvas.drawPath(path, Paint()..color = color..style = PaintingStyle.fill);
 
     if (showHole) {
@@ -47,5 +54,7 @@ class MapPinPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant MapPinPainter oldDelegate) =>
-      oldDelegate.color != color || oldDelegate.showHole != showHole;
+      oldDelegate.color != color ||
+      oldDelegate.showHole != showHole ||
+      oldDelegate.showShadow != showShadow;
 }

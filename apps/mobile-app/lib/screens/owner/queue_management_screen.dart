@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../services/owner_dashboard_service.dart';
+import '../../utils/phone_util.dart';
+import '../../widgets/philippine_phone_field.dart';
 import 'customer_location_map_screen.dart';
 
 class QueueManagementScreen extends StatefulWidget {
@@ -433,11 +435,12 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                 const SizedBox(height: 20),
                 TextField(controller: nameCtrl, decoration: _inputDecor('Customer Name *')),
                 const SizedBox(height: 12),
-                TextField(
-                  controller: contactCtrl, 
-                  decoration: _inputDecor('Contact Number (9XXXXXXXXX)', isPhone: true), 
-                  keyboardType: TextInputType.phone,
-                  style: const TextStyle(fontSize: 16, letterSpacing: 1.2),
+                PhilippinePhoneField(
+                  controller: contactCtrl,
+                  label: 'Contact Number (9XXXXXXXXX)',
+                  dense: true,
+                  decoration: _inputDecor('Contact Number (9XXXXXXXXX)', isPhone: true),
+                  validator: (v) => validatePhilippinePhone(v, required: false),
                 ),
                 const SizedBox(height: 12),
                 ButtonTheme(
@@ -487,20 +490,9 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                       }
 
                       final contactRaw = contactCtrl.text.trim();
-                      // Only prepend +63 when the owner actually typed digits.
-                      // walk_ins.customer_contact regex is ^\+639\d{9}$, so an
-                      // empty or non-matching value must be sent as null.
-                      String? formattedContact;
-                      if (contactRaw.isNotEmpty) {
-                        final digitsOnly = contactRaw.replaceAll(RegExp(r'[^0-9]'), '');
-                        // Accept both "9XXXXXXXXX" (10 digits) and "09XXXXXXXXX" (11 digits).
-                        final national = digitsOnly.startsWith('0')
-                            ? digitsOnly.substring(1)
-                            : digitsOnly;
-                        if (RegExp(r'^9\d{9}$').hasMatch(national)) {
-                          formattedContact = '+63$national';
-                        }
-                      }
+                      final formattedContact = contactRaw.isNotEmpty
+                          ? normalizePhilippinePhone(contactRaw)
+                          : null;
 
                       final payload = <String, dynamic>{
                         'customer_name': nameCtrl.text.trim(),
@@ -666,10 +658,10 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
       ..sort((a, b) {
         // Sort by scheduled appointment time; walk-ins fall back to joined_at
         String? rawA = a['appointments']?['scheduled_datetime']?.toString()
-            ?? a['walk_ins']?['created_at']?.toString()
+            ?? a['walk_ins']?['entry_datetime']?.toString()
             ?? a['joined_at']?.toString();
         String? rawB = b['appointments']?['scheduled_datetime']?.toString()
-            ?? b['walk_ins']?['created_at']?.toString()
+            ?? b['walk_ins']?['entry_datetime']?.toString()
             ?? b['joined_at']?.toString();
         final tA = DateTime.tryParse(rawA ?? '')?.millisecondsSinceEpoch ?? 0;
         final tB = DateTime.tryParse(rawB ?? '')?.millisecondsSinceEpoch ?? 0;
@@ -962,7 +954,10 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
     } else if (!isWalkin && entry['appointments'] != null) {
       final profile = entry['appointments']['customer_profile'];
       name = profile != null ? profile['full_name'] ?? 'Appointment' : 'Appointment';
-      phone = profile != null ? profile['phone'] ?? 'No Contact' : 'No Contact';
+      final rawContact = profile?['contact_number']?.toString().trim();
+      phone = (rawContact != null && rawContact.isNotEmpty)
+          ? nationalFromStored(rawContact)
+          : 'No Contact';
       final svc = entry['appointments']['services'];
       if (svc != null) serviceInfo = '${svc['service_name']}';
       vehicleInfo = 'Appointment • ${entry['appointments']['plate_number'] ?? 'No Plate'}';
@@ -1181,7 +1176,10 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                       // they start service. Opens the live shop+customer map
                       // (CustomerLocationMapScreen) which subscribes to the
                       // customer's broadcast channel for real-time updates.
-                      if (!isWalkin && (status == 'waiting' || status == 'called')) ...[
+                      if (!isWalkin &&
+                          (status == 'waiting' ||
+                              status == 'called' ||
+                              status == 'in_service')) ...[
                         const SizedBox(height: 12),
                         SizedBox(
                           width: double.infinity,
@@ -1197,7 +1195,7 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                                 ),
                               );
                             },
-                            icon: const Icon(LucideIcons.navigation, size: 16, color: Color(0xFF3B82F6)),
+                            icon: const Icon(LucideIcons.locate, size: 16, color: Color(0xFF3B82F6)),
                             label: const Text(
                               'TRACK LIVE LOCATION',
                               style: TextStyle(

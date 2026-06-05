@@ -129,8 +129,10 @@ function getClientIp(req: Request): string {
  */
 export function rateLimitLogin(req: Request, res: Response, next: NextFunction) {
   const ip = getClientIp(req);
-  const maxAttempts = 5;
-  const windowMs = 15 * 60 * 1000; // 15 minutes
+  const isProd = process.env.NODE_ENV === 'production';
+  // Looser limits in dev so defense rehearsals are not blocked after a few typos.
+  const maxAttempts = isProd ? 5 : 30;
+  const windowMs = isProd ? 15 * 60 * 1000 : 5 * 60 * 1000;
 
   if (loginLimiter.isRateLimited(ip, maxAttempts, windowMs)) {
     const resetTime = loginLimiter.getResetTime(ip);
@@ -162,6 +164,11 @@ export function rateLimitLogin(req: Request, res: Response, next: NextFunction) 
  * Configure with RATE_LIMIT_MAX_REQUESTS and RATE_LIMIT_WINDOW_MS in .env.
  */
 export function rateLimitApi(req: Request, res: Response, next: NextFunction) {
+  // Session validation on every admin page load — do not count toward the global cap.
+  if (req.method === 'GET' && (req.path === '/api/auth/me' || req.path.endsWith('/auth/me'))) {
+    return next();
+  }
+
   const ip = getClientIp(req);
   const { maxRequests, windowMs } = getRateLimitConfig();
 

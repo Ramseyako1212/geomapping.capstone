@@ -86,8 +86,16 @@ class _ConnectionTestScreenState extends State<ConnectionTestScreen> {
             ),
           ),
           const SizedBox(height: 8),
+          Text(
+            kIsWeb
+                ? 'Web app (browser + Add to Home Screen) uses the same ngrok API — '
+                    'works on any network, no LAN IP.'
+                : 'No PC IP needed. Phone and web use the public tunnel below.',
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Colors.white70, fontSize: 12),
+          ),
+          const SizedBox(height: 6),
           const Text(
-            'No PC IP needed. Your phone uses the public tunnel below. '
             'On your computer run: npm run dev:api',
             textAlign: TextAlign.center,
             style: TextStyle(color: Colors.white70, fontSize: 12),

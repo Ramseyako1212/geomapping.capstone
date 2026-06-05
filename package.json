@@ -9,6 +9,7 @@
     "dev:backend": "cd packages/backend && npm run dev",
     "dev:ngrok": "ngrok http 3001 --domain=matcher-overbook-untwist.ngrok-free.dev",
     "dev:api": "concurrently -n backend,ngrok -c blue,magenta \"npm run dev:backend\" \"npm run dev:ngrok\"",
+    "build:mobile-web": "cd apps/mobile-app && flutter build web --release",
     "dev": "concurrently \"npm run dev:backend\" \"npm run dev:admin\" \"npm run dev:owner\"",
     "build:admin": "cd apps/admin-web && npm run build",
     "build:owner": "cd apps/owner-web && npm run build",

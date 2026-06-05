@@ -11,7 +11,24 @@ export interface AuditLogEntry {
   severity: 'info' | 'warning' | 'critical';
 }
 
+/** In-memory debounce for noisy security logs (per API process). */
+const securityLogDebounce = new Map<string, number>();
+const ROLE_DENIED_DEBOUNCE_MS = 30_000;
+
 export class AuditService {
+  private static shouldSkipDebouncedSecurityLog(key: string, windowMs: number): boolean {
+    const now = Date.now();
+    const last = securityLogDebounce.get(key);
+    if (last != null && now - last < windowMs) return true;
+    securityLogDebounce.set(key, now);
+    if (securityLogDebounce.size > 500) {
+      for (const [k, t] of securityLogDebounce) {
+        if (now - t > windowMs) securityLogDebounce.delete(k);
+      }
+    }
+    return false;
+  }
+
   /**
    * Records a professional audit log entry into the database.
    * This is used for system-wide activity monitoring.
@@ -52,15 +69,32 @@ export class AuditService {
   }
 
   /**
-   * Helper for Critical Security Events
+   * Helper for security / access events. Pass actorRole when the actor is a real user
+   * (e.g. role mismatch); omit for true system events (rate limits).
    */
-  static async logSecurityEvent(userId: string, action: string, details: any, severity: 'warning' | 'critical') {
+  static async logSecurityEvent(
+    userId: string,
+    action: string,
+    details: any,
+    severity: 'warning' | 'critical',
+    actorRole: AuditLogEntry['actor_role'] = 'system',
+  ) {
+    if (action === 'ROLE_ACCESS_DENIED') {
+      const path = String(details?.path ?? details?.route ?? '');
+      const required = Array.isArray(details?.required) ? details.required.join(',') : '';
+      const actual = String(details?.actual ?? '');
+      const debounceKey = `${userId}|${path}|${required}|${actual}`;
+      if (this.shouldSkipDebouncedSecurityLog(debounceKey, ROLE_DENIED_DEBOUNCE_MS)) {
+        return;
+      }
+    }
+
     return this.log({
       action_type: action,
       actor_id: userId,
-      actor_role: 'system',
+      actor_role: actorRole,
       details,
-      severity
+      severity,
     });
   }
 }

@@ -3,8 +3,10 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useStaff } from '@/app/contexts/StaffContext';
-import { User, Mail, Phone, Briefcase, Clock, ArrowLeft, CheckCircle, AlertCircle } from 'lucide-react';
+import { User, Mail, Briefcase, Clock, ArrowLeft, CheckCircle, AlertCircle } from 'lucide-react';
 import { toast } from 'sonner';
+import { PhoneInput } from '@/app/components/ui/phone-input';
+import { isValidPhilippinePhone, normalizePhilippinePhone } from '@/lib/phone';
 
 const roles = ['Wash Specialist', 'Detailing Expert', 'Quality Inspector', 'Team Lead', 'Manager'];
 
@@ -40,8 +42,8 @@ export default function AddStaffPage() {
 
     if (!formData.phone.trim()) {
       newErrors.phone = 'Phone number is required';
-    } else if (!/^\d{3}-?\d{3}-?\d{4}$/.test(formData.phone)) {
-      newErrors.phone = 'Format: 555-123-4567';
+    } else if (!isValidPhilippinePhone(formData.phone)) {
+      newErrors.phone = 'Enter a 10-digit mobile number (9XXXXXXXXX)';
     }
 
     setErrors(newErrors);
@@ -56,8 +58,11 @@ export default function AddStaffPage() {
     // Simulate API call
     await new Promise(resolve => setTimeout(resolve, 1000));
 
+    const normalizedPhone = normalizePhilippinePhone(formData.phone) ?? formData.phone;
+
     addStaff({
       ...formData,
+      phone: normalizedPhone,
       avatar: formData.name.split(' ').map(n => n[0]).join('').toUpperCase(),
       is_active: true,
       productivity_score: 0,
@@ -143,18 +148,11 @@ export default function AddStaffPage() {
               <label className="block text-sm font-semibold text-gray-700 mb-2">
                 Phone Number <span className="text-red-500">*</span>
               </label>
-              <div className="relative">
-                <Phone size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                <input
-                  type="tel"
-                  value={formData.phone}
-                  onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                  placeholder="555-123-4567"
-                  className={`w-full pl-10 pr-4 py-3 border-2 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 ${
-                    errors.phone ? 'border-red-300' : 'border-gray-200'
-                  }`}
-                />
-              </div>
+              <PhoneInput
+                value={formData.phone}
+                onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                error={!!errors.phone}
+              />
               {errors.phone && (
                 <div className="flex items-center gap-1.5 mt-2 text-red-600">
                   <AlertCircle size={14} />
