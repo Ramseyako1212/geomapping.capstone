@@ -358,10 +358,6 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
             )),
 
 
-          // ── Loyalty Redemption (off by default) ─────────────────────
-          // Only shown when the customer has at least 10 pts (the minimum
-          // useful redemption — 10 pts = 1% off). The decision is yours;
-          // the owner sees a read-only summary at Service Complete.
           if (_selectedService != null && _maxRedeemable >= 10) ...[
             const SizedBox(height: 24),
             _buildLoyaltyCard(),

@@ -26,10 +26,7 @@ class DocumentUploadService {
     final response = await http
         .post(
           Uri.parse(BackendConfig.getApiUrl(path: path)),
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer $token',
-          },
+          headers: BackendConfig.authHeaders(token),
           body: jsonEncode({
             'image_data': base64Encode(bytes),
             'content_type': contentType,
@@ -86,10 +83,22 @@ class DocumentUploadService {
 }
 
 String contentTypeForFileName(String name, {String? mimeType}) {
-  if (mimeType != null && mimeType.isNotEmpty) return mimeType;
+  if (mimeType != null && mimeType.isNotEmpty) {
+    final normalized = mimeType.split(';').first.trim().toLowerCase();
+    if (normalized == 'image/jpg') return 'image/jpeg';
+    if (normalized.startsWith('image/')) return normalized;
+  }
   final lower = name.toLowerCase();
   if (lower.endsWith('.png')) return 'image/png';
   if (lower.endsWith('.webp')) return 'image/webp';
   if (lower.endsWith('.gif')) return 'image/gif';
   return 'image/jpeg';
+}
+
+/// Validates MIME before profile/gallery upload (backend allows jpeg, png, webp, gif).
+String normalizeUploadContentType(String name, {String? mimeType}) {
+  final type = contentTypeForFileName(name, mimeType: mimeType);
+  const allowed = {'image/jpeg', 'image/png', 'image/webp', 'image/gif'};
+  if (allowed.contains(type)) return type;
+  throw Exception('Please choose a JPG, PNG, WebP, or GIF photo.');
 }

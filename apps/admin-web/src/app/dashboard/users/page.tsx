@@ -115,12 +115,11 @@ const formatDate = (iso: string | null | undefined, withTime = false) => {
   }
 };
 
-const maskGovId = (val: string | null | undefined) => {
-  if (!val) return "—";
-  if (val.length <= 4) return val;
-  return `•••• ${val.slice(-4)}`;
+const ownerPersonalIdType = (detail: UserDetail) => {
+  const fromRegistration = detail.pending_shops?.find((p) => p.personal_id_type)?.personal_id_type
+    ?? detail.pending_shops?.[0]?.personal_id_type;
+  return fromRegistration || detail.profile?.government_id_type || "—";
 };
-
 
 type ConfirmAction =
   | { type: "suspend"; user: PlatformUser }
@@ -138,8 +137,6 @@ export default function PlatformUsersPage() {
   const [detail, setDetail] = useState<UserDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
-  const [revealedIdFor, setRevealedIdFor] = useState<string | null>(null);
-
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
   const [actionLoading, setActionLoading] = useState(false);
@@ -191,7 +188,6 @@ export default function PlatformUsersPage() {
     setDetail(null);
     setDetailError(null);
     setDetailLoading(true);
-    setRevealedIdFor(null);
     try {
       const response = await apiFetch(`/admin/users/${user.user_id}`, {
         headers: { 'Authorization': `Bearer ${token}` }
@@ -214,7 +210,6 @@ export default function PlatformUsersPage() {
     setSelectedUser(null);
     setDetail(null);
     setDetailError(null);
-    setRevealedIdFor(null);
   };
 
   const refreshDetail = async (userId: string) => {
@@ -582,26 +577,8 @@ export default function PlatformUsersPage() {
                               {detail.profile?.registration_status || 'unknown'}
                             </span>
                           } />
-                        <DetailRow icon={FileBadge} label="Government ID Type"
-                          value={detail.profile?.government_id_type || '—'} />
-                        <DetailRow icon={Hash} label="Government ID #"
-                          value={
-                            <span className="flex items-center gap-2">
-                              <span className="font-mono text-xs">
-                                {revealedIdFor === detail.user.user_id
-                                  ? (detail.profile?.government_id_number || '—')
-                                  : maskGovId(detail.profile?.government_id_number)}
-                              </span>
-                              {detail.profile?.government_id_number && (
-                                <button
-                                  onClick={() => setRevealedIdFor(prev => prev === detail.user.user_id ? null : detail.user.user_id)}
-                                  className="text-[9px] font-black tracking-widest uppercase text-teal-400 hover:text-teal-300"
-                                >
-                                  {revealedIdFor === detail.user.user_id ? 'Hide' : 'Reveal'}
-                                </button>
-                              )}
-                            </span>
-                          } />
+                        <DetailRow icon={FileBadge} label="Personal ID Type"
+                          value={ownerPersonalIdType(detail)} />
                         <DetailRow icon={Calendar} label="Registered"
                           value={formatDate(detail.profile?.date_registered)} />
                       </DetailSection>
@@ -1082,6 +1059,7 @@ function PendingShopRow({ pending }: { pending: PendingShopDetail }) {
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-[10px]">
         <ShopMetaPill icon={Phone} label="Contact" value={pending.contact_number || '—'} />
+        <ShopMetaPill icon={FileBadge} label="Personal ID" value={pending.personal_id_type || '—'} />
         <ShopMetaPill icon={Calendar} label="Submitted" value={formatDate(pending.submission_date, true)} />
         <ShopMetaPill icon={Hash} label="Capacity" value={pending.queue_capacity ?? '—'} />
         <ShopMetaPill

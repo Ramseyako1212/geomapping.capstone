@@ -260,11 +260,26 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome>
   }
 
   Future<void> _loadUserName() async {
-    final name = await AuthService().getUserName();
+    // Prefer owner_profile.full_name (e.g. "Arman Uy") over Google/local cache
+    // (e.g. "Ramz Insoma") so the header matches Owner Information in shop profile.
+    String name = 'Owner';
+    final profileResult = await _dashboardService.getShopProfile();
+    if (profileResult['status'] == 'success') {
+      final data = profileResult['data'] as Map<String, dynamic>;
+      final owner = (data['owner'] ?? {}) as Map<String, dynamic>;
+      final profileName = owner['full_name']?.toString().trim() ?? '';
+      if (profileName.isNotEmpty) {
+        name = profileName;
+      }
+    }
+    if (name == 'Owner') {
+      final fallback = await AuthService().getUserName();
+      if (fallback.trim().isNotEmpty && fallback != 'Guest User') {
+        name = fallback.trim();
+      }
+    }
     if (mounted) {
-      setState(() {
-        _userName = name;
-      });
+      setState(() => _userName = name);
     }
   }
 
@@ -591,7 +606,9 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome>
                                 7,
                                 (i) => FlSpot(i.toDouble(), weeklyActivity[i]),
                               ),
-                              isCurved: true,
+                              // Straight segments — curved splines dip below 0 when
+                              // the week is flat then spikes (e.g. 0,0,0,0,0,0,3).
+                              isCurved: false,
                               color: const Color(0xFF0D9488),
                               barWidth: 3,
                               dotData: FlDotData(show: weeklyMax <= 6),

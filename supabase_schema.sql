@@ -343,6 +343,21 @@ CREATE TABLE rewards (
 );
 CREATE INDEX idx_rewards_customer_id ON rewards(customer_id);
 
+-- 17b. Customer_Shop_Rewards (Per-shop loyalty wallets)
+-- Points earned at a carwash can only be redeemed at that same carwash.
+CREATE TABLE customer_shop_rewards (
+    shop_reward_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    customer_id UUID NOT NULL REFERENCES customer_profile(customer_id) ON DELETE CASCADE,
+    shop_id UUID NOT NULL REFERENCES shop_profiles(shop_id) ON DELETE CASCADE,
+    current_balance INTEGER NOT NULL DEFAULT 0,
+    total_points_earned INTEGER NOT NULL DEFAULT 0,
+    total_points_redeemed INTEGER NOT NULL DEFAULT 0,
+    last_updated TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    UNIQUE (customer_id, shop_id)
+);
+CREATE INDEX idx_customer_shop_rewards_customer ON customer_shop_rewards(customer_id);
+CREATE INDEX idx_customer_shop_rewards_shop ON customer_shop_rewards(shop_id);
+
 -- 18. Point_Transactions (Reward transaction history)
 CREATE TABLE point_transactions (
     transaction_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),

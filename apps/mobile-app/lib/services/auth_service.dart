@@ -197,15 +197,20 @@ class AuthService {
     try {
       final response = await http.put(
         Uri.parse(BackendConfig.getApiUrl(path: '/auth/profile')),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
+        headers: BackendConfig.authHeaders(token),
         body: jsonEncode(data),
-      ).timeout(const Duration(seconds: 15));
+      ).timeout(const Duration(seconds: 30));
 
       if (response.statusCode == 200) {
-        final resData = jsonDecode(response.body) as Map<String, dynamic>;
+        final body = response.body.trim();
+        if (body.isEmpty || body.startsWith('<')) {
+          return {
+            'status': 'error',
+            'message':
+                'Server returned an invalid response. Check ngrok is running (npm run dev:api).',
+          };
+        }
+        final resData = jsonDecode(body) as Map<String, dynamic>;
         if (data.containsKey('full_name')) {
           await _saveUserName(data['full_name'] as String);
         }

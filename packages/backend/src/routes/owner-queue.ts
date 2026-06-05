@@ -4,7 +4,7 @@ import { authMiddleware, roleMiddleware } from '../middleware/auth';
 import { updateEmployeeProductivity } from './owner-staff';
 import { createNotification } from './notifications';
 import { normalizePhilippinePhone } from '../utils/phone';
-
+import { applyGlobalServiceRewards, capRedeemAmount } from '../utils/global-rewards';
 
 const router = Router();
 
@@ -753,6 +753,12 @@ router.patch(
         updates.left_queue_at = new Date().toISOString();
       }
 
+      // Persist primary washer on the same queue row update (avoids a race where
+      // "Service Complete" runs before a separate employee_id write is visible).
+      if (queue_status === 'in_service' && effEmployeeForInService) {
+        updates.employee_id = effEmployeeForInService;
+      }
+
       // Persist on-site team when marking On Site, or clear when undoing to waiting.
       if (queue_status === 'called' && Object.prototype.hasOwnProperty.call(req.body, 'assigned_staff_ids')) {
         const v = await validateAssignedStaffIds(shop_id, assigned_staff_ids);
@@ -876,11 +882,6 @@ router.patch(
 
 
       if (queue_status === 'in_service' && effEmployeeForInService) {
-        // Save primary employee on queue for service_records / productivity
-        await supabase
-          .from('queue')
-          .update({ employee_id: effEmployeeForInService })
-          .eq('queue_id', queue_id);
         // Mark primary employee as busy with this task
         await supabase
           .from('employees')
@@ -890,6 +891,17 @@ router.patch(
 
       // If served, create a service record and grant reward points
       if (queue_status === 'served') {
+        // Re-read queue row so employee_id / assigned_staff_ids reflect this request.
+        const { data: freshEntry } = await supabase
+          .from('queue')
+          .select('employee_id, assigned_staff_ids')
+          .eq('queue_id', queue_id)
+          .maybeSingle();
+        if (freshEntry) {
+          (entry as any).employee_id = freshEntry.employee_id ?? (entry as any).employee_id;
+          (entry as any).assigned_staff_ids =
+            freshEntry.assigned_staff_ids ?? (entry as any).assigned_staff_ids;
+        }
         // ── Resolve service_id, customer_id, and customer-locked redemption ──
         let resolvedServiceId: string | null = null;
         let resolvedCustomerId: string | null = null;
@@ -952,13 +964,8 @@ router.patch(
               .select('current_balance')
               .eq('customer_id', resolvedCustomerId)
               .maybeSingle();
-            
             const balance = Number(rewards?.current_balance) || 0;
-            
-            // Limit redemption to balance and max 100 points (10%)
-            const finalPointsToRedeem = Math.min(balance, pointsRedeemed, 100);
-            
-            // 10 points = 1% -> discountPercent = points / 10
+            const finalPointsToRedeem = capRedeemAmount(pointsRedeemed, balance);
             const discountPercent = finalPointsToRedeem / 10.0;
             discountAmount = originalPrice * (discountPercent / 100.0);
             pointsRedeemed = finalPointsToRedeem;
@@ -1014,66 +1021,15 @@ router.patch(
           serviceRecordId = svcRecord?.service_record_id ?? null;
         }
 
-        // ── Manage Reward Points Balance ──────────────────────────────────
-        if (resolvedCustomerId) {
-          const { data: existingRewards } = await supabase
-            .from('rewards')
-            .select('reward_id, current_balance, total_points_earned, total_points_redeemed')
-            .eq('customer_id', resolvedCustomerId)
-            .maybeSingle();
-
-          let rewardId: string;
-
-          if (existingRewards) {
-            rewardId = existingRewards.reward_id;
-            await supabase
-              .from('rewards')
-              .update({
-                current_balance: Math.max(0, (existingRewards.current_balance ?? 0) - pointsRedeemed + pointsAmount),
-                total_points_earned: (existingRewards.total_points_earned ?? 0) + pointsAmount,
-                total_points_redeemed: (existingRewards.total_points_redeemed ?? 0) + pointsRedeemed,
-                last_updated: new Date().toISOString(),
-              })
-              .eq('reward_id', rewardId);
-          } else {
-            const { data: newRewards } = await supabase
-              .from('rewards')
-              .insert({
-                customer_id: resolvedCustomerId,
-                total_points_earned: pointsAmount,
-                total_points_redeemed: pointsRedeemed,
-                current_balance: Math.max(0, pointsAmount - pointsRedeemed),
-              })
-              .select('reward_id')
-              .single();
-            rewardId = newRewards!.reward_id;
-          }
-
-          // Record Earning Transaction
-          if (pointsAmount > 0) {
-            await supabase.from('point_transactions').insert({
-              reward_id: rewardId,
-              customer_id: resolvedCustomerId,
-              shop_id,
-              service_record_id: serviceRecordId,
-              transaction_type: 'earned',
-              point_amount: pointsAmount,
-              notes: `Points earned for completed service`,
-            });
-          }
-
-          // Record Redemption Transaction
-          if (pointsRedeemed > 0) {
-            await supabase.from('point_transactions').insert({
-              reward_id: rewardId,
-              customer_id: resolvedCustomerId,
-              shop_id,
-              service_record_id: serviceRecordId,
-              transaction_type: 'redeemed',
-              point_amount: pointsRedeemed,
-              notes: `Points redeemed as discount`,
-            });
-          }
+        // ── Manage Reward Points Balance (global wallet) ──────────────────
+        if (resolvedCustomerId && (pointsAmount > 0 || pointsRedeemed > 0)) {
+          await applyGlobalServiceRewards({
+            customer_id: resolvedCustomerId,
+            shop_id,
+            pointsToGrant: pointsAmount,
+            pointsRedeemed,
+            service_record_id: serviceRecordId,
+          });
           console.log(`✅ Processed rewards for customer ${resolvedCustomerId}: +${pointsAmount}, -${pointsRedeemed}`);
         }
 
@@ -1111,22 +1067,20 @@ router.patch(
             const shopNameL = shopRow?.shop_name || 'the shop';
 
             const balance = rewards?.current_balance || 0;
+            let completeBody = `Your vehicle is ready for pickup at ${shopNameL}.`;
+            if (pointsAmount > 0) {
+              completeBody += ` You earned ${pointsAmount} point${pointsAmount === 1 ? '' : 's'}.`;
+            }
+            if (balance > 0) {
+              completeBody += ` Your points balance is now ${balance} pts.`;
+            }
 
             await createNotification(
               profile.user_id,
               'Service complete',
-              `Your vehicle is ready for pickup at ${shopNameL}. Loyalty stamp balance: ${balance}/10.`,
+              completeBody,
               'queue'
             );
-
-            if (balance >= 10) {
-              await createNotification(
-                profile.user_id,
-                'Loyalty milestone reached',
-                "You've reached 10 stamps. Your next Basic Wash is complimentary.",
-                'queue'
-              );
-            }
           }
         } else if (queue_status === 'abandoned') {
            // Notify if it was an appointment

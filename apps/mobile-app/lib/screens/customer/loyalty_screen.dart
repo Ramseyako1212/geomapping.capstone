@@ -78,12 +78,6 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
   int get _totalEarned => ((_rewards['total_points_earned'] ?? 0) as num).toInt();
   int get _totalRedeemed => ((_rewards['total_points_redeemed'] ?? 0) as num).toInt();
 
-  // Next tier threshold (every 500 pts = a tier milestone)
-  int get _nextTier {
-    if (_balance == 0) return 500;
-    return ((_balance ~/ 500) + 1) * 500;
-  }
-
   String _fmtDate(String? raw) {
     if (raw == null) return '';
     final d = DateTime.tryParse(raw);
@@ -117,7 +111,6 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.all(24.0),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      // ── Balance Card ──────────────────────────────────
                       _buildBalanceCard(),
                       const SizedBox(height: 32),
 
@@ -188,7 +181,7 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
     final steps = [
       (LucideIcons.car, 'Book & complete a car wash', 'You earn 1 point per completed service.'),
       (LucideIcons.layers, 'Accumulate points', '10 points = 1% discount. Max 10% off (100 pts).'),
-      (LucideIcons.tag, 'Discount applied at the shop', 'The staff sees your balance and applies a loyalty discount when completing your service. No action needed from you!'),
+      (LucideIcons.tag, 'Discount applied at the shop', 'Use your points at any participating carwash when you book. Some shops may not offer discounts if the owner opted out.'),
     ];
     return Container(
       padding: const EdgeInsets.all(20),
@@ -315,7 +308,7 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
           const SizedBox(width: 8),
           const Expanded(
             child: Text(
-              'Every 10 points = 1% discount. Redeem up to 100 points for a 10% discount on any service!',
+              'Every 10 points = 1% discount. Redeem up to 100 points for a 10% discount at participating carwashes!',
               style: TextStyle(fontSize: 12, color: Color(0xFF475569), fontWeight: FontWeight.w500),
             ),
           ),

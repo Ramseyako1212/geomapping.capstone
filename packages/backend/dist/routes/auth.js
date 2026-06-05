@@ -1,10 +1,45 @@
 "use strict";
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
 var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-const express_1 = require("express");
+const express_1 = __importStar(require("express"));
+const crypto_1 = require("crypto");
 const supabase_1 = __importDefault(require("../config/supabase"));
+const env_1 = require("../config/env");
 const auth_1 = require("../utils/auth");
 const auth_2 = require("../middleware/auth");
 const rateLimit_1 = require("../middleware/rateLimit");
@@ -15,7 +50,9 @@ const validation_1 = require("../middleware/validation");
 const schemas_1 = require("../validators/schemas");
 const audit_1 = require("../services/audit");
 const phone_1 = require("../utils/phone");
+const image_storage_1 = require("../utils/image-storage");
 const router = (0, express_1.Router)();
+const profilePhotoUploadParser = express_1.default.json({ limit: '28mb' });
 const clientIp = (req) => (req.headers['x-forwarded-for']?.toString().split(',')[0] || req.socket.remoteAddress || '').trim() || undefined;
 // Initialize Google OAuth Client (Android / server default)
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID?.trim() || '';
@@ -1362,6 +1399,36 @@ router.post('/logout', (req, res) => {
         success: true,
         message: 'Logged out successfully. Please clear token on client side.',
     });
+});
+/**
+ * POST /api/auth/upload-profile-photo
+ * Profile photo upload via service role (PWA/mobile — no direct anon storage).
+ */
+router.post('/upload-profile-photo', auth_2.authMiddleware, profilePhotoUploadParser, (0, validation_1.validateRequest)(schemas_1.ProfilePhotoUploadSchema), async (req, res) => {
+    try {
+        const user_id = req.user?.user_id;
+        if (!user_id) {
+            return res.status(401).json({ error: 'Unauthorized' });
+        }
+        const { image_data, content_type } = req.body;
+        const buffer = (0, image_storage_1.parseBase64Image)(image_data);
+        if (buffer.length > env_1.MAX_PHOTO_UPLOAD_BYTES) {
+            return res.status(400).json({
+                error: `Image exceeds maximum size (${env_1.MAX_PHOTO_UPLOAD_BYTES / (1024 * 1024)} MB)`,
+            });
+        }
+        const ext = (0, image_storage_1.extensionForMime)(content_type);
+        const objectPath = `profiles/${user_id}/${(0, crypto_1.randomUUID)()}.${ext}`;
+        const publicUrl = await (0, image_storage_1.uploadToDocumentsBucket)(objectPath, buffer, content_type);
+        res.json({
+            success: true,
+            photo_url: publicUrl,
+        });
+    }
+    catch (error) {
+        console.error('Profile photo upload error:', error);
+        res.status(500).json({ error: error.message || 'Failed to upload profile photo' });
+    }
 });
 /**
  * PUT /api/auth/profile

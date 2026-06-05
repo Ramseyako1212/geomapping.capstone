@@ -54,6 +54,24 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
 
   static const _dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
+  bool get _loyaltyEnabled {
+    final v = _shop['grants_reward_points'];
+    return v == true || v == 1;
+  }
+
+  Widget _loyaltyPointsLabel(Map<String, dynamic> service) {
+    if (!_loyaltyEnabled) {
+      return const Text(
+        'Loyalty off',
+        style: TextStyle(fontSize: 11, color: Color(0xFFEF4444), fontWeight: FontWeight.bold),
+      );
+    }
+    return Text(
+      '${service['reward_points'] ?? 10} pts',
+      style: const TextStyle(fontSize: 11, color: Color(0xFF0D9488), fontWeight: FontWeight.bold),
+    );
+  }
+
   void _showEditProfileDialog() {
     final nameCtrl = TextEditingController(text: _shop['shop_name'] ?? '');
     final descCtrl = TextEditingController(text: _shop['shop_description'] ?? '');
@@ -482,6 +500,45 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
                       label: const Text('Add', style: TextStyle(color: Color(0xFF0D9488))),
                     ),
                   ]),
+                  const SizedBox(height: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: _loyaltyEnabled
+                          ? const Color(0xFF0D9488).withOpacity(0.08)
+                          : const Color(0xFFFEE2E2),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: _loyaltyEnabled
+                            ? const Color(0xFF0D9488).withOpacity(0.25)
+                            : const Color(0xFFFECACA),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          LucideIcons.award,
+                          size: 14,
+                          color: _loyaltyEnabled
+                              ? const Color(0xFF0D9488)
+                              : const Color(0xFFEF4444),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          _loyaltyEnabled
+                              ? 'Loyalty ON — customers earn points per service'
+                              : 'Loyalty OFF — no points earned (enable in Settings)',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: _loyaltyEnabled
+                                ? const Color(0xFF0F766E)
+                                : const Color(0xFFEF4444),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                   const SizedBox(height: 8),
 
                   if (_services.where((s) => s['is_active'] == true || s['is_active'] == 1).isEmpty)
@@ -523,7 +580,7 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
                                 Text('~${s['estimated_duration_minutes']} min', style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8))),
                               if (s['estimated_duration_minutes'] != null)
                                 const Text(' • ', style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8))),
-                              Text('${s['reward_points'] ?? 10} pts', style: const TextStyle(fontSize: 11, color: Color(0xFF0D9488), fontWeight: FontWeight.bold)),
+                              _loyaltyPointsLabel(s),
                             ]),
                           ])),
                           Text('₱${s['price'] ?? 0}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0D9488))),

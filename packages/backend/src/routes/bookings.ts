@@ -7,6 +7,12 @@ import { createNotification } from './notifications';
 import { getAvailableSlots } from '../utils/booking-discovery';
 import { AuditService } from '../services/audit';
 import { appointmentHasFeedback, buildLegacyFeedbackClaims } from '../utils/feedback-linkage';
+import {
+  applyGlobalServiceRewards,
+  capRedeemAmount,
+  debitGlobalPoints,
+  refundGlobalPoints,
+} from '../utils/global-rewards';
 
 const router = Router();
 
@@ -55,11 +61,19 @@ async function resolveStaffForBooking(
     .select('employee_id, full_name, position')
     .in('employee_id', Array.from(ids));
 
-  return (employees ?? []).map((e: any) => ({
-    employee_id: e.employee_id,
-    full_name: e.full_name,
-    position: e.position ?? null,
-  }));
+  const byId = new Map(
+    (employees ?? []).map((e: any) => [e.employee_id as string, e]),
+  );
+
+  // Preserve assignment order (primary first, then on-site team).
+  return Array.from(ids)
+    .map((id) => byId.get(id))
+    .filter(Boolean)
+    .map((e: any) => ({
+      employee_id: e.employee_id,
+      full_name: e.full_name,
+      position: e.position ?? null,
+    }));
 }
 
 /** Attach service_records receipt fields to a history row (appointment or walk-in). */
@@ -215,41 +229,16 @@ async function refundPoints(appointment_id: string): Promise<void> {
       return;
     }
 
-    // 2. Only refund if points were spent
-    if (appt.payment_method === 'points' && (appt.points_spent ?? 0) > 0) {
+    // 2. Only refund if points were spent (pay-with-points path)
+    if (appt.payment_method === 'points' && (appt.points_spent ?? 0) > 0 && appt.shop_id) {
       console.log(`[Refund] Processing ${appt.points_spent} points refund for appt ${appointment_id}`);
-      
-      // 3. Get reward record
-      const { data: rewards } = await supabase
-        .from('rewards')
-        .select('reward_id, current_balance')
-        .eq('customer_id', appt.customer_id)
-        .maybeSingle();
-
-      if (rewards) {
-        // 4. Update balance
-        const { error: updateErr } = await supabase
-          .from('rewards')
-          .update({
-            current_balance: (rewards.current_balance ?? 0) + appt.points_spent!,
-            last_updated: new Date().toISOString()
-          })
-          .eq('reward_id', rewards.reward_id);
-
-        if (updateErr) throw updateErr;
-
-        // 5. Record transaction
-        await supabase.from('point_transactions').insert({
-          reward_id: rewards.reward_id,
-          customer_id: appt.customer_id,
-          shop_id: appt.shop_id,
-          transaction_type: 'adjusted',
-          point_amount: appt.points_spent!,
-          notes: `Refund for cancelled appointment ${appointment_id}`
-        });
-        
-        console.log(`[Refund] Successfully refunded ${appt.points_spent} points to customer ${appt.customer_id}`);
-      }
+      await refundGlobalPoints({
+        customer_id: appt.customer_id,
+        shop_id: appt.shop_id,
+        amount: appt.points_spent!,
+        notes: `Refund for cancelled appointment ${appointment_id}`,
+      });
+      console.log(`[Refund] Successfully refunded ${appt.points_spent} points to customer ${appt.customer_id}`);
     }
   } catch (err) {
     console.error('[Refund] Failed to process refund:', err);
@@ -313,6 +302,29 @@ router.post(
             error: 'points_to_redeem must be a non-negative multiple of 10 between 0 and 100',
           });
         }
+      }
+
+      // Validate the shop exists and is active
+      const { data: shop } = await supabase
+        .from('shop_profiles')
+        .select('shop_id, shop_name, queue_capacity, accepts_point_redemption, min_points_for_redemption')
+        .eq('shop_id', shop_id)
+        .maybeSingle();
+
+      if (!shop) {
+        return res.status(404).json({ error: 'Shop not found' });
+      }
+
+      if (pointsToRedeemPartial > 0) {
+        if (shop.accepts_point_redemption === false) {
+          return res.status(400).json({ error: 'This shop does not accept point redemptions' });
+        }
+        const minPts = Number(shop.min_points_for_redemption ?? 0);
+        if (minPts > 0 && pointsToRedeemPartial < minPts) {
+          return res.status(400).json({
+            error: `Minimum redemption at this shop is ${minPts} points`,
+          });
+        }
         const { data: balanceRow } = await supabase
           .from('rewards')
           .select('current_balance')
@@ -324,17 +336,6 @@ router.post(
             error: `Insufficient points. You chose ${pointsToRedeemPartial}, but only have ${currentBalance}.`,
           });
         }
-      }
-
-      // Validate the shop exists and is active
-      const { data: shop } = await supabase
-        .from('shop_profiles')
-        .select('shop_id, shop_name, queue_capacity')
-        .eq('shop_id', shop_id)
-        .maybeSingle();
-
-      if (!shop) {
-        return res.status(404).json({ error: 'Shop not found' });
       }
 
       // Validate service belongs to the shop and is active
@@ -454,7 +455,10 @@ router.post(
           return res.status(400).json({ error: 'This service is too cheap to pay with points' });
         }
 
-        // Check customer balance
+        if (shop.accepts_point_redemption === false) {
+          return res.status(400).json({ error: 'This shop does not accept point redemptions' });
+        }
+
         const { data: rewards, error: rewardsErr } = await supabase
           .from('rewards')
           .select('reward_id, current_balance, total_points_redeemed')
@@ -462,32 +466,20 @@ router.post(
           .maybeSingle();
 
         if (rewardsErr || !rewards || (rewards.current_balance ?? 0) < pointsToRedeem) {
-          return res.status(400).json({ 
-            error: `Insufficient points. Needed: ${pointsToRedeem}, Have: ${rewards?.current_balance ?? 0}` 
+          return res.status(400).json({
+            error: `Insufficient points. Needed: ${pointsToRedeem}, Have: ${rewards?.current_balance ?? 0}`,
           });
         }
 
-        // Deduct points
-        const { error: deductErr } = await supabase
-          .from('rewards')
-          .update({ 
-            current_balance: rewards.current_balance - pointsToRedeem,
-            total_points_redeemed: (rewards.total_points_redeemed ?? 0) + pointsToRedeem,
-            last_updated: new Date().toISOString()
-          })
-          .eq('reward_id', rewards.reward_id);
-
-        if (deductErr) throw deductErr;
-
-        // Record transaction
-        await supabase.from('point_transactions').insert({
-          reward_id: rewards.reward_id,
+        const ok = await debitGlobalPoints({
           customer_id,
           shop_id,
-          transaction_type: 'redeemed',
-          point_amount: pointsToRedeem,
-          notes: `Paid for ${service.service_name} with points`
+          amount: pointsToRedeem,
+          notes: `Paid for ${service.service_name} with points`,
         });
+        if (!ok) {
+          return res.status(400).json({ error: 'Insufficient points. Please try again.' });
+        }
       }
 
       // Create appointment - Auto-Accept by setting status to 'confirmed'
@@ -1166,7 +1158,7 @@ router.patch(
                 .eq('customer_id', customerId)
                 .maybeSingle();
               const balance = Number(rewards?.current_balance) || 0;
-              const finalRedeem = Math.min(balance, pointsRedeemed, 100);
+              const finalRedeem = capRedeemAmount(pointsRedeemed, balance);
               discountAmount = originalPrice * (finalRedeem / 1000);
               pointsRedeemed = finalRedeem;
             } else {
@@ -1214,7 +1206,7 @@ router.patch(
             }
 
             if (!svcRecordExists && serviceId && actualEmployeeId) {
-              await supabase
+              const { data: svcRow } = await supabase
                 .from('service_records')
                 .insert({
                   queue_id: queueEntry?.queue_id ?? null,
@@ -1231,37 +1223,18 @@ router.patch(
                   points_redeemed: pointsRedeemed,
                   discount_amount: discountAmount,
                   final_amount_paid: finalPaid,
-                });
+                })
+                .select('service_record_id')
+                .single();
 
-              // Sync the customer's reward balance (deduct redeemed, add granted)
               if (customerId && (pointsRedeemed > 0 || pointsGranted > 0)) {
-                const { data: existingRewards } = await supabase
-                  .from('rewards')
-                  .select('reward_id, current_balance, total_points_earned, total_points_redeemed')
-                  .eq('customer_id', customerId)
-                  .maybeSingle();
-
-                if (existingRewards) {
-                  await supabase
-                    .from('rewards')
-                    .update({
-                      current_balance: Math.max(0,
-                        (existingRewards.current_balance ?? 0) - pointsRedeemed + pointsGranted),
-                      total_points_earned: (existingRewards.total_points_earned ?? 0) + pointsGranted,
-                      total_points_redeemed: (existingRewards.total_points_redeemed ?? 0) + pointsRedeemed,
-                      last_updated: new Date().toISOString(),
-                    })
-                    .eq('reward_id', existingRewards.reward_id);
-                } else if (pointsGranted > 0) {
-                  await supabase
-                    .from('rewards')
-                    .insert({
-                      customer_id: customerId,
-                      current_balance: pointsGranted,
-                      total_points_earned: pointsGranted,
-                      total_points_redeemed: 0,
-                    });
-                }
+                await applyGlobalServiceRewards({
+                  customer_id: customerId,
+                  shop_id,
+                  pointsToGrant: pointsGranted,
+                  pointsRedeemed,
+                  service_record_id: svcRow?.service_record_id ?? null,
+                });
               }
             }
 

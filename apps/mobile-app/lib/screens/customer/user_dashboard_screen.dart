@@ -1,12 +1,15 @@
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:image_picker/image_picker.dart';
+import '../../config/upload_limits.dart';
 import '../../services/auth_service.dart';
 import '../../services/rewards_service.dart';
 import '../../services/booking_service.dart';
 import '../../services/document_upload_service.dart';
 import '../../utils/queue_helpers.dart';
+import '../../utils/web_image_picker.dart';
 
 class UserDashboardScreen extends StatefulWidget {
   const UserDashboardScreen({super.key});
@@ -330,12 +333,6 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
           onTap: () => _showAccountDetails(),
         ),
         _PreferenceTile(
-          icon: LucideIcons.mapPin,
-          title: 'Saved Locations',
-          color: const Color(0xFFDDF4E6),
-          onTap: () => _showComingSoon('Saved Locations'),
-        ),
-        _PreferenceTile(
           icon: LucideIcons.bell,
           title: 'Push Notifications',
           color: const Color(0xFFF1E4FF),
@@ -460,22 +457,110 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
     );
   }
 
+  /// Web browsers block file dialogs unless [pickWebImageFile] runs in the same tap turn.
+  void _pickProfilePhotoForEdit({
+    required BuildContext ctx,
+    required void Function(void Function()) setModalState,
+    required bool Function() isPicking,
+    required void Function(bool) onPickingChanged,
+    required void Function(XFile file, Uint8List bytes) onPicked,
+  }) {
+    if (isPicking()) return;
+
+    Future<void> handleWebResult(WebPickedImage? picked) async {
+      onPickingChanged(false);
+      if (!ctx.mounted) return;
+      if (picked == null) return;
+
+      if (!isPhotoWithinLimit(picked.bytes.length)) {
+        ScaffoldMessenger.of(ctx).showSnackBar(
+          SnackBar(
+            content: Text(photoSizeErrorMessage()),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        return;
+      }
+      onPicked(picked.toXFile(), picked.bytes);
+    }
+
+    Future<void> handleResult(XFile? image) async {
+      onPickingChanged(false);
+      if (!ctx.mounted) return;
+      if (image == null) return;
+
+      try {
+        final bytes = await image.readAsBytes();
+        if (!ctx.mounted) return;
+        if (!isPhotoWithinLimit(bytes.length)) {
+          ScaffoldMessenger.of(ctx).showSnackBar(
+            SnackBar(
+              content: Text(photoSizeErrorMessage()),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+          return;
+        }
+        onPicked(image, bytes);
+      } catch (e) {
+        if (!ctx.mounted) return;
+        ScaffoldMessenger.of(ctx).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Could not read photo: ${e.toString().replaceFirst('Exception: ', '')}',
+            ),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    }
+
+    if (kIsWeb) {
+      onPickingChanged(true);
+      pickWebImageWithBytes().then(handleWebResult);
+      return;
+    }
+
+    onPickingChanged(true);
+    ImagePicker()
+        .pickImage(source: ImageSource.gallery, imageQuality: 85)
+        .then(handleResult);
+  }
+
+  void _showProfileSnack(BuildContext ctx, String message, {bool isError = false}) {
+    if (!ctx.mounted) return;
+    ScaffoldMessenger.of(ctx).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: isError ? const Color(0xFFEF4444) : const Color(0xFF0D9488),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 4),
+      ),
+    );
+  }
+
   void _showEditProfileModal() {
     final nameCtrl = TextEditingController(text: _userName);
     XFile? pickedFile;
     Uint8List? pickedBytes; // web-safe preview source
     bool isUploading = false;
+    bool isPickingPhoto = false;
 
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => StatefulBuilder(
+    Widget buildEditor(BuildContext hostCtx, void Function() onClose) {
+      return StatefulBuilder(
         builder: (context, setModalState) => Container(
-          padding: EdgeInsets.only(left: 24, right: 24, top: 24, bottom: MediaQuery.of(ctx).viewInsets.bottom + 24),
-          decoration: const BoxDecoration(
+          padding: EdgeInsets.only(
+            left: 24,
+            right: 24,
+            top: 24,
+            bottom: MediaQuery.of(hostCtx).viewInsets.bottom + 24,
+          ),
+          decoration: BoxDecoration(
             color: Colors.white,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(32)),
+            borderRadius: BorderRadius.vertical(
+              top: const Radius.circular(32),
+              bottom: kIsWeb ? const Radius.circular(32) : Radius.zero,
+            ),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -484,9 +569,23 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
               const Text('Edit Profile', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
               const SizedBox(height: 24),
               
-              // Profile Photo Selector
+              // Profile Photo Selector — tap avatar or camera (PWA needs sync file input on tap).
               Center(
-                child: Stack(
+                child: GestureDetector(
+                  onTap: isPickingPhoto
+                      ? null
+                      : () => _pickProfilePhotoForEdit(
+                            ctx: hostCtx,
+                            setModalState: setModalState,
+                            isPicking: () => isPickingPhoto,
+                            onPickingChanged: (v) =>
+                                setModalState(() => isPickingPhoto = v),
+                            onPicked: (file, bytes) => setModalState(() {
+                              pickedFile = file;
+                              pickedBytes = bytes;
+                            }),
+                          ),
+                  child: Stack(
                   children: [
                     CircleAvatar(
                       radius: 50,
@@ -504,36 +603,37 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                     Positioned(
                       bottom: 0,
                       right: 0,
-                      child: InkWell(
-                        onTap: () async {
-                          final ImagePicker picker = ImagePicker();
-                          final XFile? image = await picker.pickImage(
-                            source: ImageSource.gallery,
-                            // Removed maxWidth, maxHeight, and imageQuality to prevent
-                            // native Android crashes related to ExifInterface desugaring
-                          );
-                          if (image != null) {
-                            // Pre-load bytes so the preview works on Web (no dart:io).
-                            final bytes = await image.readAsBytes();
-                            setModalState(() {
-                              pickedFile = image;
-                              pickedBytes = bytes;
-                            });
-                          }
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: const BoxDecoration(
-                            color: Color(0xFF0D9488),
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Icon(LucideIcons.camera, size: 20, color: Colors.white),
+                      child: Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: const BoxDecoration(
+                          color: Color(0xFF0D9488),
+                          shape: BoxShape.circle,
                         ),
+                        child: isPickingPhoto
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(LucideIcons.camera, size: 20, color: Colors.white),
                       ),
                     ),
                   ],
                 ),
+                ),
               ),
+              if (kIsWeb)
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text(
+                    'Tap the photo to choose from your gallery',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+                  ),
+                ),
               const SizedBox(height: 24),
 
               TextField(
@@ -552,11 +652,10 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                   onPressed: isUploading ? null : () async {
                     final name = nameCtrl.text.trim();
                     if (name.length < 2) {
-                      ScaffoldMessenger.of(ctx).showSnackBar(
-                        const SnackBar(
-                          content: Text('Full name must be at least 2 characters'),
-                          behavior: SnackBarBehavior.floating,
-                        ),
+                      _showProfileSnack(
+                        hostCtx,
+                        'Full name must be at least 2 characters',
+                        isError: true,
                       );
                       return;
                     }
@@ -571,7 +670,7 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                           final bytes = pickedBytes ?? await pickedFile!.readAsBytes();
                           finalPhotoUrl = await _documentUpload.uploadProfilePhoto(
                             bytes: bytes,
-                            contentType: contentTypeForFileName(
+                            contentType: normalizeUploadContentType(
                               pickedFile!.name,
                               mimeType: pickedFile!.mimeType,
                             ),
@@ -590,7 +689,7 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
 
                       final res = await _authService.updateUserProfile(payload);
 
-                      if (!ctx.mounted) return;
+                      if (!hostCtx.mounted) return;
                       if (res['status'] == 'success') {
                         final profile = res['profile'] as Map<String, dynamic>?;
                         setState(() {
@@ -605,43 +704,28 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                             _photoUrl = finalPhotoUrl;
                           }
                         });
-                        Navigator.pop(ctx);
-                        if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                photoWarning != null
-                                    ? 'Name saved. Photo failed: $photoWarning'
-                                    : 'Profile updated!',
-                              ),
-                              backgroundColor: const Color(0xFF0D9488),
-                              behavior: SnackBarBehavior.floating,
-                            ),
-                          );
-                        }
+                        onClose();
+                        _showProfileSnack(
+                          this.context,
+                          photoWarning != null
+                              ? 'Name saved. Photo failed: $photoWarning'
+                              : 'Profile updated!',
+                        );
                       } else {
-                        ScaffoldMessenger.of(ctx).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              res['message']?.toString() ?? 'Could not save profile',
-                            ),
-                            behavior: SnackBarBehavior.floating,
-                          ),
+                        _showProfileSnack(
+                          hostCtx,
+                          res['message']?.toString() ?? 'Could not save profile',
+                          isError: true,
                         );
                       }
                     } catch (e) {
                       debugPrint('Error updating profile: $e');
-                      if (ctx.mounted) {
+                      if (hostCtx.mounted) {
                         final msg = e.toString().replaceFirst('Exception: ', '');
-                        ScaffoldMessenger.of(ctx).showSnackBar(
-                          SnackBar(
-                            content: Text(msg),
-                            behavior: SnackBarBehavior.floating,
-                          ),
-                        );
+                        _showProfileSnack(hostCtx, msg, isError: true);
                       }
                     } finally {
-                      if (ctx.mounted) setModalState(() => isUploading = false);
+                      if (hostCtx.mounted) setModalState(() => isUploading = false);
                     }
                   },
                   style: ElevatedButton.styleFrom(
@@ -656,7 +740,36 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
             ],
           ),
         ),
-      ),
+      );
+    }
+
+    if (kIsWeb) {
+      Navigator.of(context, rootNavigator: true).push(
+        MaterialPageRoute(
+          fullscreenDialog: true,
+          builder: (pageCtx) => Scaffold(
+            backgroundColor: Colors.white,
+            appBar: AppBar(
+              title: const Text('Edit Profile', style: TextStyle(fontWeight: FontWeight.w900)),
+              backgroundColor: Colors.white,
+              foregroundColor: const Color(0xFF0F172A),
+              elevation: 0,
+            ),
+            body: SingleChildScrollView(
+              child: buildEditor(pageCtx, () => Navigator.pop(pageCtx)),
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      useRootNavigator: true,
+      builder: (sheetCtx) => buildEditor(sheetCtx, () => Navigator.pop(sheetCtx)),
     );
   }
 

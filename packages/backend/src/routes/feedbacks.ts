@@ -5,6 +5,10 @@ import { validateRequest } from '../middleware/validation';
 import { SubmitFeedbackSchema } from '../validators/schemas';
 import { AnalysisService, type AnalysisOutput } from '../services/analysis';
 import { getCustomerIdForUser, getOwnerShopIdForUser } from '../utils/ownership';
+import {
+  FEEDBACK_APPOINTMENT_ID_SETUP_HINT,
+  isAppointmentIdColumnMissing,
+} from '../utils/feedback-linkage';
 
 const router = Router();
 
@@ -95,7 +99,7 @@ router.post(
         .eq('appointment_id', appointmentId)
         .maybeSingle();
 
-      if (!existingErr?.message?.includes('appointment_id does not exist') && existingApptReview) {
+      if (!isAppointmentIdColumnMissing(existingErr) && existingApptReview) {
         return res.status(409).json({ error: 'Feedback already submitted for this booking' });
       }
     }
@@ -103,6 +107,7 @@ router.post(
     // 1. Save feedback
     let feedbackData: any;
     let fbErr: any;
+    let appointmentIdUnsupported = false;
 
     const feedbackPayload = {
       customer_id,
@@ -112,32 +117,32 @@ router.post(
       ...(appointmentId ? { appointment_id: appointmentId } : {}),
     };
 
-    if (finalServiceRecordId) {
-      // Upsert by service_record_id to prevent duplicate reviews for the same service
-      const result = await supabase
-        .from('feedbacks')
-        .upsert(
-          {
-            ...feedbackPayload,
-            service_record_id: finalServiceRecordId,
-          },
-          { onConflict: 'service_record_id' },
-        )
-        .select()
-        .single();
-      feedbackData = result.data;
-      fbErr = result.error;
-    } else {
-      // No service record yet — insert directly (service_record_id is nullable)
-      let result = await supabase.from('feedbacks').insert(feedbackPayload).select().single();
-      if (result.error?.message?.includes('appointment_id does not exist') && appointmentId) {
-        const withoutAppt = { ...feedbackPayload };
-        delete (withoutAppt as { appointment_id?: string }).appointment_id;
-        result = await supabase.from('feedbacks').insert(withoutAppt).select().single();
+    const saveFeedback = async (payload: Record<string, unknown>) => {
+      if (finalServiceRecordId) {
+        return supabase
+          .from('feedbacks')
+          .upsert(
+            {
+              ...payload,
+              service_record_id: finalServiceRecordId,
+            },
+            { onConflict: 'service_record_id' },
+          )
+          .select()
+          .single();
       }
-      feedbackData = result.data;
-      fbErr = result.error;
+      return supabase.from('feedbacks').insert(payload).select().single();
+    };
+
+    let result = await saveFeedback(feedbackPayload);
+    if (isAppointmentIdColumnMissing(result.error) && appointmentId) {
+      appointmentIdUnsupported = true;
+      const withoutAppt = { ...feedbackPayload };
+      delete (withoutAppt as { appointment_id?: string }).appointment_id;
+      result = await saveFeedback(withoutAppt);
     }
+    feedbackData = result.data;
+    fbErr = result.error;
 
     const feedback = feedbackData;
 
@@ -180,9 +185,12 @@ router.post(
       console.error('Analysis runtime error:', e);
     }
 
-    return res.status(201).json({ 
-      status: 'success', 
-      data: { ...feedback, analysis } 
+    return res.status(201).json({
+      status: 'success',
+      data: { ...feedback, analysis },
+      ...(appointmentIdUnsupported
+        ? { setup_hint: FEEDBACK_APPOINTMENT_ID_SETUP_HINT }
+        : {}),
     });
   } catch (error: any) {
     console.error('Submit feedback error:', error);
@@ -468,13 +476,19 @@ router.get('/insights', authMiddleware, roleMiddleware(['owner']), async (req: R
       (feedbackRows ?? []).map((r: any) => r.customer_id as string).filter(Boolean)
     );
 
-    const latestFeedbacks = (feedbackRows ?? []).map((r: any) => ({
-      feedback_id: r.feedback_id,
-      customer_name: customerNameFromRow(r, nameByCustomerId),
-      emoji_rating: r.emoji_rating,
-      review_text: r.review_text,
-      submitted_at: r.submitted_at,
-    }));
+    const latestFeedbacks = (feedbackRows ?? []).map((r: any) => {
+      const ar = Array.isArray(r.analysis_results)
+        ? r.analysis_results[0]
+        : r.analysis_results;
+      return {
+        feedback_id: r.feedback_id,
+        customer_name: customerNameFromRow(r, nameByCustomerId),
+        emoji_rating: r.emoji_rating,
+        review_text: r.review_text,
+        submitted_at: r.submitted_at,
+        sentiment_category: ar?.sentiment_category ?? null,
+      };
+    });
 
     const categoryComments = buildCategoryComments(feedbackRows ?? [], nameByCustomerId);
 
@@ -496,19 +510,42 @@ router.get('/insights', authMiddleware, roleMiddleware(['owner']), async (req: R
       };
     });
 
-    // Aggregate sentiment and themes
+    const complaintReviewCounts: Record<string, number> = {};
+    const complimentReviewCounts: Record<string, number> = {};
+    for (const row of analyzedFeedbacks) {
+      for (const [theme, count] of Object.entries(row.complaint_themes ?? {})) {
+        if ((count as number) > 0) {
+          complaintReviewCounts[theme] = (complaintReviewCounts[theme] || 0) + 1;
+        }
+      }
+      for (const [theme, count] of Object.entries(row.compliment_themes ?? {})) {
+        if ((count as number) > 0) {
+          complimentReviewCounts[theme] = (complimentReviewCounts[theme] || 0) + 1;
+        }
+      }
+    }
+
+    // Aggregate sentiment from linked reviews (matches Latest Reviews list)
     const sentimentCounts: Record<string, number> = {
       very_positive: 0, positive: 0, neutral: 0, negative: 0, very_negative: 0
     };
+    let analyzedFeedbackCount = 0;
+    for (const row of feedbackRows ?? []) {
+      const ar = Array.isArray(row.analysis_results)
+        ? row.analysis_results[0]
+        : row.analysis_results;
+      const category = ar?.sentiment_category as string | undefined;
+      if (category && Object.prototype.hasOwnProperty.call(sentimentCounts, category)) {
+        sentimentCounts[category]++;
+        analyzedFeedbackCount++;
+      }
+    }
+
     const themeCounts: Record<string, number> = {};
     const complaintThemes: Record<string, number> = {};
     const complimentThemes: Record<string, number> = {};
 
     results.forEach(r => {
-      if (r.sentiment_category && sentimentCounts.hasOwnProperty(r.sentiment_category)) {
-        sentimentCounts[r.sentiment_category]++;
-      }
-      
       // Overall Themes
       if (r.detected_themes) {
         Object.entries(r.detected_themes).forEach(([theme, count]) => {
@@ -554,10 +591,12 @@ router.get('/insights', authMiddleware, roleMiddleware(['owner']), async (req: R
       theme_summary: themeCounts,
       complaint_themes: complaintThemes,
       compliment_themes: complimentThemes,
+      complaint_review_counts: complaintReviewCounts,
+      compliment_review_counts: complimentReviewCounts,
       latest_reviews: latestFeedbacks,
       category_comments: categoryComments,
       analyzed_feedbacks: analyzedFeedbacks,
-      total_analyzed: results.length,
+      total_analyzed: analyzedFeedbackCount || results.length,
       total_feedbacks: (allFeedbacks || []).length,
     });
 

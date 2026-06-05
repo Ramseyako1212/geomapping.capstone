@@ -102,17 +102,22 @@ app.use((0, cors_1.default)({
     },
     credentials: true,
 }));
-/** Large photo uploads use route-level parser (28mb) on admin infrastructure upload. */
-const isInfrastructurePhotoUpload = (req) => req.method === 'POST' && req.path === '/api/admin/infrastructure/upload-photo';
+/** Large base64 photo uploads use route-level parsers (28mb) — skip the global 100kb limit. */
+const LARGE_JSON_UPLOAD_PATHS = new Set([
+    '/api/admin/infrastructure/upload-photo',
+    '/api/owners/upload-document',
+    '/api/auth/upload-profile-photo',
+]);
+const isLargeJsonUpload = (req) => req.method === 'POST' && LARGE_JSON_UPLOAD_PATHS.has(req.path);
 const jsonDefault = express_1.default.json({ limit: '100kb' });
 const urlencodedDefault = express_1.default.urlencoded({ extended: true, limit: '100kb' });
 app.use((req, res, next) => {
-    if (isInfrastructurePhotoUpload(req))
+    if (isLargeJsonUpload(req))
         return next();
     return jsonDefault(req, res, next);
 });
 app.use((req, res, next) => {
-    if (isInfrastructurePhotoUpload(req))
+    if (isLargeJsonUpload(req))
         return next();
     return urlencodedDefault(req, res, next);
 });

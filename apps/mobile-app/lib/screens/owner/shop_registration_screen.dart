@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
@@ -33,6 +35,11 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
   XFile? _idFrontFile;
   XFile? _idBackFile;
   XFile? _shopPhotoFile;
+
+  Uint8List? _businessPermitBytes;
+  Uint8List? _idFrontBytes;
+  Uint8List? _idBackBytes;
+  Uint8List? _shopPhotoBytes;
   
   String? _idType; // Changed to nullable to show hint
   final List<String> _idTypes = [
@@ -90,60 +97,100 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
     super.dispose();
   }
 
-  Future<void> _pickImage(String type) async {
-    if (_isPickerActive) return;
-    
-    setState(() {
-      _isPickerActive = true;
-    });
+  void _assignPickedFile(String type, XFile file, Uint8List bytes) {
+    switch (type) {
+      case 'permit':
+        _businessPermitFile = file;
+        _businessPermitBytes = bytes;
+        break;
+      case 'idFront':
+        _idFrontFile = file;
+        _idFrontBytes = bytes;
+        break;
+      case 'idBack':
+        _idBackFile = file;
+        _idBackBytes = bytes;
+        break;
+      case 'shopPhoto':
+        _shopPhotoFile = file;
+        _shopPhotoBytes = bytes;
+        break;
+    }
+    _errorMessage = null;
+  }
 
+  Future<void> _handlePickedImage(String type, XFile? image, {Uint8List? bytes}) async {
     try {
-      // CRITICAL: Stop location services before opening picker to prevent background crashes
-      // Image picker forces app to background which can cause Geolocator/NSD listener issues
-      debugPrint('Stopping background services before image picker...');
-      
-      // Small delay to allow UI to update
-      await Future.delayed(const Duration(milliseconds: 100));
-      
-      XFile? image;
-      if (kIsWeb) {
-        image = await pickWebImageFile();
-      }
-      image ??= await _picker.pickImage(
-        source: ImageSource.gallery,
-        imageQuality: 85,
-      );
-      
-      if (image != null && mounted) {
-        setState(() {
-          if (type == 'permit') _businessPermitFile = image;
-          if (type == 'idFront') _idFrontFile = image;
-          if (type == 'idBack') _idBackFile = image;
-          if (type == 'shopPhoto') _shopPhotoFile = image;
-          _errorMessage = null;
-        });
+      if (image != null && bytes != null && mounted) {
+        setState(() => _assignPickedFile(type, image, bytes));
       }
     } catch (e) {
       if (!mounted) return;
       final msg = e.toString().contains('already_active')
           ? 'Photo picker is still open. Close it and try again.'
           : 'Failed to pick image: $e';
-      setState(() {
-        _errorMessage = msg;
-      });
+      setState(() => _errorMessage = msg);
     } finally {
-      // Give the platform a moment to breathe before allowing another pick
-      await Future.delayed(const Duration(milliseconds: 500));
-      if (mounted) {
-        setState(() {
-          _isPickerActive = false;
-        });
-      }
+      await Future.delayed(const Duration(milliseconds: 200));
+      if (mounted) setState(() => _isPickerActive = false);
     }
   }
 
-  Future<String> _uploadImageViaApi(XFile file, String folder) async {
-    final fileBytes = await file.readAsBytes();
+  void _pickImage(String type) {
+    if (_isPickerActive) return;
+    _isPickerActive = true;
+
+    // Web: call picker synchronously from tap — no setState/await before click().
+    if (kIsWeb) {
+      pickWebImageWithBytes().then((picked) {
+        if (!mounted) return;
+        if (picked == null) {
+          setState(() => _isPickerActive = false);
+          return;
+        }
+        _handlePickedImage(type, picked.toXFile(), bytes: picked.bytes);
+      });
+      return;
+    }
+
+    setState(() => _isPickerActive = true);
+
+    () async {
+      try {
+        debugPrint('Stopping background services before image picker...');
+        await Future.delayed(const Duration(milliseconds: 100));
+
+        final image = await _picker.pickImage(
+          source: ImageSource.gallery,
+          imageQuality: 85,
+        );
+        if (image == null) {
+          if (mounted) setState(() => _isPickerActive = false);
+          return;
+        }
+        final bytes = await image.readAsBytes();
+        final safe = XFile.fromData(
+          bytes,
+          name: image.name,
+          mimeType: image.mimeType ?? contentTypeForFileName(image.name),
+        );
+        await _handlePickedImage(type, safe, bytes: bytes);
+      } catch (e) {
+        if (!mounted) return;
+        setState(() {
+          _errorMessage = 'Failed to pick image: $e';
+          _isPickerActive = false;
+        });
+      }
+    }();
+  }
+
+  Future<String> _uploadImageViaApi(
+    XFile file,
+    String folder, {
+    Uint8List? cachedBytes,
+  }) async {
+    final fileBytes = cachedBytes ?? await file.readAsBytes();
     return _documentUpload.uploadOwnerDocument(
       bytes: fileBytes,
       contentType: contentTypeForFileName(file.name, mimeType: file.mimeType),
@@ -216,12 +263,28 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
 
     try {
       // 1. Upload files through API (service role) — required for PWA/web
-      final permitUrl = await _uploadImageViaApi(_businessPermitFile!, 'business_permits');
-      final idFrontUrl = await _uploadImageViaApi(_idFrontFile!, 'personal_ids');
-      final idBackUrl = await _uploadImageViaApi(_idBackFile!, 'personal_ids');
+      final permitUrl = await _uploadImageViaApi(
+        _businessPermitFile!,
+        'business_permits',
+        cachedBytes: _businessPermitBytes,
+      );
+      final idFrontUrl = await _uploadImageViaApi(
+        _idFrontFile!,
+        'personal_ids',
+        cachedBytes: _idFrontBytes,
+      );
+      final idBackUrl = await _uploadImageViaApi(
+        _idBackFile!,
+        'personal_ids',
+        cachedBytes: _idBackBytes,
+      );
       String? shopPhotoUrl;
       if (_shopPhotoFile != null) {
-        shopPhotoUrl = await _uploadImageViaApi(_shopPhotoFile!, 'shop_photos');
+        shopPhotoUrl = await _uploadImageViaApi(
+          _shopPhotoFile!,
+          'shop_photos',
+          cachedBytes: _shopPhotoBytes,
+        );
       }
 
       // 2. Submit form

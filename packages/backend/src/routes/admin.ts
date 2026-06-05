@@ -609,7 +609,10 @@ router.post('/approvals/:pendingId/approve', authMiddleware, roleMiddleware(['ad
 
     await supabase
       .from('owner_profile')
-      .update({ registration_status: 'approved' })
+      .update({
+        registration_status: 'approved',
+        government_id_type: pendingRegistration.personal_id_type || null,
+      })
       .eq('owner_id', pendingRegistration.owner_id);
 
     await AuditService.logAdminAction(adminId, 'SHOP_APPROVED', shopProfile.shop_id, {
@@ -1625,6 +1628,15 @@ router.get('/users/:id', authMiddleware, roleMiddleware(['admin']), async (req: 
         }
 
         detail.pending_shops = pendingRows;
+
+        if (detail.profile && pendingRows.length > 0) {
+          const idType =
+            pendingRows.find((r: { personal_id_type?: string | null }) => r.personal_id_type)
+              ?.personal_id_type ?? pendingRows[0]?.personal_id_type;
+          if (idType && !detail.profile.government_id_type) {
+            detail.profile = { ...detail.profile, government_id_type: idType };
+          }
+        }
 
         const approvalByBusinessId = new Map<string, string>();
         const businessIds = (approvedRes.data || []).map(b => {

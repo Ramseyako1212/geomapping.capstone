@@ -266,6 +266,19 @@ di sulit,Payment
 kwenta,Payment
 gcash,Payment
 cash,Payment
+change,Payment
+my change,Payment
+no change,Payment
+short change,Payment
+give change,Payment
+exact change,Payment
+refund,Payment
+money,Payment
+peso,Payment
+pesos,Payment
+overcharge,Payment
+charged,Payment
+billing,Payment
 receipt,Payment
 resibo,Payment
 barato,Payment

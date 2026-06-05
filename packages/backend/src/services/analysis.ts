@@ -73,6 +73,19 @@ function emojiRatingToPrior(emojiRating: string | null | undefined): number | nu
   return prior === undefined ? null : prior;
 }
 
+/** English / local payment complaints that may not hit descriptive_lexicon.csv yet. */
+function inferPaymentComplaint(text: string): boolean {
+  const lower = text.toLowerCase();
+  return (
+    /\b(change|refund|overcharg|receipt|gcash|cash|peso|pesos|money|bayad|presyo|sukli|singil|billing)\b/.test(
+      lower,
+    ) ||
+    /\b(no change|short change|my change|give change|exact change|wrong amount|didn't give)\b/.test(
+      lower,
+    )
+  );
+}
+
 function applyEmojiBlend(
   textScore: number,
   emojiPrior: number,
@@ -214,11 +227,11 @@ export class AnalysisService {
 
     // Map descriptive themes (e.g. "staff") to complaint/compliment buckets using overall review tone.
     // Previously only sentiment-lexicon hits counted, so "staff" alone never reached Staff Behavior.
-    for (const [theme, count] of Object.entries(detectedThemes)) {
+    for (const theme of Object.keys(detectedThemes)) {
       if (tone === 'complaint') {
-        complaintThemes[theme] = (complaintThemes[theme] || 0) + count;
+        complaintThemes[theme] = 1;
       } else if (tone === 'compliment') {
-        complimentThemes[theme] = (complimentThemes[theme] || 0) + count;
+        complimentThemes[theme] = 1;
       }
     }
 
@@ -234,6 +247,20 @@ export class AnalysisService {
       if (tone === 'compliment' || tone === 'neutral') {
         complimentThemes['Other'] = (complimentThemes['Other'] || 0) + 1;
       }
+    }
+
+    if (tone === 'complaint' && inferPaymentComplaint(text) && !complaintThemes['Payment']) {
+      complaintThemes['Payment'] = 1;
+      detectedThemes['Payment'] = 1;
+    }
+
+    // Written complaints with no lexicon hit still belong in Booking & Experience.
+    if (
+      tone === 'complaint' &&
+      Object.keys(complaintThemes).length === 0 &&
+      text.trim().length > 0
+    ) {
+      complaintThemes['Customer Experience'] = 1;
     }
 
     return {
@@ -295,12 +322,20 @@ export class AnalysisService {
     vaderCompound: number,
     emojiRating?: string | null
   ): AnalysisOutput['sentiment_category'] {
+    const emoji = emojiRating?.trim();
+
+    // Mixed/neutral emoji: trust the customer unless text is strongly one-sided.
+    if (emoji === 'Neutral') {
+      if (finalScore >= 0.35) return 'very_positive';
+      if (finalScore <= -0.35) return 'very_negative';
+      return 'neutral';
+    }
+
     if (finalScore >= 0.35) return 'very_positive';
     if (finalScore >= 0.05) return 'positive';
     if (finalScore <= -0.35) return 'very_negative';
     if (finalScore <= -0.05) return 'negative';
 
-    const emoji = emojiRating?.trim();
     if (emoji === 'Excellent' || emoji === 'Good') return 'positive';
     if (emoji === 'Very Poor' || emoji === 'Poor') return 'negative';
 

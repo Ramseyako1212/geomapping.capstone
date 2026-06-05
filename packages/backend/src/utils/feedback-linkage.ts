@@ -1,5 +1,17 @@
 import supabase from '../config/supabase';
 
+export const FEEDBACK_APPOINTMENT_ID_SETUP_HINT =
+  'Run packages/backend/sql/add_feedbacks_appointment_id.sql in the Supabase SQL editor, then retry.';
+
+/** PostgREST errors when appointment_id column is missing or schema cache is stale. */
+export function isAppointmentIdColumnMissing(error: unknown): boolean {
+  const msg = ((error as { message?: string })?.message ?? '').toLowerCase();
+  return (
+    msg.includes('appointment_id does not exist') ||
+    (msg.includes('appointment_id') && msg.includes('schema cache'))
+  );
+}
+
 /** True when this appointment already has a linked review. */
 export async function appointmentHasFeedback(
   appointmentId: string,
@@ -11,7 +23,7 @@ export async function appointmentHasFeedback(
     .eq('appointment_id', appointmentId)
     .maybeSingle();
 
-  if (!apptErr?.message?.includes('appointment_id does not exist') && byAppt) {
+  if (!isAppointmentIdColumnMissing(apptErr) && byAppt) {
     return true;
   }
 

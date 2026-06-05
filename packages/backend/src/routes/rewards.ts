@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import supabase from '../config/supabase';
 import { authMiddleware, roleMiddleware } from '../middleware/auth';
+import { debitGlobalPoints } from '../utils/global-rewards';
 
 const router = Router();
 
@@ -180,7 +181,6 @@ router.post(
         });
       }
 
-      // Check customer's current balance
       const { data: rewards } = await supabase
         .from('rewards')
         .select('reward_id, current_balance, total_points_redeemed')
@@ -197,46 +197,22 @@ router.post(
         });
       }
 
-      // Deduct points from balance
-      const newBalance = rewards.current_balance - pointsAmount;
-      const newRedeemed = (rewards.total_points_redeemed ?? 0) + pointsAmount;
-
-      const { error: updateErr, count } = await supabase
-        .from('rewards')
-        .update({
-          current_balance: newBalance,
-          total_points_redeemed: newRedeemed,
-          last_updated: new Date().toISOString(),
-        })
-        .eq('reward_id', rewards.reward_id)
-        .gte('current_balance', pointsAmount); // Safety: double-check balance at the moment of update
-
-      if (updateErr) throw updateErr;
-      if (count === 0) {
+      const ok = await debitGlobalPoints({
+        customer_id,
+        shop_id,
+        amount: pointsAmount,
+        notes: `Redeemed at ${shop.shop_name}`,
+      });
+      if (!ok) {
         return res.status(400).json({ error: 'Balance changed or insufficient points. Please try again.' });
       }
 
-      // Record the redemption transaction
-      const { data: transaction, error: txErr } = await supabase
-        .from('point_transactions')
-        .insert({
-          reward_id: rewards.reward_id,
-          customer_id,
-          shop_id,
-          transaction_type: 'redeemed',
-          point_amount: pointsAmount,
-          notes: `Redeemed at ${shop.shop_name}`,
-        })
-        .select()
-        .single();
-
-      if (txErr) throw txErr;
+      const newBalance = rewards.current_balance - pointsAmount;
 
       res.json({
         success: true,
         message: `Successfully redeemed ${pointsAmount} points at ${shop.shop_name}`,
         new_balance: newBalance,
-        transaction,
       });
     } catch (error: any) {
       console.error('Redeem points error:', error);

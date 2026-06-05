@@ -75,8 +75,25 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
     );
   }
 
+  int _uniqueReviewCountForThemes(List<String> themeKeys, String tone) {
+    final rows = (_insights['analyzed_feedbacks'] as List?) ?? [];
+    final themeField = tone == 'compliments' ? 'compliment_themes' : 'complaint_themes';
+    final ids = <String>{};
+
+    for (final raw in rows) {
+      final row = Map<String, dynamic>.from(raw as Map);
+      final themes = Map<String, dynamic>.from(row[themeField] as Map? ?? {});
+      final matches = themeKeys.any((k) => (themes[k] as num? ?? 0) > 0);
+      if (!matches) continue;
+      final id = row['feedback_id']?.toString() ?? '';
+      if (id.isNotEmpty) ids.add(id);
+    }
+    return ids.length;
+  }
+
   Widget _buildRecommendationCard() {
-    final complaints = _insights['complaint_themes'] as Map? ?? {};
+    final complaints =
+        (_insights['complaint_review_counts'] as Map?) ?? (_insights['complaint_themes'] as Map? ?? {});
     if (complaints.isEmpty) return const SizedBox.shrink();
 
     // Find top complaint category
@@ -291,7 +308,10 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
         children: [
           const Text('Customer Sentiment', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
           const SizedBox(height: 4),
-          Text('Based on $total analyzed reviews', style: const TextStyle(color: Color(0xFF64748B), fontSize: 12)),
+          Text(
+            'AI text analysis of $total reviews (Neutral emoji = mixed feedback)',
+            style: const TextStyle(color: Color(0xFF64748B), fontSize: 12),
+          ),
           const SizedBox(height: 20),
           _buildSentimentBar('Positive', (summary['positive'] ?? 0) + (summary['very_positive'] ?? 0), total, Colors.green),
           _buildSentimentBar('Neutral', summary['neutral'] ?? 0, total, Colors.amber),
@@ -585,16 +605,8 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
   }
 
   Widget _buildCategoryCard(String title, List<String> subCategories, IconData icon, Color color) {
-    final compliments = _insights['compliment_themes'] as Map? ?? {};
-    final complaints = _insights['complaint_themes'] as Map? ?? {};
-
-    int positiveCount = 0;
-    int negativeCount = 0;
-
-    for (var cat in subCategories) {
-      positiveCount += (compliments[cat] ?? 0) as int;
-      negativeCount += (complaints[cat] ?? 0) as int;
-    }
+    final positiveCount = _uniqueReviewCountForThemes(subCategories, 'compliments');
+    final negativeCount = _uniqueReviewCountForThemes(subCategories, 'complaints');
 
     final total = positiveCount + negativeCount;
     final posPercent = total > 0 ? positiveCount / total : 0.0;
@@ -627,7 +639,10 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F172A))),
-                    Text('$total feedback signals', style: const TextStyle(color: Color(0xFF64748B), fontSize: 12)),
+                    Text(
+                      total == 1 ? '1 customer review' : '$total customer reviews',
+                      style: const TextStyle(color: Color(0xFF64748B), fontSize: 12),
+                    ),
                     if (subCategories.isNotEmpty)
                       Padding(
                         padding: const EdgeInsets.only(top: 6),
@@ -695,12 +710,18 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
                   children: [
                     const Icon(LucideIcons.arrowUpRight, size: 14, color: Colors.green),
                     const SizedBox(width: 4),
-                    Text('$positiveCount Compliments', style: const TextStyle(fontSize: 11, color: Colors.green, fontWeight: FontWeight.w600)),
+                    Text(
+                      positiveCount == 1 ? '1 Compliment' : '$positiveCount Compliments',
+                      style: const TextStyle(fontSize: 11, color: Colors.green, fontWeight: FontWeight.w600),
+                    ),
                   ],
                 ),
                 Row(
                   children: [
-                    Text('$negativeCount Complaints', style: const TextStyle(fontSize: 11, color: Color(0xFFEF4444), fontWeight: FontWeight.w600)),
+                    Text(
+                      negativeCount == 1 ? '1 Complaint' : '$negativeCount Complaints',
+                      style: const TextStyle(fontSize: 11, color: Color(0xFFEF4444), fontWeight: FontWeight.w600),
+                    ),
                     const SizedBox(width: 4),
                     const Icon(LucideIcons.arrowDownRight, size: 14, color: Color(0xFFEF4444)),
                   ],
@@ -734,7 +755,7 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
                     },
                     icon: const Icon(LucideIcons.eye, size: 16, color: Color(0xFF10B981)),
                     label: Text(
-                      'View compliments (${praiseComments.isNotEmpty ? praiseComments.length : positiveCount})',
+                      'View compliments ($positiveCount)',
                       style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF10B981)),
                     ),
                     style: OutlinedButton.styleFrom(
@@ -759,7 +780,7 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
                     },
                     icon: const Icon(LucideIcons.eye, size: 16, color: Color(0xFFEF4444)),
                     label: Text(
-                      'View complaints (${issueComments.isNotEmpty ? issueComments.length : negativeCount})',
+                      'View complaints ($negativeCount)',
                       style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFFEF4444)),
                     ),
                     style: OutlinedButton.styleFrom(
@@ -1000,11 +1021,17 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
                               ),
                               const SizedBox(height: 4),
                               Text(
-                                _emojiLabel(rating),
+                                _reviewSentimentLine(
+                                  emojiRating: rating,
+                                  aiCategory: r['sentiment_category']?.toString(),
+                                ),
                                 style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w700,
-                                  color: ratingColor,
+                                  color: _sentimentLineColor(
+                                    emojiRating: rating,
+                                    aiCategory: r['sentiment_category']?.toString(),
+                                  ),
                                 ),
                               ),
                             ],
@@ -1033,6 +1060,38 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
         ],
       ),
     );
+  }
+
+  String _aiSentimentLabel(String? category) {
+    const map = {
+      'very_positive': 'Very positive',
+      'positive': 'Positive',
+      'neutral': 'Mixed / neutral',
+      'negative': 'Negative',
+      'very_negative': 'Very negative',
+    };
+    return map[category?.trim()] ?? '';
+  }
+
+  String _reviewSentimentLine({required String emojiRating, String? aiCategory}) {
+    final emoji = _emojiLabel(emojiRating);
+    final ai = _aiSentimentLabel(aiCategory);
+    if (ai.isEmpty) return emoji;
+    return '$emoji · AI: $ai';
+  }
+
+  Color _sentimentLineColor({required String emojiRating, String? aiCategory}) {
+    final category = aiCategory?.trim();
+    if (category == 'very_positive' || category == 'positive') {
+      return const Color(0xFF10B981);
+    }
+    if (category == 'very_negative' || category == 'negative') {
+      return const Color(0xFFEF4444);
+    }
+    if (category == 'neutral') {
+      return const Color(0xFFF59E0B);
+    }
+    return _ratingColor(emojiRating);
   }
 
   String _formatDate(String? dateStr) {

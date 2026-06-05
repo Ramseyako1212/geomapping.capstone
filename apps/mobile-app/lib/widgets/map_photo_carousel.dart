@@ -8,6 +8,8 @@ class MapPhotoCarousel extends StatefulWidget {
   final IconData placeholderIcon;
   final String swipeHint;
   final String singlePhotoHint;
+  final ValueChanged<int>? onPageChanged;
+  final int initialPage;
 
   const MapPhotoCarousel({
     super.key,
@@ -15,6 +17,8 @@ class MapPhotoCarousel extends StatefulWidget {
     this.placeholderIcon = LucideIcons.image,
     this.swipeHint = 'Swipe or use arrows to browse photos',
     this.singlePhotoHint = 'Photo',
+    this.onPageChanged,
+    this.initialPage = 0,
   });
 
   @override
@@ -22,16 +26,24 @@ class MapPhotoCarousel extends StatefulWidget {
 }
 
 class _MapPhotoCarouselState extends State<MapPhotoCarousel> {
-  final PageController _pageController = PageController();
-  int _currentIndex = 0;
+  late PageController _pageController;
+  late int _currentIndex;
+
+  @override
+  void initState() {
+    super.initState();
+    _currentIndex = widget.initialPage;
+    _pageController = PageController(initialPage: widget.initialPage);
+  }
 
   @override
   void didUpdateWidget(MapPhotoCarousel oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.photoUrls != widget.photoUrls) {
-      _currentIndex = 0;
+    if (oldWidget.photoUrls != widget.photoUrls ||
+        oldWidget.initialPage != widget.initialPage) {
+      _currentIndex = widget.initialPage.clamp(0, widget.photoUrls.length - 1);
       if (_pageController.hasClients) {
-        _pageController.jumpToPage(0);
+        _pageController.jumpToPage(_currentIndex);
       }
     }
   }
@@ -86,7 +98,10 @@ class _MapPhotoCarouselState extends State<MapPhotoCarousel> {
                       PageView.builder(
                         controller: _pageController,
                         itemCount: photos.length,
-                        onPageChanged: (i) => setState(() => _currentIndex = i),
+                        onPageChanged: (i) {
+                          setState(() => _currentIndex = i);
+                          widget.onPageChanged?.call(i);
+                        },
                         itemBuilder: (context, index) {
                           return Image.network(
                             photos[index],

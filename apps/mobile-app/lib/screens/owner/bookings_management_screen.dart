@@ -189,6 +189,29 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
     return '';
   }
 
+  List<Map<String, dynamic>> _assignedStaff(dynamic a) {
+    final raw = a['assigned_staff'];
+    if (raw is! List) return [];
+    return raw
+        .whereType<Map>()
+        .map((m) => Map<String, dynamic>.from(m))
+        .toList();
+  }
+
+  String _assignedStaffLabel(dynamic a) {
+    final staff = _assignedStaff(a);
+    if (staff.isEmpty) return '';
+    return staff
+        .map((s) {
+          final name = s['full_name']?.toString().trim() ?? '';
+          final pos = s['position']?.toString().trim() ?? '';
+          if (name.isEmpty) return 'Staff';
+          if (pos.isEmpty) return name;
+          return '$name ($pos)';
+        })
+        .join(', ');
+  }
+
   String _serviceName(dynamic a) {
     final svc = a['services'];
     if (svc is List && svc.isNotEmpty) return svc[0]['service_name'] ?? 'Service';
@@ -454,6 +477,7 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
     // History rows (completed / cancelled / no_show) get the full receipt block
     // instead of the inline strikethrough; everything else keeps the compact view.
     final showReceipt  = isHistoryRow && finalAmount != null;
+    final staffLabel   = isCompletedRow ? _assignedStaffLabel(appt) : '';
 
     return Container(
       decoration: BoxDecoration(
@@ -578,6 +602,14 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
               const SizedBox(height: 10),
               _infoRow(LucideIcons.messageSquare, notes.toString(),
                   color: const Color(0xFF64748B)),
+            ],
+            if (staffLabel.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              _infoRow(
+                LucideIcons.users,
+                'Staff: $staffLabel',
+                color: const Color(0xFF64748B),
+              ),
             ],
           ]),
         ),
@@ -801,24 +833,26 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
                   ],
                 ),
 
-              // STAFF ASSIGNED — shown when backend resolved the team for
-              // this completed booking. Walk-ins currently don't carry
-              // assigned_staff in the response, so the section is hidden.
-              if (() {
-                final raw = appt['assigned_staff'];
-                return raw is List && raw.isNotEmpty;
-              }())
+              if (_assignedStaff(appt).isNotEmpty)
                 _detailsSection(
                   title: 'STAFF ASSIGNED',
                   icon: LucideIcons.users,
-                  rows: ((appt['assigned_staff'] as List)).map<Widget>((s) {
-                    final name = (s is Map ? s['full_name'] : null)?.toString() ?? 'Staff';
-                    final pos = (s is Map ? s['position'] : null)?.toString();
+                  rows: _assignedStaff(appt).map<Widget>((s) {
+                    final name = s['full_name']?.toString() ?? 'Staff';
+                    final pos = s['position']?.toString();
                     return _detailKv(
                       name,
                       (pos == null || pos.isEmpty) ? 'Team member' : pos,
                     );
                   }).toList(),
+                )
+              else if (['completed', 'done'].contains(status))
+                _detailsSection(
+                  title: 'STAFF ASSIGNED',
+                  icon: LucideIcons.users,
+                  rows: [
+                    _detailKv('Assigned team', 'Not recorded for this booking'),
+                  ],
                 ),
 
               _detailsSection(

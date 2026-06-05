@@ -116,6 +116,11 @@ class BackendConfig {
         if (apiBaseUrl.contains('ngrok')) 'ngrok-skip-browser-warning': 'true',
       };
 
+  static Map<String, String> authHeaders(String token) => {
+        ...jsonApiHeaders,
+        'Authorization': 'Bearer $token',
+      };
+
   static bool isDevelopment = true;
 
   static Future<void> loadConfig() async {

@@ -57,6 +57,7 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
   DateTime? _lastUpdate;
   DateTime? _lastSeenAt;
   LatLng? _lastSeenLocation;
+  DateTime? _lastRealtimeAt;
   RealtimeChannel? _channel;
   Timer? _pollTimer;
   Timer? _routeDebounce;
@@ -68,6 +69,11 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
   bool _isLocationLive(DateTime? updatedAt) {
     if (updatedAt == null) return false;
     return DateTime.now().difference(updatedAt) <= _liveMaxAge;
+  }
+
+  bool _hasFreshRealtime() {
+    if (_lastRealtimeAt == null) return false;
+    return DateTime.now().difference(_lastRealtimeAt!) <= _liveMaxAge;
   }
 
   LatLng get _mapInitialCenter {
@@ -123,6 +129,7 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
     final loc = (res['data'] as Map<String, dynamic>?)?['customer_location']
         as Map<String, dynamic>?;
     if (loc == null) {
+      if (_hasFreshRealtime() && _customerLocation != null) return;
       if (!mounted) return;
       setState(() {
         _customerLocation = null;
@@ -138,6 +145,7 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
 
   void _applyLocationPayload(Map<String, dynamic>? loc, {bool forceLive = false}) {
     if (loc == null) {
+      if (_hasFreshRealtime() && _customerLocation != null) return;
       if (!mounted) return;
       setState(() {
         _customerLocation = null;
@@ -161,7 +169,7 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
       lat,
       lng,
       updatedAt: updatedAt,
-      forceLive: forceLive || serverLive,
+      forceLive: forceLive || serverLive || _hasFreshRealtime(),
     );
   }
 
@@ -182,6 +190,9 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
     bool forceLive = false,
   }) {
     if (!mounted) return;
+    if (forceLive) {
+      _lastRealtimeAt = DateTime.now();
+    }
     final at = updatedAt ?? (forceLive ? DateTime.now() : null);
     final live = forceLive || _isLocationLive(at);
     final wasEmpty = _customerLocation == null;

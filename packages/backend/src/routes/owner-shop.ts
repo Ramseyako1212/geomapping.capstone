@@ -1053,6 +1053,66 @@ router.post(
 );
 
 // ───────────────────────────────────────────────────────────────────────────
+// PUT /api/owner/shop/gallery-photos/:photo_id — replace photo URL (owner swap image)
+// ───────────────────────────────────────────────────────────────────────────
+router.put(
+  '/gallery-photos/:photo_id',
+  authMiddleware,
+  roleMiddleware(['owner']),
+  validateRequest(AddShopGalleryPhotoSchema),
+  async (req: Request, res: Response) => {
+    try {
+      const ctx = await getOwnerShopData(req.user!.user_id);
+      if (!ctx) return res.status(404).json({ error: 'No approved shop found' });
+
+      const shopId = ctx.shop.shop_id;
+      const { photo_id } = req.params;
+      const { photo_url } = req.body;
+
+      const { data, error } = await supabase
+        .from('shop_gallery_photos')
+        .update({ photo_url })
+        .eq('photo_id', photo_id)
+        .eq('shop_id', shopId)
+        .select('photo_id, photo_url, created_at')
+        .maybeSingle();
+
+      if (error) {
+        if (isShopGalleryTableMissing(error)) {
+          return res.status(503).json({
+            error: 'Shop gallery table is missing.',
+            setup_hint: GALLERY_TABLE_SETUP_HINT,
+          });
+        }
+        throw error;
+      }
+
+      if (!data) {
+        return res.status(404).json({ error: 'Gallery photo not found' });
+      }
+
+      await supabase
+        .from('shop_profiles')
+        .update({ updated_at: new Date().toISOString() })
+        .eq('shop_id', shopId);
+
+      const [enriched] = await enrichShopsWithGallery([
+        { shop_id: shopId, shop_photo_url: ctx.shop.shop_photo_url },
+      ]);
+
+      res.json({
+        success: true,
+        photo: data,
+        photo_urls: enriched.photo_urls ?? [],
+      });
+    } catch (error: any) {
+      console.error('Owner update gallery photo error:', error);
+      res.status(500).json({ error: error.message || 'Failed to update gallery photo' });
+    }
+  }
+);
+
+// ───────────────────────────────────────────────────────────────────────────
 // DELETE /api/owner/shop/gallery-photos/:photo_id
 // ───────────────────────────────────────────────────────────────────────────
 router.delete(

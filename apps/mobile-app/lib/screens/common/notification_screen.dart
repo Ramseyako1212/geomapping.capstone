@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import '../../services/notification_alert_helper.dart';
 import '../../services/notification_service.dart';
 
 class NotificationScreen extends StatefulWidget {
@@ -23,17 +24,24 @@ class _NotificationScreenState extends State<NotificationScreen> {
   Future<void> _loadNotifications() async {
     setState(() => _isLoading = true);
     final result = await _service.getNotifications();
-    if (mounted) {
+    if (!mounted) return;
+    if (result['status'] == 'success') {
+      final data = result['data'] as List<dynamic>;
+      final ids = data
+          .map((n) => (n as Map)['notification_id']?.toString() ?? '')
+          .where((id) => id.isNotEmpty);
+      await NotificationAlertHelper.markAsSeen(ids);
       setState(() {
         _isLoading = false;
-        if (result['status'] == 'success') {
-          _notifications = result['data'];
-        }
+        _notifications = data;
       });
+      return;
     }
+    setState(() => _isLoading = false);
   }
 
   Future<void> _markRead(String id) async {
+    await NotificationAlertHelper.markAsSeen([id]);
     final success = await _service.markAsRead(id);
     if (success) {
       _loadNotifications();
@@ -41,6 +49,10 @@ class _NotificationScreenState extends State<NotificationScreen> {
   }
 
   Future<void> _markAllRead() async {
+    final ids = _notifications
+        .map((n) => (n as Map)['notification_id']?.toString() ?? '')
+        .where((id) => id.isNotEmpty);
+    await NotificationAlertHelper.markAsSeen(ids);
     final success = await _service.markAllAsRead();
     if (success) {
       _loadNotifications();

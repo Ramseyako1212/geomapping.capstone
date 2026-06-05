@@ -2,6 +2,39 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 
+/// Digits-only Philippine mobile input, max 10 (9XXXXXXXXX). Works on PWA where [maxLength] alone is ignored.
+class PhilippinePhoneInputFormatter extends TextInputFormatter {
+  const PhilippinePhoneInputFormatter();
+
+  static final RegExp _nonDigits = RegExp(r'[^0-9]');
+
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    var digits = newValue.text.replaceAll(_nonDigits, '');
+    if (digits.startsWith('63') && digits.length > 2) {
+      digits = digits.substring(2);
+    } else if (digits.startsWith('0') && digits.length > 1) {
+      digits = digits.substring(1);
+    }
+    if (digits.length > 10) {
+      digits = digits.substring(0, 10);
+    }
+
+    final removed = newValue.text.length - digits.length;
+    var offset = newValue.selection.baseOffset - removed;
+    if (offset < 0) offset = 0;
+    if (offset > digits.length) offset = digits.length;
+
+    return TextEditingValue(
+      text: digits,
+      selection: TextSelection.collapsed(offset: offset),
+    );
+  }
+}
+
 /// Phone field with fixed +63 prefix and 10-digit national input (9XXXXXXXXX).
 class PhilippinePhoneField extends StatelessWidget {
   const PhilippinePhoneField({
@@ -83,7 +116,11 @@ class PhilippinePhoneField extends StatelessWidget {
       keyboardType: TextInputType.phone,
       enabled: enabled,
       maxLength: 10,
-      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+      maxLengthEnforcement: MaxLengthEnforcement.enforced,
+      inputFormatters: [
+        const PhilippinePhoneInputFormatter(),
+        LengthLimitingTextInputFormatter(10),
+      ],
       validator: validator,
       decoration: base.copyWith(
         counterText: '',

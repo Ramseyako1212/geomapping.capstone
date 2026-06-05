@@ -10,3 +10,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_feedbacks_appointment_id_unique
 
 CREATE INDEX IF NOT EXISTS idx_feedbacks_appointment_id
   ON feedbacks(appointment_id);
+
+-- Refresh PostgREST schema cache (fixes "Could not find column in schema cache")
+NOTIFY pgrst, 'reload schema';

@@ -291,7 +291,8 @@ export interface PointTransactions {
  */
 export interface Feedbacks {
     feedback_id: string;
-    service_record_id: string;
+    service_record_id: string | null;
+    appointment_id: string | null;
     customer_id: string;
     shop_id: string;
     emoji_rating: string | null;
