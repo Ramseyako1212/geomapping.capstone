@@ -29,5 +29,23 @@ class LiveLocationConfig {
   /// How often we check whether device GPS was turned off.
   static const Duration gpsServiceCheckInterval = Duration(seconds: 8);
 
+  /// Explore map: accept fixes at or below this accuracy (meters).
+  static const double exploreMapMaxAccuracyMeters = 40;
+
+  /// Explore map: last-known fallback only if accuracy is at or below this (meters).
+  static const double exploreMapFallbackMaxAccuracyMeters = 50;
+
+  /// Explore map: minimum movement before stream emits (meters).
+  static const int exploreMapDistanceFilter = 2;
+
+  /// Explore map: reject fixes older than this.
+  static const Duration exploreMapFixMaxAge = Duration(seconds: 30);
+
+  /// Explore map: accept a coarse fix if no dot yet after this wait.
+  static const Duration exploreMapAcceptAnyFixAfter = Duration(seconds: 12);
+
+  /// Explore map: initial getCurrentPosition timeout.
+  static const Duration exploreMapInitialFixTimeout = Duration(seconds: 15);
+
   static int get liveMaxAgeSeconds => liveMaxAge.inSeconds;
 }

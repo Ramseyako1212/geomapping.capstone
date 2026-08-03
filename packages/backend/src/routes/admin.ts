@@ -16,9 +16,16 @@ import { enrichLayersWithGallery, syncInfrastructureGallery } from '../utils/inf
 import { enrichShopsWithGallery, pendingShopPhotoUrls } from '../utils/shop-gallery';
 import { filterShopProfilesToActiveOwners, getActiveOwnerProfileIds } from '../utils/shop-visibility';
 import { createNotification } from './notifications';
+import { purgeOwnerBusinessData } from '../utils/admin-user-purge';
 
 const router = Router();
 const infrastructureUploadParser = express.json({ limit: '28mb' });
+
+/** PostgREST when a table was never created in Supabase. */
+function isMissingTableError(error: unknown, table: string): boolean {
+  const msg = String((error as any)?.message ?? '').toLowerCase();
+  return msg.includes(table.toLowerCase()) && msg.includes('schema cache');
+}
 
 const INFRA_PHOTO_BUCKET = 'documents';
 const INFRA_PHOTO_PREFIX = 'infrastructure';
@@ -1482,6 +1489,7 @@ router.patch('/users/:id/status', authMiddleware, roleMiddleware(['admin']), asy
 router.delete('/users/:id', authMiddleware, roleMiddleware(['admin']), async (req: Request, res: Response) => {
   try {
     const id = String(req.params.id || '');
+    const scope = req.query.scope === 'customer_only' ? 'customer_only' : 'full';
     if (!USER_UUID_RE.test(id)) {
       return res.status(400).json({ error: 'Invalid user id' });
     }
@@ -1499,6 +1507,45 @@ router.delete('/users/:id', authMiddleware, roleMiddleware(['admin']), async (re
     if (userErr) throw userErr;
     if (!userRow) return res.status(404).json({ error: 'User not found' });
 
+    const [{ data: customerProfile }, { data: ownerProfile }] = await Promise.all([
+      supabase.from('customer_profile').select('customer_id').eq('user_id', id).maybeSingle(),
+      supabase.from('owner_profile').select('owner_id').eq('user_id', id).maybeSingle(),
+    ]);
+
+    if (scope === 'customer_only') {
+      if (!customerProfile) {
+        return res.status(404).json({ error: 'No customer profile found for this account.' });
+      }
+      if (!ownerProfile) {
+        return res.status(400).json({
+          error: 'This account has no owner profile. Use full removal if you want to delete the entire login.',
+        });
+      }
+
+      const { error: profileDeleteErr } = await supabase
+        .from('customer_profile')
+        .delete()
+        .eq('customer_id', customerProfile.customer_id);
+      if (profileDeleteErr) throw profileDeleteErr;
+
+      const { error: roleErr } = await supabase
+        .from('users')
+        .update({ role: 'owner' })
+        .eq('user_id', id);
+      if (roleErr) throw roleErr;
+
+      await AuditService.logAdminAction(req.user!.user_id, 'CUSTOMER_PROFILE_REMOVED', id, {
+        email: userRow.email,
+        preserved_owner_id: ownerProfile.owner_id,
+      });
+
+      return res.json({
+        success: true,
+        message: 'Customer profile removed. Owner account and shop access preserved.',
+        scope: 'customer_only',
+      });
+    }
+
     if (userRow.role === 'admin' && userRow.is_active) {
       const remaining = await countActiveAdmins(id);
       if (remaining === 0) {
@@ -1506,7 +1553,11 @@ router.delete('/users/:id', authMiddleware, roleMiddleware(['admin']), async (re
       }
     }
 
-    // Owner delete cascades owner_profile → approved_business_records → shop_profiles (DB FKs).
+    if (ownerProfile?.owner_id) {
+      await purgeOwnerBusinessData(supabase, ownerProfile.owner_id);
+    }
+
+    await supabase.from('refresh_tokens').delete().eq('user_id', id);
 
     const { error: deleteErr } = await supabase.from('users').delete().eq('user_id', id);
     if (deleteErr) throw deleteErr;
@@ -1514,6 +1565,8 @@ router.delete('/users/:id', authMiddleware, roleMiddleware(['admin']), async (re
     await AuditService.logAdminAction(req.user!.user_id, 'USER_DELETED', id, {
       email: userRow.email,
       role: userRow.role,
+      had_owner_profile: !!ownerProfile,
+      had_customer_profile: !!customerProfile,
     });
 
     res.json({ success: true, message: 'User permanently removed' });
@@ -1565,8 +1618,18 @@ router.get('/users/:id', authMiddleware, roleMiddleware(['admin']), async (req: 
       pending_shops?: any[];
       rewards?: any | null;
       appointment_stats?: Record<string, number>;
+      linked_profiles?: { has_owner: boolean; has_customer: boolean };
     };
     const detail: Detail = { user, profile: null };
+
+    const [{ data: linkedOwnerProfile }, { data: linkedCustomerProfile }] = await Promise.all([
+      supabase.from('owner_profile').select('owner_id, registration_status').eq('user_id', id).maybeSingle(),
+      supabase.from('customer_profile').select('customer_id').eq('user_id', id).maybeSingle(),
+    ]);
+    detail.linked_profiles = {
+      has_owner: !!linkedOwnerProfile,
+      has_customer: !!linkedCustomerProfile,
+    };
 
     if (userRow.role === 'owner') {
       const { data: ownerProfile, error: ownerErr } = await supabase
@@ -2153,7 +2216,9 @@ router.get('/profile/overview', authMiddleware, roleMiddleware(['admin']), async
 
     if (userRes.error) throw userRes.error;
     if (profileRes.error) throw profileRes.error;
-    if (sessionRes.error) throw sessionRes.error;
+    if (sessionRes.error && !isMissingTableError(sessionRes.error, 'refresh_tokens')) {
+      throw sessionRes.error;
+    }
     if (lastLoginRes.error) throw lastLoginRes.error;
     if (totalsUsers.error) throw totalsUsers.error;
     if (totalsShops.error) throw totalsShops.error;
@@ -2180,7 +2245,10 @@ router.get('/profile/overview', authMiddleware, roleMiddleware(['admin']), async
         has_google: !!user.google_id,
       },
       security: {
-        active_sessions: sessionRes.count || 0,
+        active_sessions: isMissingTableError(sessionRes.error, 'refresh_tokens')
+          ? 0
+          : (sessionRes.count || 0),
+        sessions_available: !isMissingTableError(sessionRes.error, 'refresh_tokens'),
         last_login_at: lastLogin?.created_at || null,
         last_login_ip: lastLogin?.ip_address || null,
       },
@@ -2288,11 +2356,12 @@ router.post('/profile/password', authMiddleware, roleMiddleware(['admin']), asyn
     if (updateErr) throw updateErr;
 
     // Revoke all refresh tokens for this admin (forces re-login on other devices).
-    await supabase
+    const { error: revokeErr } = await supabase
       .from('refresh_tokens')
       .update({ revoked_at: new Date().toISOString() })
       .eq('user_id', userId)
       .is('revoked_at', null);
+    if (revokeErr && !isMissingTableError(revokeErr, 'refresh_tokens')) throw revokeErr;
 
     void AuditService.log({
       action_type: 'PASSWORD_CHANGED',
@@ -2319,19 +2388,43 @@ router.post('/profile/sign-out-others', authMiddleware, roleMiddleware(['admin']
   try {
     const userId = req.user!.user_id;
 
+    const { data: activeRows, error: listErr } = await supabase
+      .from('refresh_tokens')
+      .select('refresh_token_id')
+      .eq('user_id', userId)
+      .is('revoked_at', null)
+      .gt('expires_at', new Date().toISOString());
+
+    if (listErr) {
+      if (isMissingTableError(listErr, 'refresh_tokens')) {
+        return res.status(503).json({
+          error:
+            'Session management is not set up yet. Run packages/backend/sql/add_refresh_tokens.sql in Supabase, then reload the schema.',
+        });
+      }
+      throw listErr;
+    }
+
+    const rows = activeRows ?? [];
+    if (rows.length <= 1) {
+      return res.json({ success: true, revoked: 0, message: 'No other sessions were active.' });
+    }
+
+    const revokeIds = rows.map((r) => r.refresh_token_id);
+
     const { error } = await supabase
       .from('refresh_tokens')
       .update({ revoked_at: new Date().toISOString() })
-      .eq('user_id', userId)
-      .is('revoked_at', null);
+      .in('refresh_token_id', revokeIds);
 
     if (error) throw error;
 
     void AuditService.logAdminAction(userId, 'ADMIN_SESSIONS_REVOKED', userId, {
       reason: 'self_service_sign_out_others',
+      revoked: revokeIds.length,
     });
 
-    res.json({ success: true });
+    res.json({ success: true, revoked: revokeIds.length });
   } catch (error: any) {
     console.error('Admin revoke sessions error:', error);
     res.status(500).json({ error: error.message || 'Failed to revoke sessions' });

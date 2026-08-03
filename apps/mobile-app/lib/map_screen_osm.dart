@@ -1,4 +1,5 @@
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart'
+    show kIsWeb, defaultTargetPlatform, TargetPlatform;
 import 'utils/map_geo.dart';
 import 'package:flutter/material.dart';
 import 'dart:math' as math;
@@ -149,6 +150,9 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
   double _userHeading = 0.0;
   StreamSubscription? _compassSubscription;
   StreamSubscription<Position>? _positionSubscription;
+  DateTime? _locationTrackingStartedAt;
+  double? _bestFixAccuracyM;
+  bool _shownApproximateLocationToast = false;
   String _debugMessage = 'Initializing...';
   String _apiUrl = '';
   int _failCount = 0;
@@ -270,9 +274,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
       setState(() {
         _initialCenter = restored;
         _initialZoom = 15.5;
-        // Pre-fill so the user marker can render immediately while the
-        // first real GPS fix is in-flight.
-        _currentLocation = restored;
+        // Map center only — blue dot waits for a fresh GPS fix (see _tryApplyPosition).
       });
     } catch (_) {
       // Pref read failure is non-fatal; fall back to default center.
@@ -886,10 +888,17 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
   /// responsive instead of laggy — the previous 3s "fastLinearToSlowEaseIn"
   /// felt sluggish on the open path.
   void _animatedMapMove(LatLng destLocation, double destZoom) {
+    final dest = MapGeo.sanitizeLatLng(destLocation);
+    final z = MapGeo.sanitizeZoom(destZoom);
+    if (dest == null || z == null) return;
+
     try {
-      final latTween = Tween<double>(begin: _mapController.camera.center.latitude, end: destLocation.latitude);
-      final lngTween = Tween<double>(begin: _mapController.camera.center.longitude, end: destLocation.longitude);
-      final zoomTween = Tween<double>(begin: _mapController.camera.zoom, end: destZoom);
+      final start = MapGeo.sanitizeLatLng(_mapController.camera.center) ?? _lastValidCenter;
+      final startZoom = MapGeo.sanitizeZoom(_mapController.camera.zoom) ?? _lastValidZoom;
+
+      final latTween = Tween<double>(begin: start.latitude, end: dest.latitude);
+      final lngTween = Tween<double>(begin: start.longitude, end: dest.longitude);
+      final zoomTween = Tween<double>(begin: startZoom, end: z);
 
       const duration = Duration(milliseconds: 1800);
       final controller = AnimationController(duration: duration, vsync: this);
@@ -897,7 +906,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
           CurvedAnimation(parent: controller, curve: Curves.easeInOutCubic);
 
       controller.addListener(() {
-        _mapController.move(
+        _safeMapMove(
           LatLng(latTween.evaluate(animation), lngTween.evaluate(animation)),
           zoomTween.evaluate(animation),
         );
@@ -913,6 +922,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
       controller.forward();
     } catch (e) {
       debugPrint('Could not animate map: $e');
+      _safeMapMove(dest, z);
     }
   }
 
@@ -1031,11 +1041,123 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
     top: _userDotCenter,
   );
 
-  Future<void> _applyLocationFix(LatLng fix, {bool snapIfFirst = false}) async {
+  LocationSettings _exploreLocationSettings() {
+    const filter = LiveLocationConfig.exploreMapDistanceFilter;
+    if (kIsWeb) {
+      return WebSettings(
+        accuracy: LocationAccuracy.best,
+        distanceFilter: filter,
+      );
+    }
+    switch (defaultTargetPlatform) {
+      case TargetPlatform.android:
+        return AndroidSettings(
+          accuracy: LocationAccuracy.best,
+          distanceFilter: filter,
+          intervalDuration: const Duration(seconds: 1),
+        );
+      case TargetPlatform.iOS:
+      case TargetPlatform.macOS:
+        return AppleSettings(
+          accuracy: LocationAccuracy.best,
+          distanceFilter: filter,
+        );
+      default:
+        return LocationSettings(
+          accuracy: LocationAccuracy.best,
+          distanceFilter: filter,
+        );
+    }
+  }
+
+  double _positionAccuracyMeters(Position position) {
+    final acc = position.accuracy;
+    if (!acc.isFinite || acc < 0) return double.infinity;
+    return acc;
+  }
+
+  bool _isPositionFresh(Position position) {
+    final ts = position.timestamp;
+    return DateTime.now().difference(ts) <= LiveLocationConfig.exploreMapFixMaxAge;
+  }
+
+  bool _shouldAcceptPosition(Position position) {
+    if (!_isPositionFresh(position)) return false;
+
+    final accuracyM = _positionAccuracyMeters(position);
+    final started = _locationTrackingStartedAt ?? DateTime.now();
+    final waitedLongEnough =
+        DateTime.now().difference(started) >= LiveLocationConfig.exploreMapAcceptAnyFixAfter;
+    final isGood = accuracyM <= LiveLocationConfig.exploreMapMaxAccuracyMeters;
+
+    if (isGood) {
+      if (_bestFixAccuracyM == null || accuracyM <= _bestFixAccuracyM! + 5) {
+        return true;
+      }
+      return false;
+    }
+
+    if (_currentLocation == null && waitedLongEnough) return true;
+    if (_bestFixAccuracyM != null && accuracyM < _bestFixAccuracyM!) return true;
+    return false;
+  }
+
+  void _maybeShowApproximateLocationToast(double accuracyM) {
+    if (_shownApproximateLocationToast) return;
+    if (accuracyM <= LiveLocationConfig.exploreMapMaxAccuracyMeters) return;
+    _shownApproximateLocationToast = true;
+    _mapToast(
+      'Location approximate',
+      body: 'Move outdoors or tap locate for a fresher GPS fix.',
+    );
+  }
+
+  /// Returns true when the dot was updated.
+  Future<bool> _tryApplyPosition(Position position, {bool snapIfFirst = false, bool snap = false}) async {
+    if (!_shouldAcceptPosition(position)) return false;
+
+    final fix = MapGeo.sanitizeLatLng(LatLng(position.latitude, position.longitude));
+    if (fix == null) return false;
+
+    final accuracyM = _positionAccuracyMeters(position);
+    _bestFixAccuracyM = _bestFixAccuracyM == null
+        ? accuracyM
+        : math.min(_bestFixAccuracyM!, accuracyM);
+
+    await _applyLocationFix(fix, snapIfFirst: snapIfFirst, snap: snap);
+    _maybeShowApproximateLocationToast(accuracyM);
+    _syncLocationToBackend(position.latitude, position.longitude);
+    return true;
+  }
+
+  /// Locate FAB: always accept a valid coordinate fix (skip accuracy gate).
+  Future<void> _forceApplyLocationFromPosition(Position position) async {
+    final fix = MapGeo.sanitizeLatLng(LatLng(position.latitude, position.longitude));
+    if (fix == null || !mounted) return;
+
+    final accuracyM = _positionAccuracyMeters(position);
+    if (accuracyM.isFinite && accuracyM >= 0) {
+      _bestFixAccuracyM = _bestFixAccuracyM == null
+          ? accuracyM
+          : math.min(_bestFixAccuracyM!, accuracyM);
+    }
+
+    setState(() => _currentLocation = fix);
+    await _persistLastLocation(fix);
+    _syncLocationToBackend(position.latitude, position.longitude);
+  }
+
+  Future<void> _applyLocationFix(
+    LatLng fix, {
+    bool snapIfFirst = false,
+    bool snap = false,
+  }) async {
     if (!mounted) return;
     setState(() => _currentLocation = fix);
     await _persistLastLocation(fix);
-    if (snapIfFirst && !_didInitialSnap) {
+    if (snap) {
+      _snapToLocation(fix, 15.5);
+    } else if (snapIfFirst && !_didInitialSnap) {
       _didInitialSnap = true;
       _snapToLocation(fix, 15.5);
     }
@@ -1075,55 +1197,36 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
       return;
     }
 
-    // .high (~10m) is plenty for a customer-facing map and avoids the
-    // battery / rebuild churn of LocationAccuracy.best. distanceFilter
-    // bumped from 2m → 5m for the same reason.
-    const settings = LocationSettings(
-      accuracy: LocationAccuracy.high,
-      distanceFilter: 5,
-    );
+    // Best-accuracy GPS for the explore blue dot (see LiveLocationConfig).
+    final settings = _exploreLocationSettings();
+    _locationTrackingStartedAt = DateTime.now();
+    _bestFixAccuracyM = null;
 
     _positionSubscription?.cancel();
     _positionSubscription =
         Geolocator.getPositionStream(locationSettings: settings)
             .listen((Position position) {
       if (!mounted) return;
-      final fix = MapGeo.sanitizeLatLng(LatLng(position.latitude, position.longitude));
-      if (fix == null) return;
-      _applyLocationFix(fix);
-      _syncLocationToBackend(position.latitude, position.longitude);
+      _tryApplyPosition(position);
     }, onError: (Object e) {
       debugPrint('[Map] position stream error: $e');
     });
 
-    // Get an initial position fix immediately (faster than waiting for the
-    // stream's first emission). On the **first** fix we snap with no
-    // animation so the user sees themselves immediately on open. After
-    // that, the stream just updates the marker — the camera doesn't move
-    // unless the user explicitly taps the GPS button.
     try {
       final initialPosition = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-          timeLimit: Duration(seconds: 12),
-        ),
-      );
+        locationSettings: settings,
+      ).timeout(LiveLocationConfig.exploreMapInitialFixTimeout);
       if (!mounted) return;
-      final fix = MapGeo.sanitizeLatLng(
-        LatLng(initialPosition.latitude, initialPosition.longitude),
-      );
-      if (fix != null) {
-        await _applyLocationFix(fix, snapIfFirst: true);
-      }
+      await _tryApplyPosition(initialPosition, snapIfFirst: true);
     } catch (e) {
       debugPrint('Error getting initial location: $e');
       try {
         final last = await Geolocator.getLastKnownPosition();
         if (!mounted || last == null) return;
-        final fix = MapGeo.sanitizeLatLng(LatLng(last.latitude, last.longitude));
-        if (fix != null) {
-          await _applyLocationFix(fix, snapIfFirst: true);
-        }
+        final acc = _positionAccuracyMeters(last);
+        if (acc > LiveLocationConfig.exploreMapFallbackMaxAccuracyMeters) return;
+        if (!_isPositionFresh(last)) return;
+        await _tryApplyPosition(last, snapIfFirst: true);
       } catch (e2) {
         debugPrint('Error getting last known location: $e2');
       }
@@ -1141,14 +1244,43 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
   }
 
   Future<void> _getCurrentLocation() async {
-    // FAB tap path. We deliberately keep the smooth glide here — that's
-    // the soft animation the user explicitly asked to preserve.
-    if (_currentLocation == null) {
+    if (_positionSubscription == null) {
       await _startLocationTracking();
     }
-    if (_currentLocation != null) {
-      _animatedMapMove(_currentLocation!, 15.5);
-    } else {
+
+    LatLng? moveTarget;
+
+    try {
+      final position = await Geolocator.getCurrentPosition(
+        locationSettings: _exploreLocationSettings(),
+      ).timeout(LiveLocationConfig.exploreMapInitialFixTimeout);
+      if (!mounted) return;
+      final fix = MapGeo.sanitizeLatLng(LatLng(position.latitude, position.longitude));
+      if (fix != null) {
+        moveTarget = fix;
+        await _forceApplyLocationFromPosition(position);
+      }
+    } catch (e) {
+      debugPrint('[Map] locate FAB fresh fix failed: $e');
+      try {
+        final last = await Geolocator.getLastKnownPosition();
+        if (last != null && mounted) {
+          final fix = MapGeo.sanitizeLatLng(LatLng(last.latitude, last.longitude));
+          if (fix != null) {
+            moveTarget = fix;
+            await _forceApplyLocationFromPosition(last);
+          }
+        }
+      } catch (e2) {
+        debugPrint('[Map] locate FAB last-known fallback failed: $e2');
+      }
+    }
+
+    moveTarget ??= _currentLocation;
+
+    if (moveTarget != null && mounted) {
+      _animatedMapMove(moveTarget, 15.5);
+    } else if (mounted) {
       _mapToast(
         'Location unavailable',
         body: 'Allow location access or wait a moment for GPS, then try again.',

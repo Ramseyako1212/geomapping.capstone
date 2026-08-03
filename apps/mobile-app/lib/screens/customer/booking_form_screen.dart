@@ -91,7 +91,11 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
       _selectedTime = null; // Reset selection when date changes
     });
     
-    final res = await _bookingService.getAvailability(widget.shopId, _selectedDate);
+    final res = await _bookingService.getAvailability(
+      widget.shopId,
+      _selectedDate,
+      serviceId: _selectedService?['service_id']?.toString(),
+    );
     
     if (!mounted) return;
     setState(() {
@@ -111,6 +115,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
       if (res['status'] == 'success') {
         _localServices = List<Map<String, dynamic>>.from(res['services']);
         if (_localServices.isNotEmpty) _selectedService = _localServices.first;
+        _fetchSlots();
       }
     });
   }
@@ -353,7 +358,10 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                     Text('₱${s['price']}', style: const TextStyle(color: Color(0xFF0D9488), fontWeight: FontWeight.bold, fontSize: 13)),
                   ]),
                 )).toList(),
-                onChanged: (v) => setState(() => _selectedService = v),
+                onChanged: (v) {
+                  setState(() => _selectedService = v);
+                  _fetchSlots();
+                },
               ),
             )),
 

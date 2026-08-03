@@ -1,6 +1,60 @@
 /** Philippines local time — used for map "Open now" and booking availability. */
 export const SHOP_TIMEZONE = 'Asia/Manila';
 
+/** Parse appointment time from API (UTC ISO preferred; bare local treated as Asia/Manila). */
+export function parseShopLocalDateTime(raw: string): Date {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return new Date(NaN);
+  if (/[zZ]$/.test(trimmed) || /[+-]\d{2}:\d{2}$/.test(trimmed)) {
+    return new Date(trimmed);
+  }
+  const normalized = trimmed.includes('T') ? trimmed : `${trimmed}T00:00:00`;
+  return new Date(`${normalized}+08:00`);
+}
+
+/** Calendar date YYYY-MM-DD in shop timezone. */
+export function getShopLocalDateStr(date = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: SHOP_TIMEZONE }).format(date);
+}
+
+/** Minutes from local midnight (0–1439) in shop timezone. */
+export function getShopLocalMinutesFromMidnight(date: Date): number {
+  const hm = new Intl.DateTimeFormat('en-GB', {
+    timeZone: SHOP_TIMEZONE,
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(date);
+  const [h, m] = hm.split(':').map(Number);
+  return (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0);
+}
+
+/** ISO bounds for querying appointments on a calendar day in shop timezone. */
+export function getShopLocalDayBounds(dateStr: string): { startIso: string; endIso: string } {
+  const start = new Date(`${dateStr}T00:00:00+08:00`);
+  const end = new Date(`${dateStr}T23:59:59.999+08:00`);
+  return { startIso: start.toISOString(), endIso: end.toISOString() };
+}
+
+/** HH:mm label from minutes-from-midnight. */
+export function formatShopLocalTimeLabel(minutesFromMidnight: number): string {
+  const h = Math.floor(minutesFromMidnight / 60);
+  const m = minutesFromMidnight % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+/** Concurrent wash limit for slot availability (matches booking POST validation). */
+export function getShopWashingCapacity(shop: {
+  washing_bays?: number | null;
+  queue_capacity?: number | null;
+} | null | undefined): number {
+  const bays = shop?.washing_bays;
+  if (typeof bays === 'number' && bays > 0) return bays;
+  const cap = shop?.queue_capacity;
+  if (typeof cap === 'number' && cap > 0) return cap;
+  return 1;
+}
+
 export function getShopLocalDayAndTime(now = new Date()): { dayOfWeek: number; timeVal: number } {
   const weekdayShort = new Intl.DateTimeFormat('en-US', {
     timeZone: SHOP_TIMEZONE,

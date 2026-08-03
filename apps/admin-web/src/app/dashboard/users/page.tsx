@@ -43,6 +43,7 @@ type UserDetail = {
   pending_shops?: PendingShopDetail[];
   rewards?: RewardsDetail | null;
   appointment_stats?: Record<string, number>;
+  linked_profiles?: { has_owner: boolean; has_customer: boolean };
 };
 
 type ShopServiceSummary = {
@@ -124,7 +125,7 @@ const ownerPersonalIdType = (detail: UserDetail) => {
 type ConfirmAction =
   | { type: "suspend"; user: PlatformUser }
   | { type: "reactivate"; user: PlatformUser }
-  | { type: "delete"; user: PlatformUser };
+  | { type: "delete"; user: PlatformUser; customerOnly?: boolean };
 
 export default function PlatformUsersPage() {
   const { token, user: currentUser } = useAuth();
@@ -270,6 +271,7 @@ export default function PlatformUsersPage() {
   const handleDeleteUser = async () => {
     if (!token || !confirmAction || confirmAction.type !== "delete") return;
     const target = confirmAction.user;
+    const customerOnly = !!confirmAction.customerOnly;
     if (deleteConfirmText !== "DELETE") {
       setFormError('Type DELETE to confirm permanent removal');
       return;
@@ -277,7 +279,10 @@ export default function PlatformUsersPage() {
     setActionLoading(true);
     setFormError(null);
     try {
-      const response = await apiFetch(`/admin/users/${target.user_id}`, {
+      const endpoint = customerOnly
+        ? `/admin/users/${target.user_id}?scope=customer_only`
+        : `/admin/users/${target.user_id}`;
+      const response = await apiFetch(endpoint, {
         method: "DELETE",
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -286,7 +291,11 @@ export default function PlatformUsersPage() {
         setFormError(data.error || "Failed to remove user");
         return;
       }
-      setSaveNotice("User permanently removed");
+      setSaveNotice(
+        customerOnly
+          ? "Customer profile removed. Owner account kept."
+          : "User and shop data permanently removed",
+      );
       setConfirmAction(null);
       setDeleteConfirmText("");
       closeDetails();
@@ -610,6 +619,12 @@ export default function PlatformUsersPage() {
                   {/* Customer-specific */}
                   {detail.user.role === 'customer' && (
                     <>
+                      {detail.linked_profiles?.has_owner && (
+                        <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-4 py-3 text-[11px] text-amber-200/90 leading-relaxed">
+                          This email also has an <strong className="text-amber-100">owner account</strong> and carwash data.
+                          Removing this customer entry only deletes bookings and rewards history. Owner login and shop stay intact.
+                        </div>
+                      )}
                       <DetailSection icon={Award} label="Loyalty Rewards">
                         {detail.rewards ? (
                           <div className="grid grid-cols-3 gap-3">
@@ -685,42 +700,84 @@ export default function PlatformUsersPage() {
                         </span>
                       </div>
                       {!isSelf(detail.user.user_id) && (
-                        <div className="grid grid-cols-2 gap-2 pt-3 border-t border-white/10">
-                          {detail.user.is_active ? (
+                        <div className="space-y-2 pt-3 border-t border-white/10">
+                          <div className="grid grid-cols-2 gap-2">
+                            {detail.user.is_active ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setFormError(null);
+                                  setConfirmAction({ type: "suspend", user: selectedUser! });
+                                }}
+                                className="w-full py-3 rounded-xl bg-red-500/15 hover:bg-red-500/25 text-red-400 border border-red-500/20 text-[9px] font-black tracking-widest uppercase transition-all"
+                              >
+                                Suspend
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setFormError(null);
+                                  setConfirmAction({ type: "reactivate", user: selectedUser! });
+                                }}
+                                className="w-full py-3 rounded-xl bg-green-500/15 hover:bg-green-500/25 text-green-400 border border-green-500/20 text-[9px] font-black tracking-widest uppercase transition-all"
+                              >
+                                Reactivate
+                              </button>
+                            )}
+                            {detail.user.role === "customer" && detail.linked_profiles?.has_owner ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setFormError(null);
+                                  setDeleteConfirmText("");
+                                  setConfirmAction({
+                                    type: "delete",
+                                    user: selectedUser!,
+                                    customerOnly: true,
+                                  });
+                                }}
+                                className="w-full py-3 rounded-xl bg-white/5 hover:bg-amber-500/15 text-amber-300 border border-white/10 hover:border-amber-500/25 text-[9px] font-black tracking-widest uppercase transition-all"
+                              >
+                                Remove customer
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setFormError(null);
+                                  setDeleteConfirmText("");
+                                  setConfirmAction({
+                                    type: "delete",
+                                    user: selectedUser!,
+                                    customerOnly: false,
+                                  });
+                                }}
+                                className="w-full py-3 rounded-xl bg-white/5 hover:bg-red-500/15 text-red-400/90 hover:text-red-400 border border-white/10 hover:border-red-500/25 text-[9px] font-black tracking-widest uppercase transition-all flex items-center justify-center gap-1.5"
+                              >
+                                <Trash2 size={12} />
+                                Remove
+                              </button>
+                            )}
+                          </div>
+                          {(detail.user.role === "customer" && detail.linked_profiles?.has_owner) && (
                             <button
                               type="button"
                               onClick={() => {
                                 setFormError(null);
-                                setConfirmAction({ type: "suspend", user: selectedUser! });
+                                setDeleteConfirmText("");
+                                setConfirmAction({
+                                  type: "delete",
+                                  user: selectedUser!,
+                                  customerOnly: false,
+                                });
                               }}
-                              className="w-full py-3 rounded-xl bg-red-500/15 hover:bg-red-500/25 text-red-400 border border-red-500/20 text-[9px] font-black tracking-widest uppercase transition-all"
+                              className="w-full py-3 rounded-xl bg-red-500/15 hover:bg-red-500/25 text-red-400 border border-red-500/25 text-[9px] font-black tracking-widest uppercase transition-all flex items-center justify-center gap-1.5"
                             >
-                              Suspend
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setFormError(null);
-                                setConfirmAction({ type: "reactivate", user: selectedUser! });
-                              }}
-                              className="w-full py-3 rounded-xl bg-green-500/15 hover:bg-green-500/25 text-green-400 border border-green-500/20 text-[9px] font-black tracking-widest uppercase transition-all"
-                            >
-                              Reactivate
+                              <Trash2 size={12} />
+                              Delete owner & shop
                             </button>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setFormError(null);
-                              setDeleteConfirmText("");
-                              setConfirmAction({ type: "delete", user: selectedUser! });
-                            }}
-                            className="w-full py-3 rounded-xl bg-white/5 hover:bg-red-500/15 text-red-400/90 hover:text-red-400 border border-white/10 hover:border-red-500/25 text-[9px] font-black tracking-widest uppercase transition-all flex items-center justify-center gap-1.5"
-                          >
-                            <Trash2 size={12} />
-                            Remove
-                          </button>
                         </div>
                       )}
                       {isSelf(detail.user.user_id) && (
@@ -746,7 +803,9 @@ export default function PlatformUsersPage() {
               <AlertTriangle size={20} />
               <h2 className="text-lg font-black italic uppercase tracking-tight">
                 {confirmAction.type === "delete"
-                  ? "Permanent Remove"
+                  ? confirmAction.customerOnly
+                    ? "Remove Customer Profile"
+                    : "Permanent Remove"
                   : confirmAction.type === "suspend"
                     ? "Suspend Account"
                     : "Reactivate Account"}
@@ -754,10 +813,21 @@ export default function PlatformUsersPage() {
             </div>
             <p className="text-sm text-white/70">
               {confirmAction.type === "delete" ? (
-                <>
-                  Permanently remove <strong>{confirmAction.user.full_name}</strong> ({confirmAction.user.email})?
-                  This cannot be undone. Owners with shops or pending registrations will be blocked.
-                </>
+                confirmAction.customerOnly ? (
+                  <>
+                    Remove the customer profile for <strong>{confirmAction.user.full_name}</strong> ({confirmAction.user.email})?
+                    Bookings and rewards history will be deleted. Their <strong>owner account and carwash will not be affected</strong>.
+                  </>
+                ) : (
+                  <>
+                    Permanently remove <strong>{confirmAction.user.full_name}</strong> ({confirmAction.user.email})?
+                    This deletes the login
+                    {(confirmAction.user.role === "owner" || confirmAction.user.role === "customer")
+                      ? ", carwash shop, queue/booking history, and all related records"
+                      : " and all related data"}
+                    . This cannot be undone.
+                  </>
+                )
               ) : confirmAction.type === "suspend" ? (
                 <>
                   Suspend <strong>{confirmAction.user.full_name}</strong>? They will not be able to sign in until reactivated.
@@ -815,6 +885,8 @@ export default function PlatformUsersPage() {
                   "Reactivate"
                 ) : confirmAction.type === "suspend" ? (
                   "Suspend"
+                ) : confirmAction.type === "delete" && confirmAction.customerOnly ? (
+                  "Remove customer"
                 ) : (
                   "Remove"
                 )}

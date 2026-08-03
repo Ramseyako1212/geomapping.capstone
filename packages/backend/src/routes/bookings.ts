@@ -13,6 +13,11 @@ import {
   debitGlobalPoints,
   refundGlobalPoints,
 } from '../utils/global-rewards';
+import {
+  getShopLocalDayAndTime,
+  getShopWashingCapacity,
+  parseShopLocalDateTime,
+} from '../utils/shop-hours';
 
 const router = Router();
 
@@ -352,7 +357,10 @@ router.post(
       }
 
       // Validate scheduled time is in the future
-      const scheduledDate = new Date(scheduled_datetime);
+      const scheduledDate = parseShopLocalDateTime(scheduled_datetime);
+      if (Number.isNaN(scheduledDate.getTime())) {
+        return res.status(400).json({ error: 'Invalid scheduled_datetime' });
+      }
       if (scheduledDate <= new Date()) {
         return res.status(400).json({ error: 'Scheduled time must be in the future' });
       }
@@ -365,8 +373,7 @@ router.post(
       }
 
       // ── New Validations: Operating Hours & Capacity ──
-      const dayOfWeek = scheduledDate.getDay();
-      const scheduledTime = scheduledDate.toTimeString().split(' ')[0]; // HH:mm:ss
+      const { dayOfWeek, timeVal: scheduledTimeVal } = getShopLocalDayAndTime(scheduledDate);
 
       // 1. Check Operating Hours
       const { data: hours } = await supabase
@@ -380,21 +387,30 @@ router.post(
         if (hours.is_closed) {
           return res.status(400).json({ error: 'Shop is closed on this day' });
         }
-        if (scheduledTime < hours.open_time || scheduledTime > hours.close_time) {
-          return res.status(400).json({ error: `Shop is only open between ${hours.open_time} and ${hours.close_time}` });
+        const openRaw = hours.open_time || hours.opening_time;
+        const closeRaw = hours.close_time || hours.closing_time;
+        if (openRaw && closeRaw) {
+          const [openH, openM] = String(openRaw).split(':').map(Number);
+          const [closeH, closeM] = String(closeRaw).split(':').map(Number);
+          const openVal = openH * 100 + openM;
+          const closeVal = closeH * 100 + closeM;
+          if (scheduledTimeVal < openVal || scheduledTimeVal > closeVal) {
+            return res.status(400).json({
+              error: `Shop is only open between ${openRaw} and ${closeRaw}`,
+            });
+          }
         }
       }
 
 
       // 2. Check Capacity — Dynamic Interval Overlap using washing_bays
-      // Fetch shop's washing_bays (how many cars can be worked on simultaneously)
       const { data: shopFull } = await supabase
         .from('shop_profiles')
         .select('queue_capacity, washing_bays')
         .eq('shop_id', shop_id)
         .maybeSingle();
 
-      const washingBays = shopFull?.washing_bays ?? 1;
+      const washingBays = getShopWashingCapacity(shopFull);
       const serviceDuration = service.estimated_duration_minutes ?? 60;
       const newStart = scheduledDate;
       const newEnd = new Date(newStart.getTime() + serviceDuration * 60000);

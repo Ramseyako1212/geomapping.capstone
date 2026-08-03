@@ -27,6 +27,7 @@ type Overview = {
   };
   security: {
     active_sessions: number;
+    sessions_available?: boolean;
     last_login_at: string | null;
     last_login_ip: string | null;
   };
@@ -69,11 +70,15 @@ export default function SettingsPage() {
   // Sign out other sessions
   const [signingOut, setSigningOut] = useState(false);
   const [signOutSuccess, setSignOutSuccess] = useState(false);
+  const [signOutMessage, setSignOutMessage] = useState<string | null>(null);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
 
-  const fetchOverview = useCallback(async () => {
+  const fetchOverview = useCallback(async (opts?: { silent?: boolean }) => {
     if (!token) return;
-    setLoading(true);
-    setError(null);
+    if (!opts?.silent) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const res = await apiFetch("/admin/profile/overview", {
         cache: "no-store",
@@ -84,9 +89,11 @@ export default function SettingsPage() {
       setOverview(data);
       setFullName(data.profile?.full_name || "");
     } catch (err: any) {
-      setError(err.message || "Failed to load settings");
+      if (!opts?.silent) {
+        setError(err.message || "Failed to load settings");
+      }
     } finally {
-      setLoading(false);
+      if (!opts?.silent) setLoading(false);
     }
   }, [token]);
 
@@ -107,7 +114,7 @@ export default function SettingsPage() {
       if (!res.ok || !data.success) throw new Error(data.error || "Update failed");
       setNameSuccess(true);
       setTimeout(() => setNameSuccess(false), 2500);
-      await fetchOverview();
+      await fetchOverview({ silent: true });
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -140,7 +147,7 @@ export default function SettingsPage() {
       if (!res.ok || !data.success) throw new Error(data.error || "Password change failed");
       setPwSuccess(true);
       setPwCurrent(""); setPwNew(""); setPwConfirm("");
-      await fetchOverview();
+      await fetchOverview({ silent: true });
       setTimeout(() => setPwSuccess(false), 4000);
     } catch (err: any) {
       setPwError(err.message);
@@ -151,8 +158,21 @@ export default function SettingsPage() {
 
   const handleSignOutOthers = async () => {
     if (!token) return;
+    const others = Math.max(0, (overview?.security.active_sessions ?? 0) - 1);
+    if (others <= 0) {
+      setSignOutError(null);
+      setSignOutSuccess(true);
+      setSignOutMessage("No other sessions are active on this account.");
+      setTimeout(() => {
+        setSignOutSuccess(false);
+        setSignOutMessage(null);
+      }, 4000);
+      return;
+    }
     setSigningOut(true);
     setSignOutSuccess(false);
+    setSignOutMessage(null);
+    setSignOutError(null);
     try {
       const res = await apiFetch("/admin/profile/sign-out-others", {
         method: "POST",
@@ -161,11 +181,20 @@ export default function SettingsPage() {
       });
       const data = await res.json();
       if (!res.ok || !data.success) throw new Error(data.error || "Failed");
+      const revoked = typeof data.revoked === "number" ? data.revoked : others;
       setSignOutSuccess(true);
-      await fetchOverview();
-      setTimeout(() => setSignOutSuccess(false), 3000);
+      setSignOutMessage(
+        revoked > 0
+          ? `Signed out ${revoked} other session${revoked === 1 ? "" : "s"}.`
+          : "No other sessions were active.",
+      );
+      await fetchOverview({ silent: true });
+      setTimeout(() => {
+        setSignOutSuccess(false);
+        setSignOutMessage(null);
+      }, 4000);
     } catch (err: any) {
-      setError(err.message);
+      setSignOutError(err.message);
     } finally {
       setSigningOut(false);
     }
@@ -294,6 +323,21 @@ export default function SettingsPage() {
               valueClass={(overview?.security.active_sessions ?? 0) > 1 ? "text-amber-400" : "text-teal-400"}
             />
           </div>
+          {overview?.security.sessions_available === false && (
+            <p className="text-[10px] text-amber-400/80 font-bold uppercase tracking-widest leading-relaxed">
+              Session tracking is not set up yet. Run add_refresh_tokens.sql in Supabase, then log out and back in.
+            </p>
+          )}
+          {overview?.security.sessions_available !== false && (overview?.security.active_sessions ?? 0) === 0 && (
+            <p className="text-[10px] text-white/35 font-bold uppercase tracking-widest leading-relaxed">
+              No sessions registered yet. Log out and log back in to register this browser.
+            </p>
+          )}
+          {overview?.security.sessions_available !== false && (overview?.security.active_sessions ?? 0) === 1 && (
+            <p className="text-[10px] text-white/35 font-bold uppercase tracking-widest leading-relaxed">
+              Only this browser session is registered. Open admin on another device and log in to see multiple sessions here.
+            </p>
+          )}
           <button
             type="button"
             onClick={handleSignOutOthers}
@@ -303,9 +347,14 @@ export default function SettingsPage() {
             {signingOut ? <Loader2 size={14} className="animate-spin" /> : <LogOut size={14} />}
             Sign out other sessions
           </button>
-          {signOutSuccess && (
+          {signOutError && (
+            <div className="text-red-400 text-[10px] font-black uppercase tracking-widest text-center">
+              {signOutError}
+            </div>
+          )}
+          {signOutSuccess && signOutMessage && (
             <div className="text-teal-400 text-[10px] font-black uppercase tracking-widest text-center">
-              All other sessions terminated
+              {signOutMessage}
             </div>
           )}
         </div>

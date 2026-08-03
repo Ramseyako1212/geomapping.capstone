@@ -32,7 +32,7 @@ class BookingService {
       body: {
         'shop_id': shopId,
         'service_id': serviceId,
-        'scheduled_datetime': scheduledDatetime.toIso8601String(),
+        'scheduled_datetime': scheduledDatetime.toUtc().toIso8601String(),
         if (vehicleType != null && vehicleType.isNotEmpty) 'vehicle_type': vehicleType,
         if (plateNumber != null && plateNumber.isNotEmpty) 'plate_number': plateNumber,
         if (notes != null && notes.isNotEmpty) 'notes': notes,
@@ -73,10 +73,18 @@ class BookingService {
     return ApiClient.toErrorMap(response, fallback: 'Failed to cancel booking');
   }
 
-  Future<Map<String, dynamic>> getAvailability(String shopId, DateTime date) async {
+  Future<Map<String, dynamic>> getAvailability(
+    String shopId,
+    DateTime date, {
+    String? serviceId,
+  }) async {
     final dateStr =
         '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
-    final response = await ApiClient.get('/bookings/availability/$shopId?date=$dateStr');
+    var path = '/bookings/availability/$shopId?date=$dateStr';
+    if (serviceId != null && serviceId.isNotEmpty) {
+      path += '&service_id=$serviceId';
+    }
+    final response = await ApiClient.get(path);
     if (response.isSuccess && response.body != null) {
       return {
         'status': 'success',
