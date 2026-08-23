@@ -68,6 +68,8 @@ class _CustomerMainNavigatorState extends State<CustomerMainNavigator> {
   Widget build(BuildContext context) {
     final wide = Responsive.isTablet(context) || Responsive.isDesktop(context);
 
+    final compact = MediaQuery.sizeOf(context).width < 380;
+
     return QueueLocationTracker(
       child: Scaffold(
         backgroundColor: const Color(0xFFF8FAFC),
@@ -125,7 +127,7 @@ class _CustomerMainNavigatorState extends State<CustomerMainNavigator> {
                   color: Colors.white,
                   boxShadow: [
                     BoxShadow(
-                      color: Colors.black.withOpacity(0.05),
+                      color: Colors.black.withValues(alpha: 0.05),
                       blurRadius: 20,
                       offset: const Offset(0, -5),
                     ),
@@ -133,33 +135,47 @@ class _CustomerMainNavigatorState extends State<CustomerMainNavigator> {
                 ),
                 child: SafeArea(
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8),
+                    padding: EdgeInsets.symmetric(
+                      horizontal: compact ? 6.0 : 12.0,
+                      vertical: compact ? 6.0 : 8.0,
+                    ),
                     child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        _NavBarItem(
+                        Expanded(
+                          child: _NavBarItem(
                           icon: LucideIcons.compass,
                           label: 'Explore',
                           isActive: _selectedIndex == 0,
+                          compact: compact,
                           onTap: () => _onItemTapped(0),
                         ),
-                        _NavBarItem(
+                        ),
+                        Expanded(
+                          child: _NavBarItem(
                           icon: LucideIcons.calendar,
                           label: 'Bookings',
                           isActive: _selectedIndex == 1,
+                          compact: compact,
                           onTap: () => _onItemTapped(1),
                         ),
-                        _NavBarItem(
+                        ),
+                        Expanded(
+                          child: _NavBarItem(
                           icon: LucideIcons.award,
                           label: 'Points',
                           isActive: _selectedIndex == 2,
+                          compact: compact,
                           onTap: () => _onItemTapped(2),
                         ),
-                        _NavBarItem(
+                        ),
+                        Expanded(
+                          child: _NavBarItem(
                           icon: LucideIcons.user,
                           label: 'Profile',
                           isActive: _selectedIndex == 3,
+                          compact: compact,
                           onTap: () => _onItemTapped(3),
+                        ),
                         ),
                       ],
                     ),
@@ -175,12 +191,14 @@ class _NavBarItem extends StatelessWidget {
   final IconData icon;
   final String label;
   final bool isActive;
+  final bool compact;
   final VoidCallback onTap;
 
   const _NavBarItem({
     required this.icon,
     required this.label,
     required this.isActive,
+    required this.compact,
     required this.onTap,
   });
 
@@ -193,7 +211,10 @@ class _NavBarItem extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            padding: EdgeInsets.symmetric(
+              horizontal: compact ? 10 : 14,
+              vertical: compact ? 6 : 8,
+            ),
             decoration: BoxDecoration(
               color: isActive ? const Color(0xFFDDF4E6) : Colors.transparent,
               borderRadius: BorderRadius.circular(12),
@@ -201,14 +222,17 @@ class _NavBarItem extends StatelessWidget {
             child: Icon(
               icon,
               color: isActive ? const Color(0xFF0D9488) : const Color(0xFF94A3B8),
-              size: 24,
+              size: compact ? 20 : 24,
             ),
           ),
           const SizedBox(height: 4),
           Text(
             label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
             style: TextStyle(
-              fontSize: 10,
+              fontSize: compact ? 9 : 10,
               fontWeight: isActive ? FontWeight.w900 : FontWeight.bold,
               color: isActive ? const Color(0xFF0D9488) : const Color(0xFF94A3B8),
             ),

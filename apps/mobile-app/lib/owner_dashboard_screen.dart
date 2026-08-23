@@ -129,30 +129,195 @@ class _OwnerDashboardScreenState extends State<OwnerDashboardScreen> {
           const SettingsScreen(),
         ],
       ),
-      bottomNavigationBar: NavigationBar(
+      bottomNavigationBar: _OwnerBottomNavigationBar(
         selectedIndex: _selectedIndex,
-        onDestinationSelected: (index) {
+        pendingBookingsCount: (_stats['pending_bookings_count'] ?? 0) as int,
+        onSelected: (index) {
           setState(() => _selectedIndex = index);
           if (index == 0) _fetchStats();
         },
-        height: 74,
-        backgroundColor: Colors.white,
-        indicatorColor: const Color(0xFFE2F7F5),
-        destinations: [
-          const NavigationDestination(icon: Icon(LucideIcons.layoutGrid), label: 'Dashboard'),
-          const NavigationDestination(icon: Icon(LucideIcons.users), label: 'Queue'),
-          NavigationDestination(
-            icon: Badge(
-              label: Text('${_stats['pending_bookings_count'] ?? '0'}'),
-              isLabelVisible: (_stats['pending_bookings_count'] ?? 0) > 0,
-              child: const Icon(LucideIcons.calendarCheck),
-            ),
-            label: 'Bookings',
+      ),
+    );
+  }
+}
+
+class _OwnerBottomNavigationBar extends StatelessWidget {
+  final int selectedIndex;
+  final int pendingBookingsCount;
+  final ValueChanged<int> onSelected;
+
+  const _OwnerBottomNavigationBar({
+    required this.selectedIndex,
+    required this.pendingBookingsCount,
+    required this.onSelected,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final compact = screenWidth < 380;
+    final iconSize = compact ? 20.0 : 22.0;
+    final textSize = compact ? 9.0 : 10.0;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.05),
+            blurRadius: 16,
+            offset: const Offset(0, -2),
           ),
-          const NavigationDestination(icon: Icon(LucideIcons.userCog), label: 'Staff'),
-          const NavigationDestination(icon: Icon(LucideIcons.store), label: 'Shop'),
-          const NavigationDestination(icon: Icon(LucideIcons.settings), label: 'Settings'),
         ],
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: compact ? 4 : 6, vertical: 6),
+          child: Row(
+            children: [
+              _OwnerBottomNavItem(
+                icon: LucideIcons.layoutGrid,
+                label: 'Dashboard',
+                isActive: selectedIndex == 0,
+                iconSize: iconSize,
+                textSize: textSize,
+                onTap: () => onSelected(0),
+              ),
+              _OwnerBottomNavItem(
+                icon: LucideIcons.users,
+                label: 'Queue',
+                isActive: selectedIndex == 1,
+                iconSize: iconSize,
+                textSize: textSize,
+                onTap: () => onSelected(1),
+              ),
+              _OwnerBottomNavItem(
+                icon: LucideIcons.calendarCheck,
+                label: 'Bookings',
+                badgeCount: pendingBookingsCount,
+                isActive: selectedIndex == 2,
+                iconSize: iconSize,
+                textSize: textSize,
+                onTap: () => onSelected(2),
+              ),
+              _OwnerBottomNavItem(
+                icon: LucideIcons.userCog,
+                label: 'Staff',
+                isActive: selectedIndex == 3,
+                iconSize: iconSize,
+                textSize: textSize,
+                onTap: () => onSelected(3),
+              ),
+              _OwnerBottomNavItem(
+                icon: LucideIcons.store,
+                label: 'Shop',
+                isActive: selectedIndex == 4,
+                iconSize: iconSize,
+                textSize: textSize,
+                onTap: () => onSelected(4),
+              ),
+              _OwnerBottomNavItem(
+                icon: LucideIcons.settings,
+                label: 'Settings',
+                isActive: selectedIndex == 5,
+                iconSize: iconSize,
+                textSize: textSize,
+                onTap: () => onSelected(5),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _OwnerBottomNavItem extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool isActive;
+  final int badgeCount;
+  final double iconSize;
+  final double textSize;
+  final VoidCallback onTap;
+
+  const _OwnerBottomNavItem({
+    required this.icon,
+    required this.label,
+    required this.isActive,
+    required this.iconSize,
+    required this.textSize,
+    required this.onTap,
+    this.badgeCount = 0,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(6),
+                    decoration: BoxDecoration(
+                      color: isActive ? const Color(0xFFE2F7F5) : Colors.transparent,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(
+                      icon,
+                      size: iconSize,
+                      color: isActive ? const Color(0xFF0D9488) : const Color(0xFF64748B),
+                    ),
+                  ),
+                  if (badgeCount > 0)
+                    Positioned(
+                      top: -4,
+                      right: -6,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0D9488),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        constraints: const BoxConstraints(minWidth: 14, minHeight: 14),
+                        child: Text(
+                          '$badgeCount',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 8,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 2),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: textSize,
+                  height: 1.1,
+                  fontWeight: isActive ? FontWeight.w700 : FontWeight.w600,
+                  color: isActive ? const Color(0xFF0D9488) : const Color(0xFF64748B),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
