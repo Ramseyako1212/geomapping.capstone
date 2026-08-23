@@ -12,12 +12,22 @@ import {
   capRedeemAmount,
   debitGlobalPoints,
   refundGlobalPoints,
+  getShopWalletBalance,
+  getShopLoyaltyRules,
+  computeRedeemDiscount,
 } from '../utils/global-rewards';
 import {
   getShopLocalDayAndTime,
   getShopWashingCapacity,
   parseShopLocalDateTime,
 } from '../utils/shop-hours';
+import {
+  assignBayForInterval,
+  collectBayOccupancy,
+  countOverlappingBlocks,
+  ensureShopBaysSynced,
+  getShopBaySettings,
+} from '../utils/bay-scheduling';
 
 const router = Router();
 
@@ -310,9 +320,9 @@ router.post(
       }
 
       // Validate the shop exists and is active
-      const { data: shop } = await supabase
+        const { data: shop } = await supabase
         .from('shop_profiles')
-        .select('shop_id, shop_name, queue_capacity, accepts_point_redemption, min_points_for_redemption')
+        .select('shop_id, shop_name, queue_capacity, accepts_point_redemption, min_points_for_redemption, reward_type, reward_value')
         .eq('shop_id', shop_id)
         .maybeSingle();
 
@@ -324,21 +334,24 @@ router.post(
         if (shop.accepts_point_redemption === false) {
           return res.status(400).json({ error: 'This shop does not accept point redemptions' });
         }
-        const minPts = Number(shop.min_points_for_redemption ?? 0);
+        const rules = await getShopLoyaltyRules(shop_id);
+        const minPts = rules?.min_points_for_redemption ?? Number(shop.min_points_for_redemption ?? 0);
         if (minPts > 0 && pointsToRedeemPartial < minPts) {
           return res.status(400).json({
             error: `Minimum redemption at this shop is ${minPts} points`,
           });
         }
-        const { data: balanceRow } = await supabase
-          .from('rewards')
-          .select('current_balance')
-          .eq('customer_id', customer_id)
-          .maybeSingle();
-        const currentBalance = Number(balanceRow?.current_balance ?? 0);
+        const maxRedeem = rules?.max_redeem_points ?? 100;
+        if (pointsToRedeemPartial > maxRedeem) {
+          return res.status(400).json({
+            error: `Maximum redemption at this shop is ${maxRedeem} points`,
+          });
+        }
+        // Per-shop wallet only — points from other shops cannot be used here.
+        const currentBalance = await getShopWalletBalance(customer_id, shop_id);
         if (pointsToRedeemPartial > currentBalance) {
           return res.status(400).json({
-            error: `Insufficient points. You chose ${pointsToRedeemPartial}, but only have ${currentBalance}.`,
+            error: `Insufficient points at this shop. You chose ${pointsToRedeemPartial}, but only have ${currentBalance} here.`,
           });
         }
       }
@@ -403,42 +416,33 @@ router.post(
       }
 
 
-      // 2. Check Capacity — Dynamic Interval Overlap using washing_bays
-      const { data: shopFull } = await supabase
-        .from('shop_profiles')
-        .select('queue_capacity, washing_bays')
-        .eq('shop_id', shop_id)
-        .maybeSingle();
-
-      const washingBays = getShopWashingCapacity(shopFull);
+      // 2. Check Capacity — overlap against washing bays (+ buffer)
+      const { washingBays, bufferMinutes } = await getShopBaySettings(supabase, shop_id);
       const serviceDuration = service.estimated_duration_minutes ?? 60;
       const newStart = scheduledDate;
-      const newEnd = new Date(newStart.getTime() + serviceDuration * 60000);
+      const newEnd = new Date(newStart.getTime() + (serviceDuration + bufferMinutes) * 60000);
 
-      // Fetch all active overlapping appointments for this shop
-      const { data: existingAppts } = await supabase
-        .from('appointments')
-        .select('scheduled_datetime, services(estimated_duration_minutes)')
-        .eq('shop_id', shop_id)
-        .gte('scheduled_datetime', new Date(newStart.getTime() - 24 * 3600000).toISOString()) // within today
-        .lte('scheduled_datetime', newEnd.toISOString())
-        .in('status', ['booked', 'confirmed', 'in_progress']);
-
-      // Count how many existing bookings overlap with the new booking's time window
-      let overlappingCount = 0;
-      for (const appt of (existingAppts ?? [])) {
-        const apptStart = new Date(appt.scheduled_datetime);
-        const apptDuration = (appt.services as any)?.estimated_duration_minutes ?? 60;
-        const apptEnd = new Date(apptStart.getTime() + apptDuration * 60000);
-        // Overlap condition: apptStart < newEnd AND apptEnd > newStart
-        if (apptStart < newEnd && apptEnd > newStart) {
-          overlappingCount++;
-        }
-      }
+      const windowStart = new Date(newStart.getTime() - 24 * 3600000);
+      const blocks = await collectBayOccupancy(supabase, shop_id, windowStart, newEnd);
+      const overlappingCount = countOverlappingBlocks(blocks, newStart, newEnd);
 
       if (overlappingCount >= washingBays) {
-        return res.status(409).json({ 
-          error: `All ${washingBays} washing bay(s) are occupied during this time. Please choose a different slot.` 
+        return res.status(409).json({
+          error: `All ${washingBays} washing bay(s) are occupied during this time. Please choose a different slot.`,
+        });
+      }
+
+      const assignedBayId = await assignBayForInterval(
+        supabase,
+        shop_id,
+        newStart,
+        serviceDuration
+      );
+
+      const bayRows = await ensureShopBaysSynced(supabase, shop_id, washingBays);
+      if (bayRows.length > 0 && !assignedBayId) {
+        return res.status(409).json({
+          error: 'No washing bay is available for this time. Please choose a different slot.',
         });
       }
 
@@ -475,15 +479,10 @@ router.post(
           return res.status(400).json({ error: 'This shop does not accept point redemptions' });
         }
 
-        const { data: rewards, error: rewardsErr } = await supabase
-          .from('rewards')
-          .select('reward_id, current_balance, total_points_redeemed')
-          .eq('customer_id', customer_id)
-          .maybeSingle();
-
-        if (rewardsErr || !rewards || (rewards.current_balance ?? 0) < pointsToRedeem) {
+        const shopBalance = await getShopWalletBalance(customer_id, shop_id);
+        if (shopBalance < pointsToRedeem) {
           return res.status(400).json({
-            error: `Insufficient points. Needed: ${pointsToRedeem}, Have: ${rewards?.current_balance ?? 0}`,
+            error: `Insufficient points at this shop. Needed: ${pointsToRedeem}, Have: ${shopBalance}`,
           });
         }
 
@@ -494,7 +493,7 @@ router.post(
           notes: `Paid for ${service.service_name} with points`,
         });
         if (!ok) {
-          return res.status(400).json({ error: 'Insufficient points. Please try again.' });
+          return res.status(400).json({ error: 'Insufficient points at this shop. Please try again.' });
         }
       }
 
@@ -520,11 +519,13 @@ router.post(
           payment_method: payment_method || 'cash',
           points_spent: pointsToRedeem,
           points_to_redeem: pointsToRedeemPartial,
+          ...(assignedBayId ? { bay_id: assignedBayId } : {}),
         })
         .select(`
           appointment_id,
           status,
           scheduled_datetime,
+          bay_id,
           vehicle_type,
           plate_number,
           notes,
@@ -533,7 +534,8 @@ router.post(
           points_spent,
           points_to_redeem,
           shop_profiles ( shop_id, shop_name, shop_address, contact_number ),
-          services ( service_id, service_name, price, estimated_duration_minutes )
+          services ( service_id, service_name, price, estimated_duration_minutes ),
+          shop_bays ( bay_id, bay_number, label )
         `)
         .single();
 
@@ -1166,16 +1168,15 @@ router.patch(
             const pointsGranted = (shopSettings?.grants_reward_points === false) ? 0 : servicePoints;
             let discountAmount  = 0;
 
-            // Lock-in the customer's redemption (10 pts = 1%, capped at 100 pts / 10%)
+            // Lock-in the customer's redemption using THIS shop's wallet only
             if (shopSettings?.accepts_point_redemption !== false && customerId && pointsRedeemed > 0) {
-              const { data: rewards } = await supabase
-                .from('rewards')
-                .select('current_balance')
-                .eq('customer_id', customerId)
-                .maybeSingle();
-              const balance = Number(rewards?.current_balance) || 0;
-              const finalRedeem = capRedeemAmount(pointsRedeemed, balance);
-              discountAmount = originalPrice * (finalRedeem / 1000);
+              const rules = await getShopLoyaltyRules(shop_id);
+              const balance = await getShopWalletBalance(customerId, shop_id);
+              const maxRedeem = rules?.max_redeem_points ?? 100;
+              const finalRedeem = capRedeemAmount(pointsRedeemed, balance, maxRedeem);
+              discountAmount = rules
+                ? computeRedeemDiscount(originalPrice, finalRedeem, rules)
+                : originalPrice * (finalRedeem / 1000);
               pointsRedeemed = finalRedeem;
             } else {
               pointsRedeemed = 0;

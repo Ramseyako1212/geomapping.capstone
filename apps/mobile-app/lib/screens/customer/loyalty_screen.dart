@@ -22,6 +22,7 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
   Map<String, dynamic> _rewards = {};
   List<dynamic> _transactions = [];
   List<dynamic> _history = [];
+  List<dynamic> _shopWallets = [];
   int _totalServices = 0;
 
   @override
@@ -61,6 +62,7 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
       setState(() {
         _rewards = res['rewards'] as Map<String, dynamic>;
         _transactions = res['transactions'] as List<dynamic>;
+        _shopWallets = res['shop_wallets'] as List<dynamic>? ?? [];
         _totalServices = res['total_services'] as int? ?? 0;
         _history = histRes['status'] == 'success' ? histRes['history'] as List<dynamic> : [];
         _isLoading = false;
@@ -112,6 +114,26 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
                     padding: const EdgeInsets.all(24.0),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       _buildBalanceCard(),
+                      const SizedBox(height: 24),
+                      const Text('POINTS BY SHOP', style: TextStyle(
+                          fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 2.0, color: Color(0xFF94A3B8))),
+                      const SizedBox(height: 12),
+                      if (_shopWallets.isEmpty)
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: const Color(0xFFE2E8F0)),
+                          ),
+                          child: const Text(
+                            'No shop points yet. Complete a wash to earn points at that shop.',
+                            style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                          ),
+                        )
+                      else
+                        ..._shopWallets.map((w) => _buildShopWalletCard(w as Map<String, dynamic>)),
                       const SizedBox(height: 32),
 
                       // ── Stats Row ─────────────────────────────────────
@@ -179,9 +201,9 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
 
   Widget _buildRedeemGuide() {
     final steps = [
-      (LucideIcons.car, 'Book & complete a car wash', 'You earn 1 point per completed service.'),
-      (LucideIcons.layers, 'Accumulate points', '10 points = 1% discount. Max 10% off (100 pts).'),
-      (LucideIcons.tag, 'Discount applied at the shop', 'Use your points at any participating carwash when you book. Some shops may not offer discounts if the owner opted out.'),
+      (LucideIcons.car, 'Book & complete a car wash', 'You earn points at that shop only (owner sets how many per service).'),
+      (LucideIcons.store, 'Points stay with the shop', 'Tesoro points can only be redeemed at Tesoro — not at other car washes.'),
+      (LucideIcons.tag, 'Redeem when you book', 'Use that shop’s wallet for a discount. Each owner sets min points and pts-per-% off.'),
     ];
     return Container(
       padding: const EdgeInsets.all(20),
@@ -284,7 +306,7 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
           Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('POINTS BALANCE', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold,
+            const Text('TOTAL ACROSS SHOPS', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold,
                 color: Color(0xFF94A3B8), letterSpacing: 0.5)),
             Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
               Text('$_balance', style: const TextStyle(fontSize: 48, fontWeight: FontWeight.w900, color: Color(0xFF0F172A))),
@@ -308,12 +330,57 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
           const SizedBox(width: 8),
           const Expanded(
             child: Text(
-              'Every 10 points = 1% discount. Redeem up to 100 points for a 10% discount at participating carwashes!',
+              'Points are per shop. Redeem Tesoro points only at Tesoro. Each owner sets their own discount rules.',
               style: TextStyle(fontSize: 12, color: Color(0xFF475569), fontWeight: FontWeight.w500),
             ),
           ),
         ]),
       ]),
+    );
+  }
+
+  Widget _buildShopWalletCard(Map<String, dynamic> wallet) {
+    final shop = wallet['shop_profiles'];
+    final shopName = shop is Map
+        ? (shop['shop_name']?.toString() ?? 'Shop')
+        : 'Shop';
+    final bal = ((wallet['current_balance'] ?? 0) as num).toInt();
+    final earned = ((wallet['total_points_earned'] ?? 0) as num).toInt();
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: const Color(0xFFECFDF5),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: const Icon(LucideIcons.store, size: 18, color: Color(0xFF0D9488)),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(shopName, style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+                const SizedBox(height: 2),
+                Text('Earned $earned pts here', style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+              ],
+            ),
+          ),
+          Text(
+            '$bal pts',
+            style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: Color(0xFF0D9488)),
+          ),
+        ],
+      ),
     );
   }
 

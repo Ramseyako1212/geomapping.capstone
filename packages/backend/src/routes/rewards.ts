@@ -1,7 +1,13 @@
 import { Router, Request, Response } from 'express';
 import supabase from '../config/supabase';
 import { authMiddleware, roleMiddleware } from '../middleware/auth';
-import { debitGlobalPoints } from '../utils/global-rewards';
+import {
+  debitShopPoints,
+  getShopLoyaltyRules,
+  getShopWallet,
+  getShopWalletBalance,
+  listCustomerShopWallets,
+} from '../utils/shop-rewards';
 
 const router = Router();
 
@@ -15,10 +21,9 @@ async function getCustomerId(user_id: string): Promise<string | null> {
 
   if (data?.customer_id) return data.customer_id;
 
-  // Auto-Repair: Create missing profile
   const { data: user } = await supabase.from('users').select('email').eq('user_id', user_id).single();
   const email = user?.email || 'user';
-  
+
   const { data: newProfile, error: insertError } = await supabase
     .from('customer_profile')
     .insert([{ user_id, full_name: email.split('@')[0] }])
@@ -29,7 +34,7 @@ async function getCustomerId(user_id: string): Promise<string | null> {
     console.error('Auto-repair customer_profile failed:', insertError);
     return null;
   }
-  
+
   return newProfile?.customer_id ?? null;
 }
 
@@ -63,10 +68,8 @@ async function getOwnerShopId(user_id: string): Promise<string | null> {
 //  CUSTOMER ROUTES
 // ═══════════════════════════════════════════════════════════════════════════
 
-// ───────────────────────────────────────────────────────────────────────────
 // GET /api/rewards/my
-// Returns the customer's reward balance and full transaction history.
-// ───────────────────────────────────────────────────────────────────────────
+// Optional ?shop_id= — when set, returns that shop wallet + shop loyalty rules.
 router.get(
   '/my',
   authMiddleware,
@@ -78,7 +81,9 @@ router.get(
         return res.status(404).json({ error: 'Customer profile not found' });
       }
 
-      // Get or create rewards row
+      const shopIdFilter = typeof req.query.shop_id === 'string' ? req.query.shop_id : null;
+
+      // Aggregate row (sum of shop wallets) — informational
       let { data: rewards } = await supabase
         .from('rewards')
         .select('*')
@@ -86,7 +91,6 @@ router.get(
         .maybeSingle();
 
       if (!rewards) {
-        // First time — create a zero-balance record
         const { data: created, error: createErr } = await supabase
           .from('rewards')
           .insert({
@@ -101,7 +105,15 @@ router.get(
         rewards = created;
       }
 
-      // Get transaction history
+      const shop_wallets = await listCustomerShopWallets(customer_id);
+
+      let shop_wallet = null;
+      let shop_rules = null;
+      if (shopIdFilter) {
+        shop_wallet = await getShopWallet(customer_id, shopIdFilter);
+        shop_rules = await getShopLoyaltyRules(shopIdFilter);
+      }
+
       const { data: transactions, error: txErr } = await supabase
         .from('point_transactions')
         .select(`
@@ -110,6 +122,7 @@ router.get(
           point_amount,
           transaction_date,
           notes,
+          shop_id,
           shop_profiles ( shop_id, shop_name )
         `)
         .eq('customer_id', customer_id)
@@ -118,7 +131,10 @@ router.get(
 
       if (txErr) throw txErr;
 
-      // Count completed services (washes)
+      const filteredTx = shopIdFilter
+        ? (transactions ?? []).filter((t) => t.shop_id === shopIdFilter)
+        : (transactions ?? []);
+
       const { count: totalServices } = await supabase
         .from('point_transactions')
         .select('transaction_id', { count: 'exact', head: true })
@@ -127,8 +143,12 @@ router.get(
 
       res.json({
         rewards,
-        transactions: transactions ?? [],
+        shop_wallets,
+        shop_wallet,
+        shop_rules,
+        transactions: filteredTx,
         total_services: totalServices ?? 0,
+        note: 'Points are per shop. Redeem only at the shop where they were earned.',
       });
     } catch (error: any) {
       console.error('Get my rewards error:', error);
@@ -137,11 +157,7 @@ router.get(
   }
 );
 
-// ───────────────────────────────────────────────────────────────────────────
-// POST /api/rewards/redeem
-// Customer redeems points at a specific shop.
-// Body: { shop_id, points_to_redeem }
-// ───────────────────────────────────────────────────────────────────────────
+// POST /api/rewards/redeem — redeem from THIS shop's wallet only
 router.post(
   '/redeem',
   authMiddleware,
@@ -164,55 +180,44 @@ router.post(
         return res.status(400).json({ error: 'points_to_redeem must be a positive number' });
       }
 
-      // Check the shop accepts redemption and get minimum threshold
-      const { data: shop } = await supabase
-        .from('shop_profiles')
-        .select('shop_id, shop_name, accepts_point_redemption, min_points_for_redemption')
-        .eq('shop_id', shop_id)
-        .maybeSingle();
-
-      if (!shop) return res.status(404).json({ error: 'Shop not found' });
-      if (!shop.accepts_point_redemption) {
+      const rules = await getShopLoyaltyRules(shop_id);
+      if (!rules) return res.status(404).json({ error: 'Shop not found' });
+      if (!rules.accepts_point_redemption) {
         return res.status(403).json({ error: 'This shop does not accept point redemptions' });
       }
-      if (pointsAmount < (shop.min_points_for_redemption ?? 0)) {
+      if (pointsAmount < rules.min_points_for_redemption) {
         return res.status(400).json({
-          error: `Minimum redemption at this shop is ${shop.min_points_for_redemption} points`,
+          error: `Minimum redemption at this shop is ${rules.min_points_for_redemption} points`,
+        });
+      }
+      if (pointsAmount > rules.max_redeem_points) {
+        return res.status(400).json({
+          error: `Maximum redemption at this shop is ${rules.max_redeem_points} points`,
         });
       }
 
-      const { data: rewards } = await supabase
-        .from('rewards')
-        .select('reward_id, current_balance, total_points_redeemed')
-        .eq('customer_id', customer_id)
-        .maybeSingle();
-
-      if (!rewards) {
-        return res.status(400).json({ error: 'No rewards account found. Earn points first.' });
-      }
-
-      if (rewards.current_balance < pointsAmount) {
+      const balance = await getShopWalletBalance(customer_id, shop_id);
+      if (balance < pointsAmount) {
         return res.status(400).json({
-          error: `Insufficient points. You have ${rewards.current_balance} pts but tried to redeem ${pointsAmount} pts.`,
+          error: `Insufficient points at this shop. You have ${balance} pts here but tried to redeem ${pointsAmount} pts.`,
         });
       }
 
-      const ok = await debitGlobalPoints({
+      const ok = await debitShopPoints({
         customer_id,
         shop_id,
         amount: pointsAmount,
-        notes: `Redeemed at ${shop.shop_name}`,
+        notes: `Redeemed at ${rules.shop_name}`,
       });
       if (!ok) {
         return res.status(400).json({ error: 'Balance changed or insufficient points. Please try again.' });
       }
 
-      const newBalance = rewards.current_balance - pointsAmount;
-
       res.json({
         success: true,
-        message: `Successfully redeemed ${pointsAmount} points at ${shop.shop_name}`,
-        new_balance: newBalance,
+        message: `Successfully redeemed ${pointsAmount} points at ${rules.shop_name}`,
+        new_balance: balance - pointsAmount,
+        shop_id,
       });
     } catch (error: any) {
       console.error('Redeem points error:', error);
@@ -225,10 +230,6 @@ router.post(
 //  OWNER ROUTES
 // ═══════════════════════════════════════════════════════════════════════════
 
-// ───────────────────────────────────────────────────────────────────────────
-// GET /api/rewards/shop
-// Owner views points activity at their shop (points granted today + totals).
-// ───────────────────────────────────────────────────────────────────────────
 router.get(
   '/shop',
   authMiddleware,
@@ -241,7 +242,6 @@ router.get(
       const today = new Date();
       today.setHours(0, 0, 0, 0);
 
-      // Points earned at this shop today
       const { data: todayTx, error: todayErr } = await supabase
         .from('point_transactions')
         .select('point_amount, transaction_type')
@@ -251,14 +251,13 @@ router.get(
       if (todayErr) throw todayErr;
 
       const pointsGrantedToday = (todayTx ?? [])
-        .filter(t => t.transaction_type === 'earned')
+        .filter((t) => t.transaction_type === 'earned')
         .reduce((sum, t) => sum + (t.point_amount ?? 0), 0);
 
       const pointsRedeemedToday = (todayTx ?? [])
-        .filter(t => t.transaction_type === 'redeemed')
+        .filter((t) => t.transaction_type === 'redeemed')
         .reduce((sum, t) => sum + (t.point_amount ?? 0), 0);
 
-      // Recent transactions at this shop
       const { data: recentTx, error: recentErr } = await supabase
         .from('point_transactions')
         .select(`
@@ -275,22 +274,24 @@ router.get(
 
       if (recentErr) throw recentErr;
 
-      // All-time totals for this shop
       const { data: allTx } = await supabase
         .from('point_transactions')
         .select('point_amount, transaction_type')
         .eq('shop_id', shop_id);
 
       const totalGranted = (allTx ?? [])
-        .filter(t => t.transaction_type === 'earned')
+        .filter((t) => t.transaction_type === 'earned')
         .reduce((sum, t) => sum + (t.point_amount ?? 0), 0);
 
       const totalRedeemed = (allTx ?? [])
-        .filter(t => t.transaction_type === 'redeemed')
+        .filter((t) => t.transaction_type === 'redeemed')
         .reduce((sum, t) => sum + (t.point_amount ?? 0), 0);
+
+      const rules = await getShopLoyaltyRules(shop_id);
 
       res.json({
         shop_id,
+        rules,
         today: {
           points_granted: pointsGrantedToday,
           points_redeemed: pointsRedeemedToday,
@@ -308,10 +309,7 @@ router.get(
   }
 );
 
-// ───────────────────────────────────────────────────────────────────────────
-// GET /api/rewards/customer/:customer_id
-// Owner views a specific customer's reward balance.
-// ───────────────────────────────────────────────────────────────────────────
+// Owner views a customer's balance AT THEIR SHOP only
 router.get(
   '/customer/:customer_id',
   authMiddleware,
@@ -319,16 +317,16 @@ router.get(
   async (req: Request, res: Response) => {
     try {
       const { customer_id } = req.params;
+      const shop_id = await getOwnerShopId(req.user!.user_id);
+      if (!shop_id) return res.status(404).json({ error: 'No approved shop found' });
 
-      const { data: rewards, error } = await supabase
-        .from('rewards')
-        .select('*')
-        .eq('customer_id', customer_id)
-        .maybeSingle();
+      const wallet = await getShopWallet(String(customer_id), shop_id);
 
-      if (error) throw error;
-
-      res.json({ rewards: rewards ?? { current_balance: 0, total_points_earned: 0 } });
+      res.json({
+        rewards: wallet ?? { current_balance: 0, total_points_earned: 0, total_points_redeemed: 0 },
+        shop_id,
+        scope: 'shop',
+      });
     } catch (error: any) {
       console.error('Get customer rewards error:', error);
       res.status(500).json({ error: error.message || 'Failed to fetch customer rewards' });
@@ -407,24 +405,26 @@ async function buildShopLoyaltyCustomers(shop_id: string) {
     .select('customer_id, full_name')
     .in('customer_id', customerIds);
 
-  const { data: rewardsRows } = await supabase
-    .from('rewards')
+  // Per-shop wallets (not global)
+  const { data: walletRows } = await supabase
+    .from('customer_shop_rewards')
     .select('customer_id, current_balance, total_points_earned, total_points_redeemed, last_updated')
+    .eq('shop_id', shop_id)
     .in('customer_id', customerIds);
 
   const profileById = new Map((profiles ?? []).map((p) => [p.customer_id, p]));
-  const rewardsById = new Map((rewardsRows ?? []).map((r) => [r.customer_id, r]));
+  const walletById = new Map((walletRows ?? []).map((r) => [r.customer_id, r]));
 
   const customers = customerIds.map((customer_id) => {
     const stats = agg.get(customer_id)!;
     const profile = profileById.get(customer_id);
-    const rewards = rewardsById.get(customer_id);
+    const wallet = walletById.get(customer_id);
     return {
       customer_id,
-      current_balance: rewards?.current_balance ?? 0,
-      total_points_earned: rewards?.total_points_earned ?? 0,
-      total_points_redeemed: rewards?.total_points_redeemed ?? 0,
-      rewards_last_updated: rewards?.last_updated ?? null,
+      current_balance: wallet?.current_balance ?? stats.points_earned_at_shop - stats.points_redeemed_at_shop,
+      total_points_earned: wallet?.total_points_earned ?? stats.points_earned_at_shop,
+      total_points_redeemed: wallet?.total_points_redeemed ?? stats.points_redeemed_at_shop,
+      rewards_last_updated: wallet?.last_updated ?? null,
       visit_count: stats.visit_count,
       last_visit_at: stats.last_visit_at,
       first_visit_at: stats.first_visit_at,
@@ -454,10 +454,6 @@ async function buildShopLoyaltyCustomers(shop_id: string) {
   return customers;
 }
 
-// ───────────────────────────────────────────────────────────────────────────
-// GET /api/rewards/customers
-// Owner views customers for their shop with visit dates and points.
-// ───────────────────────────────────────────────────────────────────────────
 router.get(
   '/customers',
   authMiddleware,

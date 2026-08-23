@@ -16,6 +16,7 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
   final OwnerDashboardService _service = OwnerDashboardService();
   List<dynamic> _queue = [];
   List<dynamic> _services = [];
+  List<dynamic> _bayStatus = [];
   bool _isLoading = true;
   Map<String, dynamic> _stats = {};
   Map<String, dynamic>? _shopProfile;
@@ -41,7 +42,9 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
     setState(() {
       _isLoading = false;
       if (results[0]['status'] == 'success') {
-        _queue = (results[0]['data'] as Map)['queue'] ?? [];
+        final queueData = results[0]['data'] as Map;
+        _queue = queueData['queue'] ?? [];
+        _bayStatus = queueData['bay_status'] ?? [];
       }
       if (results[1]['status'] == 'success') {
         _stats = (results[1]['data'] as Map<String, dynamic>?) ?? {};
@@ -397,6 +400,85 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
     }
   }
 
+  String? _bayLabelFromEntry(Map<String, dynamic> entry) {
+    final apptBay = entry['appointments']?['shop_bays'];
+    final walkBay = entry['walk_ins']?['shop_bays'];
+    final bay = apptBay ?? walkBay;
+    if (bay is Map) {
+      return (bay['label'] ?? 'Bay ${bay['bay_number']}').toString();
+    }
+    return null;
+  }
+
+  Widget _buildBayStatusStrip() {
+    if (_bayStatus.isEmpty) return const SizedBox.shrink();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('WASHING BAYS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF94A3B8), letterSpacing: 1.5)),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          children: _bayStatus.map<Widget>((raw) {
+            final bay = raw as Map<String, dynamic>;
+            final used = bay['is_used'] == true;
+            final label = (bay['label'] ?? 'Bay ${bay['bay_number']}').toString();
+            final customer = bay['customer_label']?.toString();
+            return Container(
+              width: 150,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: used ? const Color(0xFFFEF2F2) : const Color(0xFFECFDF5),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: used ? const Color(0xFFFECACA) : const Color(0xFFA7F3D0)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        used ? LucideIcons.xCircle : LucideIcons.checkCircle2,
+                        size: 14,
+                        color: used ? const Color(0xFFDC2626) : const Color(0xFF059669),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 12,
+                            color: used ? const Color(0xFF991B1B) : const Color(0xFF065F46),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    used ? (customer ?? 'In use') : 'Available',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: used ? const Color(0xFFB91C1C) : const Color(0xFF047857),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 24),
+      ],
+    );
+  }
+
   void _showAddWalkinDialog() {
     final nameCtrl = TextEditingController();
     final contactCtrl = TextEditingController();
@@ -404,6 +486,35 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
     final vehicleCtrl = TextEditingController();
     final notesCtrl = TextEditingController();
     String? selectedServiceId;
+    String? selectedBayId;
+    List<dynamic> availableBays = [];
+    bool loadingBays = false;
+
+    Future<void> refreshBayOptions(StateSetter setSheetState) async {
+      if (selectedServiceId == null) {
+        setSheetState(() {
+          availableBays = [];
+          selectedBayId = null;
+        });
+        return;
+      }
+      setSheetState(() => loadingBays = true);
+      final res = await _service.getBayAvailability(
+        startIso: DateTime.now().toUtc().toIso8601String(),
+        serviceId: selectedServiceId,
+      );
+      if (!context.mounted) return;
+      setSheetState(() {
+        loadingBays = false;
+        if (res['status'] == 'success') {
+          availableBays = (res['data'] as Map)['bays'] ?? [];
+          if (selectedBayId != null &&
+              !availableBays.any((b) => b['bay_id'] == selectedBayId && b['is_available'] == true)) {
+            selectedBayId = null;
+          }
+        }
+      });
+    }
 
     showModalBottomSheet(
       context: context,
@@ -461,10 +572,52 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                         style: const TextStyle(fontSize: 14, color: Color(0xFF1E293B), fontWeight: FontWeight.w600),
                       ),
                     )).toList(),
-                    onChanged: (v) => setSheetState(() => selectedServiceId = v),
+                    onChanged: (v) {
+                      setSheetState(() => selectedServiceId = v);
+                      refreshBayOptions(setSheetState);
+                    },
                   ),
                 ),
                 const SizedBox(height: 12),
+                if (selectedServiceId != null) ...[
+                  const Text('Assign Bay', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF475569))),
+                  const SizedBox(height: 8),
+                  if (loadingBays)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 8),
+                      child: Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))),
+                    )
+                  else if (availableBays.isEmpty)
+                    const Text('No bay data — save washing bays in Settings first.', style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)))
+                  else
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: availableBays.map<Widget>((raw) {
+                        final bay = raw as Map<String, dynamic>;
+                        final bayId = bay['bay_id']?.toString();
+                        final available = bay['is_available'] == true;
+                        final label = (bay['label'] ?? 'Bay ${bay['bay_number']}').toString();
+                        final selected = selectedBayId == bayId;
+                        return FilterChip(
+                          label: Text(available ? label : '$label (used)'),
+                          selected: selected,
+                          onSelected: available
+                              ? (v) => setSheetState(() => selectedBayId = v ? bayId : null)
+                              : null,
+                          selectedColor: const Color(0xFFD1FAE5),
+                          checkmarkColor: const Color(0xFF0D9488),
+                          backgroundColor: available ? Colors.white : const Color(0xFFF1F5F9),
+                          labelStyle: TextStyle(
+                            color: available ? const Color(0xFF0F172A) : const Color(0xFF94A3B8),
+                            fontWeight: FontWeight.w600,
+                            fontSize: 12,
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  const SizedBox(height: 12),
+                ],
                 Row(children: [
                   Expanded(child: TextField(controller: plateCtrl, decoration: _inputDecor('Plate Number'))),
                   const SizedBox(width: 12),
@@ -497,6 +650,8 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                       final payload = <String, dynamic>{
                         'customer_name': nameCtrl.text.trim(),
                         'service_id': selectedServiceId,
+                        'scheduled_start': DateTime.now().toUtc().toIso8601String(),
+                        if (selectedBayId != null) 'bay_id': selectedBayId,
                         if (formattedContact != null) 'customer_contact': formattedContact,
                         if (plateCtrl.text.trim().isNotEmpty) 'plate_number': plateCtrl.text.trim(),
                         if (vehicleCtrl.text.trim().isNotEmpty) 'vehicle_type': vehicleCtrl.text.trim(),
@@ -728,7 +883,8 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                   const Text('QUICK STATS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF94A3B8), letterSpacing: 1.5)),
                   const SizedBox(height: 12),
                   _buildStatsGrid(active),
-                  const SizedBox(height: 32),
+                  const SizedBox(height: 24),
+                  _buildBayStatusStrip(),
 
                   // ── FULL QUEUE LIST ──
                   Row(
@@ -963,6 +1119,8 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
       vehicleInfo = 'Appointment • ${entry['appointments']['plate_number'] ?? 'No Plate'}';
     }
 
+    final bayLabel = _bayLabelFromEntry(entry);
+
     return Container(
       margin: const EdgeInsets.only(bottom: 20),
       decoration: BoxDecoration(
@@ -1070,6 +1228,32 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                           ),
                         ],
                       ),
+                      if (bayLabel != null) ...[
+                        const SizedBox(height: 10),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEFF6FF),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: const Color(0xFFBFDBFE)),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(LucideIcons.layoutGrid, size: 12, color: Color(0xFF2563EB)),
+                              const SizedBox(width: 6),
+                              Text(
+                                bayLabel,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF1D4ED8),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 16),
                       
                       // 2. Row Info with Icons

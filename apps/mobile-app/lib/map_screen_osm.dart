@@ -23,6 +23,8 @@ import 'screens/common/notification_screen.dart';
 import 'services/notification_service.dart';
 import 'services/notification_alert_helper.dart';
 import 'services/auth_service.dart';
+import 'services/map_route_service.dart';
+import 'services/navigation_route_service.dart';
 import 'widgets/auth_required_sheet.dart';
 import 'widgets/washqueue_brand.dart';
 import 'widgets/shop_gallery_carousel.dart';
@@ -139,6 +141,16 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
   bool _searchFocused = false;
   List<LatLng> _routePoints = [];
   bool _isNavigating = false;
+  bool _loadingRoutes = false;
+  bool _showRoutePicker = false;
+  List<MapRouteResult> _routeOptions = [];
+  int _recommendedRouteIndex = 0;
+  int? _previewRouteIndex;
+  LatLng? _navDestination;
+  String? _navShopId;
+  String _navDestinationName = '';
+  final MapRouteService _routeService = MapRouteService();
+  final NavigationRouteService _navRouteService = NavigationRouteService();
   String _eta = '';
   String _distance = '';
   AnimationController? _navigationAnimationController;
@@ -564,7 +576,11 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
     return null;
   }
 
-  Future<void> _fetchRoute(LatLng destination) async {
+  Future<void> _startNavigationFlow(
+    LatLng destination, {
+    String? shopId,
+    String destinationName = 'Destination',
+  }) async {
     if (!mounted) return;
     if (!MapGeo.isValidLatLng(destination)) {
       _mapToast('Invalid destination');
@@ -585,56 +601,474 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
       return;
     }
 
-    try {
-      final path =
-          '/maps/route?from=${origin.longitude},${origin.latitude}'
-          '&to=${destination.longitude},${destination.latitude}';
-      final response = await http.get(
-        Uri.parse(BackendConfig.getApiUrl(path: path)),
-        headers: {'Content-Type': 'application/json'},
-      );
+    setState(() {
+      _loadingRoutes = true;
+      _showRoutePicker = false;
+      _routeOptions = [];
+      _isNavigating = false;
+      _routePoints = [];
+      _navDestination = destination;
+      _navShopId = shopId;
+      _navDestinationName = destinationName;
+    });
 
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body) as Map<String, dynamic>;
-        final List<dynamic> coords = data['coordinates'] as List<dynamic>;
-        final double distMeters = (data['distance'] as num).toDouble();
-        final double durationSeconds = (data['duration'] as num).toDouble();
-
-        if (!mounted) return;
-        setState(() {
-          final rawPoints = coords
-              .map((c) => LatLng((c[1] as num).toDouble(), (c[0] as num).toDouble()))
-              .where(MapGeo.isValidLatLng)
-              .toList();
-          _routePoints = _densifyRoutePoints(rawPoints);
-          _isNavigating = true;
-
-          if (distMeters >= 1000) {
-            _distance = '${(distMeters / 1000).toStringAsFixed(1)} KM';
-          } else {
-            _distance = '${distMeters.toStringAsFixed(0)} m';
-          }
-
-          final minutes = (durationSeconds / 60).ceil();
-          _eta = '$minutes min';
-        });
-
-        _startNavigationAnimation();
-        _fitRoute();
-        return;
-      }
-
-      debugPrint('[Map] Routing HTTP ${response.statusCode}: ${response.body}');
-    } catch (e) {
-      debugPrint('[Map] Routing error: $e');
-    }
+    final response = await _routeService.fetchDrivingRoutes(
+      from: origin,
+      to: destination,
+      alternatives: 3,
+    );
 
     if (!mounted) return;
-    _mapToast(
-      'Could not draw route on map',
-      body: 'Opening Google Maps for turn-by-turn directions.',
+
+    if (response == null || response.routes.isEmpty) {
+      setState(() => _loadingRoutes = false);
+      _mapToast(
+        'Could not draw route on map',
+        body: 'Opening Google Maps for turn-by-turn directions.',
+      );
+      await openExternalDirections(origin: origin, destination: destination);
+      return;
+    }
+
+    setState(() {
+      _loadingRoutes = false;
+      _routeOptions = response.routes;
+      _recommendedRouteIndex = response.recommendedIndex;
+      _previewRouteIndex = response.recommendedIndex;
+      _showRoutePicker = true;
+    });
+    if (_navShopId != null && _navShopId!.isNotEmpty) {
+      await _navRouteService.saveRouteOptions(
+        shopId: _navShopId!,
+        recommendedIndex: response.recommendedIndex,
+        routes: response.routes,
+      );
+    }
+    _fitRouteOptions();
+  }
+
+  Widget _buildRouteChip({
+    required int index,
+    required MapRouteResult route,
+    required bool isRecommended,
+    required bool isSelected,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          width: 100,
+          height: 72,
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+          decoration: BoxDecoration(
+            color: isSelected
+                ? const Color(0xFF0D9488).withOpacity(0.28)
+                : Colors.white.withOpacity(0.06),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: isSelected ? const Color(0xFF0D9488) : Colors.white12,
+              width: isSelected ? 2 : 1,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    isRecommended ? LucideIcons.zap : LucideIcons.navigation,
+                    size: 12,
+                    color: isRecommended ? const Color(0xFF5EEAD4) : Colors.white70,
+                  ),
+                  const SizedBox(width: 3),
+                  Text(
+                    'R${index + 1}',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 11,
+                    ),
+                  ),
+                  if (isRecommended) ...[
+                    const SizedBox(width: 4),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0D9488),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: const Text(
+                        'FAST',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 7,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                route.durationLabel,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 14,
+                  height: 1.1,
+                ),
+              ),
+              Text(
+                route.distanceLabel,
+                style: const TextStyle(
+                  color: Colors.white54,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                  height: 1.1,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
-    await openExternalDirections(origin: origin, destination: destination);
+  }
+
+  Widget _buildRoutePickerOverlay() {
+    final preview = _previewRouteIndex ?? _recommendedRouteIndex;
+
+    return Positioned(
+      left: 0,
+      right: 0,
+      top: 0,
+      bottom: 0,
+      child: DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.32,
+        minChildSize: 0.32,
+        maxChildSize: 0.72,
+        snap: true,
+        snapSizes: const [0.32, 0.72],
+        builder: (sheetContext, scrollController) {
+          return LayoutBuilder(
+            builder: (context, constraints) {
+              final expanded = constraints.maxHeight > 320;
+
+              return Container(
+                margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0F172A).withOpacity(0.94),
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(color: Colors.white12),
+                  boxShadow: const [
+                    BoxShadow(color: Colors.black45, blurRadius: 20, offset: Offset(0, -4)),
+                  ],
+                ),
+                child: CustomScrollView(
+                  controller: scrollController,
+                  slivers: [
+                    SliverToBoxAdapter(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const SizedBox(height: 8),
+                          Center(
+                            child: Container(
+                              width: 40,
+                              height: 4,
+                              decoration: BoxDecoration(
+                                color: Colors.white24,
+                                borderRadius: BorderRadius.circular(99),
+                              ),
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 8, 12, 0),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      const Text(
+                                        'CHOOSE ROUTE',
+                                        style: TextStyle(
+                                          color: Colors.tealAccent,
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w900,
+                                          letterSpacing: 1.5,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        _navDestinationName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                InkWell(
+                                  onTap: _cancelRoutePicker,
+                                  borderRadius: BorderRadius.circular(20),
+                                  child: const Padding(
+                                    padding: EdgeInsets.all(6),
+                                    child: Icon(LucideIcons.x, color: Colors.white38, size: 18),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          SizedBox(
+                            height: 72,
+                            child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              padding: const EdgeInsets.symmetric(horizontal: 16),
+                              itemCount: _routeOptions.length,
+                              separatorBuilder: (_, __) => const SizedBox(width: 8),
+                              itemBuilder: (_, i) {
+                                final route = _routeOptions[i];
+                                return _buildRouteChip(
+                                  index: i,
+                                  route: route,
+                                  isRecommended: i == _recommendedRouteIndex,
+                                  isSelected: i == preview,
+                                  onTap: () => setState(() => _previewRouteIndex = i),
+                                );
+                              },
+                            ),
+                          ),
+                          if (expanded) ...[
+                            const SizedBox(height: 8),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 16),
+                              child: Text(
+                                'Drag up for details • Tap a route to preview on map',
+                                style: TextStyle(
+                                  color: Colors.white.withOpacity(0.45),
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    if (expanded)
+                      SliverPadding(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                        sliver: SliverList(
+                          delegate: SliverChildBuilderDelegate(
+                            (context, i) {
+                              final route = _routeOptions[i];
+                              final isRecommended = i == _recommendedRouteIndex;
+                              final isSelected = i == preview;
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: Material(
+                                  color: Colors.transparent,
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(14),
+                                    onTap: () => setState(() => _previewRouteIndex = i),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                      decoration: BoxDecoration(
+                                        color: isSelected
+                                            ? const Color(0xFF0D9488).withOpacity(0.18)
+                                            : Colors.white.withOpacity(0.04),
+                                        borderRadius: BorderRadius.circular(14),
+                                        border: Border.all(
+                                          color: isSelected ? const Color(0xFF0D9488) : Colors.white10,
+                                        ),
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          Icon(
+                                            isRecommended ? LucideIcons.zap : LucideIcons.navigation,
+                                            size: 16,
+                                            color: isRecommended ? const Color(0xFF5EEAD4) : Colors.white54,
+                                          ),
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                            child: Text(
+                                              'Route ${i + 1} • ${route.durationLabel} • ${route.distanceLabel}',
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ),
+                                          if (isSelected)
+                                            const Icon(
+                                              LucideIcons.checkCircle2,
+                                              color: Color(0xFF0D9488),
+                                              size: 18,
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              );
+                            },
+                            childCount: _routeOptions.length,
+                          ),
+                        ),
+                      ),
+                    SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: Align(
+                        alignment: Alignment.bottomCenter,
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(
+                            16,
+                            8,
+                            16,
+                            12 + MediaQuery.paddingOf(sheetContext).bottom,
+                          ),
+                          child: SizedBox(
+                            height: 46,
+                            width: double.infinity,
+                            child: ElevatedButton(
+                              onPressed: () => _applySelectedRoute(_routeOptions[preview]),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF0D9488),
+                                foregroundColor: Colors.white,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                              ),
+                              child: const Text(
+                                'START NAVIGATION',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w900,
+                                  letterSpacing: 0.8,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+
+  void _fitRouteOptions() {
+    final allPoints = <LatLng>[];
+    for (final route in _routeOptions) {
+      allPoints.addAll(route.points);
+    }
+    if (_navDestination != null) allPoints.add(_navDestination!);
+    if (_currentLocation != null) allPoints.add(_currentLocation!);
+    final safe = MapGeo.filterValidPoints(allPoints);
+    if (safe.length < 2) return;
+
+    final bounds = LatLngBounds.fromPoints(safe);
+    final center = MapGeo.sanitizeLatLng(LatLng(
+      (bounds.north + bounds.south) / 2,
+      (bounds.east + bounds.west) / 2,
+    ));
+    if (center == null) return;
+
+    final latDiff = (bounds.north - bounds.south).abs();
+    final lngDiff = (bounds.east - bounds.west).abs();
+    final maxDiff = latDiff > lngDiff ? latDiff : lngDiff;
+    double destZoom = 14.0;
+    if (maxDiff > 0.5) {
+      destZoom = 10.0;
+    } else if (maxDiff > 0.1) {
+      destZoom = 11.5;
+    } else if (maxDiff > 0.05) {
+      destZoom = 13.0;
+    } else if (maxDiff > 0.02) {
+      destZoom = 14.0;
+    } else {
+      destZoom = 15.0;
+    }
+    _animatedMapMove(center, destZoom);
+  }
+
+  Future<void> _applySelectedRoute(MapRouteResult route) async {
+    if (!mounted) return;
+
+    setState(() {
+      _routePoints = _densifyRoutePoints(route.points);
+      _isNavigating = true;
+      _showRoutePicker = false;
+      _distance = route.distanceLabel;
+      _eta = route.durationLabel;
+    });
+
+    _startNavigationAnimation();
+    _fitRoute();
+
+    if (_navShopId != null && _navShopId!.isNotEmpty) {
+      await _navRouteService.saveSelectedRoute(
+        shopId: _navShopId!,
+        routeIndex: route.index,
+        points: route.points,
+        distanceMeters: route.distanceMeters,
+        durationSeconds: route.durationSeconds,
+      );
+    }
+  }
+
+  void _cancelRoutePicker() {
+    if (!mounted) return;
+    if (_navShopId != null && _navShopId!.isNotEmpty) {
+      _navRouteService.clearSelectedRoute();
+    }
+    setState(() {
+      _showRoutePicker = false;
+      _routeOptions = [];
+      _previewRouteIndex = null;
+      _navDestination = null;
+      _navShopId = null;
+      _navDestinationName = '';
+    });
+  }
+
+  Future<void> _stopNavigation() async {
+    await _navRouteService.clearSelectedRoute();
+    if (!mounted) return;
+    setState(() {
+      _isNavigating = false;
+      _routePoints = [];
+      _showRoutePicker = false;
+      _routeOptions = [];
+      _previewRouteIndex = null;
+      _navDestination = null;
+      _navShopId = null;
+      _navDestinationName = '';
+      _navigationAnimationController?.stop();
+    });
+  }
+
+  Future<void> _fetchRoute(LatLng destination) async {
+    await _startNavigationFlow(destination);
   }
 
   void _startNavigationAnimation() {
@@ -1428,7 +1862,9 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                           ),
                           const SizedBox(height: 16),
 
-                          Row(
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
                             children: [
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -1447,7 +1883,6 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 8),
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                                 decoration: BoxDecoration(
@@ -1727,92 +2162,100 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
 
                   // ── Pinned Action Buttons ──────────────────
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
                     child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
                         Expanded(
-                          child: ElevatedButton(
-                            onPressed: () {
-                              Navigator.pop(sheetContext);
-                              _fetchRoute(LatLng(marker.latitude, marker.longitude));
-                            },
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: Colors.white,
-                              foregroundColor: const Color(0xFF0D9488),
-                              side: const BorderSide(color: Color(0xFF0D9488), width: 2),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(14),
+                          child: SizedBox(
+                            height: 52,
+                            child: OutlinedButton.icon(
+                              onPressed: () {
+                                Navigator.pop(sheetContext);
+                                _startNavigationFlow(
+                                  LatLng(marker.latitude, marker.longitude),
+                                  shopId: marker.shopId.isNotEmpty ? marker.shopId : null,
+                                  destinationName: marker.shopName,
+                                );
+                              },
+                              icon: const Icon(LucideIcons.navigation, size: 18),
+                              label: const Text(
+                                'Navigate',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontWeight: FontWeight.bold),
                               ),
-                              elevation: 0,
-                              minimumSize: const Size(double.infinity, 54),
-                            ),
-                            child: const FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Icon(LucideIcons.navigation, size: 18),
-                                  SizedBox(width: 6),
-                                  Text('Navigate', style: TextStyle(fontWeight: FontWeight.bold)),
-                                ],
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: const Color(0xFF0D9488),
+                                side: const BorderSide(color: Color(0xFF0D9488), width: 2),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                padding: const EdgeInsets.symmetric(horizontal: 10),
                               ),
                             ),
                           ),
                         ),
                         const SizedBox(width: 12),
                         Expanded(
-                          child: ElevatedButton(
-                            onPressed: () async {
-                              final auth = AuthService();
-                              if (await auth.isGuestMode() || !await auth.isAuthenticated()) {
-                                Navigator.pop(sheetContext);
+                          child: SizedBox(
+                            height: 52,
+                            child: ElevatedButton(
+                              onPressed: () async {
+                                final auth = AuthService();
+                                if (await auth.isGuestMode() || !await auth.isAuthenticated()) {
+                                  Navigator.pop(sheetContext);
+                                  if (!mapContext.mounted) return;
+                                  await AuthRequiredSheet.show(
+                                    mapContext,
+                                    title: 'Sign in to book',
+                                    message:
+                                        'Create an account or sign in to schedule a car wash at this shop.',
+                                  );
+                                  return;
+                                }
+                                final services = await _fetchShopServices(marker.shopId);
                                 if (!mapContext.mounted) return;
-                                await AuthRequiredSheet.show(
+                                Navigator.pop(sheetContext);
+                                if (services.isEmpty) {
+                                  ScaffoldMessenger.of(mapContext).showSnackBar(
+                                    const SnackBar(
+                                      content: Text('This shop has no bookable services yet.'),
+                                      behavior: SnackBarBehavior.floating,
+                                    ),
+                                  );
+                                  return;
+                                }
+                                Navigator.push(
                                   mapContext,
-                                  title: 'Sign in to book',
-                                  message:
-                                      'Create an account or sign in to schedule a car wash at this shop.',
-                                );
-                                return;
-                              }
-                              final services = await _fetchShopServices(marker.shopId);
-                              if (!mapContext.mounted) return;
-                              Navigator.pop(sheetContext);
-                              if (services.isEmpty) {
-                                ScaffoldMessenger.of(mapContext).showSnackBar(
-                                  const SnackBar(
-                                    content: Text('This shop has no bookable services yet.'),
-                                    behavior: SnackBarBehavior.floating,
+                                  MaterialPageRoute(
+                                    builder: (_) => BookingFormScreen(
+                                      shopId: marker.shopId,
+                                      shopName: marker.shopName,
+                                      services: services,
+                                    ),
                                   ),
                                 );
-                                return;
-                              }
-                              Navigator.push(
-                                mapContext,
-                                MaterialPageRoute(
-                                  builder: (_) => BookingFormScreen(
-                                    shopId: marker.shopId,
-                                    shopName: marker.shopName,
-                                    services: services,
-                                  ),
+                              },
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF0D9488),
+                                foregroundColor: Colors.white,
+                                elevation: 6,
+                                shadowColor: const Color(0xFF0D9488).withOpacity(0.4),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
                                 ),
-                              );
-                            },
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: const Color(0xFF0D9488),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(14),
+                                padding: const EdgeInsets.symmetric(horizontal: 10),
                               ),
-                              elevation: 10,
-                              shadowColor: const Color(0xFF0D9488).withOpacity(0.5),
-                              minimumSize: const Size(double.infinity, 54),
-                            ),
-                            child: const Text(
-                              'Book Now',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 16,
+                              child: const Text(
+                                'Book Now',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 15,
+                                ),
                               ),
                             ),
                           ),
@@ -1943,7 +2386,10 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                     child: ElevatedButton(
                       onPressed: () {
                         Navigator.pop(context);
-                        _fetchRoute(LatLng(layer.latitude, layer.longitude));
+                        _startNavigationFlow(
+                          LatLng(layer.latitude, layer.longitude),
+                          destinationName: layer.name,
+                        );
                       },
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF0D9488),
@@ -2176,16 +2622,22 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
       padding: const EdgeInsets.only(bottom: 8),
       child: Row(
         children: [
+          Text(emoji, style: const TextStyle(fontSize: 16)),
+          const SizedBox(width: 8),
           SizedBox(
-            width: 70,
-            child: Row(
-              children: [
-                Text(emoji, style: const TextStyle(fontSize: 16)),
-                const SizedBox(width: 6),
-                Text(label, style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8), fontWeight: FontWeight.bold)),
-              ],
+            width: 72,
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 11,
+                color: Color(0xFF94A3B8),
+                fontWeight: FontWeight.bold,
+              ),
             ),
           ),
+          const SizedBox(width: 8),
           Expanded(
             child: Container(
               height: 10,
@@ -2195,7 +2647,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
               ),
               child: FractionallySizedBox(
                 alignment: Alignment.centerLeft,
-                widthFactor: progress,
+                widthFactor: progress.clamp(0.0, 1.0),
                 child: Container(
                   decoration: BoxDecoration(
                     color: color,
@@ -2205,13 +2657,17 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
               ),
             ),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 10),
           SizedBox(
-            width: 25,
+            width: 28,
             child: Text(
               '$count',
               textAlign: TextAlign.right,
-              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF475569)),
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+                color: Color(0xFF475569),
+              ),
             ),
           ),
         ],
@@ -2262,6 +2718,25 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                           ),
                   ),
                 ),
+                // Route options while customer is choosing
+                if (_showRoutePicker && _routeOptions.isNotEmpty)
+                  PolylineLayer<Object>(
+                    polylines: [
+                      for (var i = 0; i < _routeOptions.length; i++)
+                        Polyline(
+                          points: MapGeo.filterValidPoints(_routeOptions[i].points),
+                          strokeWidth: i == (_previewRouteIndex ?? _recommendedRouteIndex) ? 6 : 4,
+                          color: i == (_previewRouteIndex ?? _recommendedRouteIndex)
+                              ? const Color(0xFF0D9488).withOpacity(0.85)
+                              : Colors.white.withOpacity(0.35),
+                          borderColor: i == _recommendedRouteIndex
+                              ? const Color(0xFF5EEAD4)
+                              : Colors.transparent,
+                          borderStrokeWidth: i == _recommendedRouteIndex ? 1.5 : 0,
+                          strokeCap: StrokeCap.round,
+                        ),
+                    ],
+                  ),
                 // Base route line (static, soft)
                 if (_isNavigating && _safeRoutePoints.isNotEmpty)
                   PolylineLayer<Object>(
@@ -2514,6 +2989,41 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                 
                 const SizedBox(height: 16),
 
+                if (_loadingRoutes)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 0, 24, 0),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0F172A).withOpacity(0.95),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: Colors.white12),
+                      ),
+                      child: const Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Color(0xFF0D9488),
+                            ),
+                          ),
+                          SizedBox(width: 12),
+                          Text(
+                            'Finding routes…',
+                            style: TextStyle(
+                              color: Colors.white70,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+
                 // Navigation Overlay
                 if (_isNavigating)
                   Padding(
@@ -2570,13 +3080,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                           ),
                           IconButton(
                             icon: const Icon(LucideIcons.x, color: Colors.white24, size: 20),
-                            onPressed: () {
-                              setState(() {
-                                _isNavigating = false;
-                                _routePoints = [];
-                                _navigationAnimationController?.stop();
-                              });
-                            },
+                            onPressed: _stopNavigation,
                           ),
                         ],
                       ),
@@ -2621,9 +3125,14 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
               ),
             ),
 
+          if (_showRoutePicker && _routeOptions.isNotEmpty)
+            _buildRoutePickerOverlay(),
+
           // Show My Location Button
           Positioned(
-            bottom: 100,
+            bottom: _showRoutePicker
+                ? MediaQuery.sizeOf(context).height * 0.32 + 20
+                : 100,
             right: 24,
             child: FloatingActionButton(
               onPressed: _getCurrentLocation,
@@ -2637,7 +3146,9 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
           // Compass Reset Button (Only shows when rotated)
           if (_currentRotation != 0)
             Positioned(
-              bottom: 155,
+              bottom: _showRoutePicker
+                  ? MediaQuery.sizeOf(context).height * 0.32 + 75
+                  : 155,
               right: 24,
               child: FloatingActionButton(
                 onPressed: () {

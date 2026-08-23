@@ -6,9 +6,12 @@ class RewardsService {
   factory RewardsService() => _instance;
   RewardsService._internal();
 
-  Future<Map<String, dynamic>> getMyRewards() async {
+  Future<Map<String, dynamic>> getMyRewards({String? shopId}) async {
+    final path = shopId != null && shopId.isNotEmpty
+        ? '/rewards/my?shop_id=${Uri.encodeComponent(shopId)}'
+        : '/rewards/my';
     final response = await ApiClient.get(
-      '/rewards/my',
+      path,
       timeout: const Duration(seconds: 10),
     );
     if (response.isSuccess && response.body != null) {
@@ -16,6 +19,9 @@ class RewardsService {
       return {
         'status': 'success',
         'rewards': body['rewards'] as Map<String, dynamic>? ?? {},
+        'shop_wallets': body['shop_wallets'] as List<dynamic>? ?? [],
+        'shop_wallet': body['shop_wallet'] as Map<String, dynamic>?,
+        'shop_rules': body['shop_rules'] as Map<String, dynamic>?,
         'transactions': body['transactions'] as List<dynamic>? ?? [],
         'total_services': body['total_services'] ?? 0,
       };

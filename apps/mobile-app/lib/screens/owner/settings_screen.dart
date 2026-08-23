@@ -22,20 +22,32 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   // Controllers
   late TextEditingController _rulesCtrl;
+  late TextEditingController _washingBaysCtrl;
+  late TextEditingController _bayBufferCtrl;
 
   // Loyalty Settings
   bool _enableLoyalty = false;
+  late TextEditingController _minPointsCtrl;
+  late TextEditingController _pointsPerPercentCtrl;
 
   @override
   void initState() {
     super.initState();
     _rulesCtrl = TextEditingController();
+    _washingBaysCtrl = TextEditingController(text: '1');
+    _bayBufferCtrl = TextEditingController(text: '5');
+    _minPointsCtrl = TextEditingController(text: '10');
+    _pointsPerPercentCtrl = TextEditingController(text: '10');
     _loadSettings();
   }
 
   @override
   void dispose() {
     _rulesCtrl.dispose();
+    _washingBaysCtrl.dispose();
+    _bayBufferCtrl.dispose();
+    _minPointsCtrl.dispose();
+    _pointsPerPercentCtrl.dispose();
     super.dispose();
   }
 
@@ -48,6 +60,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (result['status'] == 'success') {
         _settings = ((result['data'] as Map)['settings'] ?? {}) as Map<String, dynamic>;
         _rulesCtrl.text = _settings['rules_description'] ?? '';
+        _washingBaysCtrl.text = '${_settings['washing_bays'] ?? 1}';
+        _bayBufferCtrl.text = '${_settings['bay_buffer_minutes'] ?? 5}';
+        _minPointsCtrl.text = '${_settings['min_points_for_redemption'] ?? 10}';
+        _pointsPerPercentCtrl.text = '${_settings['reward_value'] ?? 10}';
         // Use grants_reward_points as the standard loyalty toggle
         _enableLoyalty = _settings['grants_reward_points'] == true || _settings['grants_reward_points'] == 1;
       }
@@ -56,13 +72,47 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _saveSettings() async {
     setState(() => _isSaving = true);
-    // Note: queue_capacity and washing_bays are intentionally NOT sent here —
-    // they are configured during shop registration and should not be edited
-    // from this screen. Omitting them leaves the backend values unchanged.
+    final bays = int.tryParse(_washingBaysCtrl.text.trim());
+    final buffer = int.tryParse(_bayBufferCtrl.text.trim());
+    if (bays == null || bays < 1 || bays > 20) {
+      setState(() => _isSaving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Washing bays must be between 1 and 20'), backgroundColor: Colors.red),
+      );
+      return;
+    }
+    if (buffer == null || buffer < 0 || buffer > 60) {
+      setState(() => _isSaving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Bay buffer must be between 0 and 60 minutes'), backgroundColor: Colors.red),
+      );
+      return;
+    }
+    final minPts = int.tryParse(_minPointsCtrl.text.trim());
+    final ptsPerPct = int.tryParse(_pointsPerPercentCtrl.text.trim());
+    if (minPts == null || minPts < 0) {
+      setState(() => _isSaving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Minimum redeem points must be 0 or more'), backgroundColor: Colors.red),
+      );
+      return;
+    }
+    if (ptsPerPct == null || ptsPerPct < 1 || ptsPerPct > 100) {
+      setState(() => _isSaving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Points per 1% discount must be 1–100'), backgroundColor: Colors.red),
+      );
+      return;
+    }
     final result = await _service.updateSettings({
       'rules_description': _rulesCtrl.text.trim(),
+      'washing_bays': bays,
+      'bay_buffer_minutes': buffer,
       'grants_reward_points': _enableLoyalty,
       'accepts_point_redemption': _enableLoyalty,
+      'min_points_for_redemption': minPts,
+      'reward_type': 'percent',
+      'reward_value': ptsPerPct,
     });
     if (!mounted) return;
     setState(() => _isSaving = false);
@@ -138,6 +188,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       decoration: _inputDecor('Queue Rules / Description', icon: LucideIcons.fileText),
                       maxLines: 3,
                     ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _washingBaysCtrl,
+                            keyboardType: TextInputType.number,
+                            decoration: _inputDecor('Washing Bays', icon: LucideIcons.layoutGrid),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: TextField(
+                            controller: _bayBufferCtrl,
+                            keyboardType: TextInputType.number,
+                            decoration: _inputDecor('Buffer (min)', icon: LucideIcons.timer),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Each bay handles one vehicle at a time. Buffer minutes are added between jobs for cleanup.',
+                      style: TextStyle(fontSize: 12, color: Color(0xFF64748B), height: 1.35),
+                    ),
                   ],
                 ),
 
@@ -166,7 +241,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       iconColor: const Color(0xFFF59E0B),
                       title: 'Loyalty Points System',
                       description: _enableLoyalty
-                          ? 'Customers earn points on each visit'
+                          ? 'Customers earn & redeem points only at your shop'
                           : 'Loyalty rewards are turned off',
                       trailing: Transform.scale(
                         scale: 0.85,
@@ -180,6 +255,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                       ),
                     ),
+                    if (_enableLoyalty) ...[
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _minPointsCtrl,
+                              keyboardType: TextInputType.number,
+                              decoration: _inputDecor('Min pts to redeem', icon: LucideIcons.hash),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: TextField(
+                              controller: _pointsPerPercentCtrl,
+                              keyboardType: TextInputType.number,
+                              decoration: _inputDecor('Pts per 1% off', icon: LucideIcons.percent),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'Example: ${int.tryParse(_pointsPerPercentCtrl.text) ?? 10} pts = 1% off, max 10% off '
+                        '(${(int.tryParse(_pointsPerPercentCtrl.text) ?? 10) * 10} pts). '
+                        'Points earned here can only be spent at your shop.',
+                        style: const TextStyle(fontSize: 12, color: Color(0xFF64748B), height: 1.35),
+                      ),
+                    ],
                     const _RowDivider(),
                     _menuRow(
                       icon: LucideIcons.messageSquare,

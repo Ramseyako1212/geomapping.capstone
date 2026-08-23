@@ -201,6 +201,23 @@ class OwnerDashboardService {
   Future<Map<String, dynamic>> updateSettings(Map<String, dynamic> settings) =>
       _request('PUT', '/owner/shop/settings', body: settings);
 
+  Future<Map<String, dynamic>> getBayStatus() =>
+      _request('GET', '/owner/shop/bays/status');
+
+  Future<Map<String, dynamic>> getBayAvailability({
+    required String startIso,
+    int? durationMinutes,
+    String? serviceId,
+  }) {
+    final params = <String, String>{
+      'start': startIso,
+      if (durationMinutes != null) 'duration_minutes': '$durationMinutes',
+      if (serviceId != null) 'service_id': serviceId,
+    };
+    final query = params.entries.map((e) => '${e.key}=${Uri.encodeComponent(e.value)}').join('&');
+    return _request('GET', '/owner/shop/bays/availability?$query');
+  }
+
   // ═══════════════════════════════════════════════════════════
   //  ANNOUNCEMENTS
   // ═══════════════════════════════════════════════════════════

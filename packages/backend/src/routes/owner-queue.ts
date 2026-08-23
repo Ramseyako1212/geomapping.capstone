@@ -4,7 +4,20 @@ import { authMiddleware, roleMiddleware } from '../middleware/auth';
 import { updateEmployeeProductivity } from './owner-staff';
 import { createNotification } from './notifications';
 import { normalizePhilippinePhone } from '../utils/phone';
+import {
+  assignBayForInterval,
+  ensureShopBaysSynced,
+  getAvailableBaysForWindow,
+  getBayStatusBoard,
+  getShopBaySettings,
+} from '../utils/bay-scheduling';
+import { parseShopLocalDateTime } from '../utils/shop-hours';
 import { applyGlobalServiceRewards, capRedeemAmount } from '../utils/global-rewards';
+import {
+  getShopWalletBalance,
+  getShopLoyaltyRules,
+  computeRedeemDiscount,
+} from '../utils/shop-rewards';
 
 const router = Router();
 
@@ -210,6 +223,7 @@ router.get(
             status,
             customer_id,
             service_id,
+            bay_id,
             vehicle_type,
             plate_number,
             payment_method,
@@ -220,7 +234,8 @@ router.get(
               full_name,
               contact_number
             ),
-            services ( service_name, price, estimated_duration_minutes, reward_points )
+            services ( service_name, price, estimated_duration_minutes, reward_points ),
+            shop_bays ( bay_id, bay_number, label )
           ),
           walk_ins (
             walkin_id,
@@ -231,7 +246,11 @@ router.get(
             status,
             notes,
             service_id,
-            services ( service_name, price, estimated_duration_minutes, reward_points )
+            bay_id,
+            scheduled_start,
+            entry_datetime,
+            services ( service_name, price, estimated_duration_minutes, reward_points ),
+            shop_bays ( bay_id, bay_number, label )
           )
         `)
 
@@ -269,6 +288,8 @@ router.get(
 
       if (pendingErr) throw pendingErr;
 
+      const bayBoard = await getBayStatusBoard(supabase, shop_id);
+
       console.log('--- GET /api/owner/queue RESPONSE ---');
       console.log('shop_id:', shop_id);
       console.log('queue length:', data?.length);
@@ -278,7 +299,9 @@ router.get(
       res.json({ 
         shop_id, 
         queue: data,
-        pending: pending ?? []
+        pending: pending ?? [],
+        bay_status: bayBoard.bays,
+        washing_bays: bayBoard.washing_bays,
       });
     } catch (error: any) {
       console.error('Get queue error:', error);
@@ -382,6 +405,8 @@ router.post(
         vehicle_type,
         service_id,
         notes,
+        bay_id: requestedBayId,
+        scheduled_start: scheduledStartRaw,
         force = false, // Owner can override a warning conflict
       } = req.body;
 
@@ -440,6 +465,32 @@ router.post(
 
       const serviceDuration = service.estimated_duration_minutes ?? 60;
 
+      const walkinStart = scheduledStartRaw
+        ? parseShopLocalDateTime(String(scheduledStartRaw))
+        : new Date();
+      if (Number.isNaN(walkinStart.getTime())) {
+        return res.status(400).json({ error: 'Invalid scheduled_start datetime' });
+      }
+
+      const { washingBays, bufferMinutes } = await getShopBaySettings(supabase, shop_id);
+
+      const assignedBayId = await assignBayForInterval(
+        supabase,
+        shop_id,
+        walkinStart,
+        serviceDuration,
+        { preferredBayId: requestedBayId ?? null }
+      );
+
+      const bayRows = await ensureShopBaysSynced(supabase, shop_id, washingBays);
+
+      const availableBays = await getAvailableBaysForWindow(
+        supabase,
+        shop_id,
+        walkinStart,
+        serviceDuration
+      );
+
       // ── Step 2: Fetch shop's washing bays (concurrency limit) ──
       const { data: shopProfile } = await supabase
         .from('shop_profiles')
@@ -447,11 +498,11 @@ router.post(
         .eq('shop_id', shop_id)
         .maybeSingle();
 
-      const washingBays = shopProfile?.washing_bays ?? 1;
+      const washingBaysLegacy = shopProfile?.washing_bays ?? washingBays;
 
       // ── Step 3: Calculate the walk-in's impact window ──
-      const now = new Date();
-      const walkinEnd = new Date(now.getTime() + serviceDuration * 60000);
+      const now = walkinStart;
+      const walkinEnd = new Date(now.getTime() + (serviceDuration + bufferMinutes) * 60000);
 
       // ── Step 4: Count active bays (currently in-service) ──
       const { data: inServiceQueue } = await supabase
@@ -497,7 +548,10 @@ router.post(
 
       // ── Step 6: Determine if adding this walk-in exceeds capacity ──
       const projectedOccupancy = baysOccupied + 1; // +1 for this walk-in
-      const hasConflict = projectedOccupancy > washingBays || upcomingDuringWindow.length > 0;
+      const hasConflict =
+        (bayRows.length > 0 && !assignedBayId) ||
+        projectedOccupancy > washingBaysLegacy ||
+        upcomingDuringWindow.length > 0;
 
       // Format the conflict warning message
       let conflictWarning: string | null = null;
@@ -511,7 +565,7 @@ router.post(
           const h12 = apptTime.getHours() % 12 || 12;
           conflictWarning = `This walk-in (${serviceDuration} mins) overlaps with a confirmed appointment at ${h12}:${mm} ${ampm}. The appointment may be delayed.`;
         } else {
-          conflictWarning = `All ${washingBays} washing bay(s) are currently occupied. Adding this walk-in may cause delays.`;
+          conflictWarning = `All ${washingBaysLegacy} washing bay(s) are currently occupied. Adding this walk-in may cause delays.`;
         }
 
         // Return warning WITHOUT creating the walk-in — let the owner confirm
@@ -519,7 +573,8 @@ router.post(
           conflict: true,
           conflict_warning: conflictWarning,
           bays_in_use: baysOccupied,
-          washing_bays: washingBays,
+          washing_bays: washingBaysLegacy,
+          available_bays: availableBays,
           conflicting_appointments: upcomingDuringWindow.map((a: any) => ({
             appointment_id: a.appointment_id,
             scheduled_datetime: a.scheduled_datetime,
@@ -566,8 +621,13 @@ router.post(
           vehicle_type: cleanVehicle || null,
           status: 'waiting',
           notes: cleanNotes || null,
+          scheduled_start: walkinStart.toISOString(),
+          ...(assignedBayId ? { bay_id: assignedBayId } : {}),
         })
-        .select()
+        .select(`
+          *,
+          shop_bays ( bay_id, bay_number, label )
+        `)
         .single();
 
       if (walkinErr) throw walkinErr;
@@ -957,17 +1017,15 @@ router.patch(
             pointsAmount = servicePoints;
           }
 
-          // ── Percentage Redemption (10 points = 1% discount, Max 100 points = 10%) ──
+          // ── Percentage Redemption (shop-configured pts per 1%) ──
           if (shopSettings?.accepts_point_redemption !== false && resolvedCustomerId && pointsRedeemed > 0) {
-            const { data: rewards } = await supabase
-              .from('rewards')
-              .select('current_balance')
-              .eq('customer_id', resolvedCustomerId)
-              .maybeSingle();
-            const balance = Number(rewards?.current_balance) || 0;
-            const finalPointsToRedeem = capRedeemAmount(pointsRedeemed, balance);
-            const discountPercent = finalPointsToRedeem / 10.0;
-            discountAmount = originalPrice * (discountPercent / 100.0);
+            const rules = await getShopLoyaltyRules(shop_id);
+            const balance = await getShopWalletBalance(resolvedCustomerId, shop_id);
+            const maxRedeem = rules?.max_redeem_points ?? 100;
+            const finalPointsToRedeem = capRedeemAmount(pointsRedeemed, balance, maxRedeem);
+            discountAmount = rules
+              ? computeRedeemDiscount(originalPrice, finalPointsToRedeem, rules)
+              : originalPrice * (finalPointsToRedeem / 1000);
             pointsRedeemed = finalPointsToRedeem;
           } else {
             pointsRedeemed = 0;
@@ -1021,7 +1079,7 @@ router.patch(
           serviceRecordId = svcRecord?.service_record_id ?? null;
         }
 
-        // ── Manage Reward Points Balance (global wallet) ──────────────────
+        // ── Manage Reward Points Balance (per-shop wallet) ──────────────────
         if (resolvedCustomerId && (pointsAmount > 0 || pointsRedeemed > 0)) {
           await applyGlobalServiceRewards({
             customer_id: resolvedCustomerId,
@@ -1030,7 +1088,7 @@ router.patch(
             pointsRedeemed,
             service_record_id: serviceRecordId,
           });
-          console.log(`✅ Processed rewards for customer ${resolvedCustomerId}: +${pointsAmount}, -${pointsRedeemed}`);
+          console.log(`✅ Processed shop rewards for customer ${resolvedCustomerId}: +${pointsAmount}, -${pointsRedeemed}`);
         }
 
         // ── Update Employee Productivity ──────────────────────────────────
@@ -1053,12 +1111,6 @@ router.patch(
             .maybeSingle();
 
           if (profile?.user_id) {
-            const { data: rewards } = await supabase
-              .from('rewards')
-              .select('current_balance')
-              .eq('customer_id', resolvedCustomerId)
-              .maybeSingle();
-
             const { data: shopRow } = await supabase
               .from('shop_profiles')
               .select('shop_name')
@@ -1066,13 +1118,13 @@ router.patch(
               .maybeSingle();
             const shopNameL = shopRow?.shop_name || 'the shop';
 
-            const balance = rewards?.current_balance || 0;
+            const balance = await getShopWalletBalance(resolvedCustomerId, shop_id);
             let completeBody = `Your vehicle is ready for pickup at ${shopNameL}.`;
             if (pointsAmount > 0) {
-              completeBody += ` You earned ${pointsAmount} point${pointsAmount === 1 ? '' : 's'}.`;
+              completeBody += ` You earned ${pointsAmount} point${pointsAmount === 1 ? '' : 's'} at this shop.`;
             }
             if (balance > 0) {
-              completeBody += ` Your points balance is now ${balance} pts.`;
+              completeBody += ` Your ${shopNameL} points balance is now ${balance} pts.`;
             }
 
             await createNotification(
@@ -1354,16 +1406,51 @@ router.get(
         is_live: boolean;
       } | null = null;
 
+      let selected_route: {
+        shop_id: string;
+        route_index: number;
+        coordinates: Array<[number, number]>;
+        distance_m: number;
+        duration_s: number;
+        selected_at: string | null;
+      } | null = null;
+
+      let route_alternatives: Array<{
+        index: number;
+        coordinates: Array<[number, number]>;
+        distance_m: number;
+        duration_s: number;
+      }> | null = null;
+
+      let recommended_index: number | null = null;
+      let is_navigating = false;
+
       if (customer_id) {
         let profile: {
           current_latitude: unknown;
           current_longitude: unknown;
           location_updated_at?: string | null;
+          nav_shop_id?: string | null;
+          nav_route_polyline?: Array<[number, number]> | null;
+          nav_route_distance_m?: number | null;
+          nav_route_duration_s?: number | null;
+          nav_route_index?: number | null;
+          nav_route_selected_at?: string | null;
+          nav_route_alternatives?: Array<{
+            index?: number;
+            coordinates?: Array<[number, number]>;
+            distance_m?: number;
+            duration_s?: number;
+          }> | null;
+          nav_recommended_index?: number | null;
+          nav_is_navigating?: boolean | null;
         } | null = null;
 
         const full = await supabase
           .from('customer_profile')
-          .select('current_latitude, current_longitude, location_updated_at')
+          .select(
+            'current_latitude, current_longitude, location_updated_at, nav_shop_id, nav_route_polyline, nav_route_distance_m, nav_route_duration_s, nav_route_index, nav_route_selected_at, nav_route_alternatives, nav_recommended_index, nav_is_navigating'
+          )
           .eq('customer_id', customer_id)
           .maybeSingle();
 
@@ -1393,6 +1480,39 @@ router.get(
             is_live: isLive,
           };
         }
+
+        if (
+          profile?.nav_shop_id === shop_id &&
+          profile.nav_is_navigating === true &&
+          Array.isArray(profile.nav_route_polyline) &&
+          profile.nav_route_polyline.length >= 2
+        ) {
+          selected_route = {
+            shop_id: profile.nav_shop_id,
+            route_index: Number(profile.nav_route_index ?? 0),
+            coordinates: profile.nav_route_polyline,
+            distance_m: Number(profile.nav_route_distance_m ?? 0),
+            duration_s: Number(profile.nav_route_duration_s ?? 0),
+            selected_at: profile.nav_route_selected_at ?? null,
+          };
+          is_navigating = true;
+        } else if (
+          profile?.nav_shop_id === shop_id &&
+          profile.nav_is_navigating !== true &&
+          Array.isArray(profile.nav_route_alternatives) &&
+          profile.nav_route_alternatives.length > 0
+        ) {
+          route_alternatives = profile.nav_route_alternatives
+            .map((row, i) => ({
+              index: Number(row.index ?? i),
+              coordinates: Array.isArray(row.coordinates) ? row.coordinates : [],
+              distance_m: Number(row.distance_m ?? 0),
+              duration_s: Number(row.duration_s ?? 0),
+            }))
+            .filter((row) => row.coordinates.length >= 2);
+          recommended_index = Number(profile.nav_recommended_index ?? 0);
+          if (route_alternatives.length === 0) route_alternatives = null;
+        }
       }
 
       res.json({
@@ -1402,6 +1522,10 @@ router.get(
         customer_name,
         is_walkin: !!entry.walkin_id,
         customer_location,
+        selected_route,
+        route_alternatives,
+        recommended_index,
+        is_navigating,
         shop: {
           name: shop.shop_name,
           address: shop.shop_address,

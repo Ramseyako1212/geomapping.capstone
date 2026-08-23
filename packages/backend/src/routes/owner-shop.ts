@@ -10,7 +10,13 @@ import {
   isShopGalleryTableMissing,
 } from '../utils/shop-gallery';
 import { normalizePhilippinePhone } from '../utils/phone';
-
+import {
+  ensureShopBaysSynced,
+  getBayStatusBoard,
+  getAvailableBaysForWindow,
+  getShopBaySettings,
+} from '../utils/bay-scheduling';
+import { parseShopLocalDateTime } from '../utils/shop-hours';
 
 const router = Router();
 
@@ -465,6 +471,7 @@ router.get(
         shop_name: ctx.shop.shop_name,
         queue_capacity: ctx.shop.queue_capacity,
         washing_bays: ctx.shop.washing_bays ?? 1,
+        bay_buffer_minutes: ctx.shop.bay_buffer_minutes ?? 5,
         rules_description: ctx.shop.rules_description,
         grants_reward_points: ctx.shop.grants_reward_points,
         accepts_point_redemption: ctx.shop.accepts_point_redemption,
@@ -496,6 +503,7 @@ router.put(
       const {
         queue_capacity,
         washing_bays,
+        bay_buffer_minutes,
         rules_description,
         grants_reward_points,
         accepts_point_redemption,
@@ -512,7 +520,15 @@ router.put(
       if (washing_bays !== undefined) {
         const bays = Number(washing_bays);
         if (bays < 1) return res.status(400).json({ error: 'washing_bays must be at least 1' });
+        if (bays > 20) return res.status(400).json({ error: 'washing_bays cannot exceed 20' });
         updates.washing_bays = bays;
+      }
+      if (bay_buffer_minutes !== undefined) {
+        const buffer = Number(bay_buffer_minutes);
+        if (!Number.isFinite(buffer) || buffer < 0 || buffer > 60) {
+          return res.status(400).json({ error: 'bay_buffer_minutes must be between 0 and 60' });
+        }
+        updates.bay_buffer_minutes = buffer;
       }
       if (rules_description !== undefined) {
         updates.rules_description = rules_description?.trim() || null;
@@ -547,10 +563,87 @@ router.put(
 
       if (error) throw error;
 
+      const finalBays = data.washing_bays ?? ctx.shop.washing_bays ?? 1;
+      await ensureShopBaysSynced(supabase, ctx.shop.shop_id, finalBays);
+
       res.json({ success: true, settings: data });
     } catch (error: any) {
       console.error('Update settings error:', error);
       res.status(500).json({ error: error.message || 'Failed to update settings' });
+    }
+  }
+);
+
+// ───────────────────────────────────────────────────────────────────────────
+// GET /api/owner/shop/bays/status — live bay occupancy board
+// ───────────────────────────────────────────────────────────────────────────
+router.get(
+  '/bays/status',
+  authMiddleware,
+  roleMiddleware(['owner']),
+  async (req: Request, res: Response) => {
+    try {
+      const ctx = await getOwnerShopData(req.user!.user_id);
+      if (!ctx) return res.status(404).json({ error: 'No approved shop found' });
+
+      const board = await getBayStatusBoard(supabase, ctx.shop.shop_id);
+      res.json({ shop_id: ctx.shop.shop_id, ...board });
+    } catch (error: any) {
+      console.error('Bay status error:', error);
+      res.status(500).json({ error: error.message || 'Failed to fetch bay status' });
+    }
+  }
+);
+
+// ───────────────────────────────────────────────────────────────────────────
+// GET /api/owner/shop/bays/availability — free bays for a time window
+// Query: ?start=ISO&duration_minutes=60&service_id=...
+// ───────────────────────────────────────────────────────────────────────────
+router.get(
+  '/bays/availability',
+  authMiddleware,
+  roleMiddleware(['owner']),
+  async (req: Request, res: Response) => {
+    try {
+      const ctx = await getOwnerShopData(req.user!.user_id);
+      if (!ctx) return res.status(404).json({ error: 'No approved shop found' });
+
+      const startRaw = String(req.query.start ?? '');
+      const durationRaw = Number(req.query.duration_minutes ?? 60);
+      const serviceId = req.query.service_id as string | undefined;
+
+      if (!startRaw) {
+        return res.status(400).json({ error: 'start query parameter is required (ISO datetime)' });
+      }
+
+      let duration = Number.isFinite(durationRaw) && durationRaw > 0 ? durationRaw : 60;
+      if (serviceId) {
+        const { data: svc } = await supabase
+          .from('services')
+          .select('estimated_duration_minutes')
+          .eq('service_id', serviceId)
+          .eq('shop_id', ctx.shop.shop_id)
+          .maybeSingle();
+        if (svc?.estimated_duration_minutes) {
+          duration = svc.estimated_duration_minutes;
+        }
+      }
+
+      const start = parseShopLocalDateTime(startRaw);
+      if (Number.isNaN(start.getTime())) {
+        return res.status(400).json({ error: 'Invalid start datetime' });
+      }
+
+      const bays = await getAvailableBaysForWindow(supabase, ctx.shop.shop_id, start, duration);
+      res.json({
+        shop_id: ctx.shop.shop_id,
+        start: start.toISOString(),
+        duration_minutes: duration,
+        bays,
+      });
+    } catch (error: any) {
+      console.error('Bay availability error:', error);
+      res.status(500).json({ error: error.message || 'Failed to fetch bay availability' });
     }
   }
 );

@@ -296,6 +296,148 @@ async function shopExistsOnMap(shopId: string): Promise<boolean> {
   return isShopVisibleToPublic(shopId);
 }
 
+type OsrmRouteRow = {
+  distance?: number;
+  duration?: number;
+  geometry?: { coordinates?: Array<[number, number]> };
+};
+
+function parseLngLatPair(raw: string): [number, number] | null {
+  const parts = raw.split(',').map((s) => Number(s.trim()));
+  if (parts.length !== 2 || !parts.every((n) => Number.isFinite(n))) return null;
+  const [lng, lat] = parts;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+  return [lng, lat];
+}
+
+function haversineMeters(a: [number, number], b: [number, number]): number {
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const R = 6371000;
+  const dLat = toRad(b[1] - a[1]);
+  const dLng = toRad(b[0] - a[0]);
+  const lat1 = toRad(a[1]);
+  const lat2 = toRad(b[1]);
+  const h =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+function offsetPoint(
+  from: [number, number],
+  to: [number, number],
+  side: 1 | -1,
+  fraction = 0.45,
+  offsetMeters = 900
+): [number, number] {
+  const midLng = from[0] + (to[0] - from[0]) * fraction;
+  const midLat = from[1] + (to[1] - from[1]) * fraction;
+  const bearing = Math.atan2(to[0] - from[0], to[1] - from[1]);
+  const perp = bearing + (Math.PI / 2) * side;
+  const dLat = (offsetMeters * Math.cos(perp)) / 111320;
+  const dLng = (offsetMeters * Math.sin(perp)) / (111320 * Math.cos((midLat * Math.PI) / 180));
+  return [midLng + dLng, midLat + dLat];
+}
+
+async function fetchOsrmUrl(url: string): Promise<OsrmRouteRow[]> {
+  const osrmRes = await fetch(url, {
+    headers: { 'User-Agent': 'WashQueue/1.0 (capstone-backend)' },
+  });
+  if (!osrmRes.ok) return [];
+  const data = (await osrmRes.json()) as { routes?: OsrmRouteRow[] };
+  return (data.routes ?? []).filter((r) => r.geometry?.coordinates?.length);
+}
+
+function routeSignature(route: OsrmRouteRow): string {
+  const d = Math.round((route.distance ?? 0) / 50) * 50;
+  const t = Math.round((route.duration ?? 0) / 20) * 20;
+  const coords = route.geometry?.coordinates ?? [];
+  const mid = coords[Math.floor(coords.length / 2)];
+  const midKey = mid
+    ? `${mid[0].toFixed(3)},${mid[1].toFixed(3)}`
+    : 'na';
+  return `${d}|${t}|${midKey}`;
+}
+
+async function fetchOsrmRoutes(
+  from: [number, number],
+  to: [number, number],
+  alternatives: number
+): Promise<OsrmRouteRow[]> {
+  const altCount = Math.min(Math.max(alternatives, 1), 3);
+  const base =
+    `https://router.project-osrm.org/route/v1/driving/` +
+    `${from[0]},${from[1]};${to[0]},${to[1]}` +
+    `?overview=full&geometries=geojson&continue_straight=false`;
+
+  const primaryUrl =
+    altCount > 1 ? `${base}&alternatives=${altCount}` : base;
+
+  const collected: OsrmRouteRow[] = [];
+  const seen = new Set<string>();
+
+  const pushUnique = (routes: OsrmRouteRow[]) => {
+    for (const route of routes) {
+      const sig = routeSignature(route);
+      if (seen.has(sig)) continue;
+      seen.add(sig);
+      collected.push(route);
+      if (collected.length >= altCount) return true;
+    }
+    return false;
+  };
+
+  pushUnique(await fetchOsrmUrl(primaryUrl));
+
+  // OSRM often returns only 1 route in dense/local areas.
+  // Build extra options by routing via offset midpoints (left/right detours).
+  if (collected.length < altCount) {
+    const straight = haversineMeters(from, to);
+    const offsetM = Math.min(1800, Math.max(450, straight * 0.35));
+    const waypoints: Array<[number, number]> = [
+      offsetPoint(from, to, 1, 0.4, offsetM),
+      offsetPoint(from, to, -1, 0.4, offsetM),
+      offsetPoint(from, to, 1, 0.6, offsetM * 0.75),
+    ];
+
+    for (const wp of waypoints) {
+      if (collected.length >= altCount) break;
+      const viaUrl =
+        `https://router.project-osrm.org/route/v1/driving/` +
+        `${from[0]},${from[1]};${wp[0]},${wp[1]};${to[0]},${to[1]}` +
+        `?overview=full&geometries=geojson`;
+      pushUnique(await fetchOsrmUrl(viaUrl));
+    }
+  }
+
+  if (!collected.length) {
+    throw new Error('No route found');
+  }
+
+  // Prefer faster routes first so index 0 is a good default.
+  collected.sort((a, b) => (a.duration ?? Infinity) - (b.duration ?? Infinity));
+  return collected.slice(0, altCount);
+}
+
+function mapOsrmRoutes(routes: OsrmRouteRow[]) {
+  let recommendedIndex = 0;
+  let bestDuration = Number.POSITIVE_INFINITY;
+  const mapped = routes.map((route, index) => {
+    const duration = route.duration ?? Number.POSITIVE_INFINITY;
+    if (duration < bestDuration) {
+      bestDuration = duration;
+      recommendedIndex = index;
+    }
+    return {
+      index,
+      coordinates: route.geometry!.coordinates!,
+      distance: route.distance ?? 0,
+      duration: route.duration ?? 0,
+    };
+  });
+  return { routes: mapped, recommended_index: recommendedIndex };
+}
+
 /**
  * GET /api/maps/shops/:shop_id/photos
  * Gallery for map carousel: owner primary photo + owner-uploaded gallery images.
@@ -356,48 +498,52 @@ router.get('/shops/:shop_id/photos', async (req: Request, res: Response) => {
 });
 
 /**
+ * GET /api/maps/routes?from=lng,lat&to=lng,lat&alternatives=3
+ * Returns up to 3 driving routes; shortest duration is marked recommended.
+ */
+router.get('/routes', async (req: Request, res: Response) => {
+  try {
+    const from = parseLngLatPair(String(req.query.from ?? ''));
+    const to = parseLngLatPair(String(req.query.to ?? ''));
+    if (!from || !to) {
+      return res.status(400).json({ error: 'from and to are required as lng,lat' });
+    }
+
+    const altRaw = Number(req.query.alternatives ?? 3);
+    const alternatives = Number.isFinite(altRaw) ? altRaw : 3;
+
+    const osrmRoutes = await fetchOsrmRoutes(from, to, alternatives);
+    const { routes, recommended_index } = mapOsrmRoutes(osrmRoutes);
+
+    return res.json({
+      success: true,
+      routes,
+      recommended_index,
+    });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to fetch routes';
+    const status = message.includes('unavailable') ? 502 : message.includes('No route') ? 404 : 500;
+    console.error('Maps routes proxy error:', error);
+    return res.status(status).json({ error: message });
+  }
+});
+
+/**
  * GET /api/maps/route?from=lng,lat&to=lng,lat
  * Server-side OSRM proxy — browsers cannot call router.project-osrm.org (CORS).
  */
 router.get('/route', async (req: Request, res: Response) => {
   try {
-    const fromRaw = String(req.query.from ?? '');
-    const toRaw = String(req.query.to ?? '');
-    const parsePair = (raw: string): [number, number] | null => {
-      const parts = raw.split(',').map((s) => Number(s.trim()));
-      if (parts.length !== 2 || !parts.every((n) => Number.isFinite(n))) return null;
-      const [lng, lat] = parts;
-      if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
-      return [lng, lat];
-    };
-    const from = parsePair(fromRaw);
-    const to = parsePair(toRaw);
+    const from = parseLngLatPair(String(req.query.from ?? ''));
+    const to = parseLngLatPair(String(req.query.to ?? ''));
     if (!from || !to) {
       return res.status(400).json({ error: 'from and to are required as lng,lat' });
     }
 
-    const osrmUrl =
-      `https://router.project-osrm.org/route/v1/driving/` +
-      `${from[0]},${from[1]};${to[0]},${to[1]}?overview=full&geometries=geojson`;
-
-    const osrmRes = await fetch(osrmUrl, {
-      headers: { 'User-Agent': 'WashQueue/1.0 (capstone-backend)' },
-    });
-    if (!osrmRes.ok) {
-      return res.status(502).json({ error: 'Routing service unavailable' });
-    }
-
-    const data = (await osrmRes.json()) as {
-      routes?: Array<{
-        distance?: number;
-        duration?: number;
-        geometry?: { coordinates?: Array<[number, number]> };
-      }>;
-    };
-
-    const route = data.routes?.[0];
-    const coordinates = route?.geometry?.coordinates;
-    if (!route || !coordinates?.length) {
+    const osrmRoutes = await fetchOsrmRoutes(from, to, 1);
+    const route = osrmRoutes[0];
+    const coordinates = route.geometry?.coordinates;
+    if (!coordinates?.length) {
       return res.status(404).json({ error: 'No route found' });
     }
 

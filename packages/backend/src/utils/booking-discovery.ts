@@ -4,15 +4,16 @@ import {
   getShopLocalDateStr,
   getShopLocalDayBounds,
   getShopLocalMinutesFromMidnight,
-  getShopWashingCapacity,
   SHOP_TIMEZONE,
 } from './shop-hours';
+import { collectBayOccupancy, countOverlappingBlocks, getShopBaySettings } from './bay-scheduling';
 
 export interface TimeSlot {
   time: string;
   isAvailable: boolean;
   currentBookings: number;
   capacity: number;
+  availableBays?: number;
   reason?: string;
 }
 
@@ -66,36 +67,26 @@ export async function getAvailableSlots(
   const effectiveClose = hours?.close_time || hours?.closing_time || DEFAULT_CLOSE;
 
   // 2. Fetch Shop Capacity (same rule as POST /bookings)
-  const { data: shop } = await supabase
-    .from('shop_profiles')
-    .select('queue_capacity, washing_bays')
-    .eq('shop_id', shopId)
-    .single();
+  const { washingBays, bufferMinutes } = await getShopBaySettings(supabase, shopId);
+  const capacity = washingBays;
 
-  const capacity = getShopWashingCapacity(shop);
-
-  // 3. Fetch Existing Bookings for that shop-local calendar day
+  // 3. Fetch occupancy blocks for that shop-local calendar day
   const { startIso, endIso } = getShopLocalDayBounds(dateStr);
-
-  const { data: appointments } = await supabase
-    .from('appointments')
-    .select('scheduled_datetime, service_id, services(estimated_duration_minutes)')
-    .eq('shop_id', shopId)
-    .gte('scheduled_datetime', startIso)
-    .lte('scheduled_datetime', endIso)
-    .in('status', ['booked', 'confirmed', 'in_progress']);
+  const dayStart = new Date(startIso);
+  const dayEnd = new Date(endIso);
+  const occupancyBlocks = await collectBayOccupancy(supabase, shopId, dayStart, dayEnd);
 
   const bookingsAtMinute = new Map<number, number>();
 
-  appointments?.forEach((appt) => {
-    const start = new Date(appt.scheduled_datetime);
-    if (getShopLocalDateStr(start) !== dateStr) return;
+  occupancyBlocks.forEach((block) => {
+    if (getShopLocalDateStr(block.start) !== dateStr) return;
+    const duration = Math.max(
+      1,
+      Math.round((block.end.getTime() - block.start.getTime()) / 60000)
+    );
+    const startMins = getShopLocalMinutesFromMidnight(block.start);
 
-    const duration = (appt.services as { estimated_duration_minutes?: number } | null)
-      ?.estimated_duration_minutes ?? 60;
-    const startMins = getShopLocalMinutesFromMidnight(start);
-
-    for (let i = 0; i < duration; i++) {
+    for (let i = 0; i < duration + bufferMinutes; i++) {
       const minute = startMins + i;
       if (minute >= 24 * 60) break;
       bookingsAtMinute.set(minute, (bookingsAtMinute.get(minute) || 0) + 1);
@@ -132,12 +123,16 @@ export async function getAvailableSlots(
 
     const slotInstant = new Date(`${dateStr}T${timeLabel}:00+08:00`);
     const isPast = slotInstant.getTime() < now.getTime();
+    const slotEnd = new Date(slotInstant.getTime() + (estimatedDuration + bufferMinutes) * 60000);
+    const overlapAtSlot = countOverlappingBlocks(occupancyBlocks, slotInstant, slotEnd);
+    const availableBays = Math.max(0, capacity - overlapAtSlot);
 
     slots.push({
       time: timeLabel,
-      isAvailable: !isPast && availableInThisWindow,
+      isAvailable: !isPast && availableInThisWindow && overlapAtSlot < capacity,
       currentBookings: maxBookingsInThisWindow,
       capacity,
+      availableBays,
       reason: isPast
         ? 'Past time'
         : !availableInThisWindow

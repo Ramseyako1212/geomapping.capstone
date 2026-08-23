@@ -35,12 +35,14 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
 
   // ── Loyalty redemption (customer-locked at booking submission) ──
   // Off by default — the user must explicitly opt in (toggle ON) before
-  // the slider becomes interactive. 10 pts = 1% discount, capped at 100
-  // pts (10%) regardless of balance. Points are only deducted at Service
-  // Complete; cancelled / no-show bookings never burn points.
+  // the slider becomes interactive. Points are per-shop only.
   int _pointsBalance = 0;
   bool _redeemEnabled = false;
   int _pointsToRedeem = 0;
+  int _pointsPerPercent = 10;
+  int _maxRedeemPoints = 100;
+  int _minRedeemPoints = 0;
+  bool _shopAcceptsRedeem = true;
 
   @override
   void initState() {
@@ -68,21 +70,36 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
       _plateController.text.trim().length >= 3;
 
   Future<void> _fetchPointsBalance() async {
-    final res = await _rewardsService.getMyRewards();
+    final res = await _rewardsService.getMyRewards(shopId: widget.shopId);
     if (!mounted) return;
     if (res['status'] == 'success') {
-      final rewards = res['rewards'] as Map<String, dynamic>? ?? {};
-      final balance = (rewards['current_balance'] ?? 0);
+      final shopWallet = res['shop_wallet'] as Map<String, dynamic>? ?? {};
+      final rules = res['shop_rules'] as Map<String, dynamic>? ?? {};
+      final balance = (shopWallet['current_balance'] ?? 0);
+      final perPct = (rules['points_per_percent'] as num?)?.toInt() ?? 10;
+      final maxPts = (rules['max_redeem_points'] as num?)?.toInt() ?? (perPct * 10);
+      final minPts = (rules['min_points_for_redemption'] as num?)?.toInt() ?? 0;
+      final accepts = rules['accepts_point_redemption'] != false;
       setState(() {
         _pointsBalance = (balance is num) ? balance.toInt() : 0;
+        _pointsPerPercent = perPct > 0 ? perPct : 10;
+        _maxRedeemPoints = maxPts > 0 ? maxPts : 100;
+        _minRedeemPoints = minPts < 0 ? 0 : minPts;
+        _shopAcceptsRedeem = accepts;
+        if (!_shopAcceptsRedeem) {
+          _redeemEnabled = false;
+          _pointsToRedeem = 0;
+        }
       });
     }
   }
 
-  /// Maximum redeemable points for the current balance (multiple of 10, ≤ 100).
+  /// Maximum redeemable points for the current shop wallet.
   int get _maxRedeemable {
-    final cap = _pointsBalance > 100 ? 100 : _pointsBalance;
-    return (cap ~/ 10) * 10;
+    final capByRule = _maxRedeemPoints;
+    final capByBalance = _pointsBalance > capByRule ? capByRule : _pointsBalance;
+    final stepped = (capByBalance ~/ _pointsPerPercent) * _pointsPerPercent;
+    return stepped;
   }
 
   Future<void> _fetchSlots() async {
@@ -492,10 +509,18 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
   }
 
   Widget _buildLoyaltyCard() {
+    if (!_shopAcceptsRedeem && _pointsBalance <= 0) {
+      return const SizedBox.shrink();
+    }
+
     final servicePrice = double.tryParse(_selectedService?['price']?.toString() ?? '0') ?? 0.0;
-    final discountPercent = _redeemEnabled ? (_pointsToRedeem / 10.0) : 0.0;
+    final discountPercent = _redeemEnabled && _pointsPerPercent > 0
+        ? (_pointsToRedeem / _pointsPerPercent)
+        : 0.0;
     final discountAmount = servicePrice * (discountPercent / 100.0);
     final maxPts = _maxRedeemable;
+    final step = _pointsPerPercent > 0 ? _pointsPerPercent : 10;
+    final canRedeem = _shopAcceptsRedeem && maxPts >= (_minRedeemPoints > 0 ? _minRedeemPoints : step);
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -518,12 +543,12 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                 child: const Icon(LucideIcons.gift, size: 18, color: Color(0xFF0D9488)),
               ),
               const SizedBox(width: 12),
-              const Expanded(
+              Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
+                  children: const [
                     Text(
-                      'LOYALTY POINTS',
+                      'SHOP LOYALTY POINTS',
                       style: TextStyle(
                         fontSize: 10,
                         fontWeight: FontWeight.w900,
@@ -533,26 +558,28 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                     ),
                     SizedBox(height: 2),
                     Text(
-                      'Use my points for a discount',
+                      'Redeem points earned at this shop',
                       style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
                     ),
                   ],
                 ),
               ),
               Switch(
-                value: _redeemEnabled,
+                value: _redeemEnabled && canRedeem,
                 activeColor: const Color(0xFF0D9488),
-                onChanged: (v) {
-                  setState(() {
-                    _redeemEnabled = v;
-                    if (!v) {
-                      _pointsToRedeem = 0;
-                    } else if (_pointsToRedeem == 0) {
-                      // Start at the minimum useful redemption when first enabled.
-                      _pointsToRedeem = 10;
-                    }
-                  });
-                },
+                onChanged: !canRedeem
+                    ? null
+                    : (v) {
+                        setState(() {
+                          _redeemEnabled = v;
+                          if (!v) {
+                            _pointsToRedeem = 0;
+                          } else if (_pointsToRedeem == 0) {
+                            final start = _minRedeemPoints > 0 ? _minRedeemPoints : step;
+                            _pointsToRedeem = start <= maxPts ? start : step;
+                          }
+                        });
+                      },
               ),
             ],
           ),
@@ -561,13 +588,31 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
             children: [
               const Icon(LucideIcons.wallet, size: 12, color: Color(0xFF94A3B8)),
               const SizedBox(width: 6),
-              Text(
-                'You have $_pointsBalance pts',
-                style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+              Expanded(
+                child: Text(
+                  'You have $_pointsBalance pts at ${widget.shopName}',
+                  style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                ),
               ),
             ],
           ),
-          if (_redeemEnabled) ...[
+          if (!_shopAcceptsRedeem)
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text(
+                'This shop is not accepting point redemptions right now.',
+                style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+              ),
+            )
+          else if (!canRedeem)
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text(
+                'Not enough points at this shop to redeem a discount yet.',
+                style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+              ),
+            ),
+          if (_redeemEnabled && canRedeem) ...[
             const SizedBox(height: 12),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -588,7 +633,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                         value: _pointsToRedeem.clamp(0, maxPts).toDouble(),
                         min: 0,
                         max: maxPts.toDouble(),
-                        divisions: (maxPts ~/ 10) == 0 ? 1 : (maxPts ~/ 10),
+                        divisions: (maxPts ~/ step) == 0 ? 1 : (maxPts ~/ step),
                         activeColor: const Color(0xFF0D9488),
                         inactiveColor: const Color(0xFFE2E8F0),
                         onChanged: (val) {
@@ -632,9 +677,10 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                 style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8), fontStyle: FontStyle.italic),
               ),
             const SizedBox(height: 4),
-            const Text(
-              '10 pts = 1% off, up to 100 pts (10%). Points are deducted when the wash is completed.',
-              style: TextStyle(fontSize: 10, color: Color(0xFF94A3B8)),
+            Text(
+              '$_pointsPerPercent pts = 1% off, up to $_maxRedeemPoints pts (10%). '
+              'Only points from this shop can be used. Deducted when the wash is completed.',
+              style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8)),
             ),
           ],
         ],
@@ -692,6 +738,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
         final isAvailable = slot['isAvailable'] == true;
         final currentBookings = slot['currentBookings'] ?? 0;
         final capacity = slot['capacity'] ?? 1;
+        final availableBays = slot['availableBays'] ?? (capacity - currentBookings);
         
         final parts = timeStr.split(':');
         final slotTime = TimeOfDay(hour: int.parse(parts[0]), minute: int.parse(parts[1]));
@@ -738,6 +785,15 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                             fontSize: 8,
                             fontWeight: FontWeight.w900,
                             color: Color(0xFFEF4444),
+                          ),
+                        )
+                      else if (availableBays > 0)
+                        Text(
+                          '$availableBays bay${availableBays == 1 ? '' : 's'} free',
+                          style: const TextStyle(
+                            fontSize: 8,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF059669),
                           ),
                         ),
                     ],

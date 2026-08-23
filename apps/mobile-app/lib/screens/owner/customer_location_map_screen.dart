@@ -13,6 +13,29 @@ import '../../utils/map_geo.dart';
 import '../../services/supabase_service.dart';
 import '../../widgets/map_location_dot.dart';
 
+class _OwnerRouteOption {
+  final int index;
+  final List<LatLng> points;
+  final double distanceMeters;
+  final double durationSeconds;
+
+  const _OwnerRouteOption({
+    required this.index,
+    required this.points,
+    required this.distanceMeters,
+    required this.durationSeconds,
+  });
+
+  String get distanceLabel {
+    if (distanceMeters >= 1000) {
+      return '${(distanceMeters / 1000).toStringAsFixed(1)} km';
+    }
+    return '${distanceMeters.round()} m';
+  }
+
+  String get durationLabel => '~${(durationSeconds / 60).ceil()} min';
+}
+
 class CustomerLocationMapScreen extends StatefulWidget {
   final String queueId;
   final String customerName;
@@ -45,8 +68,12 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
   LatLng? _shopLocation;
   LatLng? _customerLocation;
   List<LatLng> _routePoints = [];
+  List<_OwnerRouteOption> _routeAlternatives = [];
+  int _recommendedIndex = 0;
+  bool _isCustomerNavigating = false;
   double? _routeDistanceMeters;
   double? _routeDurationSeconds;
+  bool _usingCustomerRouteData = false;
   LatLng? _lastRouteOrigin;
   int _routeRequestId = 0;
   bool _isLoadingRoute = false;
@@ -122,12 +149,85 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
     super.dispose();
   }
 
+  List<LatLng> _coordsToPoints(List<dynamic>? coords) {
+    if (coords == null || coords.length < 2) return const [];
+    return MapGeo.filterValidPoints(
+      coords.map((c) {
+        final pair = c as List<dynamic>;
+        return LatLng(
+          (pair[1] as num).toDouble(),
+          (pair[0] as num).toDouble(),
+        );
+      }),
+    );
+  }
+
+  void _applyNavigationPayload(Map<String, dynamic>? data) {
+    if (data == null) return;
+
+    final isNavigating = data['is_navigating'] == true;
+    final recommended = (data['recommended_index'] as num?)?.toInt() ?? 0;
+    final altRaw = data['route_alternatives'] as List<dynamic>?;
+    final selectedRaw = data['selected_route'] as Map<String, dynamic>?;
+
+    final alternatives = <_OwnerRouteOption>[];
+    if (!isNavigating && altRaw != null) {
+      for (var i = 0; i < altRaw.length; i++) {
+        final row = altRaw[i] as Map<String, dynamic>;
+        final points = _coordsToPoints(row['coordinates'] as List<dynamic>?);
+        if (points.length < 2) continue;
+        alternatives.add(
+          _OwnerRouteOption(
+            index: (row['index'] as num?)?.toInt() ?? i,
+            points: points,
+            distanceMeters: (row['distance_m'] as num?)?.toDouble() ?? 0,
+            durationSeconds: (row['duration_s'] as num?)?.toDouble() ?? 0,
+          ),
+        );
+      }
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _isCustomerNavigating = isNavigating;
+      _recommendedIndex = recommended;
+      _routeAlternatives = alternatives;
+      _isLoadingRoute = false;
+
+      if (isNavigating && selectedRaw != null) {
+        final points = _coordsToPoints(selectedRaw['coordinates'] as List<dynamic>?);
+        if (points.length >= 2) {
+          _usingCustomerRouteData = true;
+          _routePoints = points;
+          _routeDistanceMeters = (selectedRaw['distance_m'] as num?)?.toDouble();
+          _routeDurationSeconds = (selectedRaw['duration_s'] as num?)?.toDouble();
+        }
+      } else if (!isNavigating && alternatives.isNotEmpty) {
+        _usingCustomerRouteData = true;
+        _routePoints = [];
+        _routeDistanceMeters = alternatives[recommended.clamp(0, alternatives.length - 1)].distanceMeters;
+        _routeDurationSeconds = alternatives[recommended.clamp(0, alternatives.length - 1)].durationSeconds;
+      } else if (!isNavigating && alternatives.isEmpty && selectedRaw == null) {
+        _usingCustomerRouteData = false;
+        _routePoints = [];
+        _routeDistanceMeters = null;
+        _routeDurationSeconds = null;
+      }
+    });
+
+    if (_usingCustomerRouteData) {
+      _routeRetryTimer?.cancel();
+      _routeRetryTimer = null;
+    }
+  }
+
   Future<void> _pollCustomerLocation() async {
     if (!mounted || _isWalkin || !_hasCustomerId) return;
     final res = await _service.getCustomerLocationData(widget.queueId);
     if (res['status'] != 'success' || !mounted) return;
-    final loc = (res['data'] as Map<String, dynamic>?)?['customer_location']
-        as Map<String, dynamic>?;
+    final data = res['data'] as Map<String, dynamic>?;
+    _applyNavigationPayload(data);
+    final loc = data?['customer_location'] as Map<String, dynamic>?;
     if (loc == null) {
       if (_hasFreshRealtime() && _customerLocation != null) return;
       if (!mounted) return;
@@ -136,7 +236,9 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
         _lastSeenLocation = null;
         _lastSeenAt = null;
         _lastUpdate = null;
-        _routePoints = [];
+        if (!_usingCustomerRouteData) {
+          _routePoints = [];
+        }
       });
       return;
     }
@@ -152,7 +254,9 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
         _lastSeenLocation = null;
         _lastSeenAt = null;
         _lastUpdate = null;
-        _routePoints = [];
+        if (!_usingCustomerRouteData) {
+          _routePoints = [];
+        }
       });
       return;
     }
@@ -209,9 +313,12 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
         _customerLocation = LatLng(lat, lng);
       } else {
         _customerLocation = null;
-        _routePoints = [];
-        _routeDistanceMeters = null;
-        _routeDurationSeconds = null;
+        if (!_usingCustomerRouteData) {
+          _routePoints = [];
+          _routeAlternatives = [];
+          _routeDistanceMeters = null;
+          _routeDurationSeconds = null;
+        }
       }
     });
     if (live) {
@@ -248,6 +355,7 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
   }
 
   void _scheduleDrivingRouteFetch() {
+    if (_usingCustomerRouteData) return;
     _routeDebounce?.cancel();
     _routeDebounce = Timer(const Duration(milliseconds: 350), () {
       if (mounted) _fetchDrivingRoute();
@@ -263,6 +371,7 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
   }
 
   Future<void> _fetchDrivingRoute({bool force = false}) async {
+    if (_usingCustomerRouteData) return;
     final shop = _shopLocation;
     final customer = _customerLocation;
     if (shop == null || customer == null) return;
@@ -337,6 +446,7 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
     final customerId = data['customer_id'] as String?;
     _isWalkin = data['is_walkin'] == true;
     _hasCustomerId = customerId != null && customerId.isNotEmpty;
+    _applyNavigationPayload(data);
 
     if (shop != null && shop['latitude'] != null && shop['longitude'] != null) {
       final slat = double.tryParse(shop['latitude'].toString());
@@ -376,8 +486,12 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
     if (!mounted) return;
     setState(() => _isLoading = false);
     if (_customerLocation != null) {
-      await _fetchDrivingRoute();
+      if (!_usingCustomerRouteData) {
+        await _fetchDrivingRoute();
+      }
       if (!mounted) return;
+      _scheduleMapCamera();
+    } else if (_routePoints.length >= 2 || _routeAlternatives.isNotEmpty) {
       _scheduleMapCamera();
     } else {
       _scheduleMapCamera(shopOnly: _shopLocation != null);
@@ -414,9 +528,20 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
 
   void _fitToBounds() {
     if (!mounted || !_mapReady) return;
-    if (_shopLocation == null && _customerLocation == null) return;
+    if (_shopLocation == null && _customerLocation == null && _routeAlternatives.isEmpty) return;
 
-    final routeFit = MapGeo.filterValidPoints(_routePoints);
+    final fitPoints = <LatLng>[];
+    if (_isCustomerNavigating) {
+      fitPoints.addAll(MapGeo.filterValidPoints(_routePoints));
+    } else {
+      for (final route in _routeAlternatives) {
+        fitPoints.addAll(route.points);
+      }
+    }
+    if (_shopLocation != null) fitPoints.add(_shopLocation!);
+    if (_customerLocation != null) fitPoints.add(_customerLocation!);
+
+    final routeFit = MapGeo.filterValidPoints(fitPoints);
     if (routeFit.length >= 2) {
       _mapCtrl.fitCamera(
         CameraFit.bounds(
@@ -444,13 +569,61 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
   }
 
   List<LatLng> get _polylinePoints {
-    final route = _routePoints;
-    if (route.length < 2) return const [];
-    final customer = _customerLocation;
-    if (customer == null) return route;
-    final gap = const Distance().as(LengthUnit.Meter, route.first, customer);
-    if (gap > 20) return [customer, ...route];
-    return route;
+    if (_isCustomerNavigating) {
+      final route = _routePoints;
+      if (route.length < 2) return const [];
+      final customer = _customerLocation;
+      if (customer == null) return route;
+      final gap = const Distance().as(LengthUnit.Meter, route.first, customer);
+      if (gap > 20) return [customer, ...route];
+      return route;
+    }
+    return const [];
+  }
+
+  List<Polyline> get _routePolylines {
+    if (_isCustomerNavigating && _polylinePoints.length >= 2) {
+      return [
+        Polyline(
+          points: _polylinePoints,
+          color: const Color(0xFF0D9488).withValues(alpha: 0.9),
+          strokeWidth: 5,
+          borderStrokeWidth: 1.5,
+          borderColor: Colors.white.withValues(alpha: 0.7),
+        ),
+      ];
+    }
+
+    if (!_isCustomerNavigating && _routeAlternatives.isNotEmpty) {
+      return [
+        for (var i = 0; i < _routeAlternatives.length; i++)
+          Polyline(
+            points: _routeAlternatives[i].points,
+            strokeWidth: i == _recommendedIndex ? 5 : 3.5,
+            color: i == _recommendedIndex
+                ? const Color(0xFF0D9488).withValues(alpha: 0.9)
+                : Colors.white.withValues(alpha: 0.45),
+            borderStrokeWidth: i == _recommendedIndex ? 1.5 : 0,
+            borderColor: i == _recommendedIndex
+                ? const Color(0xFF5EEAD4).withValues(alpha: 0.9)
+                : Colors.transparent,
+          ),
+      ];
+    }
+
+    if (_polylinePoints.length >= 2) {
+      return [
+        Polyline(
+          points: _polylinePoints,
+          color: _customerColor.withValues(alpha: 0.85),
+          strokeWidth: 4.5,
+          borderStrokeWidth: 1.5,
+          borderColor: Colors.white.withValues(alpha: 0.7),
+        ),
+      ];
+    }
+
+    return const [];
   }
 
   @override
@@ -522,17 +695,9 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
                               });
                             },
                           ),
-                        if (_polylinePoints.length >= 2)
+                        if (_routePolylines.isNotEmpty)
                           PolylineLayer(
-                            polylines: [
-                              Polyline(
-                                points: _polylinePoints,
-                                color: _customerColor.withValues(alpha: 0.85),
-                                strokeWidth: 4.5,
-                                borderStrokeWidth: 1.5,
-                                borderColor: Colors.white.withValues(alpha: 0.7),
-                              ),
-                            ],
+                            polylines: _routePolylines,
                           ),
                         MarkerLayer(
                           markers: [
@@ -568,6 +733,13 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
                       right: 20,
                       child: _buildStatusBanner(),
                     ),
+                    if (!_isCustomerNavigating && _routeAlternatives.length > 1)
+                      Positioned(
+                        left: 20,
+                        right: 20,
+                        bottom: 24,
+                        child: _buildRouteOptionsPanel(),
+                      ),
                     Positioned(
                       bottom: 24,
                       right: 20,
@@ -575,7 +747,10 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
                         heroTag: 'fit_bounds',
                         mini: true,
                         backgroundColor: Colors.white,
-                        onPressed: (_shopLocation == null && _customerLocation == null)
+                        onPressed: (_shopLocation == null &&
+                                _customerLocation == null &&
+                                _routeAlternatives.isEmpty &&
+                                _routePoints.length < 2)
                             ? null
                             : _fitToBounds,
                         child: const Icon(LucideIcons.scan, color: Color(0xFF0F172A), size: 18),
@@ -583,6 +758,107 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
                     ),
                   ],
                 ),
+    );
+  }
+
+  Widget _buildRouteOptionsPanel() {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: const [
+          BoxShadow(color: Color(0x14000000), blurRadius: 14, offset: Offset(0, 6)),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text(
+            'ROUTE OPTIONS',
+            style: TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w900,
+              color: Color(0xFF0D9488),
+              letterSpacing: 1.2,
+            ),
+          ),
+          const SizedBox(height: 8),
+          ...List.generate(_routeAlternatives.length, (i) {
+            final route = _routeAlternatives[i];
+            final isFastest = i == _recommendedIndex;
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                children: [
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      color: isFastest
+                          ? const Color(0xFF0D9488)
+                          : const Color(0xFFE2E8F0),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Icon(
+                      isFastest ? LucideIcons.zap : LucideIcons.navigation,
+                      size: 14,
+                      color: isFastest ? Colors.white : const Color(0xFF64748B),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Text(
+                              'Route ${i + 1}',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 12,
+                                color: Color(0xFF0F172A),
+                              ),
+                            ),
+                            if (isFastest) ...[
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF0D9488),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: const Text(
+                                  'FASTEST',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 8,
+                                    fontWeight: FontWeight.w900,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        Text(
+                          '${route.durationLabel} • ${route.distanceLabel}',
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            color: Color(0xFF64748B),
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
+        ],
+      ),
     );
   }
 
@@ -784,9 +1060,11 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
                       ),
                     ),
                     const SizedBox(width: 6),
-                    const Text(
-                      'to shop by road',
-                      style: TextStyle(
+                    Text(
+                      _isCustomerNavigating
+                          ? 'customer route'
+                          : (_routeAlternatives.isNotEmpty ? 'route options' : 'to shop by road'),
+                      style: const TextStyle(
                         fontSize: 11,
                         color: Color(0xFF94A3B8),
                         fontWeight: FontWeight.w600,
@@ -794,6 +1072,37 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
                     ),
                   ],
                 ),
+                if (_isCustomerNavigating) ...[
+                  const SizedBox(height: 2),
+                  const Text(
+                    'Customer started navigation — showing chosen route only',
+                    style: TextStyle(
+                      fontSize: 10,
+                      color: Color(0xFF0D9488),
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ] else if (_routeAlternatives.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    'Customer is choosing — ${_routeAlternatives.length} routes shown (fastest highlighted)',
+                    style: const TextStyle(
+                      fontSize: 10,
+                      color: Color(0xFF0D9488),
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ] else if (_usingCustomerRouteData) ...[
+                  const SizedBox(height: 2),
+                  const Text(
+                    'Showing the route the customer chose before navigation',
+                    style: TextStyle(
+                      fontSize: 10,
+                      color: Color(0xFF0D9488),
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
                 if (etaText != null) ...[
                   const SizedBox(height: 2),
                   Text(
