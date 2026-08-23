@@ -7,6 +7,7 @@ import {
   Image as ImageIcon, History as HistoryIcon, Search, Calendar,
   ChevronDown, ChevronUp, RefreshCw, User as UserIcon
 } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { apiFetch } from "@/lib/api";
 import DashboardSelect from "@/components/DashboardSelect";
@@ -21,6 +22,18 @@ const HISTORY_PAGE_SIZE_OPTIONS = [25, 50, 100].map((n) => ({
   value: String(n),
   label: `${n}/page`,
 }));
+
+const REJECTION_FIELD_OPTIONS = [
+  { code: "shop_name", label: "Shop name is invalid" },
+  { code: "shop_address", label: "Shop address is incomplete/invalid" },
+  { code: "latitude_longitude", label: "Map coordinates are wrong" },
+  { code: "business_permit_url", label: "Business permit is missing/unclear" },
+  { code: "personal_id_front_url", label: "ID front image is missing/unclear" },
+  { code: "personal_id_back_url", label: "ID back image is missing/unclear" },
+  { code: "shop_photo_url", label: "Shop photo is missing/unclear" },
+  { code: "contact_number", label: "Contact number is invalid" },
+  { code: "other", label: "Other issue" },
+] as const;
 
 type ApprovalItem = {
   pending_id: string;
@@ -82,6 +95,9 @@ const formatDate = (iso: string | null) => {
   });
 };
 
+const getErrorMessage = (err: unknown, fallback: string): string =>
+  err instanceof Error && err.message ? err.message : fallback;
+
 export default function ApprovalsPage() {
   const { token } = useAuth();
   const [activeTab, setActiveTab] = useState<"pending" | "history">("pending");
@@ -93,6 +109,9 @@ export default function ApprovalsPage() {
   const [payload, setPayload] = useState<ApprovalPayload | null>(null);
   const [expandedDocs, setExpandedDocs] = useState<Record<string, boolean>>({});
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
+  const [rejectTarget, setRejectTarget] = useState<ApprovalItem | null>(null);
+  const [rejectFields, setRejectFields] = useState<string[]>([]);
+  const [rejectNote, setRejectNote] = useState("");
 
   // History tab
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -118,8 +137,8 @@ export default function ApprovalsPage() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Data sync failed");
       setPayload(data);
-    } catch (err: any) {
-      setError(err.message || "Network synchronization offline");
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Network synchronization offline"));
     } finally {
       setIsLoading(false);
     }
@@ -148,8 +167,8 @@ export default function ApprovalsPage() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "History sync failed");
       setHistory(data);
-    } catch (err: any) {
-      setHistoryError(err.message || "Failed to load history");
+    } catch (err: unknown) {
+      setHistoryError(getErrorMessage(err, "Failed to load history"));
     } finally {
       setHistoryLoading(false);
     }
@@ -170,15 +189,51 @@ export default function ApprovalsPage() {
       const response = await apiFetch(`/admin/approvals/${pendingId}/${decision}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({
-          review_notes: decision === "approve" ? "Verified and authorized via Admin Command" : "Authorization rejected",
-        }),
+        body: JSON.stringify({ review_notes: "Verified and authorized via Admin Command" }),
       });
       if (!response.ok) throw new Error(`Protocol ${decision} failed`);
       await fetchApprovals();
       if (activeTab === "history") void fetchHistory();
-    } catch (err: any) {
-      setError(err.message);
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, `Protocol ${decision} failed`));
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const toggleRejectField = (code: string) => {
+    setRejectFields(prev => prev.includes(code) ? prev.filter(v => v !== code) : [...prev, code]);
+  };
+
+  const submitReject = async () => {
+    if (!rejectTarget) return;
+    if (rejectFields.length === 0 && !rejectNote.trim()) {
+      setError("Select at least one rejection reason or provide a note.");
+      return;
+    }
+    try {
+      setIsMutating(true);
+      setError(null);
+      const response = await apiFetch(`/admin/approvals/${rejectTarget.pending_id}/reject`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          review_notes: {
+            fields: rejectFields,
+            message: rejectNote.trim() || null,
+            required_fixes: [],
+          },
+        }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || "Reject request failed");
+      setRejectTarget(null);
+      setRejectFields([]);
+      setRejectNote("");
+      await fetchApprovals();
+      if (activeTab === "history") void fetchHistory();
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "Reject request failed"));
     } finally {
       setIsMutating(false);
     }
@@ -384,7 +439,11 @@ export default function ApprovalsPage() {
                           </button>
                           <button
                             disabled={isMutating}
-                            onClick={() => handleDecision(req.pending_id, "reject")}
+                            onClick={() => {
+                              setRejectTarget(req);
+                              setRejectFields([]);
+                              setRejectNote("");
+                            }}
                             className="flex-1 xl:flex-none w-auto xl:w-20 h-16 xl:h-20 rounded-2xl xl:rounded-[32px] bg-white/5 border border-white/10 text-white/40 flex items-center justify-center hover:bg-red-500/20 hover:text-red-400 transition-all active:scale-95 disabled:opacity-50"
                             title="Reject Access"
                           >
@@ -590,6 +649,77 @@ export default function ApprovalsPage() {
           </div>
         </div>
       )}
+
+      {rejectTarget && (
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-center p-5 bg-black/80 backdrop-blur-sm"
+          onClick={() => !isMutating && setRejectTarget(null)}
+        >
+          <div
+            className="w-full max-w-2xl rounded-2xl border border-white/10 bg-[#0b1220] p-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 mb-4">
+              <div>
+                <h3 className="text-lg font-black text-white">Reject Application</h3>
+                <p className="text-xs text-white/50 mt-1">
+                  {rejectTarget.shop.shop_name} — {rejectTarget.owner.full_name}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={isMutating}
+                className="text-white/40 hover:text-white"
+                onClick={() => setRejectTarget(null)}
+              >
+                <XCircle size={24} />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 mb-4">
+              {REJECTION_FIELD_OPTIONS.map((opt) => (
+                <label
+                  key={opt.code}
+                  className="flex items-center gap-2 rounded-lg border border-white/10 px-3 py-2 text-sm text-white/80 cursor-pointer"
+                >
+                  <input
+                    type="checkbox"
+                    checked={rejectFields.includes(opt.code)}
+                    onChange={() => toggleRejectField(opt.code)}
+                  />
+                  <span>{opt.label}</span>
+                </label>
+              ))}
+            </div>
+
+            <textarea
+              value={rejectNote}
+              onChange={(e) => setRejectNote(e.target.value)}
+              placeholder="Optional admin note with exact correction instructions..."
+              className="dashboard-input w-full rounded-xl p-3 text-sm font-medium min-h-[110px]"
+            />
+
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={isMutating}
+                onClick={() => setRejectTarget(null)}
+                className="px-4 py-2 rounded-lg bg-white/5 text-white/70 text-xs font-black tracking-widest uppercase"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isMutating}
+                onClick={submitReject}
+                className="px-4 py-2 rounded-lg bg-red-500/80 hover:bg-red-500 text-white text-xs font-black tracking-widest uppercase"
+              >
+                {isMutating ? "Submitting..." : "Reject Application"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -724,7 +854,7 @@ function DocsGrid({
   setSelectedImage: (url: string) => void;
   compact?: boolean;
 }) {
-  const tiles: { key: string; label: string; icon: any; url: string | null }[] = [
+  const tiles: { key: string; label: string; icon: LucideIcon; url: string | null }[] = [
     { key: "photo", label: "Shop Photo", icon: ImageIcon, url: req.shop.shop_photo_url },
     { key: "permit", label: "Permit", icon: FileText, url: req.shop.business_permit_url },
     { key: "id_front", label: `${req.shop.personal_id_type || "ID"} (F)`, icon: ImageIcon, url: req.shop.personal_id_front_url },

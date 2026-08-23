@@ -58,11 +58,53 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
 
   // Add this to help manage background tasks
   bool _isLocationActive = false;
+  bool _isPrefillLoading = true;
+  List<String> _rejectionFields = [];
+  String? _existingBusinessPermitUrl;
+  String? _existingIdFrontUrl;
+  String? _existingIdBackUrl;
+  String? _existingShopPhotoUrl;
 
   @override
   void initState() {
     super.initState();
     _checkLostData();
+    _loadLatestRegistrationDraft();
+  }
+
+  Future<void> _loadLatestRegistrationDraft() async {
+    setState(() => _isPrefillLoading = true);
+    final result = await _service.getRegistrationStatus();
+    if (!mounted) return;
+
+    if (result['status'] != 'success') {
+      setState(() => _isPrefillLoading = false);
+      return;
+    }
+
+    final data = result['data'] as Map<String, dynamic>;
+    final latest = data['latest_shop_registration'] as Map<String, dynamic>?;
+    if (latest == null) {
+      setState(() => _isPrefillLoading = false);
+      return;
+    }
+
+    _shopNameController.text = (latest['shop_name'] ?? '').toString();
+    _shopAddressController.text = (latest['shop_address'] ?? '').toString();
+    _contactNumberController.text = (latest['contact_number'] ?? '').toString();
+    _latitudeController.text = (latest['latitude'] ?? '').toString();
+    _longitudeController.text = (latest['longitude'] ?? '').toString();
+    _idType = latest['personal_id_type']?.toString();
+
+    _existingBusinessPermitUrl = latest['business_permit_url']?.toString();
+    _existingIdFrontUrl = latest['personal_id_front_url']?.toString();
+    _existingIdBackUrl = latest['personal_id_back_url']?.toString();
+    _existingShopPhotoUrl = latest['shop_photo_url']?.toString();
+
+    final parsed = _service.parseReviewNotes(latest['review_notes']);
+    _rejectionFields = (parsed['fields'] as List).map((e) => e.toString()).toList();
+
+    setState(() => _isPrefillLoading = false);
   }
 
   Future<void> _checkLostData() async {
@@ -239,7 +281,9 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
       return;
     }
 
-    if (_businessPermitFile == null || _idFrontFile == null || _idBackFile == null) {
+    if ((_businessPermitFile == null && (_existingBusinessPermitUrl == null || _existingBusinessPermitUrl!.isEmpty)) ||
+        (_idFrontFile == null && (_existingIdFrontUrl == null || _existingIdFrontUrl!.isEmpty)) ||
+        (_idBackFile == null && (_existingIdBackUrl == null || _existingIdBackUrl!.isEmpty))) {
       setState(() {
         _errorMessage = 'Please upload all required documents (Business Permit, ID Front, and ID Back).';
       });
@@ -263,22 +307,28 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
 
     try {
       // 1. Upload files through API (service role) — required for PWA/web
-      final permitUrl = await _uploadImageViaApi(
-        _businessPermitFile!,
-        'business_permits',
-        cachedBytes: _businessPermitBytes,
-      );
-      final idFrontUrl = await _uploadImageViaApi(
-        _idFrontFile!,
-        'personal_ids',
-        cachedBytes: _idFrontBytes,
-      );
-      final idBackUrl = await _uploadImageViaApi(
-        _idBackFile!,
-        'personal_ids',
-        cachedBytes: _idBackBytes,
-      );
-      String? shopPhotoUrl;
+      final permitUrl = _businessPermitFile != null
+          ? await _uploadImageViaApi(
+              _businessPermitFile!,
+              'business_permits',
+              cachedBytes: _businessPermitBytes,
+            )
+          : _existingBusinessPermitUrl!;
+      final idFrontUrl = _idFrontFile != null
+          ? await _uploadImageViaApi(
+              _idFrontFile!,
+              'personal_ids',
+              cachedBytes: _idFrontBytes,
+            )
+          : _existingIdFrontUrl!;
+      final idBackUrl = _idBackFile != null
+          ? await _uploadImageViaApi(
+              _idBackFile!,
+              'personal_ids',
+              cachedBytes: _idBackBytes,
+            )
+          : _existingIdBackUrl!;
+      String? shopPhotoUrl = _existingShopPhotoUrl;
       if (_shopPhotoFile != null) {
         shopPhotoUrl = await _uploadImageViaApi(
           _shopPhotoFile!,
@@ -353,6 +403,23 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
   }
 
   Widget _buildFilePicker(String label, String type, XFile? currentFile, {bool required = true}) {
+    final existingUrl = switch (type) {
+      'permit' => _existingBusinessPermitUrl,
+      'idFront' => _existingIdFrontUrl,
+      'idBack' => _existingIdBackUrl,
+      'shopPhoto' => _existingShopPhotoUrl,
+      _ => null,
+    };
+    final hasExisting = existingUrl != null && existingUrl.isNotEmpty;
+    final flaggedCode = switch (type) {
+      'permit' => 'business_permit_url',
+      'idFront' => 'personal_id_front_url',
+      'idBack' => 'personal_id_back_url',
+      'shopPhoto' => 'shop_photo_url',
+      _ => '',
+    };
+    final flagged = _rejectionFields.contains(flaggedCode);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -368,25 +435,40 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
             width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
             decoration: BoxDecoration(
-              border: Border.all(color: currentFile == null ? const Color(0xFFE2E8F0) : const Color(0xFF0D9488), width: 2),
+              border: Border.all(
+                color: flagged
+                    ? const Color(0xFFDC2626)
+                    : currentFile == null && !hasExisting
+                        ? const Color(0xFFE2E8F0)
+                        : const Color(0xFF0D9488),
+                width: 2,
+              ),
               borderRadius: BorderRadius.circular(14),
-              color: currentFile == null ? Colors.white : const Color(0xFFF0FDFA),
+              color: flagged
+                  ? const Color(0xFFFEF2F2)
+                  : currentFile == null && !hasExisting
+                      ? Colors.white
+                      : const Color(0xFFF0FDFA),
             ),
             child: Row(
               children: [
                 Icon(
-                  currentFile == null ? LucideIcons.uploadCloud : LucideIcons.checkCircle,
-                  color: currentFile == null ? const Color(0xFF94A3B8) : const Color(0xFF0D9488),
+                  currentFile == null && !hasExisting ? LucideIcons.uploadCloud : LucideIcons.checkCircle,
+                  color: currentFile == null && !hasExisting ? const Color(0xFF94A3B8) : const Color(0xFF0D9488),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    currentFile == null ? 'Tap to upload photo' : currentFile.name,
+                    currentFile != null
+                        ? currentFile.name
+                        : hasExisting
+                            ? 'Current file uploaded (tap to replace)'
+                            : 'Tap to upload photo',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      color: currentFile == null ? const Color(0xFF94A3B8) : const Color(0xFF0F172A),
-                      fontWeight: currentFile == null ? FontWeight.normal : FontWeight.bold,
+                      color: currentFile == null && !hasExisting ? const Color(0xFF94A3B8) : const Color(0xFF0F172A),
+                      fontWeight: currentFile == null && !hasExisting ? FontWeight.normal : FontWeight.bold,
                     ),
                   ),
                 ),
@@ -400,6 +482,15 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (_isPrefillLoading) {
+      return const Scaffold(
+        backgroundColor: Color(0xFFF8FAFC),
+        body: Center(
+          child: CircularProgressIndicator(color: Color(0xFF0D9488)),
+        ),
+      );
+    }
+
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
@@ -419,6 +510,22 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (_rejectionFields.isNotEmpty) ...[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    margin: const EdgeInsets.only(bottom: 12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFEF2F2),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFFECACA)),
+                    ),
+                    child: const Text(
+                      'Admin marked some fields as needing correction. Update highlighted items then resubmit.',
+                      style: TextStyle(color: Color(0xFF991B1B), fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
                 const Text(
                   'Complete your shop details and verification documents to continue.',
                   style: TextStyle(color: Color(0xFF64748B)),

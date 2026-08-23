@@ -14,6 +14,20 @@ class _PendingApprovalScreenState extends State<PendingApprovalScreen> {
   bool _isLoading = false;
   String? _message;
   String _status = 'pending';
+  List<String> _rejectionFields = [];
+  List<String> _requiredFixes = [];
+
+  static const Map<String, String> _fieldLabels = {
+    'shop_name': 'Shop name',
+    'shop_address': 'Shop address',
+    'latitude_longitude': 'Shop location coordinates',
+    'business_permit_url': 'Business permit photo',
+    'personal_id_front_url': 'Personal ID front photo',
+    'personal_id_back_url': 'Personal ID back photo',
+    'shop_photo_url': 'Shop photo',
+    'contact_number': 'Contact number',
+    'other': 'Other issue',
+  };
 
   Future<void> _refreshStatus() async {
     setState(() {
@@ -38,7 +52,10 @@ class _PendingApprovalScreenState extends State<PendingApprovalScreen> {
 
       setState(() {
         _isLoading = false;
-        _message = latest?['review_notes']?.toString();
+        final parsed = _service.parseReviewNotes(latest?['review_notes']);
+        _rejectionFields = (parsed['fields'] as List).map((e) => e.toString()).toList();
+        _requiredFixes = (parsed['required_fixes'] as List).map((e) => e.toString()).toList();
+        _message = (parsed['message'] ?? parsed['raw_text'])?.toString();
       });
       return;
     }
@@ -115,6 +132,90 @@ class _PendingApprovalScreenState extends State<PendingApprovalScreen> {
                 ),
               ),
               if (_status == 'rejected') ...[
+                if (_rejectionFields.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFEF2F2),
+                      border: Border.all(color: const Color(0xFFFECACA)),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'What needs fixing:',
+                          style: TextStyle(
+                            color: Color(0xFF991B1B),
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        ..._rejectionFields.map(
+                          (code) => Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text('• ', style: TextStyle(color: Color(0xFF991B1B))),
+                                Expanded(
+                                  child: Text(
+                                    _fieldLabels[code] ?? code,
+                                    style: const TextStyle(color: Color(0xFF7F1D1D)),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                if (_requiredFixes.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFFBEB),
+                      border: Border.all(color: const Color(0xFFFDE68A)),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Required fixes:',
+                          style: TextStyle(
+                            color: Color(0xFF92400E),
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        ..._requiredFixes.map(
+                          (line) => Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text('• ', style: TextStyle(color: Color(0xFF92400E))),
+                                Expanded(
+                                  child: Text(
+                                    line,
+                                    style: const TextStyle(color: Color(0xFF78350F)),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 10),
                 SizedBox(
                   width: double.infinity,

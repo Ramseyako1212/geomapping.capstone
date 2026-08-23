@@ -6,6 +6,74 @@ import 'auth_service.dart';
 class OwnerRegistrationService {
   final AuthService _authService = AuthService();
 
+  /// Parses admin review notes. Supports:
+  /// 1) plain text notes
+  /// 2) JSON string/object with shape:
+  ///    { fields: string[], message: string, required_fixes: string[] }
+  Map<String, dynamic> parseReviewNotes(dynamic raw) {
+    if (raw == null) {
+      return {
+        'fields': <String>[],
+        'message': null,
+        'required_fixes': <String>[],
+        'raw_text': null,
+      };
+    }
+
+    Map<String, dynamic> parsed;
+    if (raw is Map<String, dynamic>) {
+      parsed = raw;
+    } else if (raw is String) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map<String, dynamic>) {
+          parsed = decoded;
+        } else {
+          return {
+            'fields': <String>[],
+            'message': null,
+            'required_fixes': <String>[],
+            'raw_text': raw,
+          };
+        }
+      } catch (_) {
+        return {
+          'fields': <String>[],
+          'message': null,
+          'required_fixes': <String>[],
+          'raw_text': raw,
+        };
+      }
+    } else {
+      return {
+        'fields': <String>[],
+        'message': null,
+        'required_fixes': <String>[],
+        'raw_text': raw.toString(),
+      };
+    }
+
+    final fields = (parsed['fields'] as List?)
+            ?.map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty)
+            .toList() ??
+        <String>[];
+
+    final requiredFixes = (parsed['required_fixes'] as List?)
+            ?.map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty)
+            .toList() ??
+        <String>[];
+
+    final message = parsed['message']?.toString().trim();
+    return {
+      'fields': fields,
+      'message': (message == null || message.isEmpty) ? null : message,
+      'required_fixes': requiredFixes,
+      'raw_text': null,
+    };
+  }
+
   Future<Map<String, dynamic>> getRegistrationStatus() async {
     try {
       final token = await _authService.getAuthToken();

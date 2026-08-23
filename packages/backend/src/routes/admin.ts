@@ -21,6 +21,48 @@ import { purgeOwnerBusinessData } from '../utils/admin-user-purge';
 const router = Router();
 const infrastructureUploadParser = express.json({ limit: '28mb' });
 
+const ALLOWED_REJECTION_FIELDS = new Set([
+  'shop_name',
+  'shop_address',
+  'latitude_longitude',
+  'business_permit_url',
+  'personal_id_front_url',
+  'personal_id_back_url',
+  'shop_photo_url',
+  'contact_number',
+  'other',
+]);
+
+function normalizeReviewNotesPayload(review_notes: any): string {
+  if (typeof review_notes === 'string') {
+    return review_notes.trim() || 'Rejected by admin';
+  }
+
+  if (review_notes && typeof review_notes === 'object') {
+    const fields = Array.isArray(review_notes.fields)
+      ? review_notes.fields
+          .map((v: any) => String(v).trim())
+          .filter((v: string) => ALLOWED_REJECTION_FIELDS.has(v))
+      : [];
+    const message = typeof review_notes.message === 'string' ? review_notes.message.trim() : '';
+    const requiredFixes = Array.isArray(review_notes.required_fixes)
+      ? review_notes.required_fixes
+          .map((v: any) => String(v).trim())
+          .filter((v: string) => v.length > 0)
+      : [];
+
+    const normalized = {
+      fields,
+      message: message || null,
+      required_fixes: requiredFixes,
+    };
+
+    return JSON.stringify(normalized);
+  }
+
+  return 'Rejected by admin';
+}
+
 /** PostgREST when a table was never created in Supabase. */
 function isMissingTableError(error: unknown, table: string): boolean {
   const msg = String((error as any)?.message ?? '').toLowerCase();
@@ -647,6 +689,7 @@ router.post('/approvals/:pendingId/reject', authMiddleware, roleMiddleware(['adm
   try {
     const { pendingId } = req.params;
     const { review_notes } = req.body;
+    const normalizedReviewNotes = normalizeReviewNotesPayload(review_notes);
 
     const { data: pendingRegistration, error: pendingError } = await supabase
       .from('pending_shop_registrations')
@@ -665,7 +708,7 @@ router.post('/approvals/:pendingId/reject', authMiddleware, roleMiddleware(['adm
       .from('pending_shop_registrations')
       .update({
         status: 'rejected',
-        review_notes: review_notes || 'Rejected by admin',
+        review_notes: normalizedReviewNotes,
       })
       .eq('pending_id', pendingId);
 
@@ -676,7 +719,7 @@ router.post('/approvals/:pendingId/reject', authMiddleware, roleMiddleware(['adm
 
     await AuditService.logAdminAction(req.user!.user_id, 'SHOP_REJECTED', String(pendingId), {
       owner_id: pendingRegistration.owner_id,
-      notes: review_notes
+      notes: normalizedReviewNotes
     });
 
     res.json({
@@ -1295,12 +1338,12 @@ router.patch(
  */
 router.delete('/infrastructure/:id', authMiddleware, roleMiddleware(['admin']), async (req: Request, res: Response) => {
   try {
-    const { id } = req.params;
+    const layerId = String(req.params.id || '');
 
     const { data: existing, error: fetchErr } = await supabase
       .from('add_on_map_layers')
       .select('layer_id, name, layer_type, address')
-      .eq('layer_id', id)
+      .eq('layer_id', layerId)
       .maybeSingle();
 
     if (fetchErr) throw fetchErr;
@@ -1308,12 +1351,12 @@ router.delete('/infrastructure/:id', authMiddleware, roleMiddleware(['admin']), 
     const { error } = await supabase
       .from('add_on_map_layers')
       .delete()
-      .eq('layer_id', id);
+      .eq('layer_id', layerId);
 
     if (error) throw error;
 
     if (existing) {
-      await AuditService.logAdminAction(req.user!.user_id, 'MAP_LAYER_REMOVED', id, {
+      await AuditService.logAdminAction(req.user!.user_id, 'MAP_LAYER_REMOVED', layerId, {
         name: existing.name,
         type: existing.layer_type,
         address: existing.address,
