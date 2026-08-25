@@ -8,10 +8,7 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
-  devIndicators: {
-    buildActivity: false,
-    appIsrStatus: false,
-  },
+  devIndicators: false,
   async headers() {
     return [
       {
