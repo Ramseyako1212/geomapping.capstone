@@ -63,6 +63,53 @@ function normalizeReviewNotesPayload(review_notes: any): string {
   return 'Rejected by admin';
 }
 
+function summarizeReviewNotes(normalized: string): string {
+  try {
+    const parsed = JSON.parse(normalized);
+    if (parsed && typeof parsed === 'object') {
+      const parts: string[] = [];
+      if (typeof parsed.message === 'string' && parsed.message.trim()) {
+        parts.push(parsed.message.trim());
+      }
+      if (Array.isArray(parsed.required_fixes) && parsed.required_fixes.length > 0) {
+        parts.push(
+          parsed.required_fixes
+            .map((v: unknown) => String(v).trim())
+            .filter(Boolean)
+            .join('; ')
+        );
+      } else if (Array.isArray(parsed.fields) && parsed.fields.length > 0) {
+        parts.push(`Please update: ${parsed.fields.join(', ')}`);
+      }
+      if (parts.length > 0) return parts.join(' ');
+    }
+  } catch {
+    // Stored as plain text.
+  }
+  const text = String(normalized || '').trim();
+  return text || 'Please update your shop details and resubmit.';
+}
+
+async function notifyOwnerOfRegistrationDecision(
+  ownerId: string,
+  title: string,
+  body: string
+): Promise<void> {
+  const { data: ownerRow, error } = await supabase
+    .from('owner_profile')
+    .select('user_id')
+    .eq('owner_id', ownerId)
+    .maybeSingle();
+
+  if (error) {
+    console.error('[notifyOwnerOfRegistrationDecision] owner lookup failed:', error.message);
+    return;
+  }
+  if (!ownerRow?.user_id) return;
+
+  await createNotification(ownerRow.user_id, title, body, 'system');
+}
+
 /** PostgREST when a table was never created in Supabase. */
 function isMissingTableError(error: unknown, table: string): boolean {
   const msg = String((error as any)?.message ?? '').toLowerCase();
@@ -670,6 +717,12 @@ router.post('/approvals/:pendingId/approve', authMiddleware, roleMiddleware(['ad
       notes: review_notes
     });
 
+    await notifyOwnerOfRegistrationDecision(
+      pendingRegistration.owner_id,
+      'Shop registration approved',
+      `${shopProfile.shop_name} is now live. Open your owner dashboard to start managing your shop.`
+    );
+
     res.json({
       success: true,
       message: 'Shop approved successfully',
@@ -693,7 +746,7 @@ router.post('/approvals/:pendingId/reject', authMiddleware, roleMiddleware(['adm
 
     const { data: pendingRegistration, error: pendingError } = await supabase
       .from('pending_shop_registrations')
-      .select('pending_id, owner_id')
+      .select('pending_id, owner_id, shop_name')
       .eq('pending_id', pendingId)
       .maybeSingle();
 
@@ -721,6 +774,13 @@ router.post('/approvals/:pendingId/reject', authMiddleware, roleMiddleware(['adm
       owner_id: pendingRegistration.owner_id,
       notes: normalizedReviewNotes
     });
+
+    const shopLabel = pendingRegistration.shop_name || 'your shop';
+    await notifyOwnerOfRegistrationDecision(
+      pendingRegistration.owner_id,
+      'Shop registration not approved',
+      `${shopLabel} was not approved. ${summarizeReviewNotes(normalizedReviewNotes)} Open the app to fix the flagged items and resubmit.`
+    );
 
     res.json({
       success: true,

@@ -6,7 +6,15 @@ import {
   getShopLocalMinutesFromMidnight,
   SHOP_TIMEZONE,
 } from './shop-hours';
-import { collectBayOccupancy, countOverlappingBlocks, getShopBaySettings } from './bay-scheduling';
+import {
+  applySchedulingBuffer,
+  collectBayOccupancy,
+  countOverlappingBlocks,
+  ensureShopBaysSynced,
+  getShopBaySettings,
+  holdEndForJob,
+  listBayAvailability,
+} from './bay-scheduling';
 
 export interface TimeSlot {
   time: string;
@@ -14,6 +22,12 @@ export interface TimeSlot {
   currentBookings: number;
   capacity: number;
   availableBays?: number;
+  bays?: Array<{
+    bay_id: string;
+    bay_number: number;
+    label: string;
+    is_available: boolean;
+  }>;
   reason?: string;
 }
 
@@ -74,7 +88,11 @@ export async function getAvailableSlots(
   const { startIso, endIso } = getShopLocalDayBounds(dateStr);
   const dayStart = new Date(startIso);
   const dayEnd = new Date(endIso);
-  const occupancyBlocks = await collectBayOccupancy(supabase, shopId, dayStart, dayEnd);
+  const occupancyBlocks = applySchedulingBuffer(
+    await collectBayOccupancy(supabase, shopId, dayStart, dayEnd),
+    bufferMinutes
+  );
+  const bayRows = await ensureShopBaysSynced(supabase, shopId, capacity);
 
   const bookingsAtMinute = new Map<number, number>();
 
@@ -86,7 +104,7 @@ export async function getAvailableSlots(
     );
     const startMins = getShopLocalMinutesFromMidnight(block.start);
 
-    for (let i = 0; i < duration + bufferMinutes; i++) {
+    for (let i = 0; i < duration; i++) {
       const minute = startMins + i;
       if (minute >= 24 * 60) break;
       bookingsAtMinute.set(minute, (bookingsAtMinute.get(minute) || 0) + 1);
@@ -123,9 +141,10 @@ export async function getAvailableSlots(
 
     const slotInstant = new Date(`${dateStr}T${timeLabel}:00+08:00`);
     const isPast = slotInstant.getTime() < now.getTime();
-    const slotEnd = new Date(slotInstant.getTime() + (estimatedDuration + bufferMinutes) * 60000);
+    const slotEnd = holdEndForJob(slotInstant, estimatedDuration, bufferMinutes);
     const overlapAtSlot = countOverlappingBlocks(occupancyBlocks, slotInstant, slotEnd);
     const availableBays = Math.max(0, capacity - overlapAtSlot);
+    const bays = listBayAvailability(bayRows, occupancyBlocks, slotInstant, slotEnd, capacity);
 
     slots.push({
       time: timeLabel,
@@ -133,6 +152,7 @@ export async function getAvailableSlots(
       currentBookings: maxBookingsInThisWindow,
       capacity,
       availableBays,
+      bays,
       reason: isPast
         ? 'Past time'
         : !availableInThisWindow

@@ -33,10 +33,8 @@ export default function PendingApprovalPage() {
         }
 
         const data = await response.json();
-        
-        // Ensure pending_shop_registrations is an array and check the first item's status
-        const registrations = data.pending_shop_registrations || [];
-        const status = registrations.length > 0 ? registrations[0].status : null;
+        const latest = data.latest_shop_registration;
+        const status = (latest?.status || data.owner_registration_status || '').toLowerCase();
 
         if (status === 'approved') {
           toast.success('Your shop has been approved!');
@@ -169,7 +167,7 @@ export default function PendingApprovalPage() {
             </li>
             <li className="flex items-start gap-2">
               <span className="text-blue-500 mt-0.5">•</span>
-              <span>You'll receive an email notification once reviewed</span>
+              <span>You'll get an in-app notification once reviewed</span>
             </li>
             <li className="flex items-start gap-2">
               <span className="text-blue-500 mt-0.5">•</span>

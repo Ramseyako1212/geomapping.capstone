@@ -26,6 +26,7 @@ class BookingService {
     String? plateNumber,
     String? notes,
     int pointsToRedeem = 0,
+    String? bayId,
   }) async {
     final response = await ApiClient.post(
       '/bookings',
@@ -37,6 +38,7 @@ class BookingService {
         if (plateNumber != null && plateNumber.isNotEmpty) 'plate_number': plateNumber,
         if (notes != null && notes.isNotEmpty) 'notes': notes,
         if (pointsToRedeem > 0) 'points_to_redeem': pointsToRedeem,
+        if (bayId != null && bayId.isNotEmpty) 'bay_id': bayId,
       },
     );
     if (response.statusCode == 201 && response.body != null) {

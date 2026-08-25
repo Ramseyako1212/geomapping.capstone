@@ -1,268 +1,265 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { useAuth } from '@/app/contexts/AuthContext';
 import { useQueue } from '@/app/contexts/QueueContext';
-import { User, Car, Wrench, ArrowLeft, CheckCircle, AlertCircle, Users } from 'lucide-react';
+import { User, Car, Wrench, ArrowLeft, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { PhoneInput } from '@/app/components/ui/phone-input';
 import { isValidPhilippinePhone, normalizePhilippinePhone } from '@/lib/phone';
 
-const services = ['Basic Wash', 'Premium Wash', 'Deluxe Wash', 'Interior Detail', 'Exterior Detail', 'Full Detail'];
+type ShopService = {
+  service_id: string;
+  service_name: string;
+  estimated_duration_minutes?: number;
+  is_active?: boolean;
+};
+
+type BayOption = {
+  bay_id: string;
+  bay_number: number;
+  label: string;
+  is_available: boolean;
+};
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
 
 export default function AddWalkInPage() {
   const router = useRouter();
-  const { queue, addWalkIn } = useQueue();
+  const { token } = useAuth();
+  const { submitWalkIn } = useQueue();
   const [formData, setFormData] = useState({
     customer: '',
     phone: '',
     vehicle: '',
-    service: 'Basic Wash'
+    serviceId: '',
+    bayId: '',
   });
+  const [services, setServices] = useState<ShopService[]>([]);
+  const [bays, setBays] = useState<BayOption[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isLoadingMeta, setIsLoadingMeta] = useState(true);
 
-  // Calculate capacity
-  const maxCapacity = 8;
-  const currentQueue = queue.filter(q => q.status === 'waiting' || q.status === 'in-progress' || q.status === 'on-site').length;
-  const availableSlots = maxCapacity - currentQueue;
-  const isSlotAvailable = availableSlots > 0;
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+
+    const load = async () => {
+      setIsLoadingMeta(true);
+      try {
+        const svcRes = await fetch(`${API_URL}/owner/shop/services`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const svcData = await svcRes.json();
+        const list = ((svcData.services || []) as ShopService[]).filter((s) => s.is_active !== false);
+        if (!cancelled) {
+          setServices(list);
+          setFormData((prev) => ({
+            ...prev,
+            serviceId: prev.serviceId || list[0]?.service_id || '',
+          }));
+        }
+      } catch {
+        if (!cancelled) toast.error('Could not load shop services or bays');
+      } finally {
+        if (!cancelled) setIsLoadingMeta(false);
+      }
+    };
+
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
+
+  useEffect(() => {
+    if (!token || !formData.serviceId) return;
+    let cancelled = false;
+    const selected = services.find((s) => s.service_id === formData.serviceId);
+    const duration = selected?.estimated_duration_minutes || 60;
+    const start = new Date().toISOString();
+
+    const loadBays = async () => {
+      try {
+        const bayRes = await fetch(
+          `${API_URL}/owner/shop/bays/availability?start=${encodeURIComponent(start)}&duration_minutes=${duration}&service_id=${encodeURIComponent(formData.serviceId)}`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        const bayData = await bayRes.json();
+        if (cancelled) return;
+        const nextBays = Array.isArray(bayData.bays) ? bayData.bays : [];
+        setBays(nextBays);
+        setFormData((prev) => {
+          if (!prev.bayId) return prev;
+          const stillFree = nextBays.some((b: BayOption) => b.bay_id === prev.bayId && b.is_available);
+          return stillFree ? prev : { ...prev, bayId: '' };
+        });
+      } catch {
+        if (!cancelled) toast.error('Could not load bay availability');
+      }
+    };
+
+    loadBays();
+    return () => {
+      cancelled = true;
+    };
+  }, [token, formData.serviceId, services]);
 
   const validate = () => {
-    const newErrors: Record<string, string> = {};
-
-    if (!formData.customer.trim()) {
-      newErrors.customer = 'Customer name is required';
-    }
-
-    if (!formData.vehicle.trim()) {
-      newErrors.vehicle = 'Vehicle information is required';
-    }
-
+    const next: Record<string, string> = {};
+    if (!formData.customer.trim()) next.customer = 'Customer name is required';
+    if (!formData.vehicle.trim()) next.vehicle = 'Vehicle information is required';
     if (formData.phone && !isValidPhilippinePhone(formData.phone)) {
-      newErrors.phone = 'Enter a 10-digit mobile number (9XXXXXXXXX)';
+      next.phone = 'Enter a 10-digit mobile number (9XXXXXXXXX)';
     }
-
-    setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
+    if (!formData.serviceId) next.serviceId = 'Select a service';
+    setErrors(next);
+    return Object.keys(next).length === 0;
   };
 
   const handleSubmit = async () => {
     if (!validate()) return;
-    if (!isSlotAvailable) {
-      toast.error('No available slots');
-      return;
-    }
-
     setIsSubmitting(true);
-
-    // Simulate API call
-    await new Promise(resolve => setTimeout(resolve, 1000));
-
-    const normalizedPhone = formData.phone
-      ? normalizePhilippinePhone(formData.phone) ?? formData.phone
-      : '';
-
-    addWalkIn({
-      customer: formData.customer,
-      vehicle: formData.vehicle,
-      service: formData.service,
-      phone: normalizedPhone || 'N/A',
-      time: new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
-      location: 'Walk-In',
-      distance: 'On-site',
-      isPriority: false,
-      isVIP: false,
-      isWalkIn: true
-    });
-
-    toast.success(`${formData.customer} added to queue!`);
-    setIsSubmitting(false);
-    router.push('/owner-dashboard/operations');
+    try {
+      const normalizedPhone = formData.phone
+        ? normalizePhilippinePhone(formData.phone) ?? formData.phone
+        : '';
+      await submitWalkIn({
+        customer_name: formData.customer.trim(),
+        customer_contact: normalizedPhone || undefined,
+        vehicle_type: formData.vehicle.trim(),
+        service_id: formData.serviceId,
+        bay_id: formData.bayId || null,
+      });
+      toast.success(`${formData.customer} added to queue`);
+      router.push('/owner-dashboard/operations');
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Failed to add walk-in');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
-    <div className="min-h-full bg-gray-50 flex flex-col">
-      {/* Header */}
-      <div className="bg-white border-b border-gray-200 px-4 py-4">
-        <div className="flex items-center gap-3">
-          <button
-            onClick={() => router.push('/owner-dashboard/operations')}
-            className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
-          >
-            <ArrowLeft size={20} className="text-gray-600" />
-          </button>
-          <div>
-            <h1 className="text-lg font-bold text-gray-900">Add Walk-In Customer</h1>
-            <p className="text-xs text-gray-500">Register customer directly to queue</p>
-          </div>
-        </div>
+    <div className="space-y-4">
+      <button
+        onClick={() => router.push('/owner-dashboard/operations')}
+        className="flex items-center gap-2 text-sm text-white/60 hover:text-white"
+      >
+        <ArrowLeft size={16} />
+        Back to queue
+      </button>
+
+      <div>
+        <h1 className="text-2xl font-black text-white tracking-tight">Add Walk-in</h1>
+        <p className="text-sm text-white/50">Assign a bay and send the customer into the live queue.</p>
       </div>
 
-      {/* Content */}
-      <div className="flex-1 overflow-y-auto p-4">
-        <div className="max-w-sm mx-auto space-y-4">
-          {/* Capacity Indicator */}
-          <div className={`rounded-2xl p-4 border-2 ${
-            isSlotAvailable
-              ? 'bg-green-50 border-green-200'
-              : 'bg-red-50 border-red-200'
-          }`}>
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2">
-                <Users size={20} className={isSlotAvailable ? 'text-green-600' : 'text-red-600'} />
-                <span className="text-sm font-bold text-gray-900">Queue Capacity</span>
-              </div>
-              <span className={`text-2xl font-bold ${isSlotAvailable ? 'text-green-600' : 'text-red-600'}`}>
-                {currentQueue}/{maxCapacity}
-              </span>
-            </div>
+      {isLoadingMeta ? (
+        <div className="flex items-center gap-2 text-white/60 text-sm">
+          <Loader2 size={16} className="animate-spin" />
+          Loading services and bays…
+        </div>
+      ) : (
+        <div className="bg-white/5 border border-white/10 rounded-2xl p-5 space-y-4">
+          <label className="block">
+            <span className="text-xs font-bold text-white/50 uppercase tracking-widest flex items-center gap-2 mb-2">
+              <User size={14} /> Customer
+            </span>
+            <input
+              value={formData.customer}
+              onChange={(e) => setFormData({ ...formData, customer: e.target.value })}
+              className="w-full rounded-xl bg-slate-900 border border-white/10 px-3 py-3 text-white"
+              placeholder="Customer name"
+            />
+            {errors.customer && <p className="text-xs text-red-400 mt-1">{errors.customer}</p>}
+          </label>
 
-            <div className="w-full bg-gray-200 h-2 rounded-full overflow-hidden">
-              <div
-                className={`h-full transition-all ${isSlotAvailable ? 'bg-green-500' : 'bg-red-500'}`}
-                style={{ width: `${(currentQueue / maxCapacity) * 100}%` }}
-              />
-            </div>
+          <label className="block">
+            <span className="text-xs font-bold text-white/50 uppercase tracking-widest mb-2 block">Phone</span>
+            <PhoneInput
+              value={formData.phone}
+              onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+            />
+            {errors.phone && <p className="text-xs text-red-400 mt-1">{errors.phone}</p>}
+          </label>
 
-            <div className="mt-3 text-xs font-semibold">
-              {isSlotAvailable ? (
-                <span className="text-green-700">✓ {availableSlots} slot{availableSlots !== 1 ? 's' : ''} available</span>
-              ) : (
-                <span className="text-red-700">✗ Queue is full. Next opening in ~15 min</span>
-              )}
-            </div>
-          </div>
+          <label className="block">
+            <span className="text-xs font-bold text-white/50 uppercase tracking-widest flex items-center gap-2 mb-2">
+              <Car size={14} /> Vehicle
+            </span>
+            <input
+              value={formData.vehicle}
+              onChange={(e) => setFormData({ ...formData, vehicle: e.target.value })}
+              className="w-full rounded-xl bg-slate-900 border border-white/10 px-3 py-3 text-white"
+              placeholder="Sedan / plate"
+            />
+            {errors.vehicle && <p className="text-xs text-red-400 mt-1">{errors.vehicle}</p>}
+          </label>
 
-          {!isSlotAvailable && (
-            <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex items-start gap-3">
-              <AlertCircle size={20} className="text-amber-600 flex-shrink-0 mt-0.5" />
-              <div className="flex-1">
-                <div className="text-sm font-semibold text-amber-900 mb-1">Queue Full</div>
-                <div className="text-xs text-amber-700">
-                  Unable to accept new walk-ins at this time. Please wait for a slot to open.
-                </div>
-              </div>
-            </div>
-          )}
+          <label className="block">
+            <span className="text-xs font-bold text-white/50 uppercase tracking-widest flex items-center gap-2 mb-2">
+              <Wrench size={14} /> Service
+            </span>
+            <select
+              value={formData.serviceId}
+              onChange={(e) => setFormData({ ...formData, serviceId: e.target.value })}
+              className="w-full rounded-xl bg-slate-900 border border-white/10 px-3 py-3 text-white"
+            >
+              {services.map((svc) => (
+                <option key={svc.service_id} value={svc.service_id}>
+                  {svc.service_name}
+                </option>
+              ))}
+            </select>
+            {errors.serviceId && <p className="text-xs text-red-400 mt-1">{errors.serviceId}</p>}
+          </label>
 
-          {/* Form */}
-          <div className="bg-white rounded-2xl border border-gray-200 p-4 space-y-4">
-            <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-2">
-                Customer Name <span className="text-red-500">*</span>
-              </label>
-              <div className="relative">
-                <User size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                <input
-                  type="text"
-                  value={formData.customer}
-                  onChange={(e) => setFormData({ ...formData, customer: e.target.value })}
-                  placeholder="John Doe"
-                  className={`w-full pl-10 pr-4 py-3 border-2 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 ${
-                    errors.customer ? 'border-red-300' : 'border-gray-200'
+          <div>
+            <span className="text-xs font-bold text-white/50 uppercase tracking-widest mb-2 block">
+              Washing bay
+            </span>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setFormData({ ...formData, bayId: '' })}
+                className={`px-3 py-2 rounded-xl text-xs font-bold ${
+                  !formData.bayId ? 'bg-teal-500 text-white' : 'bg-white/5 text-white/70'
+                }`}
+              >
+                Auto-assign
+              </button>
+              {bays.map((bay) => (
+                <button
+                  key={bay.bay_id}
+                  type="button"
+                  disabled={!bay.is_available}
+                  onClick={() => setFormData({ ...formData, bayId: bay.bay_id })}
+                  className={`px-3 py-2 rounded-xl text-xs font-bold ${
+                    formData.bayId === bay.bay_id
+                      ? 'bg-teal-500 text-white'
+                      : bay.is_available
+                        ? 'bg-white/5 text-white/80'
+                        : 'bg-white/5 text-white/30 line-through'
                   }`}
-                  disabled={!isSlotAvailable}
-                />
-              </div>
-              {errors.customer && (
-                <div className="flex items-center gap-1.5 mt-2 text-red-600">
-                  <AlertCircle size={14} />
-                  <span className="text-xs">{errors.customer}</span>
-                </div>
-              )}
-            </div>
-
-            <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-2">
-                Phone Number <span className="text-gray-400 text-xs">(Optional)</span>
-              </label>
-              <PhoneInput
-                value={formData.phone}
-                onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                error={!!errors.phone}
-                disabled={!isSlotAvailable}
-              />
-              {errors.phone && (
-                <div className="flex items-center gap-1.5 mt-2 text-red-600">
-                  <AlertCircle size={14} />
-                  <span className="text-xs">{errors.phone}</span>
-                </div>
-              )}
-            </div>
-
-            <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-2">
-                Vehicle <span className="text-red-500">*</span>
-              </label>
-              <div className="relative">
-                <Car size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                <input
-                  type="text"
-                  value={formData.vehicle}
-                  onChange={(e) => setFormData({ ...formData, vehicle: e.target.value })}
-                  placeholder="Toyota Camry"
-                  className={`w-full pl-10 pr-4 py-3 border-2 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 ${
-                    errors.vehicle ? 'border-red-300' : 'border-gray-200'
-                  }`}
-                  disabled={!isSlotAvailable}
-                />
-              </div>
-              {errors.vehicle && (
-                <div className="flex items-center gap-1.5 mt-2 text-red-600">
-                  <AlertCircle size={14} />
-                  <span className="text-xs">{errors.vehicle}</span>
-                </div>
-              )}
-            </div>
-
-            <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-2">
-                Service Type <span className="text-red-500">*</span>
-              </label>
-              <div className="relative">
-                <Wrench size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
-                <select
-                  value={formData.service}
-                  onChange={(e) => setFormData({ ...formData, service: e.target.value })}
-                  className="w-full pl-10 pr-4 py-3 border-2 border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 appearance-none bg-white"
-                  disabled={!isSlotAvailable}
                 >
-                  {services.map(service => (
-                    <option key={service} value={service}>{service}</option>
-                  ))}
-                </select>
-              </div>
+                  {bay.label}{bay.is_available ? '' : ' (busy)'}
+                </button>
+              ))}
             </div>
           </div>
 
-          {/* Submit Button */}
           <button
             onClick={handleSubmit}
-            disabled={isSubmitting || !isSlotAvailable}
-            className="w-full bg-teal-500 text-white py-4 rounded-2xl font-bold flex items-center justify-center gap-2 active:scale-95 transition-transform disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100"
+            disabled={isSubmitting}
+            className="w-full bg-teal-500 text-white py-3 rounded-xl font-black uppercase tracking-wider disabled:opacity-50"
           >
-            {isSubmitting ? (
-              <>
-                <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                Adding to Queue...
-              </>
-            ) : (
-              <>
-                <CheckCircle size={20} />
-                Add to Queue
-              </>
-            )}
-          </button>
-
-          <button
-            onClick={() => router.push('/owner-dashboard/operations')}
-            className="w-full bg-white border border-gray-300 text-gray-700 py-3 rounded-xl font-semibold active:scale-95 transition-transform"
-          >
-            Cancel
+            {isSubmitting ? 'Adding…' : 'Add to queue'}
           </button>
         </div>
-      </div>
+      )}
     </div>
   );
 }

@@ -12,7 +12,8 @@
     "start:all": "npm run build:pwa && npm run dev",
     "start:all:3100": "npm run build:pwa && cross-env PORT=3100 npm run dev",
     "who:3001": "powershell -NoProfile -Command \"$c = Get-NetTCPConnection -LocalPort 3001 -ErrorAction SilentlyContinue; if ($c) { $c | Format-Table LocalAddress,LocalPort,State,OwningProcess -Auto; $c | ForEach-Object { Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue | Select-Object Id,ProcessName,Path } } else { Write-Host 'No process is listening on TCP port 3001.' }\"",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "npm run test:bays",
+    "test:bays": "ts-node --transpile-only src/scripts/test_bay_scheduling_core.ts"
   },
   "keywords": [],
   "author": "",

@@ -156,6 +156,47 @@ export default function OperationsPage() {
         </div>
       </div>
 
+      {queueContext.bayStatus.length > 0 && (
+        <div className="space-y-2">
+          <div className="flex items-center justify-between px-1">
+            <h2 className="text-[10px] font-black text-white/40 tracking-[0.4em] uppercase">
+              Washing bays ({queueContext.washingBays})
+            </h2>
+            <span className="text-[10px] text-white/30 font-bold">
+              {queueContext.bufferMinutes} min buffer between jobs
+            </span>
+          </div>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          {queueContext.bayStatus.map((bay) => (
+            <div
+              key={bay.bay_id}
+              className={`rounded-2xl border p-4 ${
+                bay.is_used
+                  ? 'bg-amber-500/10 border-amber-400/30'
+                  : 'bg-teal-500/10 border-teal-400/30'
+              }`}
+            >
+              <div className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-1">
+                {bay.label}
+              </div>
+              <div className={`text-sm font-black ${bay.is_used ? 'text-amber-300' : 'text-teal-300'}`}>
+                {bay.is_used ? 'In use' : 'Free'}
+              </div>
+              <div className="text-[11px] text-white/50 mt-1 truncate">
+                {bay.is_used
+                  ? `${bay.customer_label || 'Customer'}${
+                      bay.occupied_until
+                        ? ` · until ${new Date(bay.occupied_until).toLocaleTimeString('en-PH', { hour: '2-digit', minute: '2-digit' })}`
+                        : ''
+                    }`
+                  : 'Ready for next wash'}
+              </div>
+            </div>
+          ))}
+          </div>
+        </div>
+      )}
+
       {/* Pending Requests Section */}
       {queueContext.pending.length > 0 && (
         <div className="space-y-4">
@@ -265,7 +306,7 @@ export default function OperationsPage() {
                   </div>
                   {item.status === "in-progress" && <div className="w-2 h-2 rounded-full bg-teal-400 shadow-[0_0_8px_rgba(45,212,191,0.8)] animate-pulse" />}
                 </div>
-                <div className="col-span-2 text-[11px] font-bold text-slate-300 truncate">{item.service}</div>
+                <div className="col-span-2 text-[11px] font-bold text-slate-300 truncate">{item.service}{item.bayLabel ? ` · ${item.bayLabel}` : ''}</div>
                 <div className="col-span-2 flex justify-end gap-1.5">
                   <button
                     onClick={() => moveItem(index, "up")}
@@ -374,7 +415,7 @@ export default function OperationsPage() {
             <div className="grid grid-cols-2 gap-4 mb-5 p-4 rounded-2xl bg-black/20 border border-white/5">
               <div>
                 <div className="text-[9px] font-black text-slate-500 tracking-widest uppercase mb-1">Service Task</div>
-                <div className="text-sm font-bold text-slate-200">{item.service}</div>
+                <div className="text-sm font-bold text-slate-200">{item.service}{item.bayLabel ? ` · ${item.bayLabel}` : ''}</div>
               </div>
               <div>
                 <div className="text-[9px] font-black text-slate-500 tracking-widest uppercase mb-1">Queue #{item.queue_position} • Sync Time</div>

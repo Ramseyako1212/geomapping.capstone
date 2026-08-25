@@ -34,6 +34,17 @@ export interface QueueItem {
   isWalkIn?: boolean;
   assignedWorker?: string;
   serviceDurationMinutes?: number;
+  bayLabel?: string | null;
+}
+
+export interface BayStatusItem {
+  bay_id: string;
+  bay_number: number;
+  label: string;
+  is_used: boolean;
+  occupied_until: string | null;
+  customer_label: string | null;
+  source: 'appointment' | 'walkin' | null;
 }
 
 interface QueueContextType {
@@ -42,6 +53,9 @@ interface QueueContextType {
   isLoading: boolean;
   error: string | null;
   shopId: string | null;
+  bayStatus: BayStatusItem[];
+  washingBays: number;
+  bufferMinutes: number;
 
   refreshQueue: () => Promise<void>;
 
@@ -59,6 +73,14 @@ interface QueueContextType {
   // Note: markNoShow has been removed — no-shows are now detected automatically
   // by the backend (5-minute grace period after the scheduled time).
   addWalkIn: (customer: any) => void;
+  submitWalkIn: (payload: {
+    customer_name: string;
+    customer_contact?: string;
+    plate_number?: string;
+    vehicle_type?: string;
+    service_id: string;
+    bay_id?: string | null;
+  }) => Promise<void>;
   markArrived: (id: string) => void;
   startService: (id: string) => void;
   completeService: (id: string, pointsAwarded?: number) => void;
@@ -125,6 +147,10 @@ function formatEntry(raw: any): QueueItem {
   const waitDuration = Math.round((Date.now() - joined.getTime()) / 60000);
 
   const qs = raw.queue_status as QueueItem['queue_status'];
+  const bay = appt?.shop_bays || walkin?.shop_bays;
+  const bayLabel = bay
+    ? String(bay.label || `Bay ${bay.bay_number}`)
+    : null;
 
   return {
     queue_id: raw.queue_id,
@@ -144,6 +170,7 @@ function formatEntry(raw: any): QueueItem {
     waitDuration: Math.max(0, waitDuration),
     isWalkIn,
     serviceDurationMinutes,
+    bayLabel,
   };
 }
 
@@ -185,6 +212,9 @@ export function QueueProvider({ children }: { children: ReactNode }) {
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [pending, setPending] = useState<QueueItem[]>([]);
   const [shopId, setShopId] = useState<string | null>(null);
+  const [bayStatus, setBayStatus] = useState<BayStatusItem[]>([]);
+  const [washingBays, setWashingBays] = useState(1);
+  const [bufferMinutes, setBufferMinutes] = useState(5);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -203,6 +233,9 @@ export function QueueProvider({ children }: { children: ReactNode }) {
       }
       const data = await res.json();
       setShopId(data.shop_id ?? null);
+      setBayStatus(Array.isArray(data.bay_status) ? data.bay_status : []);
+      setWashingBays(Number(data.washing_bays) || 1);
+      setBufferMinutes(Number(data.buffer_minutes) || 5);
       const formatted: QueueItem[] = (data.queue ?? []).map(formatEntry);
       const pendingFormatted: QueueItem[] = (data.pending ?? []).map(formatPending);
       
@@ -349,6 +382,30 @@ export function QueueProvider({ children }: { children: ReactNode }) {
     refreshQueue();
   }, [refreshQueue]);
 
+  const submitWalkIn = useCallback(async (payload: {
+    customer_name: string;
+    customer_contact?: string;
+    plate_number?: string;
+    vehicle_type?: string;
+    service_id: string;
+    bay_id?: string | null;
+  }) => {
+    if (!token) throw new Error('Not signed in');
+    const res = await fetch(`${API_URL}/owner/queue/walkin`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || data.conflict_warning || 'Failed to add walk-in');
+    }
+    await refreshQueue();
+  }, [token, refreshQueue]);
+
   const markArrived = useCallback((id: string) => {
     updateStatus(id, 'called');
   }, [updateStatus]);
@@ -423,6 +480,9 @@ export function QueueProvider({ children }: { children: ReactNode }) {
       isLoading,
       error,
       shopId,
+      bayStatus,
+      washingBays,
+      bufferMinutes,
       refreshQueue,
       confirmBooking,
       cancelBooking,
@@ -431,6 +491,7 @@ export function QueueProvider({ children }: { children: ReactNode }) {
       togglePriority,
       assignWorker,
       addWalkIn,
+      submitWalkIn,
       markArrived,
       startService,
       completeService,

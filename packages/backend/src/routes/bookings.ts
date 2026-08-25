@@ -22,11 +22,15 @@ import {
   parseShopLocalDateTime,
 } from '../utils/shop-hours';
 import {
+  applySchedulingBuffer,
   assignBayForInterval,
   collectBayOccupancy,
   countOverlappingBlocks,
   ensureShopBaysSynced,
   getShopBaySettings,
+  holdEndForJob,
+  isExclusionViolation,
+  withShopBayLock,
 } from '../utils/bay-scheduling';
 
 const router = Router();
@@ -290,7 +294,12 @@ router.post(
         notes,
         payment_method,
         points_to_redeem: rawPointsToRedeem,
+        bay_id: requestedBayIdRaw,
       } = req.body;
+      const requestedBayId =
+        typeof requestedBayIdRaw === 'string' && requestedBayIdRaw.trim()
+          ? requestedBayIdRaw.trim()
+          : null;
 
       if (!shop_id || !service_id || !scheduled_datetime) {
         return res.status(400).json({ error: 'shop_id, service_id, and scheduled_datetime are required' });
@@ -420,29 +429,18 @@ router.post(
       const { washingBays, bufferMinutes } = await getShopBaySettings(supabase, shop_id);
       const serviceDuration = service.estimated_duration_minutes ?? 60;
       const newStart = scheduledDate;
-      const newEnd = new Date(newStart.getTime() + (serviceDuration + bufferMinutes) * 60000);
+      const newEnd = holdEndForJob(newStart, serviceDuration, bufferMinutes);
 
       const windowStart = new Date(newStart.getTime() - 24 * 3600000);
-      const blocks = await collectBayOccupancy(supabase, shop_id, windowStart, newEnd);
+      const blocks = applySchedulingBuffer(
+        await collectBayOccupancy(supabase, shop_id, windowStart, newEnd),
+        bufferMinutes
+      );
       const overlappingCount = countOverlappingBlocks(blocks, newStart, newEnd);
 
       if (overlappingCount >= washingBays) {
         return res.status(409).json({
           error: `All ${washingBays} washing bay(s) are occupied during this time. Please choose a different slot.`,
-        });
-      }
-
-      const assignedBayId = await assignBayForInterval(
-        supabase,
-        shop_id,
-        newStart,
-        serviceDuration
-      );
-
-      const bayRows = await ensureShopBaysSynced(supabase, shop_id, washingBays);
-      if (bayRows.length > 0 && !assignedBayId) {
-        return res.status(409).json({
-          error: 'No washing bay is available for this time. Please choose a different slot.',
         });
       }
 
@@ -502,26 +500,51 @@ router.post(
       const dayName = days[scheduledDate.getDay()];
       const timeStr = scheduledDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       const bookingLabel = `Booked for ${dayName} at ${timeStr}`;
+      const bayHoldEnd = holdEndForJob(scheduledDate, serviceDuration, bufferMinutes);
 
-      const { data: appointment, error } = await supabase
-        .from('appointments')
-        .insert({
-          customer_id,
-          shop_id,
-          service_id,
-          scheduled_datetime: scheduledDate.toISOString(),
-          // BookingSchema enforces non-empty trimmed strings; the schema
-          // also uppercases plate_number for storage consistency.
-          vehicle_type: vehicle_type,
-          plate_number: plate_number,
-          notes: notes ? `${notes.trim()} (${bookingLabel})` : bookingLabel,
-          status: 'confirmed', // Changed from 'booked' to 'confirmed' for auto-accept
-          payment_method: payment_method || 'cash',
-          points_spent: pointsToRedeem,
-          points_to_redeem: pointsToRedeemPartial,
-          ...(assignedBayId ? { bay_id: assignedBayId } : {}),
-        })
-        .select(`
+      let appointment: any = null;
+      try {
+        appointment = await withShopBayLock(shop_id, async () => {
+          const assignedBayId = await assignBayForInterval(
+            supabase,
+            shop_id,
+            scheduledDate,
+            serviceDuration,
+            {
+              preferredBayId: requestedBayId,
+              requirePreferred: Boolean(requestedBayId),
+            }
+          );
+
+          const bayRows = await ensureShopBaysSynced(supabase, shop_id, washingBays);
+          if (bayRows.length > 0 && !assignedBayId) {
+            const err: any = new Error(
+              requestedBayId
+                ? 'That washing bay is no longer available for this time. Please pick another bay or slot.'
+                : 'No washing bay is available for this time. Please choose a different slot.'
+            );
+            err.status = 409;
+            throw err;
+          }
+
+          const payload: Record<string, unknown> = {
+            customer_id,
+            shop_id,
+            service_id,
+            scheduled_datetime: scheduledDate.toISOString(),
+            vehicle_type,
+            plate_number,
+            notes: notes ? `${notes.trim()} (${bookingLabel})` : bookingLabel,
+            status: 'confirmed',
+            payment_method: payment_method || 'cash',
+            points_spent: pointsToRedeem,
+            points_to_redeem: pointsToRedeemPartial,
+            ...(assignedBayId
+              ? { bay_id: assignedBayId, bay_hold_end: bayHoldEnd.toISOString() }
+              : {}),
+          };
+
+          const selectCols = `
           appointment_id,
           status,
           scheduled_datetime,
@@ -536,10 +559,31 @@ router.post(
           shop_profiles ( shop_id, shop_name, shop_address, contact_number ),
           services ( service_id, service_name, price, estimated_duration_minutes ),
           shop_bays ( bay_id, bay_number, label )
-        `)
-        .single();
+        `;
 
-      if (error) throw error;
+          let { data, error } = await supabase.from('appointments').insert(payload).select(selectCols).single();
+          if (error && String(error.message || '').toLowerCase().includes('bay_hold_end')) {
+            const { bay_hold_end: _ignored, ...withoutHold } = payload;
+            ({ data, error } = await supabase.from('appointments').insert(withoutHold).select(selectCols).single());
+          }
+          if (error) {
+            if (isExclusionViolation(error)) {
+              const err: any = new Error(
+                'That time slot was just taken. Please choose another slot or bay.'
+              );
+              err.status = 409;
+              throw err;
+            }
+            throw error;
+          }
+          return data;
+        });
+      } catch (lockErr: any) {
+        if (lockErr?.status === 409) {
+          return res.status(409).json({ error: lockErr.message });
+        }
+        throw lockErr;
+      }
 
       // ── AUTO-QUEUE LOGIC ──
       // Automatically add to live queue if the appointment is confirmed

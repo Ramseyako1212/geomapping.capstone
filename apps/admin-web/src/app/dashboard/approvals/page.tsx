@@ -24,15 +24,15 @@ const HISTORY_PAGE_SIZE_OPTIONS = [25, 50, 100].map((n) => ({
 }));
 
 const REJECTION_FIELD_OPTIONS = [
-  { code: "shop_name", label: "Shop name is invalid" },
-  { code: "shop_address", label: "Shop address is incomplete/invalid" },
-  { code: "latitude_longitude", label: "Map coordinates are wrong" },
-  { code: "business_permit_url", label: "Business permit is missing/unclear" },
-  { code: "personal_id_front_url", label: "ID front image is missing/unclear" },
-  { code: "personal_id_back_url", label: "ID back image is missing/unclear" },
-  { code: "shop_photo_url", label: "Shop photo is missing/unclear" },
-  { code: "contact_number", label: "Contact number is invalid" },
-  { code: "other", label: "Other issue" },
+  { code: "shop_name", label: "Shop name is invalid", fix: "Enter a valid shop name." },
+  { code: "shop_address", label: "Shop address is incomplete/invalid", fix: "Correct the shop address so it can be verified." },
+  { code: "latitude_longitude", label: "Map coordinates are wrong", fix: "Update the map pin to the real shop location." },
+  { code: "business_permit_url", label: "Business permit is missing/unclear", fix: "Upload a clear photo of the business permit." },
+  { code: "personal_id_front_url", label: "ID front image is missing/unclear", fix: "Upload a clear photo of the ID front." },
+  { code: "personal_id_back_url", label: "ID back image is missing/unclear", fix: "Upload a clear photo of the ID back." },
+  { code: "shop_photo_url", label: "Shop photo is missing/unclear", fix: "Upload a clear photo of the shop." },
+  { code: "contact_number", label: "Contact number is invalid", fix: "Provide a valid contact number." },
+  { code: "other", label: "Other issue", fix: "Review the admin note and correct the remaining details." },
 ] as const;
 
 type ApprovalItem = {
@@ -112,6 +112,7 @@ export default function ApprovalsPage() {
   const [rejectTarget, setRejectTarget] = useState<ApprovalItem | null>(null);
   const [rejectFields, setRejectFields] = useState<string[]>([]);
   const [rejectNote, setRejectNote] = useState("");
+  const [rejectFixes, setRejectFixes] = useState("");
 
   // History tab
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -207,13 +208,21 @@ export default function ApprovalsPage() {
 
   const submitReject = async () => {
     if (!rejectTarget) return;
-    if (rejectFields.length === 0 && !rejectNote.trim()) {
+    if (rejectFields.length === 0 && !rejectNote.trim() && !rejectFixes.trim()) {
       setError("Select at least one rejection reason or provide a note.");
       return;
     }
     try {
       setIsMutating(true);
       setError(null);
+      const fieldFixes = rejectFields
+        .map((code) => REJECTION_FIELD_OPTIONS.find((opt) => opt.code === code)?.fix)
+        .filter((line): line is string => Boolean(line));
+      const extraFixes = rejectFixes
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean);
+      const requiredFixes = [...fieldFixes, ...extraFixes];
       const response = await apiFetch(`/admin/approvals/${rejectTarget.pending_id}/reject`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
@@ -221,7 +230,7 @@ export default function ApprovalsPage() {
           review_notes: {
             fields: rejectFields,
             message: rejectNote.trim() || null,
-            required_fixes: [],
+            required_fixes: requiredFixes,
           },
         }),
       });
@@ -230,6 +239,7 @@ export default function ApprovalsPage() {
       setRejectTarget(null);
       setRejectFields([]);
       setRejectNote("");
+      setRejectFixes("");
       await fetchApprovals();
       if (activeTab === "history") void fetchHistory();
     } catch (err: unknown) {
@@ -443,6 +453,7 @@ export default function ApprovalsPage() {
                               setRejectTarget(req);
                               setRejectFields([]);
                               setRejectNote("");
+                              setRejectFixes("");
                             }}
                             className="flex-1 xl:flex-none w-auto xl:w-20 h-16 xl:h-20 rounded-2xl xl:rounded-[32px] bg-white/5 border border-white/10 text-white/40 flex items-center justify-center hover:bg-red-500/20 hover:text-red-400 transition-all active:scale-95 disabled:opacity-50"
                             title="Reject Access"
@@ -695,8 +706,15 @@ export default function ApprovalsPage() {
             <textarea
               value={rejectNote}
               onChange={(e) => setRejectNote(e.target.value)}
-              placeholder="Optional admin note with exact correction instructions..."
-              className="dashboard-input w-full rounded-xl p-3 text-sm font-medium min-h-[110px]"
+              placeholder="Optional admin note shown to the owner..."
+              className="dashboard-input w-full rounded-xl p-3 text-sm font-medium min-h-[90px]"
+            />
+
+            <textarea
+              value={rejectFixes}
+              onChange={(e) => setRejectFixes(e.target.value)}
+              placeholder="Optional extra required fixes (one per line). Selected reasons already include a fix instruction."
+              className="dashboard-input w-full rounded-xl p-3 text-sm font-medium min-h-[80px] mt-3"
             />
 
             <div className="mt-4 flex justify-end gap-2">

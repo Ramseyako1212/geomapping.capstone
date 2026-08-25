@@ -109,6 +109,7 @@ export const BookingSchema = z.object({
       .max(100, 'points_to_redeem cannot exceed 100')
       .refine((n) => n % 10 === 0, { message: 'points_to_redeem must be a multiple of 10' })
   ).optional().default(0),
+  bay_id: z.string().uuid().optional().nullable(),
 });
 
 // ── Feedback Schemas ──

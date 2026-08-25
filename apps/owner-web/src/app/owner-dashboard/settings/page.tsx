@@ -1,4 +1,9 @@
-import { Bell, Shield, Palette, Globe, Database, LogOut, ChevronRight, User } from "lucide-react";
+'use client';
+
+import { useEffect, useState } from "react";
+import { Bell, Shield, Palette, Globe, Database, LogOut, ChevronRight, User, LayoutGrid, Loader2 } from "lucide-react";
+import { toast } from "sonner";
+import { useAuth } from "@/app/contexts/AuthContext";
 
 interface SettingItem {
   icon: React.ReactNode;
@@ -6,6 +11,8 @@ interface SettingItem {
   description: string;
   color: string;
 }
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
 
 const settings: SettingItem[] = [
   {
@@ -41,22 +48,141 @@ const settings: SettingItem[] = [
 ];
 
 export default function SettingsPage() {
+  const { token, user, logout } = useAuth();
+  const [washingBays, setWashingBays] = useState(1);
+  const [bufferMinutes, setBufferMinutes] = useState(5);
+  const [isLoadingBays, setIsLoadingBays] = useState(true);
+  const [isSavingBays, setIsSavingBays] = useState(false);
+
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    const load = async () => {
+      setIsLoadingBays(true);
+      try {
+        const res = await fetch(`${API_URL}/owner/shop/settings`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to load settings');
+        if (cancelled) return;
+        setWashingBays(Number(data.settings?.washing_bays) || 1);
+        setBufferMinutes(Number(data.settings?.bay_buffer_minutes) || 5);
+      } catch (err) {
+        if (!cancelled) toast.error(err instanceof Error ? err.message : 'Failed to load bay settings');
+      } finally {
+        if (!cancelled) setIsLoadingBays(false);
+      }
+    };
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
+
+  const saveBays = async () => {
+    if (!token) return;
+    if (washingBays < 1 || washingBays > 20) {
+      toast.error('Washing bays must be between 1 and 20');
+      return;
+    }
+    if (bufferMinutes < 0 || bufferMinutes > 60) {
+      toast.error('Buffer must be between 0 and 60 minutes');
+      return;
+    }
+    setIsSavingBays(true);
+    try {
+      const res = await fetch(`${API_URL}/owner/shop/settings`, {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          washing_bays: washingBays,
+          bay_buffer_minutes: bufferMinutes,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to save');
+      setWashingBays(Number(data.settings?.washing_bays) || washingBays);
+      setBufferMinutes(Number(data.settings?.bay_buffer_minutes) || bufferMinutes);
+      toast.success('Bay settings saved');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to save bay settings');
+    } finally {
+      setIsSavingBays(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-2xl font-bold text-gray-900 mb-1">Settings</h1>
-        <p className="text-sm text-gray-500">Manage your preferences</p>
+        <h1 className="text-2xl font-bold text-white mb-1">Settings</h1>
+        <p className="text-sm text-white/50">Manage your shop bays and preferences</p>
       </div>
 
-      {/* Profile Card */}
+      <div className="bg-white/5 border border-white/10 rounded-2xl p-5 space-y-4">
+        <div className="flex items-center gap-3">
+          <div className="w-12 h-12 rounded-xl bg-teal-500/20 text-teal-300 flex items-center justify-center">
+            <LayoutGrid size={20} />
+          </div>
+          <div>
+            <h2 className="text-sm font-black text-white uppercase tracking-widest">Washing bays</h2>
+            <p className="text-xs text-white/50">Each bay handles one vehicle. Buffer sits between jobs.</p>
+          </div>
+        </div>
+
+        {isLoadingBays ? (
+          <div className="flex items-center gap-2 text-white/60 text-sm">
+            <Loader2 size={16} className="animate-spin" />
+            Loading bay settings…
+          </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block">
+                <span className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">Bay count</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={20}
+                  value={washingBays}
+                  onChange={(e) => setWashingBays(Number(e.target.value))}
+                  className="w-full rounded-xl bg-slate-900 border border-white/10 px-3 py-3 text-white"
+                />
+              </label>
+              <label className="block">
+                <span className="text-[10px] font-black uppercase tracking-widest text-white/40 mb-2 block">Buffer (min)</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={60}
+                  value={bufferMinutes}
+                  onChange={(e) => setBufferMinutes(Number(e.target.value))}
+                  className="w-full rounded-xl bg-slate-900 border border-white/10 px-3 py-3 text-white"
+                />
+              </label>
+            </div>
+            <button
+              onClick={saveBays}
+              disabled={isSavingBays}
+              className="w-full bg-teal-500 text-white py-3 rounded-xl font-black uppercase tracking-wider disabled:opacity-50"
+            >
+              {isSavingBays ? 'Saving…' : 'Save bay settings'}
+            </button>
+          </>
+        )}
+      </div>
+
       <div className="bg-gradient-to-br from-teal-500 to-teal-600 rounded-2xl p-6 text-white">
         <div className="flex items-center gap-4 mb-4">
           <div className="w-16 h-16 bg-white rounded-full flex items-center justify-center flex-shrink-0 shadow-lg">
-            <span className="text-teal-600 text-xl font-bold">IR</span>
+            <span className="text-teal-600 text-xl font-bold">{user?.avatar || 'OW'}</span>
           </div>
           <div className="flex-1">
-            <h2 className="text-lg font-bold mb-0.5">Insoma Rangel</h2>
-            <p className="text-sm opacity-90 truncate">ricnovajo@gmail.com</p>
+            <h2 className="text-lg font-bold mb-0.5">{user?.full_name || 'Owner'}</h2>
+            <p className="text-sm opacity-90 truncate">{user?.email || ''}</p>
           </div>
         </div>
         <button className="w-full bg-white text-teal-600 py-3 rounded-xl font-bold active:scale-95 transition-transform flex items-center justify-center gap-2">
@@ -65,7 +191,6 @@ export default function SettingsPage() {
         </button>
       </div>
 
-      {/* Settings Options */}
       <div className="space-y-2">
         {settings.map((setting, index) => (
           <button
@@ -84,7 +209,6 @@ export default function SettingsPage() {
         ))}
       </div>
 
-      {/* Help & Support */}
       <div className="bg-white rounded-2xl p-4 border border-gray-200">
         <h3 className="text-sm font-bold text-gray-900 mb-3">Help & Support</h3>
         <div className="space-y-2">
@@ -103,7 +227,6 @@ export default function SettingsPage() {
         </div>
       </div>
 
-      {/* App Info */}
       <div className="bg-white rounded-2xl p-4 border border-gray-200">
         <div className="text-center space-y-1">
           <div className="text-xs text-gray-500">CarWash Owner Dashboard</div>
@@ -111,15 +234,12 @@ export default function SettingsPage() {
         </div>
       </div>
 
-      {/* Sign Out Button */}
-      <button className="w-full bg-red-50 border-2 border-red-200 text-red-600 py-3.5 rounded-2xl font-bold active:scale-95 transition-transform flex items-center justify-center gap-2">
+      <button
+        onClick={logout}
+        className="w-full bg-red-50 border-2 border-red-200 text-red-600 py-3.5 rounded-2xl font-bold active:scale-95 transition-transform flex items-center justify-center gap-2"
+      >
         <LogOut size={18} />
         Sign Out
-      </button>
-
-      {/* Danger Zone */}
-      <button className="w-full bg-white border border-gray-300 text-gray-500 py-3 rounded-2xl font-semibold text-sm active:scale-95 transition-transform">
-        Delete Account
       </button>
     </div>
   );

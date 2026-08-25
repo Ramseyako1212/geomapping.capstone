@@ -73,9 +73,7 @@ export default function DashboardLayout({
         }
 
         if (status === 'rejected') {
-          if (!isMounted) return;
-          setShopSetupReason('rejected');
-          setRequiresShopSetup(true);
+          router.replace('/approval-rejected');
           return;
         }
 

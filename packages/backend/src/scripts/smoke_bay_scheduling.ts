@@ -29,9 +29,18 @@ async function main() {
       : 'OK',
   });
 
+  const { error: holdErr } = await supabase.from('appointments').select('bay_hold_end').limit(1);
+  results.push({
+    check: 'appointments.bay_hold_end column',
+    ok: !holdErr,
+    detail: holdErr
+      ? `MISSING — run packages/backend/sql/add_bay_overlap_lock.sql (${holdErr.message})`
+      : 'OK',
+  });
+
   const { data: shop, error: shopErr } = await supabase
     .from('shop_profiles')
-    .select('shop_id, shop_name, washing_bays')
+    .select('shop_id, shop_name, washing_bays, bay_buffer_minutes')
     .limit(1)
     .maybeSingle();
 
@@ -85,16 +94,17 @@ async function main() {
     process.exit(2);
   }
 
-  // 3) Sync bays to 3
+  // 3) Sync bays to the shop's configured count (do not mutate live shops to 3)
   try {
-    const bays = await ensureShopBaysSynced(supabase, shop.shop_id, 3);
+    const { washingBays } = await getShopBaySettings(supabase, shop.shop_id);
+    const bays = await ensureShopBaysSynced(supabase, shop.shop_id, washingBays);
     results.push({
-      check: 'ensureShopBaysSynced(3)',
-      ok: bays.length === 3,
-      detail: bays.map((b) => `${b.bay_number}:${b.label}`).join(', '),
+      check: 'ensureShopBaysSynced',
+      ok: bays.length === washingBays,
+      detail: bays.map((b) => `${b.bay_number}:${b.label}`).join(', ') || '(none)',
     });
   } catch (e: any) {
-    results.push({ check: 'ensureShopBaysSynced(3)', ok: false, detail: e.message });
+    results.push({ check: 'ensureShopBaysSynced', ok: false, detail: e.message });
   }
 
   // 4) Live board

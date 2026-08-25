@@ -1,5 +1,25 @@
 import { SupabaseClient } from '@supabase/supabase-js';
 import { getShopWashingCapacity } from './shop-hours';
+import {
+  applySchedulingBuffer,
+  countOverlappingBlocks,
+  holdEndForJob,
+  intervalsOverlap,
+  listBayAvailability,
+  pickFreeBayId,
+  type BayOption,
+} from './bay-scheduling-core';
+
+export {
+  applySchedulingBuffer,
+  countOverlappingBlocks,
+  holdEndForJob,
+  intervalsOverlap,
+  listBayAvailability,
+  pickFreeBayId,
+  withShopBayLock,
+  isExclusionViolation,
+} from './bay-scheduling-core';
 
 export interface ShopBayRow {
   bay_id: string;
@@ -27,10 +47,6 @@ export interface BayStatusItem {
   occupied_until: string | null;
   customer_label: string | null;
   source: 'appointment' | 'walkin' | null;
-}
-
-function overlaps(aStart: Date, aEnd: Date, bStart: Date, bEnd: Date): boolean {
-  return aStart < bEnd && aEnd > bStart;
 }
 
 function isMissingBaySchema(error: unknown): boolean {
@@ -99,13 +115,11 @@ export async function ensureShopBaysSynced(
     }
   }
 
-  // Deactivate bays above count (keep history rows).
   const toDeactivate = rows.filter((r) => r.bay_number > count && r.is_active);
   for (const bay of toDeactivate) {
     await supabase.from('shop_bays').update({ is_active: false }).eq('bay_id', bay.bay_id);
   }
 
-  // Reactivate bays within count.
   const toActivate = rows.filter((r) => r.bay_number <= count && !r.is_active);
   for (const bay of toActivate) {
     await supabase.from('shop_bays').update({ is_active: true }).eq('bay_id', bay.bay_id);
@@ -134,6 +148,7 @@ export async function collectBayOccupancy(
   exclude?: { appointment_id?: string; walkin_id?: string }
 ): Promise<BayOccupancyBlock[]> {
   const blocks: BayOccupancyBlock[] = [];
+  const fetchStart = new Date(windowStart.getTime() - 12 * 60 * 60 * 1000);
 
   const { data: appts, error: apptErr } = await supabase
     .from('appointments')
@@ -148,7 +163,7 @@ export async function collectBayOccupancy(
     `
     )
     .eq('shop_id', shopId)
-    .gte('scheduled_datetime', windowStart.toISOString())
+    .gte('scheduled_datetime', fetchStart.toISOString())
     .lte('scheduled_datetime', windowEnd.toISOString())
     .in('status', ['booked', 'confirmed', 'in_progress']);
 
@@ -159,6 +174,7 @@ export async function collectBayOccupancy(
     const start = new Date(row.scheduled_datetime);
     const duration = (row as any).services?.estimated_duration_minutes ?? 60;
     const end = new Date(start.getTime() + duration * 60000);
+    if (end < windowStart || start > windowEnd) continue;
     blocks.push({
       bay_id: row.bay_id ?? null,
       start,
@@ -185,7 +201,7 @@ export async function collectBayOccupancy(
     )
     .eq('shop_id', shopId)
     .in('status', ['waiting', 'in_progress'])
-    .gte('entry_datetime', windowStart.toISOString());
+    .gte('entry_datetime', fetchStart.toISOString());
 
   if (walkErr && !isMissingBaySchema(walkErr)) throw walkErr;
 
@@ -210,19 +226,21 @@ export async function collectBayOccupancy(
   return blocks;
 }
 
-export function countOverlappingBlocks(
-  blocks: BayOccupancyBlock[],
+async function occupancyForScheduling(
+  supabase: SupabaseClient,
+  shopId: string,
   start: Date,
-  end: Date
-): number {
-  let count = 0;
-  for (const block of blocks) {
-    if (overlaps(block.start, block.end, start, end)) count++;
-  }
-  return count;
+  end: Date,
+  bufferMinutes: number,
+  exclude?: { appointment_id?: string; walkin_id?: string }
+) {
+  const windowStart = new Date(start.getTime() - 24 * 60 * 60 * 1000);
+  const windowEnd = new Date(end.getTime() + 24 * 60 * 60 * 1000);
+  const raw = await collectBayOccupancy(supabase, shopId, windowStart, windowEnd, exclude);
+  return applySchedulingBuffer(raw, bufferMinutes);
 }
 
-/** Pick the lowest-numbered bay free for [start, end + buffer]. */
+/** Pick the lowest-numbered bay free for [start, end + buffer], including buffer after existing jobs. */
 export async function assignBayForInterval(
   supabase: SupabaseClient,
   shopId: string,
@@ -230,6 +248,7 @@ export async function assignBayForInterval(
   durationMinutes: number,
   options?: {
     preferredBayId?: string | null;
+    requirePreferred?: boolean;
     exclude?: { appointment_id?: string; walkin_id?: string };
   }
 ): Promise<string | null> {
@@ -237,34 +256,25 @@ export async function assignBayForInterval(
   const bays = await ensureShopBaysSynced(supabase, shopId, washingBays);
   if (bays.length === 0) return null;
 
-  const end = new Date(start.getTime() + (durationMinutes + bufferMinutes) * 60000);
-  const windowStart = new Date(start.getTime() - 24 * 60 * 60 * 1000);
-  const windowEnd = new Date(end.getTime() + 24 * 60 * 60 * 1000);
-  const blocks = await collectBayOccupancy(supabase, shopId, windowStart, windowEnd, options?.exclude);
+  const end = holdEndForJob(start, durationMinutes, bufferMinutes);
+  const blocks = await occupancyForScheduling(
+    supabase,
+    shopId,
+    start,
+    end,
+    bufferMinutes,
+    options?.exclude
+  );
 
-  const totalOverlap = countOverlappingBlocks(blocks, start, end);
-  if (totalOverlap >= washingBays) return null;
-
-  if (options?.preferredBayId) {
-    const preferred = bays.find((b) => b.bay_id === options.preferredBayId);
-    if (preferred) {
-      const bayBlocked = blocks.some(
-        (b) =>
-          b.bay_id === preferred.bay_id &&
-          overlaps(b.start, b.end, start, end)
-      );
-      if (!bayBlocked) return preferred.bay_id;
-    }
-  }
-
-  for (const bay of bays) {
-    const bayBlocked = blocks.some(
-      (b) => b.bay_id === bay.bay_id && overlaps(b.start, b.end, start, end)
-    );
-    if (!bayBlocked) return bay.bay_id;
-  }
-
-  return null;
+  return pickFreeBayId(
+    bays,
+    blocks,
+    start,
+    end,
+    washingBays,
+    options?.preferredBayId,
+    options?.requirePreferred
+  );
 }
 
 export async function getBayStatusBoard(
@@ -277,14 +287,15 @@ export async function getBayStatusBoard(
 
   const windowStart = new Date(atTime.getTime() - 12 * 60 * 60 * 1000);
   const windowEnd = new Date(atTime.getTime() + 12 * 60 * 60 * 1000);
-  const blocks = await collectBayOccupancy(supabase, shopId, windowStart, windowEnd);
+  const raw = await collectBayOccupancy(supabase, shopId, windowStart, windowEnd);
+  const blocks = applySchedulingBuffer(raw, bufferMinutes);
 
   const items: BayStatusItem[] = bayRows.map((bay) => {
     const label = bay.label?.trim() || `Bay ${bay.bay_number}`;
     const activeBlock = blocks.find(
       (b) =>
         b.bay_id === bay.bay_id &&
-        overlaps(b.start, b.end, atTime, new Date(atTime.getTime() + 60000))
+        intervalsOverlap(b.start, b.end, atTime, new Date(atTime.getTime() + 60000))
     );
 
     return {
@@ -301,40 +312,16 @@ export async function getBayStatusBoard(
   return { bays: items, washing_bays: washingBays, buffer_minutes: bufferMinutes };
 }
 
-/** Free bays for a proposed walk-in / booking window (for owner picker). */
+/** Free bays for a proposed walk-in / booking window (for owner/customer picker). */
 export async function getAvailableBaysForWindow(
   supabase: SupabaseClient,
   shopId: string,
   start: Date,
   durationMinutes: number
-): Promise<
-  Array<{
-    bay_id: string;
-    bay_number: number;
-    label: string;
-    is_available: boolean;
-  }>
-> {
+): Promise<BayOption[]> {
   const { washingBays, bufferMinutes } = await getShopBaySettings(supabase, shopId);
   const bayRows = await ensureShopBaysSynced(supabase, shopId, washingBays);
-  const end = new Date(start.getTime() + (durationMinutes + bufferMinutes) * 60000);
-  const windowStart = new Date(start.getTime() - 24 * 60 * 60 * 1000);
-  const windowEnd = new Date(end.getTime() + 24 * 60 * 60 * 1000);
-  const blocks = await collectBayOccupancy(supabase, shopId, windowStart, windowEnd);
-
-  const totalOverlap = countOverlappingBlocks(blocks, start, end);
-  const poolFull = totalOverlap >= washingBays;
-
-  return bayRows.map((bay) => {
-    const label = bay.label?.trim() || `Bay ${bay.bay_number}`;
-    const bayBlocked = blocks.some(
-      (b) => b.bay_id === bay.bay_id && overlaps(b.start, b.end, start, end)
-    );
-    return {
-      bay_id: bay.bay_id,
-      bay_number: bay.bay_number,
-      label,
-      is_available: !poolFull && !bayBlocked,
-    };
-  });
+  const end = holdEndForJob(start, durationMinutes, bufferMinutes);
+  const blocks = await occupancyForScheduling(supabase, shopId, start, end, bufferMinutes);
+  return listBayAvailability(bayRows, blocks, start, end, washingBays);
 }

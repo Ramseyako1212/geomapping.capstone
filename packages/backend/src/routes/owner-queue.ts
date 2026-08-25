@@ -10,6 +10,9 @@ import {
   getAvailableBaysForWindow,
   getBayStatusBoard,
   getShopBaySettings,
+  holdEndForJob,
+  isExclusionViolation,
+  withShopBayLock,
 } from '../utils/bay-scheduling';
 import { parseShopLocalDateTime } from '../utils/shop-hours';
 import { applyGlobalServiceRewards, capRedeemAmount } from '../utils/global-rewards';
@@ -302,6 +305,7 @@ router.get(
         pending: pending ?? [],
         bay_status: bayBoard.bays,
         washing_bays: bayBoard.washing_bays,
+        buffer_minutes: bayBoard.buffer_minutes,
       });
     } catch (error: any) {
       console.error('Get queue error:', error);
@@ -479,7 +483,10 @@ router.post(
         shop_id,
         walkinStart,
         serviceDuration,
-        { preferredBayId: requestedBayId ?? null }
+        {
+          preferredBayId: requestedBayId ?? null,
+          requirePreferred: Boolean(requestedBayId),
+        }
       );
 
       const bayRows = await ensureShopBaysSynced(supabase, shop_id, washingBays);
@@ -608,29 +615,74 @@ router.post(
 
       if (!ownerProfile) return res.status(404).json({ error: 'Owner profile not found' });
 
-      // ── Step 9: Create the walk-in record ──
-      const { data: walkin, error: walkinErr } = await supabase
-        .from('walk_ins')
-        .insert({
-          owner_id: ownerProfile.owner_id,
-          shop_id,
-          service_id,
-          customer_name: cleanName,
-          customer_contact: cleanContact,
-          plate_number: cleanPlate || null,
-          vehicle_type: cleanVehicle || null,
-          status: 'waiting',
-          notes: cleanNotes || null,
-          scheduled_start: walkinStart.toISOString(),
-          ...(assignedBayId ? { bay_id: assignedBayId } : {}),
-        })
-        .select(`
-          *,
-          shop_bays ( bay_id, bay_number, label )
-        `)
-        .single();
+      const bayHoldEnd = holdEndForJob(walkinStart, serviceDuration, bufferMinutes);
+      let walkin: any = null;
+      try {
+        walkin = await withShopBayLock(shop_id, async () => {
+          const lockedBayId = await assignBayForInterval(
+            supabase,
+            shop_id,
+            walkinStart,
+            serviceDuration,
+            {
+              preferredBayId: requestedBayId ?? null,
+              requirePreferred: Boolean(requestedBayId),
+            }
+          );
+          if (bayRows.length > 0 && !lockedBayId && !force) {
+            const err: any = new Error('No washing bay is available for this time.');
+            err.status = 409;
+            throw err;
+          }
 
-      if (walkinErr) throw walkinErr;
+          const payload: Record<string, unknown> = {
+            owner_id: ownerProfile.owner_id,
+            shop_id,
+            service_id,
+            customer_name: cleanName,
+            customer_contact: cleanContact,
+            plate_number: cleanPlate || null,
+            vehicle_type: cleanVehicle || null,
+            status: 'waiting',
+            notes: cleanNotes || null,
+            scheduled_start: walkinStart.toISOString(),
+            ...(lockedBayId
+              ? { bay_id: lockedBayId, bay_hold_end: bayHoldEnd.toISOString() }
+              : {}),
+          };
+
+          const selectCols = `*, shop_bays ( bay_id, bay_number, label )`;
+          let { data, error: walkinErr } = await supabase
+            .from('walk_ins')
+            .insert(payload)
+            .select(selectCols)
+            .single();
+          if (walkinErr && String(walkinErr.message || '').toLowerCase().includes('bay_hold_end')) {
+            const { bay_hold_end: _ignored, ...withoutHold } = payload;
+            ({ data, error: walkinErr } = await supabase
+              .from('walk_ins')
+              .insert(withoutHold)
+              .select(selectCols)
+              .single());
+          }
+          if (walkinErr) {
+            if (isExclusionViolation(walkinErr)) {
+              const err: any = new Error(
+                'That bay was just taken. Please pick another bay or wait a moment.'
+              );
+              err.status = 409;
+              throw err;
+            }
+            throw walkinErr;
+          }
+          return data;
+        });
+      } catch (lockErr: any) {
+        if (lockErr?.status === 409) {
+          return res.status(409).json({ error: lockErr.message });
+        }
+        throw lockErr;
+      }
 
       // ── Step 10: Add to queue ──
       const { data: queueEntry, error: queueErr } = await supabase
