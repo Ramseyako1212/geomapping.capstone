@@ -16,7 +16,7 @@ import {
   getAvailableBaysForWindow,
   getShopBaySettings,
 } from '../utils/bay-scheduling';
-import { parseShopLocalDateTime } from '../utils/shop-hours';
+import { computeShopIsOpen, getShopLocalDayAndTime, parseShopLocalDateTime } from '../utils/shop-hours';
 
 const router = Router();
 
@@ -101,12 +101,18 @@ router.get(
       if (servicesErr) throw servicesErr;
 
       const [enrichedShop] = await enrichShopsWithGallery([ctx.shop]);
+      const hoursList = hours ?? [];
+      const isOpen = computeShopIsOpen(hoursList);
+      const { dayOfWeek } = getShopLocalDayAndTime();
+      const todayHours = hoursList.find((h: any) => Number(h.day_of_week) === dayOfWeek) ?? null;
 
       res.json({
         owner: ctx.ownerProfile,
         shop: enrichedShop,
-        operating_hours: hours ?? [],
+        operating_hours: hoursList,
         services: services ?? [],
+        is_open: isOpen,
+        today_hours: todayHours,
       });
     } catch (error: any) {
       console.error('Get shop profile error:', error);

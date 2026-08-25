@@ -18,6 +18,7 @@ import 'services/notification_service.dart';
 import 'services/notification_alert_helper.dart';
 import 'services/owner_dashboard_service.dart';
 import 'config/live_location_config.dart';
+import 'utils/shop_open_status.dart';
 import 'package:intl/intl.dart';
 import 'widgets/owner_descriptive_analytics_card.dart';
 
@@ -339,6 +340,9 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome>
   Map<String, dynamic> _queueStats = {};
   int _unreadNotifications = 0;
   bool _isLoadingStats = true;
+  bool? _shopIsOpen;
+  String _shopHoursLabel = '';
+  String _shopDayLabel = '';
   Timer? _notificationPollTimer;
   bool _appInForeground = true;
   final OwnerDashboardService _dashboardService = OwnerDashboardService();
@@ -435,6 +439,19 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome>
       final profileName = owner['full_name']?.toString().trim() ?? '';
       if (profileName.isNotEmpty) {
         name = profileName;
+      }
+
+      final hours = (data['operating_hours'] as List?) ?? const [];
+      final apiOpen = data['is_open'] is bool ? data['is_open'] as bool : null;
+      final today = data['today_hours'] is Map
+          ? Map<String, dynamic>.from(data['today_hours'] as Map)
+          : ShopOpenStatus.todayHours(hours);
+      if (mounted) {
+        setState(() {
+          _shopIsOpen = ShopOpenStatus.isOpen(hours, apiIsOpen: apiOpen);
+          _shopDayLabel = ShopOpenStatus.todayLabel();
+          _shopHoursLabel = ShopOpenStatus.hoursLabel(today);
+        });
       }
     }
     if (name == 'Owner') {
@@ -580,12 +597,87 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome>
                 children: [
                   const Icon(LucideIcons.calendar, size: 14, color: Color(0xFF94A3B8)),
                   const SizedBox(width: 6),
-                  Text(
-                    DateFormat('EEEE, MMMM d, y').format(DateTime.now()),
-                    style: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
+                  Expanded(
+                    child: Text(
+                      DateFormat('EEEE, MMMM d, y').format(DateTime.now()),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
+                    ),
                   ),
                 ],
               ),
+              if (_shopIsOpen != null) ...[
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: _shopIsOpen!
+                        ? const Color(0xFFECFDF5)
+                        : const Color(0xFFFEF2F2),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: _shopIsOpen!
+                          ? const Color(0xFFA7F3D0)
+                          : const Color(0xFFFECACA),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        _shopIsOpen! ? LucideIcons.store : LucideIcons.store,
+                        size: 16,
+                        color: _shopIsOpen!
+                            ? const Color(0xFF059669)
+                            : const Color(0xFFDC2626),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _shopIsOpen! ? 'Shop is OPEN now' : 'Shop is CLOSED now',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                                color: _shopIsOpen!
+                                    ? const Color(0xFF065F46)
+                                    : const Color(0xFF991B1B),
+                              ),
+                            ),
+                            Text(
+                              '$_shopDayLabel · $_shopHoursLabel',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: _shopIsOpen!
+                                    ? const Color(0xFF047857)
+                                    : const Color(0xFFB91C1C),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () => widget.onNavigate(4),
+                        style: TextButton.styleFrom(
+                          foregroundColor: const Color(0xFF0D9488),
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        child: const Text(
+                          'Hours',
+                          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 16),
 
               // Stats Grid
@@ -595,7 +687,7 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome>
                 crossAxisCount: 2,
                 crossAxisSpacing: 12,
                 mainAxisSpacing: 12,
-                childAspectRatio: 1.3,
+                childAspectRatio: 1.05,
                 children: [
                   StatCard(
                     title: 'Active Queue',
@@ -685,20 +777,25 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            "This Week's Activity",
-                            style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-                          ),
-                          Text(
-                            'Completed washes (last 7 days)',
-                            style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
-                          ),
-                        ],
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              "This Week's Activity",
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                            ),
+                            Text(
+                              'Completed washes (last 7 days)',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+                            ),
+                          ],
+                        ),
                       ),
                       TextButton(
                         onPressed: () {},
@@ -804,7 +901,7 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome>
               crossAxisCount: 3,
               crossAxisSpacing: 8,
               mainAxisSpacing: 8,
-              childAspectRatio: 1.0,
+              childAspectRatio: 0.9,
               children: [
                 _QuickActionButton(
                   label: 'Queue',
@@ -881,54 +978,83 @@ class StatCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
       decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: const Color(0xFFE2E8F0)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Container(
-                padding: const EdgeInsets.all(8),
+                padding: const EdgeInsets.all(7),
                 decoration: BoxDecoration(
                   color: _OwnerDashTheme.accentSurface,
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: Icon(icon, color: _OwnerDashTheme.accent, size: 20),
+                child: Icon(icon, color: _OwnerDashTheme.accent, size: 18),
               ),
-              if (trend != null)
+              if (trend != null) ...[
+                const Spacer(),
                 Text(
                   trend!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 10,
                     fontWeight: FontWeight.bold,
                     color: trend!.startsWith('+') ? const Color(0xFF0D9488) : const Color(0xFF94A3B8),
                   ),
                 ),
+              ],
             ],
           ),
-          const Spacer(),
-          Text(
-            value,
-            style: const TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.bold,
-              color: Color(0xFF0F172A),
+          const SizedBox(height: 8),
+          Expanded(
+            child: Align(
+              alignment: Alignment.bottomLeft,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      value,
+                      maxLines: 1,
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF0F172A),
+                        height: 1.1,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: Color(0xFF64748B),
+                      fontWeight: FontWeight.w500,
+                      height: 1.2,
+                    ),
+                  ),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 9, color: Color(0xFF94A3B8), height: 1.2),
+                  ),
+                ],
+              ),
             ),
-          ),
-          Text(
-            title,
-            style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w500),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            subtitle,
-            style: const TextStyle(fontSize: 9, color: Color(0xFF94A3B8)),
           ),
         ],
       ),
@@ -969,21 +1095,27 @@ class _QuickActionButton extends StatelessWidget {
               isLabelVisible: badgeCount > 0,
               backgroundColor: _OwnerDashTheme.accent,
               child: Container(
-                padding: const EdgeInsets.all(12),
+                padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
                   color: _OwnerDashTheme.accentSurface,
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: Icon(icon, color: _OwnerDashTheme.accent, size: 22),
+                child: Icon(icon, color: _OwnerDashTheme.accent, size: 20),
               ),
             ),
-            const SizedBox(height: 10),
-            Text(
-              label,
-              style: const TextStyle(
-                color: Color(0xFF334155),
-                fontWeight: FontWeight.w600,
-                fontSize: 12,
+            const SizedBox(height: 8),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: Color(0xFF334155),
+                  fontWeight: FontWeight.w600,
+                  fontSize: 12,
+                ),
               ),
             ),
           ],

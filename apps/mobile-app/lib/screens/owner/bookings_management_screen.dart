@@ -1139,22 +1139,34 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
     double valueSize = 12,
   }) {
     return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: labelBold ? FontWeight.w900 : FontWeight.w600,
-            color: const Color(0xFF475569),
+        Expanded(
+          child: Text(
+            label,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: labelBold ? FontWeight.w900 : FontWeight.w600,
+              color: const Color(0xFF475569),
+            ),
           ),
         ),
-        Text(
-          value,
-          style: TextStyle(
-            fontSize: valueSize,
-            fontWeight: FontWeight.w900,
-            color: valueColor ?? const Color(0xFF0F172A),
+        const SizedBox(width: 12),
+        Flexible(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerRight,
+            child: Text(
+              value,
+              maxLines: 1,
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                fontSize: valueSize,
+                fontWeight: FontWeight.w900,
+                color: valueColor ?? const Color(0xFF0F172A),
+              ),
+            ),
           ),
         ),
       ],

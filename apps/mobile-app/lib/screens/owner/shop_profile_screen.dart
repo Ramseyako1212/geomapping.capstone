@@ -524,16 +524,20 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
                               : const Color(0xFFEF4444),
                         ),
                         const SizedBox(width: 6),
-                        Text(
-                          _loyaltyEnabled
-                              ? 'Loyalty ON — customers earn points per service'
-                              : 'Loyalty OFF — no points earned (enable in Settings)',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: _loyaltyEnabled
-                                ? const Color(0xFF0F766E)
-                                : const Color(0xFFEF4444),
+                        Expanded(
+                          child: Text(
+                            _loyaltyEnabled
+                                ? 'Loyalty ON — customers earn points per service'
+                                : 'Loyalty OFF — no points earned (enable in Settings)',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: _loyaltyEnabled
+                                  ? const Color(0xFF0F766E)
+                                  : const Color(0xFFEF4444),
+                            ),
                           ),
                         ),
                       ],

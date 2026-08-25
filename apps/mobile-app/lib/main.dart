@@ -94,9 +94,10 @@ class MyApp extends StatelessWidget {
           style: ElevatedButton.styleFrom(
             backgroundColor: const Color(0xFF0D9488),
             foregroundColor: Colors.white,
-            padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 32),
+            alignment: Alignment.center,
+            padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 24),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
-            textStyle: const TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1.2),
+            textStyle: const TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1.2, height: 1.2),
           ),
         ),
       )),

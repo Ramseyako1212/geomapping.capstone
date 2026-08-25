@@ -71,7 +71,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
           if (_notifications.any((n) => n['is_read'] == false))
             TextButton(
               onPressed: _markAllRead,
-              child: const Text('Mark all read', style: TextStyle(color: Color(0xFF0D9488))),
+              child: const Text('Mark all', style: TextStyle(color: Color(0xFF0D9488))),
             ),
         ],
       ),
@@ -167,30 +167,41 @@ class _NotificationScreenState extends State<NotificationScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                        n['title'],
-                        style: TextStyle(
-                          fontWeight: isRead ? FontWeight.normal : FontWeight.bold,
-                          fontSize: 15,
+                      Expanded(
+                        child: Text(
+                          n['title']?.toString() ?? '',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontWeight: isRead ? FontWeight.normal : FontWeight.bold,
+                            fontSize: 15,
+                          ),
                         ),
                       ),
-                      if (!isRead)
+                      if (!isRead) ...[
+                        const SizedBox(width: 8),
                         Container(
-                          width: 8, height: 8,
-                          decoration: const BoxDecoration(color: Color(0xFF0D9488), shape: BoxShape.circle),
+                          width: 8,
+                          height: 8,
+                          decoration: const BoxDecoration(
+                            color: Color(0xFF0D9488),
+                            shape: BoxShape.circle,
+                          ),
                         ),
+                      ],
                     ],
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    n['body'],
-                    style: const TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+                    n['body']?.toString() ?? '',
+                    maxLines: 4,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13, color: Color(0xFF64748B), height: 1.35),
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    _fmtDate(n['created_at']),
+                    _fmtDate(n['created_at']?.toString() ?? ''),
                     style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
                   ),
                 ],

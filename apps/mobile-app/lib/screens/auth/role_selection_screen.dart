@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import '../../widgets/web_cta_button.dart';
 
 class RoleSelectionScreen extends StatefulWidget {
   const RoleSelectionScreen({super.key});
@@ -32,103 +33,81 @@ class _RoleSelectionScreenState extends State<RoleSelectionScreen> {
           ),
         ),
       ),
-      body: Padding(
-        padding: const EdgeInsets.all(24.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'CHOOSE YOUR\nIDENTITY',
-              style: TextStyle(
-                fontSize: 32,
-                fontStyle: FontStyle.italic,
-                fontWeight: FontWeight.w900,
-                color: Color(0xFF0F172A),
-                height: 1,
-              ),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'HELP US PERSONALIZE YOUR FLEET EXPERIENCE',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.bold,
-                letterSpacing: 1,
-                color: Color(0xFF64748B),
-              ),
-            ),
-            const SizedBox(height: 40),
-
-            // Role Options
-            _RoleCard(
-              title: 'BUSINESS OWNER',
-              description: 'Manage car wash stations, view stats, and handle queues.',
-              icon: LucideIcons.briefcase,
-              isSelected: selectedRole == 'owner',
-              onTap: () => setState(() => selectedRole = 'owner'),
-            ),
-            const SizedBox(height: 16),
-            _RoleCard(
-              title: 'CONSUMER',
-              description: 'Park your cars, track services, and earn loyalty points.',
-              icon: LucideIcons.user,
-              isSelected: selectedRole == 'customer',
-              onTap: () => setState(() => selectedRole = 'customer'),
-            ),
-
-            const Spacer(),
-
-            // Action Buttons
-            Column(
-              children: [
-                // Sign Up Button
-                ElevatedButton(
-                  onPressed: selectedRole == null ? null : () {
-                    Navigator.pushNamed(
-                      context,
-                      '/register',
-                      arguments: selectedRole,
-                    );
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF0D9488),
-                    foregroundColor: Colors.white,
-                    disabledBackgroundColor: Colors.teal.withOpacity(0.1),
-                    minimumSize: const Size(double.infinity, 64),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    elevation: 0,
-                  ),
-                  child: Text(
-                    selectedRole == null
-                        ? 'SELECT A ROLE'
-                        : 'SIGN UP AS ${selectedRole!.toUpperCase()}',
-                    style: const TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1),
-                  ),
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'CHOOSE YOUR\nIDENTITY',
+                style: TextStyle(
+                  fontSize: 32,
+                  fontStyle: FontStyle.italic,
+                  fontWeight: FontWeight.w900,
+                  color: Color(0xFF0F172A),
+                  height: 1,
                 ),
-                const SizedBox(height: 12),
-                // Sign In Button
-                OutlinedButton(
-                  onPressed: () {
-                    Navigator.pushNamed(context, '/login');
-                  },
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFF0D9488),
-                    side: const BorderSide(color: Color(0xFF0D9488), width: 2),
-                    minimumSize: const Size(double.infinity, 64),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                  ),
-                  child: const Text(
-                    'ALREADY HAVE AN ACCOUNT? SIGN IN',
-                    style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1),
-                  ),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'HELP US PERSONALIZE YOUR FLEET EXPERIENCE',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: 1,
+                  color: Color(0xFF64748B),
                 ),
-              ],
-            ),
-          ],
+              ),
+              const SizedBox(height: 40),
+              _RoleCard(
+                title: 'BUSINESS OWNER',
+                description: 'Manage car wash stations, view stats, and handle queues.',
+                icon: LucideIcons.briefcase,
+                isSelected: selectedRole == 'owner',
+                onTap: () => setState(() => selectedRole = 'owner'),
+              ),
+              const SizedBox(height: 16),
+              _RoleCard(
+                title: 'CONSUMER',
+                description: 'Park your cars, track services, and earn loyalty points.',
+                icon: LucideIcons.user,
+                isSelected: selectedRole == 'customer',
+                onTap: () => setState(() => selectedRole = 'customer'),
+              ),
+              const Spacer(),
+              WebCtaButton(
+                label: selectedRole == null
+                    ? 'SELECT A ROLE'
+                    : 'SIGN UP AS ${selectedRole!.toUpperCase()}',
+                onPressed: selectedRole == null
+                    ? null
+                    : () {
+                        Navigator.pushNamed(
+                          context,
+                          '/register',
+                          arguments: selectedRole,
+                        );
+                      },
+                backgroundColor: const Color(0xFF0D9488),
+                textColor: Colors.white,
+                height: 56,
+                fontSize: 14,
+                wrapLabel: true,
+              ),
+              const SizedBox(height: 12),
+              WebCtaButton(
+                label: 'ALREADY HAVE AN ACCOUNT? SIGN IN',
+                onPressed: () => Navigator.pushNamed(context, '/login'),
+                backgroundColor: Colors.white,
+                textColor: const Color(0xFF0D9488),
+                borderColor: const Color(0xFF0D9488),
+                height: 56,
+                fontSize: 13,
+                wrapLabel: true,
+              ),
+            ],
+          ),
         ),
       ),
     );

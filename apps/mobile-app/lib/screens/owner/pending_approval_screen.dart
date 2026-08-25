@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../services/owner_registration_service.dart';
+import '../../utils/web_typography.dart';
+import '../../widgets/web_cta_button.dart';
 
 class PendingApprovalScreen extends StatefulWidget {
   const PendingApprovalScreen({super.key});
@@ -11,8 +13,9 @@ class PendingApprovalScreen extends StatefulWidget {
 
 class _PendingApprovalScreenState extends State<PendingApprovalScreen> {
   final OwnerRegistrationService _service = OwnerRegistrationService();
-  bool _isLoading = false;
-  String? _message;
+  bool _isLoading = true;
+  String? _errorMessage;
+  String? _adminMessage;
   String _status = 'pending';
   List<String> _rejectionFields = [];
   List<String> _requiredFixes = [];
@@ -29,10 +32,12 @@ class _PendingApprovalScreenState extends State<PendingApprovalScreen> {
     'other': 'Other issue',
   };
 
+  bool get _isRejected => _status == 'rejected';
+
   Future<void> _refreshStatus() async {
     setState(() {
       _isLoading = true;
-      _message = null;
+      _errorMessage = null;
     });
 
     final result = await _service.getRegistrationStatus();
@@ -55,14 +60,14 @@ class _PendingApprovalScreenState extends State<PendingApprovalScreen> {
         final parsed = _service.parseReviewNotes(latest?['review_notes']);
         _rejectionFields = (parsed['fields'] as List).map((e) => e.toString()).toList();
         _requiredFixes = (parsed['required_fixes'] as List).map((e) => e.toString()).toList();
-        _message = (parsed['message'] ?? parsed['raw_text'])?.toString();
+        _adminMessage = (parsed['message'] ?? parsed['raw_text'])?.toString();
       });
       return;
     }
 
     setState(() {
       _isLoading = false;
-      _message = result['message']?.toString() ?? 'Failed to refresh status.';
+      _errorMessage = result['message']?.toString() ?? 'Failed to refresh status.';
     });
   }
 
@@ -80,149 +85,101 @@ class _PendingApprovalScreenState extends State<PendingApprovalScreen> {
         automaticallyImplyLeading: false,
         backgroundColor: Colors.white,
         elevation: 0,
-        title: const Text(
-          'Awaiting Approval',
-          style: TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.bold),
+        centerTitle: true,
+        title: Text(
+          _isRejected ? 'Registration Not Approved' : 'Awaiting Approval',
+          style: const TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.bold),
         ),
       ),
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 24, 20, 32),
           child: Column(
-            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Icon(LucideIcons.shieldCheck, size: 52, color: Color(0xFF0D9488)),
-              const SizedBox(height: 12),
-              const Text(
-                'Your shop registration was submitted.',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Current status: ${_status.toUpperCase()}',
-                style: const TextStyle(color: Color(0xFF64748B)),
-              ),
-              if (_message != null) ...[
-                const SizedBox(height: 12),
-                Text(
-                  _message!,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Color(0xFF334155)),
+              _buildStatusHeader(),
+              if (_errorMessage != null) ...[
+                const SizedBox(height: 16),
+                _InfoCard(
+                  title: 'Could not refresh status',
+                  items: [_errorMessage!],
+                  background: const Color(0xFFFEF2F2),
+                  border: const Color(0xFFFECACA),
+                  titleColor: const Color(0xFF991B1B),
+                  textColor: const Color(0xFF7F1D1D),
                 ),
               ],
-              const SizedBox(height: 20),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton.icon(
-                  onPressed: _isLoading ? null : _refreshStatus,
-                  icon: _isLoading
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                        )
-                      : const Icon(LucideIcons.refreshCw),
-                  label: const Text('CHECK APPROVAL STATUS'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF0D9488),
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              if (_isRejected) ...[
+                if (_adminMessage != null && _adminMessage!.trim().isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  _InfoCard(
+                    title: 'Admin note',
+                    items: [_adminMessage!],
+                    background: const Color(0xFFFEF2F2),
+                    border: const Color(0xFFFECACA),
+                    titleColor: const Color(0xFF991B1B),
+                    textColor: const Color(0xFF7F1D1D),
+                    bulleted: false,
                   ),
-                ),
-              ),
-              if (_status == 'rejected') ...[
+                ],
                 if (_rejectionFields.isNotEmpty) ...[
                   const SizedBox(height: 12),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFEF2F2),
-                      border: Border.all(color: const Color(0xFFFECACA)),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'What needs fixing:',
-                          style: TextStyle(
-                            color: Color(0xFF991B1B),
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        ..._rejectionFields.map(
-                          (code) => Padding(
-                            padding: const EdgeInsets.only(bottom: 4),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text('• ', style: TextStyle(color: Color(0xFF991B1B))),
-                                Expanded(
-                                  child: Text(
-                                    _fieldLabels[code] ?? code,
-                                    style: const TextStyle(color: Color(0xFF7F1D1D)),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+                  _InfoCard(
+                    title: 'What needs fixing',
+                    items: _rejectionFields
+                        .map((code) => _fieldLabels[code] ?? code)
+                        .toList(),
+                    background: const Color(0xFFFEF2F2),
+                    border: const Color(0xFFFECACA),
+                    titleColor: const Color(0xFF991B1B),
+                    textColor: const Color(0xFF7F1D1D),
                   ),
                 ],
                 if (_requiredFixes.isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFFFBEB),
-                      border: Border.all(color: const Color(0xFFFDE68A)),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'Required fixes:',
-                          style: TextStyle(
-                            color: Color(0xFF92400E),
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        ..._requiredFixes.map(
-                          (line) => Padding(
-                            padding: const EdgeInsets.only(bottom: 4),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text('• ', style: TextStyle(color: Color(0xFF92400E))),
-                                Expanded(
-                                  child: Text(
-                                    line,
-                                    style: const TextStyle(color: Color(0xFF78350F)),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+                  const SizedBox(height: 12),
+                  _InfoCard(
+                    title: 'Required fixes',
+                    items: _requiredFixes,
+                    background: const Color(0xFFFFFBEB),
+                    border: const Color(0xFFFDE68A),
+                    titleColor: const Color(0xFF92400E),
+                    textColor: const Color(0xFF78350F),
                   ),
                 ],
-                const SizedBox(height: 10),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton(
-                    onPressed: () => Navigator.pushReplacementNamed(context, '/owner-shop-registration'),
-                    child: const Text('EDIT & RESUBMIT SHOP DETAILS'),
-                  ),
+                const SizedBox(height: 20),
+                WebCtaButton(
+                  label: 'EDIT & RESUBMIT SHOP DETAILS',
+                  onPressed: () =>
+                      Navigator.pushReplacementNamed(context, '/owner-shop-registration'),
+                  backgroundColor: const Color(0xFF0D9488),
+                  textColor: Colors.white,
+                  icon: LucideIcons.pencil,
+                  wrapLabel: true,
+                  fontSize: 13,
+                ),
+                const SizedBox(height: 12),
+                WebCtaButton(
+                  label: 'CHECK APPROVAL STATUS',
+                  onPressed: _isLoading ? null : _refreshStatus,
+                  backgroundColor: Colors.white,
+                  textColor: const Color(0xFF0D9488),
+                  borderColor: const Color(0xFF0D9488),
+                  icon: LucideIcons.refreshCw,
+                  isLoading: _isLoading,
+                  wrapLabel: true,
+                  fontSize: 13,
+                ),
+              ] else ...[
+                const SizedBox(height: 20),
+                WebCtaButton(
+                  label: 'CHECK APPROVAL STATUS',
+                  onPressed: _isLoading ? null : _refreshStatus,
+                  backgroundColor: const Color(0xFF0D9488),
+                  textColor: Colors.white,
+                  icon: LucideIcons.refreshCw,
+                  isLoading: _isLoading,
+                  wrapLabel: true,
+                  fontSize: 13,
                 ),
               ],
             ],
@@ -231,5 +188,119 @@ class _PendingApprovalScreenState extends State<PendingApprovalScreen> {
       ),
     );
   }
+
+  Widget _buildStatusHeader() {
+    final icon = _isRejected ? LucideIcons.shieldOff : LucideIcons.shieldCheck;
+    final iconColor = _isRejected ? const Color(0xFFDC2626) : const Color(0xFF0D9488);
+    final iconBg = _isRejected ? const Color(0xFFFEF2F2) : const Color(0xFFCCFBF1);
+    final statusColor = _isRejected ? const Color(0xFFB91C1C) : const Color(0xFF0F766E);
+    final statusBg = _isRejected ? const Color(0xFFFEE2E2) : const Color(0xFFCCFBF1);
+
+    return Column(
+      children: [
+        Container(
+          width: 88,
+          height: 88,
+          decoration: BoxDecoration(color: iconBg, shape: BoxShape.circle),
+          child: Icon(icon, size: 42, color: iconColor),
+        ),
+        const SizedBox(height: 16),
+        Text(
+          _isRejected
+              ? 'Your shop registration was not approved.'
+              : 'Your shop registration was submitted.',
+          textAlign: TextAlign.center,
+          style: WebTypography.roboto(
+            color: const Color(0xFF0F172A),
+            fontSize: 18,
+            fontWeight: FontWeight.w800,
+            height: 1.3,
+          ),
+        ),
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          decoration: BoxDecoration(
+            color: statusBg,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Text(
+            _status.toUpperCase(),
+            textAlign: TextAlign.center,
+            style: WebTypography.roboto(
+              color: statusColor,
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 1.1,
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Text(
+          _isRejected
+              ? 'Fix the items below and resubmit so admin can review again.'
+              : 'We’ll notify you once an admin reviews your shop.',
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: Color(0xFF64748B), height: 1.4),
+        ),
+      ],
+    );
+  }
 }
 
+class _InfoCard extends StatelessWidget {
+  const _InfoCard({
+    required this.title,
+    required this.items,
+    required this.background,
+    required this.border,
+    required this.titleColor,
+    required this.textColor,
+    this.bulleted = true,
+  });
+
+  final String title;
+  final List<String> items;
+  final Color background;
+  final Color border;
+  final Color titleColor;
+  final Color textColor;
+  final bool bulleted;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: background,
+        border: Border.all(color: border),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        children: [
+          Text(
+            title,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: titleColor,
+              fontWeight: FontWeight.w800,
+              fontSize: 14,
+            ),
+          ),
+          const SizedBox(height: 10),
+          ...items.map(
+            (line) => Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Text(
+                bulleted ? '• $line' : line,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: textColor, height: 1.35),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

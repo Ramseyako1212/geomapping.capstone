@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../services/owner_dashboard_service.dart';
 import '../../utils/phone_util.dart';
+import '../../utils/shop_open_status.dart';
 import '../../widgets/philippine_phone_field.dart';
 import 'customer_location_map_screen.dart';
 
@@ -17,6 +18,8 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
   List<dynamic> _queue = [];
   List<dynamic> _services = [];
   List<dynamic> _bayStatus = [];
+  List<dynamic> _operatingHours = [];
+  bool? _shopIsOpen;
   bool _isLoading = true;
   Map<String, dynamic> _stats = {};
   Map<String, dynamic>? _shopProfile;
@@ -56,6 +59,10 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
       }
       if (results[3]['status'] == 'success') {
         _shopProfile = results[3]['data']['shop'];
+        final data = results[3]['data'] as Map;
+        _operatingHours = (data['operating_hours'] as List?) ?? const [];
+        final apiOpen = data['is_open'] is bool ? data['is_open'] as bool : null;
+        _shopIsOpen = ShopOpenStatus.isOpen(_operatingHours, apiIsOpen: apiOpen);
       }
     });
 
@@ -413,70 +420,127 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
   Widget _buildBayStatusStrip() {
     if (_bayStatus.isEmpty) return const SizedBox.shrink();
 
+    final freeCount = _bayStatus.where((b) => (b as Map)['is_used'] != true).length;
+    final usedCount = _bayStatus.length - freeCount;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text('WASHING BAYS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF94A3B8), letterSpacing: 1.5)),
-        const SizedBox(height: 12),
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          children: _bayStatus.map<Widget>((raw) {
-            final bay = raw as Map<String, dynamic>;
-            final used = bay['is_used'] == true;
-            final label = (bay['label'] ?? 'Bay ${bay['bay_number']}').toString();
-            final customer = bay['customer_label']?.toString();
-            return Container(
-              width: 150,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: used ? const Color(0xFFFEF2F2) : const Color(0xFFECFDF5),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: used ? const Color(0xFFFECACA) : const Color(0xFFA7F3D0)),
+        Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'WASHING BAYS',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w900,
+                  color: Color(0xFF94A3B8),
+                  letterSpacing: 1.5,
+                ),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(
-                        used ? LucideIcons.xCircle : LucideIcons.checkCircle2,
-                        size: 14,
-                        color: used ? const Color(0xFFDC2626) : const Color(0xFF059669),
+            ),
+            Text(
+              '$freeCount free · $usedCount busy',
+              style: const TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF94A3B8),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            const gap = 8.0;
+            final tileWidth = (constraints.maxWidth - gap) / 2;
+            return Wrap(
+              spacing: gap,
+              runSpacing: gap,
+              children: _bayStatus.map<Widget>((raw) {
+                final bay = raw as Map<String, dynamic>;
+                final used = bay['is_used'] == true;
+                final label = (bay['label'] ?? 'Bay ${bay['bay_number']}').toString();
+                final customer = bay['customer_label']?.toString();
+                final source = bay['source']?.toString();
+                final until = _fmtBayUntil(bay['occupied_until']?.toString());
+                final subtitle = used
+                    ? [
+                        if (customer != null && customer.isNotEmpty) customer,
+                        if (until != null) 'until $until',
+                        if (source == 'appointment') 'booking',
+                        if (source == 'walkin') 'walk-in',
+                      ].join(' · ')
+                    : 'Available';
+
+                return SizedBox(
+                  width: tileWidth,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: used ? const Color(0xFFFFF7ED) : const Color(0xFFECFDF5),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: used ? const Color(0xFFFDBA74) : const Color(0xFFA7F3D0),
                       ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontWeight: FontWeight.w800,
-                            fontSize: 12,
-                            color: used ? const Color(0xFF991B1B) : const Color(0xFF065F46),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          used ? LucideIcons.circleDot : LucideIcons.checkCircle2,
+                          size: 14,
+                          color: used ? const Color(0xFFEA580C) : const Color(0xFF059669),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 12,
+                                  height: 1.15,
+                                  color: used ? const Color(0xFF9A3412) : const Color(0xFF065F46),
+                                ),
+                              ),
+                              Text(
+                                subtitle.isEmpty ? (used ? 'In use' : 'Available') : subtitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  height: 1.2,
+                                  color: used ? const Color(0xFFC2410C) : const Color(0xFF047857),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    used ? (customer ?? 'In use') : 'Available',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: used ? const Color(0xFFB91C1C) : const Color(0xFF047857),
+                      ],
                     ),
                   ),
-                ],
-              ),
+                );
+              }).toList(),
             );
-          }).toList(),
+          },
         ),
-        const SizedBox(height: 24),
+        const SizedBox(height: 16),
       ],
     );
+  }
+
+  String? _fmtBayUntil(String? iso) {
+    if (iso == null || iso.isEmpty) return null;
+    final dt = DateTime.tryParse(iso)?.toLocal();
+    if (dt == null) return null;
+    final h = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
+    final m = dt.minute.toString().padLeft(2, '0');
+    final ampm = dt.hour >= 12 ? 'PM' : 'AM';
+    return '$h:$m $ampm';
   }
 
   void _showAddWalkinDialog() {
@@ -689,7 +753,14 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                                 child: const Icon(Icons.warning_amber_rounded, color: Color(0xFFF59E0B), size: 24),
                               ),
                               const SizedBox(width: 12),
-                              const Text('Scheduling Conflict', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                              const Expanded(
+                                child: Text(
+                                  'Scheduling Conflict',
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                                ),
+                              ),
                             ]),
                             content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
                               Text(conflictMsg, style: const TextStyle(fontSize: 13, color: Color(0xFF475569))),
@@ -840,8 +911,47 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                 children: [
                   const Icon(LucideIcons.store, size: 12, color: Color(0xFF0D9488)),
                   const SizedBox(width: 4),
-                  Text(_shopProfile!['shop_name']?.toUpperCase() ?? 'CAR WASH', 
-                    style: const TextStyle(color: Color(0xFF0D9488), fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 1)),
+                  Expanded(
+                    child: Text(
+                      (_shopProfile!['shop_name']?.toString() ?? 'CAR WASH').toUpperCase(),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Color(0xFF0D9488),
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 1,
+                      ),
+                    ),
+                  ),
+                  if (_shopIsOpen != null) ...[
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: _shopIsOpen!
+                            ? const Color(0xFFECFDF5)
+                            : const Color(0xFFFEF2F2),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: _shopIsOpen!
+                              ? const Color(0xFFA7F3D0)
+                              : const Color(0xFFFECACA),
+                        ),
+                      ),
+                      child: Text(
+                        _shopIsOpen! ? 'OPEN' : 'CLOSED',
+                        style: TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 0.6,
+                          color: _shopIsOpen!
+                              ? const Color(0xFF047857)
+                              : const Color(0xFFB91C1C),
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
           ],
@@ -924,15 +1034,14 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
         ],
       ),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceAround,
         children: [
-          _statItem('Waiting', '${active['waiting'] ?? 0}', const Color(0xFFF59E0B), LucideIcons.clock),
+          Expanded(child: _statItem('Waiting', '${active['waiting'] ?? 0}', const Color(0xFFF59E0B), LucideIcons.clock)),
           _divider(),
-          _statItem('Called', '${active['called'] ?? 0}', const Color(0xFF3B82F6), LucideIcons.megaphone),
+          Expanded(child: _statItem('Called', '${active['called'] ?? 0}', const Color(0xFF3B82F6), LucideIcons.megaphone)),
           _divider(),
-          _statItem('Active', '${active['in_service'] ?? 0}', const Color(0xFF8B5CF6), LucideIcons.wrench),
+          Expanded(child: _statItem('Active', '${active['in_service'] ?? 0}', const Color(0xFF8B5CF6), LucideIcons.wrench)),
           _divider(),
-          _statItem('Served', '${_stats['served_today'] ?? 0}', const Color(0xFF10B981), LucideIcons.checkCircle),
+          Expanded(child: _statItem('Served', '${_stats['served_today'] ?? 0}', const Color(0xFF10B981), LucideIcons.checkCircle)),
         ],
       ),
     );
@@ -943,9 +1052,32 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
   Widget _statItem(String label, String value, Color color, IconData icon) {
     return Column(
       children: [
-        Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: color, letterSpacing: -1)),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            value,
+            maxLines: 1,
+            style: TextStyle(
+              fontSize: 22,
+              fontWeight: FontWeight.w900,
+              color: color,
+              letterSpacing: -1,
+            ),
+          ),
+        ),
         const SizedBox(height: 4),
-        Text(label.toUpperCase(), style: const TextStyle(fontSize: 9, color: Color(0xFF94A3B8), fontWeight: FontWeight.w800, letterSpacing: 0.5)),
+        Text(
+          label.toUpperCase(),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+            fontSize: 9,
+            color: Color(0xFF94A3B8),
+            fontWeight: FontWeight.w800,
+            letterSpacing: 0.5,
+          ),
+        ),
       ],
     );
   }
@@ -1634,37 +1766,75 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                 ],
 
                 Container(
-                  padding: const EdgeInsets.all(16),
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
                   decoration: BoxDecoration(
                     color: const Color(0xFFF1F5F9),
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text('Total to Collect', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E293B))),
-                      Text('₱${finalPrice.toStringAsFixed(2)}',
-                        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 20, color: Color(0xFF0D9488))),
+                      const Expanded(
+                        child: Text(
+                          'Total to Collect',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerRight,
+                          child: Text(
+                            '₱${finalPrice.toStringAsFixed(2)}',
+                            maxLines: 1,
+                            textAlign: TextAlign.right,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w900,
+                              fontSize: 20,
+                              color: Color(0xFF0D9488),
+                            ),
+                          ),
+                        ),
+                      ),
                     ],
                   ),
                 ),
               ],
             ),
           ),
+          actionsAlignment: MainAxisAlignment.center,
+          actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
           actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel', style: TextStyle(color: Color(0xFF64748B), fontWeight: FontWeight.bold))
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF0D9488),
-                elevation: 0,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+            SizedBox(
+              width: double.infinity,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF0D9488),
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                    ),
+                    onPressed: () => Navigator.pop(context, {'confirmed': true}),
+                    child: const Text(
+                      'Service Complete',
+                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text(
+                      'Cancel',
+                      style: TextStyle(color: Color(0xFF64748B), fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ],
               ),
-              onPressed: () => Navigator.pop(context, {'confirmed': true}),
-              child: const Text('Service Complete', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
             ),
           ],
         );
@@ -1676,10 +1846,28 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label, style: const TextStyle(color: Color(0xFF64748B), fontSize: 13)),
-          Text(value, style: TextStyle(fontWeight: FontWeight.w500, fontSize: 13, color: color)),
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Color(0xFF64748B), fontSize: 13),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerRight,
+              child: Text(
+                value,
+                maxLines: 1,
+                textAlign: TextAlign.right,
+                style: TextStyle(fontWeight: FontWeight.w500, fontSize: 13, color: color),
+              ),
+            ),
+          ),
         ],
       ),
     );

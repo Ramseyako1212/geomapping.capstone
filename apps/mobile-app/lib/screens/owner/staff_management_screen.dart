@@ -477,7 +477,14 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
             Row(children: [
               const Icon(LucideIcons.clipboardList, size: 14, color: Color(0xFF64748B)),
               const SizedBox(width: 6),
-              Text('Task: ${emp['assigned_task']}', style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+              Expanded(
+                child: Text(
+                  'Task: ${emp['assigned_task']}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                ),
+              ),
             ]),
           ],
           const SizedBox(height: 12),
@@ -487,10 +494,22 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
             if (emp['contact_number'] != null) ...[
               const Icon(LucideIcons.phone, size: 12, color: Color(0xFF94A3B8)),
               const SizedBox(width: 4),
-              Text(emp['contact_number'], style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+              Flexible(
+                child: Text(
+                  emp['contact_number'].toString(),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                ),
+              ),
             ],
-            const Spacer(),
-            Text('Joined ${_fmtDate(emp['date_hired'])}', style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8))),
+            const SizedBox(width: 8),
+            Text(
+              'Joined ${_fmtDate(emp['date_hired'])}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8)),
+            ),
           ]),
 
           const SizedBox(height: 12),

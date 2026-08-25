@@ -9,7 +9,9 @@ import '../../services/owner_registration_service.dart';
 import '../../utils/web_image_picker.dart';
 import '../../utils/validators.dart';
 import '../../utils/phone_util.dart';
+import '../../utils/web_typography.dart';
 import '../../widgets/philippine_phone_field.dart';
+import '../../widgets/web_cta_button.dart';
 import 'package:geolocator/geolocator.dart';
 
 class ShopRegistrationScreen extends StatefulWidget {
@@ -60,6 +62,8 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
   bool _isLocationActive = false;
   bool _isPrefillLoading = true;
   List<String> _rejectionFields = [];
+  List<String> _requiredFixes = [];
+  String? _rejectionMessage;
   String? _existingBusinessPermitUrl;
   String? _existingIdFrontUrl;
   String? _existingIdBackUrl;
@@ -103,6 +107,8 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
 
     final parsed = _service.parseReviewNotes(latest['review_notes']);
     _rejectionFields = (parsed['fields'] as List).map((e) => e.toString()).toList();
+    _requiredFixes = (parsed['required_fixes'] as List).map((e) => e.toString()).toList();
+    _rejectionMessage = (parsed['message'] ?? parsed['raw_text'])?.toString();
 
     setState(() => _isPrefillLoading = false);
   }
@@ -379,21 +385,28 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
     }
   }
 
-  InputDecoration _inputDecoration(String hint, IconData icon) {
+  bool _isFlagged(String code) => _rejectionFields.contains(code);
+
+  InputDecoration _inputDecoration(String hint, IconData icon, {bool flagged = false}) {
+    final borderColor = flagged ? const Color(0xFFDC2626) : const Color(0xFFE2E8F0);
     return InputDecoration(
       hintText: hint,
-      prefixIcon: Icon(icon),
+      prefixIcon: Icon(icon, color: flagged ? const Color(0xFFDC2626) : null),
+      filled: flagged,
+      fillColor: flagged ? const Color(0xFFFEF2F2) : null,
+      helperText: flagged ? 'Admin asked you to update this' : null,
+      helperStyle: const TextStyle(color: Color(0xFFB91C1C), fontWeight: FontWeight.w600),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+        borderSide: BorderSide(color: borderColor),
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+        borderSide: BorderSide(color: borderColor, width: flagged ? 2 : 1),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: Color(0xFF0D9488), width: 2),
+        borderSide: BorderSide(color: flagged ? const Color(0xFFDC2626) : const Color(0xFF0D9488), width: 2),
       ),
       errorBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
@@ -418,60 +431,94 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
       'shopPhoto' => 'shop_photo_url',
       _ => '',
     };
-    final flagged = _rejectionFields.contains(flaggedCode);
+    final flagged = _isFlagged(flaggedCode);
+    final uploaded = currentFile != null || hasExisting;
+    final fileName = currentFile?.name.trim() ?? '';
+    final statusLabel = currentFile != null
+        ? (fileName.isNotEmpty ? fileName : 'Photo uploaded')
+        : hasExisting
+            ? 'Current file uploaded'
+            : 'Tap to upload photo';
+    final statusHint = uploaded ? 'Tap to replace' : null;
 
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         Text(
           required ? '$label *' : label,
-          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF475569)),
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontWeight: FontWeight.bold,
+            fontSize: 13,
+            color: flagged ? const Color(0xFFB91C1C) : const Color(0xFF475569),
+          ),
         ),
+        if (flagged) ...[
+          const SizedBox(height: 4),
+          Text(
+            'Needs a new photo',
+            textAlign: TextAlign.center,
+            style: WebTypography.roboto(
+              color: const Color(0xFFDC2626),
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
         const SizedBox(height: 8),
         InkWell(
           onTap: () => _pickImage(type),
           borderRadius: BorderRadius.circular(14),
           child: Container(
             width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
             decoration: BoxDecoration(
               border: Border.all(
                 color: flagged
                     ? const Color(0xFFDC2626)
-                    : currentFile == null && !hasExisting
-                        ? const Color(0xFFE2E8F0)
-                        : const Color(0xFF0D9488),
+                    : uploaded
+                        ? const Color(0xFF0D9488)
+                        : const Color(0xFFE2E8F0),
                 width: 2,
               ),
               borderRadius: BorderRadius.circular(14),
               color: flagged
                   ? const Color(0xFFFEF2F2)
-                  : currentFile == null && !hasExisting
-                      ? Colors.white
-                      : const Color(0xFFF0FDFA),
+                  : uploaded
+                      ? const Color(0xFFF0FDFA)
+                      : Colors.white,
             ),
-            child: Row(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Icon(
-                  currentFile == null && !hasExisting ? LucideIcons.uploadCloud : LucideIcons.checkCircle,
-                  color: currentFile == null && !hasExisting ? const Color(0xFF94A3B8) : const Color(0xFF0D9488),
+                  uploaded ? LucideIcons.checkCircle : LucideIcons.uploadCloud,
+                  color: flagged
+                      ? const Color(0xFFDC2626)
+                      : uploaded
+                          ? const Color(0xFF0D9488)
+                          : const Color(0xFF94A3B8),
+                  size: 26,
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    currentFile != null
-                        ? currentFile.name
-                        : hasExisting
-                            ? 'Current file uploaded (tap to replace)'
-                            : 'Tap to upload photo',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: currentFile == null && !hasExisting ? const Color(0xFF94A3B8) : const Color(0xFF0F172A),
-                      fontWeight: currentFile == null && !hasExisting ? FontWeight.normal : FontWeight.bold,
-                    ),
+                const SizedBox(height: 8),
+                Text(
+                  statusLabel,
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: uploaded ? const Color(0xFF0F172A) : const Color(0xFF94A3B8),
+                    fontWeight: uploaded ? FontWeight.w700 : FontWeight.w500,
                   ),
                 ),
+                if (statusHint != null) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    statusHint,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Color(0xFF64748B), fontSize: 12),
+                  ),
+                ],
               ],
             ),
           ),
@@ -497,6 +544,7 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
         automaticallyImplyLeading: false,
         backgroundColor: Colors.white,
         elevation: 0,
+        centerTitle: true,
         title: const Text(
           'Shop Registration',
           style: TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.bold),
@@ -508,67 +556,82 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
           child: Form(
             key: _formKey,
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (_rejectionFields.isNotEmpty) ...[
+                if (_rejectionFields.isNotEmpty || _requiredFixes.isNotEmpty || (_rejectionMessage != null && _rejectionMessage!.isNotEmpty)) ...[
                   Container(
                     width: double.infinity,
-                    padding: const EdgeInsets.all(12),
-                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.all(16),
+                    margin: const EdgeInsets.only(bottom: 16),
                     decoration: BoxDecoration(
                       color: const Color(0xFFFEF2F2),
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(16),
                       border: Border.all(color: const Color(0xFFFECACA)),
                     ),
-                    child: const Text(
-                      'Admin marked some fields as needing correction. Update highlighted items then resubmit.',
-                      style: TextStyle(color: Color(0xFF991B1B), fontWeight: FontWeight.w600),
+                    child: Column(
+                      children: [
+                        const Icon(LucideIcons.alertTriangle, color: Color(0xFFDC2626), size: 28),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Admin requested changes',
+                          textAlign: TextAlign.center,
+                          style: WebTypography.roboto(
+                            color: const Color(0xFF991B1B),
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          _rejectionMessage?.isNotEmpty == true
+                              ? _rejectionMessage!
+                              : 'Update the highlighted items below, then resubmit for review.',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: Color(0xFF7F1D1D), height: 1.4),
+                        ),
+                        if (_requiredFixes.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          ..._requiredFixes.map(
+                            (line) => Padding(
+                              padding: const EdgeInsets.only(bottom: 4),
+                              child: Text(
+                                '• $line',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(color: Color(0xFF7F1D1D), fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
                 ],
                 const Text(
                   'Complete your shop details and verification documents to continue.',
+                  textAlign: TextAlign.center,
                   style: TextStyle(color: Color(0xFF64748B)),
                 ),
                 const SizedBox(height: 20),
                 
                 // --- Basic Info ---
-                const Text('BASIC INFORMATION', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF94A3B8), letterSpacing: 1)),
+                const Text('BASIC INFORMATION', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF94A3B8), letterSpacing: 1)),
                 const SizedBox(height: 12),
                 TextFormField(
                   controller: _shopNameController,
-                  decoration: _inputDecoration('Shop name', LucideIcons.store),
+                  decoration: _inputDecoration('Shop name', LucideIcons.store, flagged: _isFlagged('shop_name')),
                   validator: (v) => (v == null || v.trim().length < 3) ? 'Shop name must be at least 3 characters' : null,
                 ),
                 const SizedBox(height: 12),
                 TextFormField(
                   controller: _shopAddressController,
-                  decoration: _inputDecoration('Shop address', LucideIcons.mapPin),
+                  decoration: _inputDecoration('Shop address', LucideIcons.mapPin, flagged: _isFlagged('shop_address')),
                   validator: (v) => (v == null || v.trim().isEmpty) ? 'Shop address is required' : null,
                 ),
                 const SizedBox(height: 12),
                 PhilippinePhoneField(
                   controller: _contactNumberController,
                   validator: AppValidators.validatePhone,
-                  decoration: InputDecoration(
-                    hintText: '9XXXXXXXXX',
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: const BorderSide(color: Color(0xFF0D9488), width: 2),
-                    ),
-                    errorBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: const BorderSide(color: Colors.red, width: 2),
-                    ),
-                  ),
+                  decoration: _inputDecoration('9XXXXXXXXX', LucideIcons.phone, flagged: _isFlagged('contact_number')),
                 ),
                 const SizedBox(height: 12),
                 Row(
@@ -577,7 +640,7 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
                       child: TextFormField(
                         controller: _latitudeController,
                         keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
-                        decoration: _inputDecoration('Latitude', LucideIcons.navigation),
+                        decoration: _inputDecoration('Latitude', LucideIcons.navigation, flagged: _isFlagged('latitude_longitude')),
                         validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
                       ),
                     ),
@@ -586,32 +649,33 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
                       child: TextFormField(
                         controller: _longitudeController,
                         keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
-                        decoration: _inputDecoration('Longitude', LucideIcons.navigation2),
+                        decoration: _inputDecoration('Longitude', LucideIcons.navigation2, flagged: _isFlagged('latitude_longitude')),
                         validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
                       ),
                     ),
                   ],
                 ),
                 const SizedBox(height: 12),
-                SizedBox(
-                  width: double.infinity,
+                Align(
+                  alignment: Alignment.center,
                   child: TextButton.icon(
                     onPressed: _isSubmitting ? null : _useCurrentLocation,
                     icon: const Icon(LucideIcons.locateFixed, size: 18),
                     label: const Text('USE MY CURRENT LOCATION'),
                     style: TextButton.styleFrom(
                       foregroundColor: const Color(0xFF0D9488),
-                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
                     ),
                   ),
                 ),
                 const SizedBox(height: 24),
 
                 // --- Shop Photo ---
-                const Text('SHOP PHOTO', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF94A3B8), letterSpacing: 1)),
+                const Text('SHOP PHOTO', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF94A3B8), letterSpacing: 1)),
                 const SizedBox(height: 8),
                 const Text(
                   'Upload a photo of your shop so customers can recognize it on the map.',
+                  textAlign: TextAlign.center,
                   style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
                 ),
                 const SizedBox(height: 12),
@@ -619,15 +683,22 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
                 const SizedBox(height: 24),
                 
                 // --- Verification Documents ---
-                const Text('VERIFICATION DOCUMENTS', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF94A3B8), letterSpacing: 1)),
+                const Text('VERIFICATION DOCUMENTS', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF94A3B8), letterSpacing: 1)),
                 const SizedBox(height: 16),
                 
                 _buildFilePicker('Business Permit', 'permit', _businessPermitFile),
                 const SizedBox(height: 16),
                 
-                const Text(
+                Text(
                   'Personal ID Type *',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF475569)),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13,
+                    color: _isFlagged('personal_id_front_url') || _isFlagged('personal_id_back_url')
+                        ? const Color(0xFFB91C1C)
+                        : const Color(0xFF475569),
+                  ),
                 ),
                 const SizedBox(height: 8),
                 Container(
@@ -693,6 +764,7 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
                     ),
                     child: Text(
                       _errorMessage!,
+                      textAlign: TextAlign.center,
                       style: const TextStyle(color: Colors.red),
                     ),
                   ),
@@ -700,34 +772,15 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
                 
                 const SizedBox(height: 24),
                 
-                SizedBox(
-                  width: double.infinity,
-                  height: 54,
-                  child: ElevatedButton(
-                    onPressed: _isSubmitting ? null : _submit,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF0D9488),
-                      foregroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                    ),
-                    child: _isSubmitting
-                        ? const Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                              ),
-                              SizedBox(width: 12),
-                              Text('UPLOADING...'),
-                            ],
-                          )
-                        : const Text(
-                            'SUBMIT FOR ADMIN APPROVAL',
-                            style: TextStyle(fontWeight: FontWeight.w700, letterSpacing: 0.5),
-                          ),
-                  ),
+                WebCtaButton(
+                  label: _isSubmitting ? 'UPLOADING...' : 'SUBMIT FOR ADMIN APPROVAL',
+                  onPressed: _isSubmitting ? null : _submit,
+                  backgroundColor: const Color(0xFF0D9488),
+                  textColor: Colors.white,
+                  height: 56,
+                  fontSize: 13,
+                  wrapLabel: true,
+                  isLoading: _isSubmitting,
                 ),
                 const SizedBox(height: 20),
               ],

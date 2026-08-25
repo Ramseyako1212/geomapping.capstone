@@ -22,6 +22,7 @@ class BookingFormScreen extends StatefulWidget {
 class _BookingFormScreenState extends State<BookingFormScreen> {
   DateTime _selectedDate = DateTime.now().add(const Duration(days: 1));
   TimeOfDay? _selectedTime; 
+  String? _selectedBayId;
   Map<String, dynamic>? _selectedService;
   final _vehicleTypeController = TextEditingController();
   final _plateController = TextEditingController();
@@ -105,7 +106,8 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
   Future<void> _fetchSlots() async {
     setState(() {
       _isFetchingSlots = true;
-      _selectedTime = null; // Reset selection when date changes
+      _selectedTime = null;
+      _selectedBayId = null;
     });
     
     final res = await _bookingService.getAvailability(
@@ -176,10 +178,35 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
         _selectedTime!.hour, _selectedTime!.minute);
   }
 
+  List<Map<String, dynamic>> _baysForSelectedSlot() {
+    if (_selectedTime == null) return [];
+    for (final raw in _availableSlots) {
+      final timeStr = (raw['time'] ?? '').toString();
+      final parts = timeStr.split(':');
+      if (parts.length < 2) continue;
+      final hour = int.tryParse(parts[0]);
+      final minute = int.tryParse(parts[1]);
+      if (hour != _selectedTime!.hour || minute != _selectedTime!.minute) continue;
+      final bays = raw['bays'];
+      if (bays is List) {
+        return bays
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      }
+    }
+    return [];
+  }
+
   Future<void> _confirm() async {
     if (_selectedService == null) { _err('Please select a service'); return; }
     if (_scheduled == null) { _err('Please select a time slot'); return; }
     if (_scheduled!.isBefore(DateTime.now())) { _err('Please select a future time'); return; }
+    final slotBays = _baysForSelectedSlot();
+    if (slotBays.isNotEmpty && (_selectedBayId == null || !slotBays.any((b) => b['bay_id'] == _selectedBayId && b['is_available'] == true))) {
+      _err('Please pick an available washing bay');
+      return;
+    }
 
     // Vehicle info is now required — the owner needs it to identify the
     // car at the wash bay. Validate before hitting the backend.
@@ -211,6 +238,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
       vehicleType: vehicleType,
       plateNumber: plateNumber,
       pointsToRedeem: pointsToRedeem,
+      bayId: _selectedBayId,
     );
     if (!mounted) return;
     setState(() => _isLoading = false);
@@ -232,14 +260,18 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
       barrierDismissible: false,
       builder: (_) => Dialog(
         backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
         child: Container(
-          padding: const EdgeInsets.all(24),
+          width: double.infinity,
+          padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
           decoration: BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.circular(32),
           ),
+          clipBehavior: Clip.antiAlias,
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Container(
                 width: 80,
@@ -274,6 +306,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
               const SizedBox(height: 24),
               const Text(
                 'Booking Submitted!',
+                textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 22,
                   fontWeight: FontWeight.w900,
@@ -408,6 +441,38 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
             _card(child: const Center(child: Text('No slots available for this day', style: TextStyle(color: Color(0xFF94A3B8)))))
           else
             _buildSlotGrid(),
+
+          if (_selectedTime != null && _baysForSelectedSlot().isNotEmpty) ...[
+            const SizedBox(height: 20),
+            _label('Choose Bay'),
+            const SizedBox(height: 4),
+            const Text('Pick which wash bay you want', style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8))),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: _baysForSelectedSlot().map((bay) {
+                final bayId = bay['bay_id']?.toString();
+                final available = bay['is_available'] == true;
+                final selected = bayId != null && bayId == _selectedBayId;
+                final label = (bay['label'] ?? 'Bay ${bay['bay_number']}').toString();
+                return ChoiceChip(
+                  label: Text(available ? label : '$label (taken)'),
+                  selected: selected,
+                  onSelected: !available
+                      ? null
+                      : (_) => setState(() => _selectedBayId = bayId),
+                  selectedColor: const Color(0xFF0D9488),
+                  labelStyle: TextStyle(
+                    color: selected
+                        ? Colors.white
+                        : (available ? const Color(0xFF0F172A) : const Color(0xFF94A3B8)),
+                    fontWeight: FontWeight.w700,
+                  ),
+                );
+              }).toList(),
+            ),
+          ],
 
           const SizedBox(height: 24),
           // Vehicle Info — both fields are required so the owner can
@@ -746,7 +811,20 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
 
         return GestureDetector(
           onTap: isAvailable ? () {
-            setState(() => _selectedTime = slotTime);
+            final rawBays = slot['bays'];
+            String? firstFree;
+            if (rawBays is List) {
+              for (final b in rawBays) {
+                if (b is Map && b['is_available'] == true) {
+                  firstFree = b['bay_id']?.toString();
+                  break;
+                }
+              }
+            }
+            setState(() {
+              _selectedTime = slotTime;
+              _selectedBayId = firstFree;
+            });
           } : null,
           child: Stack(
             clipBehavior: Clip.none,
