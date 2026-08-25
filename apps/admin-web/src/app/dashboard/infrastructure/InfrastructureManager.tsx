@@ -41,7 +41,7 @@ const MODE_CONFIG: Record<
     title: string;
     eyebrow: string;
     subtitle: string;
-    layerType: InfraNode["layer_type"];
+    layerType: "public_restroom" | "peso_vendo";
     addLabel: string;
     searchPlaceholder: string;
     emptyLabel: string;
