@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../services/auth_service.dart';
+import '../../utils/auth_navigation.dart';
 import '../../utils/validators.dart';
 import '../../utils/phone_util.dart';
 import '../../widgets/philippine_phone_field.dart';
@@ -69,9 +70,9 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     if (result['status'] == 'success') {
       // Navigate to appropriate dashboard based on role
       if (role == 'owner') {
-        Navigator.pushReplacementNamed(context, '/owner-dashboard');
+        navigateAfterAuth(context, '/owner-dashboard');
       } else {
-        Navigator.pushReplacementNamed(context, '/user-dashboard');
+        navigateAfterAuth(context, '/user-dashboard');
       }
     } else {
       setState(() => _errorMessage = result['message'] ?? 'Profile setup failed');

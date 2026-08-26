@@ -30,13 +30,25 @@ class LiveLocationConfig {
   static const Duration gpsServiceCheckInterval = Duration(seconds: 8);
 
   /// Explore map: accept fixes at or below this accuracy (meters).
-  static const double exploreMapMaxAccuracyMeters = 40;
+  static const double exploreMapMaxAccuracyMeters = 25;
 
   /// Explore map: last-known fallback only if accuracy is at or below this (meters).
   static const double exploreMapFallbackMaxAccuracyMeters = 50;
 
-  /// Explore map: minimum movement before stream emits (meters).
-  static const int exploreMapDistanceFilter = 2;
+  /// Explore map: platform distanceFilter while walking / driving (meters).
+  static const int exploreMapDistanceFilter = 5;
+
+  /// Explore map: ignore marker moves smaller than this even if accuracy is tight.
+  static const double exploreMapMinMoveMeters = 4;
+
+  /// Explore map: only PATCH profile location after moving this far.
+  static const double exploreMapBackendSyncMinMeters = 12;
+
+  /// Explore map: exponential smoothing toward accepted fixes (1 = snap).
+  static const double exploreMapSmoothingAlpha = 0.4;
+
+  /// Prefer GPS course over compass above this ground speed (m/s).
+  static const double exploreMapGpsCourseMinSpeedMps = 1.5;
 
   /// Explore map: reject fixes older than this.
   static const Duration exploreMapFixMaxAge = Duration(seconds: 30);

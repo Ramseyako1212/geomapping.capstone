@@ -73,8 +73,34 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
   @override
   void initState() {
     super.initState();
+    _latitudeController.addListener(_onCoordsChanged);
+    _longitudeController.addListener(_onCoordsChanged);
     _checkLostData();
     _loadLatestRegistrationDraft();
+  }
+
+  void _onCoordsChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// null = coords empty/incomplete, true = inside, false = outside
+  bool? get _locationAllowed {
+    final lat = double.tryParse(_latitudeController.text.trim());
+    final lng = double.tryParse(_longitudeController.text.trim());
+    if (lat == null || lng == null) return null;
+    return isOwnerShopLocationAllowed(lat, lng);
+  }
+
+  String? get _locationZoneName {
+    final lat = double.tryParse(_latitudeController.text.trim());
+    final lng = double.tryParse(_longitudeController.text.trim());
+    if (lat == null || lng == null) return null;
+    return getOwnerShopZoneName(lat, lng);
+  }
+
+  bool get _canSubmit {
+    if (_isSubmitting) return false;
+    return _locationAllowed == true;
   }
 
   Future<void> _loadLatestRegistrationDraft() async {
@@ -140,6 +166,8 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
 
   @override
   void dispose() {
+    _latitudeController.removeListener(_onCoordsChanged);
+    _longitudeController.removeListener(_onCoordsChanged);
     _shopNameController.dispose();
     _shopAddressController.dispose();
     _contactNumberController.dispose();
@@ -291,6 +319,13 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
     if (!_formKey.currentState!.validate()) {
       setState(() {
         _errorMessage = 'Please fix the errors in the form.';
+      });
+      return;
+    }
+
+    if (_locationAllowed != true) {
+      setState(() {
+        _errorMessage = kOwnerShopGeofenceError;
       });
       return;
     }
@@ -699,6 +734,8 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
                   ],
                 ),
                 const SizedBox(height: 8),
+                _buildGeofenceStatusBanner(),
+                const SizedBox(height: 8),
                 const Text(
                   'Shops can only register inside Bacolod City or Negros Occidental 3rd District (Silay, Talisay, Victorias, E.B. Magalona, Murcia).',
                   textAlign: TextAlign.center,
@@ -822,9 +859,15 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
                 const SizedBox(height: 24),
                 
                 WebCtaButton(
-                  label: _isSubmitting ? 'UPLOADING...' : 'SUBMIT FOR ADMIN APPROVAL',
-                  onPressed: _isSubmitting ? null : _submit,
-                  backgroundColor: const Color(0xFF0D9488),
+                  label: _isSubmitting
+                      ? 'UPLOADING...'
+                      : (_locationAllowed == false
+                          ? 'LOCATION OUTSIDE SERVICE AREA'
+                          : 'SUBMIT FOR ADMIN APPROVAL'),
+                  onPressed: _canSubmit ? _submit : null,
+                  backgroundColor: _locationAllowed == false
+                      ? const Color(0xFFB91C1C)
+                      : const Color(0xFF0D9488),
                   textColor: Colors.white,
                   height: 56,
                   fontSize: 13,
@@ -836,6 +879,89 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildGeofenceStatusBanner() {
+    final allowed = _locationAllowed;
+    if (allowed == null) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF1F5F9),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0xFFE2E8F0)),
+        ),
+        child: const Text(
+          'Enter or capture shop coordinates to check the service area.',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: Color(0xFF64748B), fontSize: 13, height: 1.35),
+        ),
+      );
+    }
+
+    if (allowed) {
+      final zone = _locationZoneName;
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: const Color(0xFFECFDF5),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0xFF6EE7B7)),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(LucideIcons.checkCircle2, color: Color(0xFF047857), size: 18),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                zone == null
+                    ? 'Location OK — inside the allowed service area.'
+                    : 'Location OK — inside $zone.',
+                textAlign: TextAlign.left,
+                style: const TextStyle(
+                  color: Color(0xFF065F46),
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  height: 1.35,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFEF2F2),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFFECACA)),
+      ),
+      child: const Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(LucideIcons.alertTriangle, color: Color(0xFFB91C1C), size: 18),
+          SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Warning: this location is outside Bacolod City and Negros Occidental 3rd District (Silay, Talisay, Victorias, E.B. Magalona, Murcia). Shop registration is not allowed here.',
+              textAlign: TextAlign.left,
+              style: TextStyle(
+                color: Color(0xFF991B1B),
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                height: 1.35,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

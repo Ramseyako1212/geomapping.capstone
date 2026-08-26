@@ -15,6 +15,10 @@ import {
 import { enrichLayersWithGallery, syncInfrastructureGallery } from '../utils/infrastructure-gallery';
 import { enrichShopsWithGallery, pendingShopPhotoUrls } from '../utils/shop-gallery';
 import { filterShopProfilesToActiveOwners, getActiveOwnerProfileIds } from '../utils/shop-visibility';
+import {
+  isOwnerShopLocationAllowed,
+  OWNER_SHOP_GEOFENCE_ERROR,
+} from '../utils/shop-geofence';
 import { createNotification } from './notifications';
 import { purgeOwnerBusinessData } from '../utils/admin-user-purge';
 
@@ -601,6 +605,18 @@ router.post('/approvals/:pendingId/approve', authMiddleware, roleMiddleware(['ad
 
     if (!pendingRegistration) {
       return res.status(404).json({ error: 'Pending registration not found' });
+    }
+
+    if (
+      !isOwnerShopLocationAllowed(
+        Number(pendingRegistration.latitude),
+        Number(pendingRegistration.longitude),
+      )
+    ) {
+      return res.status(400).json({
+        error: OWNER_SHOP_GEOFENCE_ERROR,
+        code: 'OUTSIDE_SERVICE_AREA',
+      });
     }
 
     const adminId = await getAdminId(admin_user_id);

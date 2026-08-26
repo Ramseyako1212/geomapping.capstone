@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'services/owner_registration_service.dart';
@@ -114,7 +115,17 @@ class _OwnerDashboardScreenState extends State<OwnerDashboardScreen> {
       );
     }
 
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (_selectedIndex != 0) {
+          setState(() => _selectedIndex = 0);
+          return;
+        }
+        SystemNavigator.pop();
+      },
+      child: Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
       body: IndexedStack(
         index: _selectedIndex,
@@ -138,6 +149,7 @@ class _OwnerDashboardScreenState extends State<OwnerDashboardScreen> {
           if (index == 0) _fetchStats();
         },
       ),
+    ),
     );
   }
 }

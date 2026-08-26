@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../services/auth_service.dart';
+import '../../utils/auth_navigation.dart';
 import '../../utils/validators.dart';
 
 class RegisterScreen extends StatefulWidget {
@@ -60,7 +61,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
     if (result['status'] == 'success') {
       // Navigate to profile setup for customer or owner registration
-      Navigator.pushNamed(
+      navigateAfterAuth(
         context,
         '/profile-setup',
         arguments: {
@@ -99,7 +100,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
         final savedRole = result['user']?['role']?.toString().toLowerCase();
 
         if (isNewUser) {
-          Navigator.pushNamed(
+          navigateAfterAuth(
             context,
             '/profile-setup',
             arguments: {
@@ -110,9 +111,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
           );
         } else {
           if (savedRole == 'owner') {
-            Navigator.pushReplacementNamed(context, '/owner-dashboard');
+            navigateAfterAuth(context, '/owner-dashboard');
           } else {
-            Navigator.pushReplacementNamed(context, '/user-dashboard');
+            navigateAfterAuth(context, '/user-dashboard');
           }
         }
       } else {

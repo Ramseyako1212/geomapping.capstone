@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../services/auth_service.dart';
 import '../../utils/app_messenger.dart';
+import '../../utils/auth_navigation.dart';
 import '../../utils/responsive.dart';
 import '../../utils/web_typography.dart';
 import '../../widgets/washqueue_brand.dart';
@@ -146,7 +147,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
     final role = user['role']?.toString().toLowerCase() ?? 'customer';
 
     if (isNewUser) {
-      Navigator.pushReplacementNamed(
+      navigateAfterAuth(
         context,
         '/profile-setup',
         arguments: {
@@ -159,9 +160,9 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
     }
 
     if (role == 'owner') {
-      Navigator.pushReplacementNamed(context, '/owner-dashboard');
+      navigateAfterAuth(context, '/owner-dashboard');
     } else {
-      Navigator.pushReplacementNamed(context, '/user-dashboard');
+      navigateAfterAuth(context, '/user-dashboard');
     }
   }
 
@@ -209,11 +210,11 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
         if (!mounted) return;
         switch (role) {
           case 'owner':
-            await Navigator.of(context).pushReplacementNamed('/owner-dashboard');
+            navigateAfterAuth(context, '/owner-dashboard');
             break;
           case 'customer':
           default:
-            await Navigator.of(context).pushReplacementNamed('/user-dashboard');
+            navigateAfterAuth(context, '/user-dashboard');
         }
         return;
       }
@@ -310,7 +311,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                     onGuest: () async {
                       await AuthService().enterGuestMode();
                       if (!context.mounted) return;
-                      Navigator.pushReplacementNamed(context, '/user-dashboard');
+                      navigateAfterAuth(context, '/user-dashboard');
                     },
                     onTestConnection: () => Navigator.pushNamed(context, '/test-connection'),
                   ),

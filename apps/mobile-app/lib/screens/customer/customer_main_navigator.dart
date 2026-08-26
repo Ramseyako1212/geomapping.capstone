@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../customer/user_dashboard_screen.dart';
 import '../customer/bookings_screen.dart';
@@ -70,7 +71,18 @@ class _CustomerMainNavigatorState extends State<CustomerMainNavigator> {
 
     final compact = MediaQuery.sizeOf(context).width < 380;
 
-    return QueueLocationTracker(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        // Prefer returning to Explore tab before leaving the app.
+        if (_selectedIndex != 0) {
+          setState(() => _selectedIndex = 0);
+          return;
+        }
+        SystemNavigator.pop();
+      },
+      child: QueueLocationTracker(
       child: Scaffold(
         backgroundColor: const Color(0xFFF8FAFC),
         body: Row(
@@ -183,6 +195,7 @@ class _CustomerMainNavigatorState extends State<CustomerMainNavigator> {
                 ),
               ),
       ),
+    ),
     );
   }
 }

@@ -16,6 +16,8 @@ import 'config/backend_config.dart';
 import 'config/live_location_config.dart';
 import 'config/map_tiles.dart';
 import 'utils/app_messenger.dart';
+import 'utils/live_location_filter.dart';
+import 'utils/map_heading.dart';
 import 'utils/map_navigation.dart';
 import 'utils/web_typography.dart';
 import 'package:flutter_compass/flutter_compass.dart';
@@ -148,7 +150,9 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
   int? _previewRouteIndex;
   LatLng? _navDestination;
   String? _navShopId;
+  String? _navLayerId;
   String _navDestinationName = '';
+  DateTime? _lastCompassUiAt;
   final MapRouteService _routeService = MapRouteService();
   final NavigationRouteService _navRouteService = NavigationRouteService();
   String _eta = '';
@@ -159,11 +163,19 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
   Timer? _syncTimer;
   int _shopSheetGeneration = 0;
   bool _isSyncing = false;
+  /// Display heading for the facing cone (compass and/or GPS course).
   double _userHeading = 0.0;
+  double _compassHeading = 0.0;
+  double? _gpsCourseDeg;
+  bool _gpsCourseValid = false;
+  double _lastSpeedMps = 0.0;
   StreamSubscription? _compassSubscription;
   StreamSubscription<Position>? _positionSubscription;
   DateTime? _locationTrackingStartedAt;
   double? _bestFixAccuracyM;
+  /// Accuracy of the fix currently shown as the blue dot.
+  double? _displayedFixAccuracyM;
+  LatLng? _lastSyncedLocation;
   bool _shownApproximateLocationToast = false;
   String _debugMessage = 'Initializing...';
   String _apiUrl = '';
@@ -296,12 +308,66 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
   void _setupCompass() {
     if (kIsWeb) return;
     _compassSubscription = FlutterCompass.events?.listen((event) {
-      if (event.heading != null && mounted) {
-        setState(() {
-          _userHeading = event.heading!;
-        });
+      final heading = event.heading;
+      if (heading == null || !heading.isFinite || !mounted) return;
+      // flutter_compass: negative accuracy means unreliable / unavailable.
+      final accuracy = event.accuracy;
+      if (accuracy != null && accuracy < 0) return;
+
+      final normalized = normalizeHeadingDeg(heading);
+      final smoothed = smoothHeadingDeg(
+        previousDeg: _compassHeading,
+        sampleDeg: normalized,
+        alpha: 0.4,
+      );
+
+      // Ignore sub-degree noise after smoothing.
+      if (shortestHeadingDeltaDeg(_compassHeading, smoothed).abs() < 1.0 &&
+          shortestHeadingDeltaDeg(_userHeading, _displayHeadingFromSensors(smoothed))
+                  .abs() <
+              1.5) {
+        _compassHeading = smoothed;
+        return;
       }
+
+      final now = DateTime.now();
+      if (_lastCompassUiAt != null &&
+          now.difference(_lastCompassUiAt!) < const Duration(milliseconds: 40)) {
+        return;
+      }
+      _lastCompassUiAt = now;
+      setState(() {
+        _compassHeading = smoothed;
+        _userHeading = _displayHeadingFromSensors(smoothed);
+      });
     });
+  }
+
+  double _displayHeadingFromSensors([double? compassOverride]) {
+    return resolveDisplayHeadingDeg(
+      compassDeg: compassOverride ?? _compassHeading,
+      gpsCourseDeg: _gpsCourseDeg,
+      speedMps: _lastSpeedMps,
+      gpsCourseValid: _gpsCourseValid,
+      gpsCourseMinSpeedMps: LiveLocationConfig.exploreMapGpsCourseMinSpeedMps,
+    );
+  }
+
+  void _ingestGpsCourse(Position position) {
+    final speed =
+        position.speed.isFinite && position.speed >= 0 ? position.speed : 0.0;
+    _lastSpeedMps = speed;
+
+    final course = position.heading;
+    final courseAcc = position.headingAccuracy;
+    // Geolocator uses 0 when unavailable on some devices; require motion + finite.
+    final looksValid = course.isFinite &&
+        speed >= LiveLocationConfig.exploreMapGpsCourseMinSpeedMps &&
+        (courseAcc <= 0 || !courseAcc.isFinite || courseAcc <= 45);
+    _gpsCourseValid = looksValid;
+    if (looksValid) {
+      _gpsCourseDeg = normalizeHeadingDeg(course);
+    }
   }
 
   @override
@@ -449,7 +515,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
           if (item['latitude'] == null || item['longitude'] == null) continue;
           final double lat = (item['latitude'] as num).toDouble();
           final double lng = (item['longitude'] as num).toDouble();
-          if (lat.isNaN || lat.isInfinite || lng.isNaN || lng.isInfinite) continue;
+          if (!MapGeo.isValidCoord(lat, lng)) continue;
           final rawUrls = item['photo_urls'];
           final List<String> photoUrls = rawUrls is List
               ? rawUrls.map((e) => e.toString()).where((u) => u.isNotEmpty).toList()
@@ -503,6 +569,77 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
   /// marker membership changes — NOT on every camera pan.
   void _rebuildVisibleMarkers() {
     final List<Marker> next = [];
+
+    // While choosing a route or actively navigating, hide clutter
+    // (other shops / restrooms / vendo) so the path stays readable.
+    final declutterMap = _isNavigating || _showRoutePicker;
+    if (declutterMap) {
+      _BackendShopMarker? destinationShop;
+      if (_navShopId != null && _navShopId!.isNotEmpty) {
+        for (final m in _shopMarkers) {
+          if (m.shopId == _navShopId) {
+            destinationShop = m;
+            break;
+          }
+        }
+      }
+      if (destinationShop != null) {
+        // Keep original facility circle; pin tip = exact shop lat/lng.
+        next.add(_buildShopMarker(destinationShop, navigationFocus: true));
+        _visibleMarkers = next;
+        return;
+      }
+
+      _AddOnLayerMarker? destinationLayer;
+      if (_navLayerId != null && _navLayerId!.isNotEmpty) {
+        for (final l in _layerMarkers) {
+          if (l.layerId == _navLayerId) {
+            destinationLayer = l;
+            break;
+          }
+        }
+      }
+      // Fallback: match by exact destination coords if layer id missing.
+      if (destinationLayer == null && _navDestination != null) {
+        for (final l in _layerMarkers) {
+          if ((l.latitude - _navDestination!.latitude).abs() < 1e-8 &&
+              (l.longitude - _navDestination!.longitude).abs() < 1e-8) {
+            destinationLayer = l;
+            break;
+          }
+        }
+      }
+      if (destinationLayer != null) {
+        next.add(_buildLayerMarker(destinationLayer, navigationFocus: true));
+        _visibleMarkers = next;
+        return;
+      }
+
+      if (_navDestination != null && MapGeo.isValidLatLng(_navDestination)) {
+        // Last resort: still use facility-style circle, center-anchored.
+        next.add(
+          Marker(
+            point: _navDestination!,
+            width: _shopMarkerBaseW,
+            height: _shopMarkerBaseH,
+            alignment: _shopPinAlignment,
+            child: FacilityCircleMarker(
+              color: MapPinColors.carwash,
+              icon: LucideIcons.car,
+              circleSize: _shopCircleSize,
+              boxWidth: _shopMarkerBaseW,
+              boxHeight: _shopMarkerBaseH,
+              label: _navDestinationName.isNotEmpty
+                  ? _navDestinationName.toUpperCase()
+                  : null,
+              showLabel: _navDestinationName.isNotEmpty,
+            ),
+          ),
+        );
+      }
+      _visibleMarkers = next;
+      return;
+    }
 
     if (_showCarWash) {
       for (final m in _shopMarkers) {
@@ -579,10 +716,28 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
   Future<void> _startNavigationFlow(
     LatLng destination, {
     String? shopId,
+    String? layerId,
     String destinationName = 'Destination',
   }) async {
     if (!mounted) return;
-    if (!MapGeo.isValidLatLng(destination)) {
+    // Prefer exact stored facility coords over any rounded/copied LatLng.
+    LatLng resolved = destination;
+    if (shopId != null && shopId.isNotEmpty) {
+      for (final m in _shopMarkers) {
+        if (m.shopId == shopId && MapGeo.isValidCoord(m.latitude, m.longitude)) {
+          resolved = LatLng(m.latitude, m.longitude);
+          break;
+        }
+      }
+    } else if (layerId != null && layerId.isNotEmpty) {
+      for (final l in _layerMarkers) {
+        if (l.layerId == layerId && MapGeo.isValidCoord(l.latitude, l.longitude)) {
+          resolved = LatLng(l.latitude, l.longitude);
+          break;
+        }
+      }
+    }
+    if (!MapGeo.isValidLatLng(resolved)) {
       _mapToast('Invalid destination');
       return;
     }
@@ -596,7 +751,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
             : 'Turn on location services and tap the compass button, then try again.',
       );
       if (kIsWeb) {
-        await openExternalDirections(destination: destination);
+        await openExternalDirections(destination: resolved);
       }
       return;
     }
@@ -607,14 +762,15 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
       _routeOptions = [];
       _isNavigating = false;
       _routePoints = [];
-      _navDestination = destination;
+      _navDestination = resolved;
       _navShopId = shopId;
+      _navLayerId = layerId;
       _navDestinationName = destinationName;
     });
 
     final response = await _routeService.fetchDrivingRoutes(
       from: origin,
-      to: destination,
+      to: resolved,
       alternatives: 3,
     );
 
@@ -626,7 +782,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
         'Could not draw route on map',
         body: 'Opening Google Maps for turn-by-turn directions.',
       );
-      await openExternalDirections(origin: origin, destination: destination);
+      await openExternalDirections(origin: origin, destination: resolved);
       return;
     }
 
@@ -636,6 +792,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
       _recommendedRouteIndex = response.recommendedIndex;
       _previewRouteIndex = response.recommendedIndex;
       _showRoutePicker = true;
+      _rebuildVisibleMarkers();
     });
     if (_navShopId != null && _navShopId!.isNotEmpty) {
       await _navRouteService.saveRouteOptions(
@@ -660,9 +817,9 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
         onTap: onTap,
         borderRadius: BorderRadius.circular(12),
         child: Container(
-          width: 100,
-          height: 72,
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+          width: 92,
+          height: 58,
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
           decoration: BoxDecoration(
             color: isSelected
                 ? const Color(0xFF0D9488).withOpacity(0.28)
@@ -681,7 +838,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                 children: [
                   Icon(
                     isRecommended ? LucideIcons.zap : LucideIcons.navigation,
-                    size: 12,
+                    size: 11,
                     color: isRecommended ? const Color(0xFF5EEAD4) : Colors.white70,
                   ),
                   const SizedBox(width: 3),
@@ -690,7 +847,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                     style: const TextStyle(
                       color: Colors.white,
                       fontWeight: FontWeight.w800,
-                      fontSize: 11,
+                      fontSize: 10,
                     ),
                   ),
                   if (isRecommended) ...[
@@ -719,7 +876,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                 style: const TextStyle(
                   color: Colors.white,
                   fontWeight: FontWeight.w700,
-                  fontSize: 14,
+                  fontSize: 13,
                   height: 1.1,
                 ),
               ),
@@ -727,7 +884,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                 route.distanceLabel,
                 style: const TextStyle(
                   color: Colors.white54,
-                  fontSize: 10,
+                  fontSize: 9,
                   fontWeight: FontWeight.w600,
                   height: 1.1,
                 ),
@@ -740,238 +897,140 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
   }
 
   Widget _buildRoutePickerOverlay() {
-    final preview = _previewRouteIndex ?? _recommendedRouteIndex;
+    final preview = (_previewRouteIndex ?? _recommendedRouteIndex)
+        .clamp(0, _routeOptions.isEmpty ? 0 : _routeOptions.length - 1)
+        .toInt();
 
     return Positioned(
       left: 0,
       right: 0,
-      top: 0,
       bottom: 0,
-      child: DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.32,
-        minChildSize: 0.32,
-        maxChildSize: 0.72,
-        snap: true,
-        snapSizes: const [0.32, 0.72],
-        builder: (sheetContext, scrollController) {
-          return LayoutBuilder(
-            builder: (context, constraints) {
-              final expanded = constraints.maxHeight > 320;
-
-              return Container(
-                margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF0F172A).withOpacity(0.94),
-                  borderRadius: BorderRadius.circular(22),
-                  border: Border.all(color: Colors.white12),
-                  boxShadow: const [
-                    BoxShadow(color: Colors.black45, blurRadius: 20, offset: Offset(0, -4)),
-                  ],
-                ),
-                child: CustomScrollView(
-                  controller: scrollController,
-                  slivers: [
-                    SliverToBoxAdapter(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const SizedBox(height: 8),
-                          Center(
-                            child: Container(
-                              width: 40,
-                              height: 4,
-                              decoration: BoxDecoration(
-                                color: Colors.white24,
-                                borderRadius: BorderRadius.circular(99),
-                              ),
-                            ),
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 8, 12, 0),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      const Text(
-                                        'CHOOSE ROUTE',
-                                        style: TextStyle(
-                                          color: Colors.tealAccent,
-                                          fontSize: 10,
-                                          fontWeight: FontWeight.w900,
-                                          letterSpacing: 1.5,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        _navDestinationName,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w800,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                InkWell(
-                                  onTap: _cancelRoutePicker,
-                                  borderRadius: BorderRadius.circular(20),
-                                  child: const Padding(
-                                    padding: EdgeInsets.all(6),
-                                    child: Icon(LucideIcons.x, color: Colors.white38, size: 18),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          SizedBox(
-                            height: 72,
-                            child: ListView.separated(
-                              scrollDirection: Axis.horizontal,
-                              padding: const EdgeInsets.symmetric(horizontal: 16),
-                              itemCount: _routeOptions.length,
-                              separatorBuilder: (_, __) => const SizedBox(width: 8),
-                              itemBuilder: (_, i) {
-                                final route = _routeOptions[i];
-                                return _buildRouteChip(
-                                  index: i,
-                                  route: route,
-                                  isRecommended: i == _recommendedRouteIndex,
-                                  isSelected: i == preview,
-                                  onTap: () => setState(() => _previewRouteIndex = i),
-                                );
-                              },
-                            ),
-                          ),
-                          if (expanded) ...[
-                            const SizedBox(height: 8),
-                            Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 16),
-                              child: Text(
-                                'Drag up for details • Tap a route to preview on map',
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+          child: Material(
+            color: Colors.transparent,
+            elevation: 16,
+            borderRadius: BorderRadius.circular(20),
+            child: Container(
+              decoration: BoxDecoration(
+                color: const Color(0xFF0F172A).withOpacity(0.96),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: Colors.white12),
+                boxShadow: const [
+                  BoxShadow(color: Colors.black45, blurRadius: 18, offset: Offset(0, -3)),
+                ],
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const SizedBox(height: 8),
+                  Center(
+                    child: Container(
+                      width: 36,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: Colors.white24,
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 8, 8, 0),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'CHOOSE ROUTE',
                                 style: TextStyle(
-                                  color: Colors.white.withOpacity(0.45),
+                                  color: Colors.tealAccent,
                                   fontSize: 10,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    if (expanded)
-                      SliverPadding(
-                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                        sliver: SliverList(
-                          delegate: SliverChildBuilderDelegate(
-                            (context, i) {
-                              final route = _routeOptions[i];
-                              final isRecommended = i == _recommendedRouteIndex;
-                              final isSelected = i == preview;
-                              return Padding(
-                                padding: const EdgeInsets.only(bottom: 8),
-                                child: Material(
-                                  color: Colors.transparent,
-                                  child: InkWell(
-                                    borderRadius: BorderRadius.circular(14),
-                                    onTap: () => setState(() => _previewRouteIndex = i),
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                                      decoration: BoxDecoration(
-                                        color: isSelected
-                                            ? const Color(0xFF0D9488).withOpacity(0.18)
-                                            : Colors.white.withOpacity(0.04),
-                                        borderRadius: BorderRadius.circular(14),
-                                        border: Border.all(
-                                          color: isSelected ? const Color(0xFF0D9488) : Colors.white10,
-                                        ),
-                                      ),
-                                      child: Row(
-                                        children: [
-                                          Icon(
-                                            isRecommended ? LucideIcons.zap : LucideIcons.navigation,
-                                            size: 16,
-                                            color: isRecommended ? const Color(0xFF5EEAD4) : Colors.white54,
-                                          ),
-                                          const SizedBox(width: 10),
-                                          Expanded(
-                                            child: Text(
-                                              'Route ${i + 1} • ${route.durationLabel} • ${route.distanceLabel}',
-                                              style: const TextStyle(
-                                                color: Colors.white,
-                                                fontSize: 12,
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                            ),
-                                          ),
-                                          if (isSelected)
-                                            const Icon(
-                                              LucideIcons.checkCircle2,
-                                              color: Color(0xFF0D9488),
-                                              size: 18,
-                                            ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              );
-                            },
-                            childCount: _routeOptions.length,
-                          ),
-                        ),
-                      ),
-                    SliverFillRemaining(
-                      hasScrollBody: false,
-                      child: Align(
-                        alignment: Alignment.bottomCenter,
-                        child: Padding(
-                          padding: EdgeInsets.fromLTRB(
-                            16,
-                            8,
-                            16,
-                            12 + MediaQuery.paddingOf(sheetContext).bottom,
-                          ),
-                          child: SizedBox(
-                            height: 46,
-                            width: double.infinity,
-                            child: ElevatedButton(
-                              onPressed: () => _applySelectedRoute(_routeOptions[preview]),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF0D9488),
-                                foregroundColor: Colors.white,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(14),
-                                ),
-                              ),
-                              child: const Text(
-                                'START NAVIGATION',
-                                style: TextStyle(
                                   fontWeight: FontWeight.w900,
-                                  letterSpacing: 0.8,
-                                  fontSize: 13,
+                                  letterSpacing: 1.4,
                                 ),
                               ),
-                            ),
+                              const SizedBox(height: 2),
+                              Text(
+                                _navDestinationName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          onPressed: _cancelRoutePicker,
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(LucideIcons.x, color: Colors.white38, size: 18),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    height: 58,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      itemCount: _routeOptions.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 8),
+                      itemBuilder: (_, i) {
+                        final route = _routeOptions[i];
+                        return _buildRouteChip(
+                          index: i,
+                          route: route,
+                          isRecommended: i == _recommendedRouteIndex,
+                          isSelected: i == preview,
+                          onTap: () => setState(() => _previewRouteIndex = i),
+                        );
+                      },
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+                    child: SizedBox(
+                      height: 42,
+                      width: double.infinity,
+                      child: ElevatedButton(
+                        onPressed: _routeOptions.isEmpty
+                            ? null
+                            : () => _applySelectedRoute(_routeOptions[preview]),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF0D9488),
+                          foregroundColor: Colors.white,
+                          disabledBackgroundColor: const Color(0xFF334155),
+                          elevation: 0,
+                          padding: EdgeInsets.zero,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        child: const Text(
+                          'START NAVIGATION',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 0.7,
+                            fontSize: 12,
                           ),
                         ),
                       ),
                     ),
-                  ],
-                ),
-              );
-            },
-          );
-        },
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -1020,6 +1079,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
       _showRoutePicker = false;
       _distance = route.distanceLabel;
       _eta = route.durationLabel;
+      _rebuildVisibleMarkers();
     });
 
     _startNavigationAnimation();
@@ -1047,7 +1107,9 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
       _previewRouteIndex = null;
       _navDestination = null;
       _navShopId = null;
+      _navLayerId = null;
       _navDestinationName = '';
+      _rebuildVisibleMarkers();
     });
   }
 
@@ -1062,8 +1124,10 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
       _previewRouteIndex = null;
       _navDestination = null;
       _navShopId = null;
+      _navLayerId = null;
       _navDestinationName = '';
       _navigationAnimationController?.stop();
+      _rebuildVisibleMarkers();
     });
   }
 
@@ -1192,14 +1256,17 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
   }
 
   /// Circle markers — same colors/icons as admin filter chips (red car, blue droplet, amber coins).
-  Marker _buildShopMarker(_BackendShopMarker m) {
+  Marker _buildShopMarker(_BackendShopMarker m, {bool navigationFocus = false}) {
     final zoom = _currentZoom;
-    final showQueueBadge = zoom >= 14.5 && m.queueCapacity > 0 && m.isOpen;
-    final showLabel = zoom < 16;
+    final showQueueBadge =
+        !navigationFocus && zoom >= 14.5 && m.queueCapacity > 0 && m.isOpen;
+    final showLabel = navigationFocus || zoom < 16;
     // Carwash pins always use category red; open/closed is shown in the detail badge only.
     const pinColor = MapPinColors.carwash;
 
-    if (zoom < 11.5) {
+    // Keep original facility circle during navigation (never swap to a map-pin icon).
+    // Dot-only at far zoom when not navigating.
+    if (!navigationFocus && zoom < 11.5) {
       return Marker(
         point: LatLng(m.latitude, m.longitude),
         width: _dotMarkerSize,
@@ -1238,12 +1305,12 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
     );
   }
 
-  Marker _buildLayerMarker(_AddOnLayerMarker l) {
+  Marker _buildLayerMarker(_AddOnLayerMarker l, {bool navigationFocus = false}) {
     final zoom = _currentZoom;
     final color = l.color;
-    final showLabel = zoom < 16;
+    final showLabel = navigationFocus || zoom < 16;
 
-    if (zoom < 11.5) {
+    if (!navigationFocus && zoom < 11.5) {
       return Marker(
         point: LatLng(l.latitude, l.longitude),
         width: _dotMarkerSize,
@@ -1479,26 +1546,26 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
     const filter = LiveLocationConfig.exploreMapDistanceFilter;
     if (kIsWeb) {
       return WebSettings(
-        accuracy: LocationAccuracy.best,
+        accuracy: LocationAccuracy.bestForNavigation,
         distanceFilter: filter,
       );
     }
     switch (defaultTargetPlatform) {
       case TargetPlatform.android:
         return AndroidSettings(
-          accuracy: LocationAccuracy.best,
+          accuracy: LocationAccuracy.bestForNavigation,
           distanceFilter: filter,
-          intervalDuration: const Duration(seconds: 1),
+          intervalDuration: const Duration(milliseconds: 1500),
         );
       case TargetPlatform.iOS:
       case TargetPlatform.macOS:
         return AppleSettings(
-          accuracy: LocationAccuracy.best,
+          accuracy: LocationAccuracy.bestForNavigation,
           distanceFilter: filter,
         );
       default:
         return LocationSettings(
-          accuracy: LocationAccuracy.best,
+          accuracy: LocationAccuracy.bestForNavigation,
           distanceFilter: filter,
         );
     }
@@ -1525,7 +1592,8 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
     final isGood = accuracyM <= LiveLocationConfig.exploreMapMaxAccuracyMeters;
 
     if (isGood) {
-      if (_bestFixAccuracyM == null || accuracyM <= _bestFixAccuracyM! + 5) {
+      // Prefer improving or near-best fixes; reject large accuracy regressions.
+      if (_bestFixAccuracyM == null || accuracyM <= _bestFixAccuracyM! + 8) {
         return true;
       }
       return false;
@@ -1534,6 +1602,24 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
     if (_currentLocation == null && waitedLongEnough) return true;
     if (_bestFixAccuracyM != null && accuracyM < _bestFixAccuracyM!) return true;
     return false;
+  }
+
+  /// Standing-still gate: ignore moves still inside the GPS accuracy circle.
+  bool _isStationaryJitter(LatLng candidate, double accuracyM) {
+    final current = _currentLocation;
+    if (current == null) return false;
+    final moved = LiveLocationFilter.distanceMeters(
+      lat1: current.latitude,
+      lng1: current.longitude,
+      lat2: candidate.latitude,
+      lng2: candidate.longitude,
+    );
+    return LiveLocationFilter.isJitterMove(
+      distanceMovedM: moved,
+      newAccuracyM: accuracyM,
+      previousAccuracyM: _displayedFixAccuracyM,
+      minMoveMeters: LiveLocationConfig.exploreMapMinMoveMeters,
+    );
   }
 
   void _maybeShowApproximateLocationToast(double accuracyM) {
@@ -1548,37 +1634,76 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
 
   /// Returns true when the dot was updated.
   Future<bool> _tryApplyPosition(Position position, {bool snapIfFirst = false, bool snap = false}) async {
+    _ingestGpsCourse(position);
+    // Refresh facing cone from GPS course while moving (compass stream may be quiet).
+    if (_gpsCourseValid && mounted) {
+      final next = _displayHeadingFromSensors();
+      if (shortestHeadingDeltaDeg(_userHeading, next).abs() >= 2.0) {
+        setState(() => _userHeading = next);
+      }
+    }
+
     if (!_shouldAcceptPosition(position)) return false;
 
-    final fix = MapGeo.sanitizeLatLng(LatLng(position.latitude, position.longitude));
-    if (fix == null) return false;
+    final rawFix = MapGeo.sanitizeLatLng(LatLng(position.latitude, position.longitude));
+    if (rawFix == null) return false;
 
     final accuracyM = _positionAccuracyMeters(position);
+
+    // Keep the blue dot glued while standing still (GPS wander inside accuracy).
+    if (!snap && !snapIfFirst && _isStationaryJitter(rawFix, accuracyM)) {
+      // Still allow a better accuracy to refresh the noise radius without moving.
+      if (_displayedFixAccuracyM == null || accuracyM < _displayedFixAccuracyM!) {
+        _displayedFixAccuracyM = accuracyM;
+        _bestFixAccuracyM = _bestFixAccuracyM == null
+            ? accuracyM
+            : math.min(_bestFixAccuracyM!, accuracyM);
+      }
+      return false;
+    }
+
     _bestFixAccuracyM = _bestFixAccuracyM == null
         ? accuracyM
         : math.min(_bestFixAccuracyM!, accuracyM);
 
+    LatLng fix = rawFix;
+    final prev = _currentLocation;
+    if (prev != null && !snap) {
+      final alpha = LiveLocationConfig.exploreMapSmoothingAlpha;
+      final smoothed = MapGeo.sanitizeLatLng(LatLng(
+        LiveLocationFilter.smoothCoord(prev.latitude, rawFix.latitude, alpha),
+        LiveLocationFilter.smoothCoord(prev.longitude, rawFix.longitude, alpha),
+      ));
+      if (smoothed != null) fix = smoothed;
+    }
+
+    _displayedFixAccuracyM = accuracyM;
     await _applyLocationFix(fix, snapIfFirst: snapIfFirst, snap: snap);
     _maybeShowApproximateLocationToast(accuracyM);
-    _syncLocationToBackend(position.latitude, position.longitude);
+    _syncLocationToBackend(fix.latitude, fix.longitude);
     return true;
   }
 
-  /// Locate FAB: always accept a valid coordinate fix (skip accuracy gate).
+  /// Locate FAB: always accept a valid coordinate fix (skip accuracy / jitter gates).
   Future<void> _forceApplyLocationFromPosition(Position position) async {
     final fix = MapGeo.sanitizeLatLng(LatLng(position.latitude, position.longitude));
     if (fix == null || !mounted) return;
 
+    _ingestGpsCourse(position);
     final accuracyM = _positionAccuracyMeters(position);
     if (accuracyM.isFinite && accuracyM >= 0) {
       _bestFixAccuracyM = _bestFixAccuracyM == null
           ? accuracyM
           : math.min(_bestFixAccuracyM!, accuracyM);
+      _displayedFixAccuracyM = accuracyM;
     }
 
-    setState(() => _currentLocation = fix);
+    setState(() {
+      _currentLocation = fix;
+      _userHeading = _displayHeadingFromSensors();
+    });
     await _persistLastLocation(fix);
-    _syncLocationToBackend(position.latitude, position.longitude);
+    _syncLocationToBackend(fix.latitude, fix.longitude, force: true);
   }
 
   Future<void> _applyLocationFix(
@@ -1589,6 +1714,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
     if (!mounted) return;
     setState(() => _currentLocation = fix);
     await _persistLastLocation(fix);
+    // Camera only on first good fix or explicit locate — never chase GPS noise.
     if (snap) {
       _snapToLocation(fix, 15.5);
     } else if (snapIfFirst && !_didInitialSnap) {
@@ -1635,6 +1761,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
     final settings = _exploreLocationSettings();
     _locationTrackingStartedAt = DateTime.now();
     _bestFixAccuracyM = null;
+    _displayedFixAccuracyM = null;
 
     _positionSubscription?.cancel();
     _positionSubscription =
@@ -1722,7 +1849,20 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
     }
   }
 
-  Future<void> _syncLocationToBackend(double lat, double lng) async {
+  Future<void> _syncLocationToBackend(double lat, double lng, {bool force = false}) async {
+    final next = LatLng(lat, lng);
+    if (!force && _lastSyncedLocation != null) {
+      final moved = LiveLocationFilter.distanceMeters(
+        lat1: _lastSyncedLocation!.latitude,
+        lng1: _lastSyncedLocation!.longitude,
+        lat2: lat,
+        lng2: lng,
+      );
+      if (moved < LiveLocationConfig.exploreMapBackendSyncMinMeters) {
+        return;
+      }
+    }
+    _lastSyncedLocation = next;
     final authService = AuthService();
     await authService.updateLocation(lat, lng);
   }
@@ -1934,7 +2074,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                             future: _fetchShopReviews(marker.shopId),
                             builder: (_, snapshot) {
                               if (snapshot.connectionState == ConnectionState.waiting) {
-                                return const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2));
+                                return const _ShopDetailReviewsSkeleton();
                               }
                               
                               final reviews = snapshot.data?['reviews'] as List? ?? [];
@@ -2004,7 +2144,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                             future: _fetchShopServices(marker.shopId),
                             builder: (_, snapshot) {
                               if (snapshot.connectionState == ConnectionState.waiting) {
-                                return const Center(child: Padding(padding: EdgeInsets.all(8.0), child: CircularProgressIndicator(strokeWidth: 2)));
+                                return const _ShopDetailServicesSkeleton();
                               }
                               final services = snapshot.data ?? [];
                               if (services.isEmpty) {
@@ -2051,7 +2191,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                             future: _fetchShopHours(marker.shopId),
                             builder: (_, snapshot) {
                               if (snapshot.connectionState == ConnectionState.waiting) {
-                                return const Center(child: Padding(padding: EdgeInsets.all(8.0), child: CircularProgressIndicator(strokeWidth: 2)));
+                                return const _ShopDetailHoursSkeleton();
                               }
                               final hours = snapshot.data ?? [];
                               if (hours.isEmpty) {
@@ -2388,6 +2528,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                         Navigator.pop(context);
                         _startNavigationFlow(
                           LatLng(layer.latitude, layer.longitude),
+                          layerId: layer.layerId.isNotEmpty ? layer.layerId : null,
                           destinationName: layer.name,
                         );
                       },
@@ -2701,6 +2842,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
               ),
               children: [
                 TileLayer(
+                  key: const ValueKey('osm-basemap-v2'),
                   urlTemplate: MapTiles.streetUrlTemplate,
                   subdomains: MapTiles.streetSubdomains,
                   userAgentPackageName: 'com.washqueue.app',
@@ -2713,6 +2855,8 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                     cachingProvider: kIsWeb
                         ? const DisabledMapCachingProvider()
                         : BuiltInMapCachingProvider.getOrCreateInstance(
+                            // Separate cache namespace from old CARTO tiles
+                            // that showed "API KEY REQUIRED" watermarks.
                             maxCacheSize: 200 * 1024 * 1024,
                             overrideFreshAge: const Duration(days: 14),
                           ),
@@ -2774,12 +2918,17 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                 // User location on top so carwash pins never hide the blue dot.
                 if (_currentLocation != null && MapGeo.isValidLatLng(_currentLocation))
                   MarkerLayer(
+                    // Map-locked: local "up" = geographic north. Facing cone uses
+                    // heading only — never subtract mapRotation here (that was the
+                    // double-correction bug when combined with rotate:true).
+                    rotate: false,
                     markers: [
                       Marker(
                         point: _currentLocation!,
                         width: _userMarkerSize,
                         height: _userMarkerSize,
                         alignment: _userPinAlignment,
+                        rotate: false,
                         child: _UserLocationMarker(
                           heading: _userHeading.isFinite ? _userHeading : 0.0,
                         ),
@@ -3130,9 +3279,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
 
           // Show My Location Button
           Positioned(
-            bottom: _showRoutePicker
-                ? MediaQuery.sizeOf(context).height * 0.32 + 20
-                : 100,
+            bottom: _showRoutePicker ? 210 : 100,
             right: 24,
             child: FloatingActionButton(
               onPressed: _getCurrentLocation,
@@ -3146,9 +3293,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
           // Compass Reset Button (Only shows when rotated)
           if (_currentRotation != 0)
             Positioned(
-              bottom: _showRoutePicker
-                  ? MediaQuery.sizeOf(context).height * 0.32 + 75
-                  : 155,
+              bottom: _showRoutePicker ? 265 : 155,
               right: 24,
               child: FloatingActionButton(
                 onPressed: () {
@@ -3475,7 +3620,9 @@ class _SearchSuggestionTile extends StatelessWidget {
 
 class _UserLocationMarker extends StatefulWidget {
   final double heading;
-  const _UserLocationMarker({required this.heading});
+  const _UserLocationMarker({
+    required this.heading,
+  });
 
   @override
   State<_UserLocationMarker> createState() => _UserLocationMarkerState();
@@ -3501,6 +3648,14 @@ class _UserLocationMarkerState extends State<_UserLocationMarker> with SingleTic
 
   @override
   Widget build(BuildContext context) {
+    // Map-locked marker (rotate: false): local up = geographic north.
+    // Positive Transform.rotate is clockwise — matches compass heading.
+    final facingRad = facingConeRadians(
+      headingDeg: widget.heading,
+      mapRotationDeg: 0,
+      markerCounterRotated: false,
+    );
+
     return SizedBox(
       width: _ExploreMapScreenState._userMarkerSize,
       height: _ExploreMapScreenState._userMarkerSize,
@@ -3524,12 +3679,13 @@ class _UserLocationMarkerState extends State<_UserLocationMarker> with SingleTic
             ),
           ),
           Transform.rotate(
-            angle: widget.heading * (3.14159 / 180),
+            angle: facingRad,
             child: Transform.translate(
-              offset: const Offset(0, -16),
+              // Tip sits just outside the blue dot (rotation stays map-centered).
+              offset: const Offset(0, -18),
               child: const Icon(
-                Icons.arrow_drop_up,
-                size: 30,
+                Icons.navigation,
+                size: 22,
                 color: Color(0xFF2563EB),
                 shadows: [Shadow(color: Colors.white, blurRadius: 4)],
               ),
@@ -3552,4 +3708,161 @@ class _UserLocationMarkerState extends State<_UserLocationMarker> with SingleTic
     );
   }
 } // _UserLocationMarkerState
+
+/// Soft pulsing bar used as a content placeholder (no spinners).
+class _SheetBone extends StatefulWidget {
+  final double height;
+  final double? width;
+  final BorderRadius? borderRadius;
+
+  const _SheetBone({
+    required this.height,
+    this.width,
+    this.borderRadius,
+  });
+
+  @override
+  State<_SheetBone> createState() => _SheetBoneState();
+}
+
+class _SheetBoneState extends State<_SheetBone>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final Animation<double> _opacity;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1100),
+    )..repeat(reverse: true);
+    _opacity = Tween<double>(begin: 0.45, end: 0.9).animate(
+      CurvedAnimation(parent: _controller, curve: Curves.easeInOut),
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FadeTransition(
+      opacity: _opacity,
+      child: Container(
+        width: widget.width ?? double.infinity,
+        height: widget.height,
+        decoration: BoxDecoration(
+          color: const Color(0xFFE2E8F0),
+          borderRadius: widget.borderRadius ?? BorderRadius.circular(8),
+        ),
+      ),
+    );
+  }
+}
+
+class _ShopDetailReviewsSkeleton extends StatelessWidget {
+  const _ShopDetailReviewsSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const _SheetBone(height: 18, width: 18, borderRadius: BorderRadius.all(Radius.circular(4))),
+            const SizedBox(width: 8),
+            const Expanded(child: _SheetBone(height: 14)),
+            const SizedBox(width: 12),
+            _SheetBone(height: 24, width: 88, borderRadius: BorderRadius.circular(20)),
+          ],
+        ),
+        const SizedBox(height: 16),
+        const _SheetBone(height: 10, width: 140),
+        const SizedBox(height: 12),
+        for (var i = 0; i < 5; i++) ...[
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(
+              children: [
+                const _SheetBone(height: 14, width: 72),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _SheetBone(
+                    height: 8,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                const _SheetBone(height: 12, width: 24),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _ShopDetailServicesSkeleton extends StatelessWidget {
+  const _ShopDetailServicesSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: List.generate(3, (i) {
+        return Container(
+          margin: const EdgeInsets.only(bottom: 8),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF1F5F9),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            children: [
+              _SheetBone(height: 16, width: 16, borderRadius: BorderRadius.circular(8)),
+              const SizedBox(width: 10),
+              const Expanded(child: _SheetBone(height: 14)),
+              const SizedBox(width: 12),
+              const _SheetBone(height: 14, width: 40),
+            ],
+          ),
+        );
+      }),
+    );
+  }
+}
+
+class _ShopDetailHoursSkeleton extends StatelessWidget {
+  const _ShopDetailHoursSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF1F5F9),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        children: List.generate(7, (i) {
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: 5),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                _SheetBone(height: 12, width: i == 0 ? 72 : 40),
+                _SheetBone(height: 12, width: i.isEven ? 90 : 56),
+              ],
+            ),
+          );
+        }),
+      ),
+    );
+  }
+}
 

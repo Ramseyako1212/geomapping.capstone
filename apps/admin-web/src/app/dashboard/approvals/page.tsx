@@ -11,6 +11,11 @@ import type { LucideIcon } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { apiFetch } from "@/lib/api";
 import DashboardSelect from "@/components/DashboardSelect";
+import {
+  getOwnerShopZoneName,
+  isOwnerShopLocationAllowed,
+  OWNER_SHOP_GEOFENCE_ERROR,
+} from "@/lib/shop-geofence";
 
 const HISTORY_STATUS_OPTIONS = [
   { value: "all", label: "All decisions" },
@@ -184,6 +189,16 @@ export default function ApprovalsPage() {
   );
 
   const handleDecision = async (pendingId: string, decision: "approve" | "reject") => {
+    if (decision === "approve") {
+      const target = pendingApprovals.find((item) => item.pending_id === pendingId);
+      if (
+        target &&
+        !isOwnerShopLocationAllowed(Number(target.shop.latitude), Number(target.shop.longitude))
+      ) {
+        setError(OWNER_SHOP_GEOFENCE_ERROR);
+        return;
+      }
+    }
     try {
       setIsMutating(true);
       setError(null);
@@ -192,7 +207,10 @@ export default function ApprovalsPage() {
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({ review_notes: "Verified and authorized via Admin Command" }),
       });
-      if (!response.ok) throw new Error(`Protocol ${decision} failed`);
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({} as { error?: string }));
+        throw new Error(body?.error || `Protocol ${decision} failed`);
+      }
       await fetchApprovals();
       if (activeTab === "history") void fetchHistory();
     } catch (err: unknown) {
@@ -368,7 +386,16 @@ export default function ApprovalsPage() {
                 </div>
               ) : (
                 <div className="divide-y divide-white/5">
-                  {pendingApprovals.map((req) => (
+                  {pendingApprovals.map((req) => {
+                    const insideZone = isOwnerShopLocationAllowed(
+                      Number(req.shop.latitude),
+                      Number(req.shop.longitude)
+                    );
+                    const zoneName = getOwnerShopZoneName(
+                      Number(req.shop.latitude),
+                      Number(req.shop.longitude)
+                    );
+                    return (
                     <div key={req.pending_id} className="p-5 hover:bg-white/5 transition-all group">
                       <div className="flex flex-col xl:flex-row xl:items-start justify-between gap-3">
                         <div className="space-y-4 flex-1">
@@ -383,7 +410,22 @@ export default function ApprovalsPage() {
                               <span className="px-3 py-1 bg-teal-500 text-white rounded-lg text-[9px] font-black tracking-widest uppercase">
                                 {req.owner.full_name}
                               </span>
+                              {insideZone ? (
+                                <span className="px-3 py-1 bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 rounded-lg text-[9px] font-black tracking-widest uppercase">
+                                  Inside{zoneName ? `: ${zoneName}` : " service area"}
+                                </span>
+                              ) : (
+                                <span className="px-3 py-1 bg-red-500/20 border border-red-400/40 text-red-300 rounded-lg text-[9px] font-black tracking-widest uppercase">
+                                  Outside service area
+                                </span>
+                              )}
                             </div>
+                            {!insideZone && (
+                              <p className="mt-3 text-xs text-red-300/90 max-w-2xl leading-relaxed">
+                                Warning: coordinates are outside Bacolod City / Negros Occidental 3rd District.
+                                Approval is blocked until the owner updates the location.
+                              </p>
+                            )}
                           </div>
 
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
@@ -439,13 +481,15 @@ export default function ApprovalsPage() {
 
                         <div className="flex flex-row xl:flex-col gap-3 justify-end mt-4 xl:mt-0 border-t xl:border-t-0 border-white/5 pt-6 xl:pt-0">
                           <button
-                            disabled={isMutating}
+                            disabled={isMutating || !insideZone}
                             onClick={() => handleDecision(req.pending_id, "approve")}
-                            className="flex-1 xl:flex-none w-auto xl:w-20 h-16 xl:h-20 rounded-2xl xl:rounded-[32px] bg-white text-[#065F46] flex items-center justify-center hover:scale-105 xl:hover:scale-110 active:scale-95 transition-all shadow-xl shadow-teal-500/20 disabled:opacity-50"
-                            title="Authorize Node"
+                            className="flex-1 xl:flex-none w-auto xl:w-20 h-16 xl:h-20 rounded-2xl xl:rounded-[32px] bg-white text-[#065F46] flex items-center justify-center hover:scale-105 xl:hover:scale-110 active:scale-95 transition-all shadow-xl shadow-teal-500/20 disabled:opacity-40 disabled:hover:scale-100 disabled:cursor-not-allowed"
+                            title={insideZone ? "Authorize Node" : "Blocked — outside service area"}
                           >
                             {isMutating ? <Loader2 className="w-8 h-8 animate-spin" /> : <CheckCircle2 size={32} />}
-                            <span className="xl:hidden ml-2 font-bold uppercase tracking-wider">Approve</span>
+                            <span className="xl:hidden ml-2 font-bold uppercase tracking-wider">
+                              {insideZone ? "Approve" : "Blocked"}
+                            </span>
                           </button>
                           <button
                             disabled={isMutating}
@@ -464,7 +508,8 @@ export default function ApprovalsPage() {
                         </div>
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

@@ -91,7 +91,6 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
   Timer? _routeRetryTimer;
   bool _appInForeground = true;
   bool _mapReady = false;
-  bool _useFallbackTiles = false;
 
   bool _isLocationLive(DateTime? updatedAt) {
     if (updatedAt == null) return false;
@@ -668,13 +667,9 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
                         ),
                         children: [
                           TileLayer(
-                            key: ValueKey(_useFallbackTiles ? 'osm-fallback' : 'carto'),
-                            urlTemplate: _useFallbackTiles
-                                ? MapTiles.osmFallbackUrlTemplate
-                                : MapTiles.streetUrlTemplate,
-                            subdomains: _useFallbackTiles
-                                ? const <String>[]
-                                : MapTiles.streetSubdomains,
+                            key: const ValueKey('osm'),
+                            urlTemplate: MapTiles.streetUrlTemplate,
+                            subdomains: MapTiles.streetSubdomains,
                             userAgentPackageName: 'com.washqueue.app',
                             tileDisplay: const TileDisplay.instantaneous(),
                             keepBuffer: 2,
@@ -687,13 +682,6 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
                                       maxCacheSize: 80 * 1024 * 1024,
                                     ),
                             ),
-                            errorTileCallback: (tile, error, stack) {
-                              if (!mounted || _useFallbackTiles) return;
-                              WidgetsBinding.instance.addPostFrameCallback((_) {
-                                if (!mounted || _useFallbackTiles) return;
-                                setState(() => _useFallbackTiles = true);
-                              });
-                            },
                           ),
                         if (_routePolylines.isNotEmpty)
                           PolylineLayer(

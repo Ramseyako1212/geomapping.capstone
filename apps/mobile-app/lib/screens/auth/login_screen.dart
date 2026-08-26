@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../services/auth_service.dart';
+import '../../utils/auth_navigation.dart';
 import '../../utils/validators.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -47,9 +48,9 @@ class _LoginScreenState extends State<LoginScreen> {
     if (result['status'] == 'success') {
       final role = result['user']?['role']?.toString().toLowerCase();
       if (role == 'owner') {
-        Navigator.pushReplacementNamed(context, '/owner-dashboard');
+        navigateAfterAuth(context, '/owner-dashboard');
       } else {
-        Navigator.pushReplacementNamed(context, '/user-dashboard');
+        navigateAfterAuth(context, '/user-dashboard');
       }
     } else {
       setState(() => _errorMessage = result['message'] ?? 'Login failed');
@@ -114,7 +115,7 @@ class _LoginScreenState extends State<LoginScreen> {
         final savedRole = result['user']?['role']?.toString().toLowerCase();
 
         if (isNewUser) {
-          Navigator.pushReplacementNamed(
+          navigateAfterAuth(
             context,
             '/profile-setup',
             arguments: {
@@ -125,9 +126,9 @@ class _LoginScreenState extends State<LoginScreen> {
           );
         } else {
           if (savedRole == 'owner') {
-            Navigator.pushReplacementNamed(context, '/owner-dashboard');
+            navigateAfterAuth(context, '/owner-dashboard');
           } else {
-            Navigator.pushReplacementNamed(context, '/user-dashboard');
+            navigateAfterAuth(context, '/user-dashboard');
           }
         }
       } else {

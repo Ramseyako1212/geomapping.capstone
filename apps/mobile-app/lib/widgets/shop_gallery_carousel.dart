@@ -310,22 +310,37 @@ class _ShopGalleryCarouselState extends State<ShopGalleryCarousel> {
         children: [
           ClipRRect(
             borderRadius: BorderRadius.circular(16),
-            child: const SizedBox(
+            child: SizedBox(
               height: 200,
               width: double.infinity,
               child: ColoredBox(
-                color: Color(0xFFF1F5F9),
+                color: const Color(0xFFF1F5F9),
                 child: Center(
-                  child: CircularProgressIndicator(color: Color(0xFF0D9488)),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 56,
+                        height: 56,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFE2E8F0),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Container(
+                        width: 120,
+                        height: 10,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFE2E8F0),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
-          const SizedBox(height: 8),
-          const Text(
-            'Loading photos…',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
           ),
         ],
       );

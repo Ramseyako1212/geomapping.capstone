@@ -14,6 +14,7 @@ import {
 } from '@/lib/upload-limits';
 import {
   isOwnerShopLocationAllowed,
+  getOwnerShopZoneName,
   OWNER_SHOP_GEOFENCE_ERROR,
 } from '@/lib/shop-geofence';
 
@@ -59,6 +60,12 @@ export default function ShopSetupPage() {
 
   const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
 
+  const latNum = details.latitude.trim() === '' ? NaN : Number(details.latitude);
+  const lngNum = details.longitude.trim() === '' ? NaN : Number(details.longitude);
+  const coordsReady = Number.isFinite(latNum) && Number.isFinite(lngNum);
+  const locationAllowed = coordsReady ? isOwnerShopLocationAllowed(latNum, lngNum) : null;
+  const locationZone = coordsReady ? getOwnerShopZoneName(latNum, lngNum) : null;
+
   const validateStep = (currentStep: number) => {
     const newErrors: Partial<Record<keyof ShopDetails, string>> = {};
 
@@ -97,6 +104,10 @@ export default function ShopSetupPage() {
   };
 
   const handleNext = () => {
+    if (step === 1 && locationAllowed === false) {
+      toast.error(OWNER_SHOP_GEOFENCE_ERROR);
+      return;
+    }
     if (validateStep(step)) {
       setStep(step + 1);
     }
@@ -439,6 +450,26 @@ export default function ShopSetupPage() {
                   )}
                 </div>
               </div>
+              {locationAllowed === null ? (
+                <div className="rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-xs text-gray-600">
+                  Enter shop coordinates to check the allowed service area.
+                </div>
+              ) : locationAllowed ? (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800 flex items-start gap-2">
+                  <CheckCircle size={16} className="shrink-0 mt-0.5" />
+                  <span>
+                    Location OK{locationZone ? ` — inside ${locationZone}` : ' — inside the allowed service area'}.
+                  </span>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-semibold text-red-800 flex items-start gap-2">
+                  <AlertCircle size={16} className="shrink-0 mt-0.5" />
+                  <span>
+                    Warning: this location is outside Bacolod City and Negros Occidental 3rd District
+                    (Silay, Talisay, Victorias, E.B. Magalona, Murcia). Shop registration is not allowed here.
+                  </span>
+                </div>
+              )}
               <p className="text-xs text-gray-500 leading-relaxed">
                 Shops may only register inside Bacolod City or Negros Occidental 3rd District
                 (Silay, Talisay, Victorias, E.B. Magalona, Murcia). Customers are not restricted.
@@ -556,10 +587,11 @@ export default function ShopSetupPage() {
           {step < 3 ? (
             <button
               onClick={handleNext}
-              className="w-full bg-teal-500 text-white py-4 rounded-2xl font-bold flex items-center justify-center gap-2 active:scale-95 transition-transform"
+              disabled={step === 1 && locationAllowed === false}
+              className="w-full bg-teal-500 text-white py-4 rounded-2xl font-bold flex items-center justify-center gap-2 active:scale-95 transition-transform disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              Continue
-              <ArrowRight size={20} />
+              {step === 1 && locationAllowed === false ? 'Location Outside Service Area' : 'Continue'}
+              {!(step === 1 && locationAllowed === false) && <ArrowRight size={20} />}
             </button>
           ) : (
             <button
