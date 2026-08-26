@@ -20,21 +20,21 @@ class BackendConfig {
         'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxqdWlpb2RoZHN0aW90dGh3eHRuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYyMjg3NzEsImV4cCI6MjA5MTgwNDc3MX0.PD6M-sDwfbRum_RtzBgUsPoEc5WLFMLWYstSDncdR7w',
   );
 
-  /// Optional override when [useNgrok] is false (LAN / custom host).
+  /// Production / explicit API host. Override with --dart-define=API_BASE_URL=...
   static const String _envApiBaseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: '',
+    defaultValue: 'https://geomapping-capstone.onrender.com/api',
   );
 
-  /// Match `npm run dev:ngrok` in the repo root package.json.
+  /// Match `npm run dev:ngrok` in the repo root package.json (local tunnel only).
   static const String ngrokUrl = String.fromEnvironment(
     'NGROK_URL',
     defaultValue: 'https://matcher-overbook-untwist.ngrok-free.dev',
   );
 
-  /// `true` = always use [ngrokUrl]/api on mobile + web (any network).
-  /// `false` = LAN IP / mDNS / manual IP in Network Configuration.
-  static const bool useNgrok = true;
+  /// `true` = use [ngrokUrl]/api when no valid [API_BASE_URL] is set.
+  /// Production default is Render via [_envApiBaseUrl]; keep false for live deploys.
+  static const bool useNgrok = false;
 
   static String get ngrokApiBaseUrl => '$ngrokUrl/api';
 
@@ -74,15 +74,13 @@ class BackendConfig {
   static String _currentIp = '';
 
   static String get apiBaseUrl {
-    // Ngrok wins for both native app and Flutter web/PWA.
-    if (useNgrok) {
-      return ngrokApiBaseUrl;
+    // Explicit / production API URL wins (Render by default).
+    if (_envApiBaseUrl.isNotEmpty && !_isPlaceholderApiBase(_envApiBaseUrl)) {
+      return _envApiBaseUrl;
     }
 
-    if (_envApiBaseUrl.isNotEmpty &&
-        !_isPlaceholderApiBase(_envApiBaseUrl) &&
-        !_isLocalOrLanApiBase(_envApiBaseUrl)) {
-      return _envApiBaseUrl;
+    if (useNgrok) {
+      return ngrokApiBaseUrl;
     }
 
     if (kIsWeb) {
@@ -123,8 +121,14 @@ class BackendConfig {
 
   static bool isDevelopment = true;
 
+  static bool get _skipLanDiscovery {
+    if (kIsWeb || useNgrok) return true;
+    final base = apiBaseUrl.toLowerCase();
+    return base.startsWith('https://') || base.contains('onrender.com');
+  }
+
   static Future<void> loadConfig() async {
-    if (kIsWeb || useNgrok) return;
+    if (_skipLanDiscovery) return;
     final prefs = await SharedPreferences.getInstance();
     final savedIp = prefs.getString('custom_backend_ip');
     if (savedIp != null && savedIp.isNotEmpty) {
@@ -138,7 +142,7 @@ class BackendConfig {
   }
 
   static Future<void> setCustomIp(String ip) async {
-    if (kIsWeb || useNgrok) return;
+    if (_skipLanDiscovery) return;
     _currentIp = ip;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('custom_backend_ip', ip);
@@ -146,7 +150,7 @@ class BackendConfig {
   }
 
   static Future<void> discoverBackend() async {
-    if (kIsWeb || useNgrok) {
+    if (_skipLanDiscovery) {
       print('🌐 [Config] Using apiBaseUrl=$apiBaseUrl (mDNS skipped)');
       return;
     }
