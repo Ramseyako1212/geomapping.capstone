@@ -245,6 +245,9 @@ class _LoginScreenState extends State<LoginScreen> {
                   TextFormField(
                     controller: _passwordController,
                     obscureText: _obscurePassword,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    textCapitalization: TextCapitalization.none,
                     validator: AppValidators.validateRequired,
                     decoration: InputDecoration(
                       hintText: 'Enter your password',

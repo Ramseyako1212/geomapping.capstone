@@ -9,6 +9,7 @@ import '../../services/owner_registration_service.dart';
 import '../../utils/web_image_picker.dart';
 import '../../utils/validators.dart';
 import '../../utils/phone_util.dart';
+import '../../utils/shop_geofence.dart';
 import '../../utils/web_typography.dart';
 import '../../widgets/philippine_phone_field.dart';
 import '../../widgets/web_cta_button.dart';
@@ -93,9 +94,11 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
       return;
     }
 
+    // Preserve exact casing from the saved draft (do not force lower/upper).
     _shopNameController.text = (latest['shop_name'] ?? '').toString();
     _shopAddressController.text = (latest['shop_address'] ?? '').toString();
-    _contactNumberController.text = (latest['contact_number'] ?? '').toString();
+    // Field already shows +63 prefix — only load national 9XXXXXXXXX digits.
+    _contactNumberController.text = nationalFromStored(latest['contact_number']?.toString());
     _latitudeController.text = (latest['latitude'] ?? '').toString();
     _longitudeController.text = (latest['longitude'] ?? '').toString();
     _idType = latest['personal_id_type']?.toString();
@@ -253,13 +256,25 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
         desiredAccuracy: LocationAccuracy.best,
       );
       if (!mounted) return;
+      final allowed = isOwnerShopLocationAllowed(position.latitude, position.longitude);
+      final zone = getOwnerShopZoneName(position.latitude, position.longitude);
       setState(() {
         _latitudeController.text = position.latitude.toStringAsFixed(6);
         _longitudeController.text = position.longitude.toStringAsFixed(6);
+        _errorMessage = allowed
+            ? null
+            : kOwnerShopGeofenceError;
       });
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Current location captured successfully!')),
+          SnackBar(
+            content: Text(
+              allowed
+                  ? 'Location captured${zone != null ? ' ($zone)' : ''} — inside service area.'
+                  : kOwnerShopGeofenceError,
+            ),
+            backgroundColor: allowed ? null : const Color(0xFFB91C1C),
+          ),
         );
       }
     } catch (e) {
@@ -307,6 +322,14 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
       setState(() {
         _isSubmitting = false;
         _errorMessage = 'Latitude and longitude must be valid numbers.';
+      });
+      return;
+    }
+
+    if (!isOwnerShopLocationAllowed(lat, lng)) {
+      setState(() {
+        _isSubmitting = false;
+        _errorMessage = kOwnerShopGeofenceError;
       });
       return;
     }
@@ -618,12 +641,14 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
                 const SizedBox(height: 12),
                 TextFormField(
                   controller: _shopNameController,
+                  textCapitalization: TextCapitalization.none,
                   decoration: _inputDecoration('Shop name', LucideIcons.store, flagged: _isFlagged('shop_name')),
                   validator: (v) => (v == null || v.trim().length < 3) ? 'Shop name must be at least 3 characters' : null,
                 ),
                 const SizedBox(height: 12),
                 TextFormField(
                   controller: _shopAddressController,
+                  textCapitalization: TextCapitalization.none,
                   decoration: _inputDecoration('Shop address', LucideIcons.mapPin, flagged: _isFlagged('shop_address')),
                   validator: (v) => (v == null || v.trim().isEmpty) ? 'Shop address is required' : null,
                 ),
@@ -641,7 +666,16 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
                         controller: _latitudeController,
                         keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
                         decoration: _inputDecoration('Latitude', LucideIcons.navigation, flagged: _isFlagged('latitude_longitude')),
-                        validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
+                        validator: (v) {
+                          if (v == null || v.trim().isEmpty) return 'Required';
+                          final lat = double.tryParse(v.trim());
+                          final lng = double.tryParse(_longitudeController.text.trim());
+                          if (lat == null) return 'Invalid';
+                          if (lng != null && !isOwnerShopLocationAllowed(lat, lng)) {
+                            return 'Outside zone';
+                          }
+                          return null;
+                        },
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -650,10 +684,25 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
                         controller: _longitudeController,
                         keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
                         decoration: _inputDecoration('Longitude', LucideIcons.navigation2, flagged: _isFlagged('latitude_longitude')),
-                        validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
+                        validator: (v) {
+                          if (v == null || v.trim().isEmpty) return 'Required';
+                          final lng = double.tryParse(v.trim());
+                          final lat = double.tryParse(_latitudeController.text.trim());
+                          if (lng == null) return 'Invalid';
+                          if (lat != null && !isOwnerShopLocationAllowed(lat, lng)) {
+                            return 'Outside zone';
+                          }
+                          return null;
+                        },
                       ),
                     ),
                   ],
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Shops can only register inside Bacolod City or Negros Occidental 3rd District (Silay, Talisay, Victorias, E.B. Magalona, Murcia).',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Color(0xFF64748B), fontSize: 12, height: 1.35),
                 ),
                 const SizedBox(height: 12),
                 Align(

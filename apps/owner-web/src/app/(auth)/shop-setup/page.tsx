@@ -12,6 +12,10 @@ import {
   photoSizeErrorMessage,
   MAX_PHOTO_UPLOAD_LABEL,
 } from '@/lib/upload-limits';
+import {
+  isOwnerShopLocationAllowed,
+  OWNER_SHOP_GEOFENCE_ERROR,
+} from '@/lib/shop-geofence';
 
 interface ShopDetails {
   name: string;
@@ -69,6 +73,14 @@ export default function ShopSetupPage() {
       else if (Number(details.latitude) < -90 || Number(details.latitude) > 90) newErrors.latitude = 'Latitude must be between -90 and 90';
       if (!details.longitude.trim()) newErrors.longitude = 'Longitude is required';
       else if (Number(details.longitude) < -180 || Number(details.longitude) > 180) newErrors.longitude = 'Longitude must be between -180 and 180';
+      if (
+        !newErrors.latitude &&
+        !newErrors.longitude &&
+        !isOwnerShopLocationAllowed(Number(details.latitude), Number(details.longitude))
+      ) {
+        newErrors.latitude = 'Outside allowed service area';
+        newErrors.longitude = OWNER_SHOP_GEOFENCE_ERROR;
+      }
     } else if (currentStep === 2) {
       if (!details.phone.trim()) newErrors.phone = 'Phone number is required';
       else if (!/^\+639\d{9}$/.test(details.phone)) newErrors.phone = 'Enter a 10-digit mobile number (9XXXXXXXXX)';
@@ -395,7 +407,7 @@ export default function ShopSetupPage() {
                     step="any"
                     value={details.latitude}
                     onChange={(e) => setDetails({ ...details, latitude: e.target.value })}
-                    placeholder="10.3157"
+                    placeholder="10.6765"
                     className={`w-full px-4 py-3 border-2 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 ${errors.latitude ? 'border-red-300' : 'border-gray-200'
                       }`}
                   />
@@ -415,18 +427,22 @@ export default function ShopSetupPage() {
                     step="any"
                     value={details.longitude}
                     onChange={(e) => setDetails({ ...details, longitude: e.target.value })}
-                    placeholder="123.8854"
+                    placeholder="122.9509"
                     className={`w-full px-4 py-3 border-2 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500 ${errors.longitude ? 'border-red-300' : 'border-gray-200'
                       }`}
                   />
                   {errors.longitude && (
-                    <div className="flex items-center gap-1.5 mt-2 text-red-600">
-                      <AlertCircle size={14} />
+                    <div className="flex items-start gap-1.5 mt-2 text-red-600">
+                      <AlertCircle size={14} className="mt-0.5 shrink-0" />
                       <span className="text-xs">{errors.longitude}</span>
                     </div>
                   )}
                 </div>
               </div>
+              <p className="text-xs text-gray-500 leading-relaxed">
+                Shops may only register inside Bacolod City or Negros Occidental 3rd District
+                (Silay, Talisay, Victorias, E.B. Magalona, Murcia). Customers are not restricted.
+              </p>
             </div>
           )}
 

@@ -17,6 +17,10 @@ import {
   getShopBaySettings,
 } from '../utils/bay-scheduling';
 import { computeShopIsOpen, getShopLocalDayAndTime, parseShopLocalDateTime } from '../utils/shop-hours';
+import {
+  isOwnerShopLocationAllowed,
+  OWNER_SHOP_GEOFENCE_ERROR,
+} from '../utils/shop-geofence';
 
 const router = Router();
 
@@ -151,6 +155,15 @@ router.put(
       if (shop_address !== undefined) updates.shop_address = shop_address.trim();
       if (latitude !== undefined) updates.latitude = Number(latitude);
       if (longitude !== undefined) updates.longitude = Number(longitude);
+      if (
+        (latitude !== undefined || longitude !== undefined) &&
+        !isOwnerShopLocationAllowed(
+          Number(updates.latitude ?? ctx.shop.latitude),
+          Number(updates.longitude ?? ctx.shop.longitude),
+        )
+      ) {
+        return res.status(400).json({ error: OWNER_SHOP_GEOFENCE_ERROR });
+      }
       if (contact_number !== undefined) {
         const normalized = normalizePhilippinePhone(String(contact_number));
         if (!normalized) {

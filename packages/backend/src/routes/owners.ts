@@ -16,6 +16,10 @@ import {
   parseBase64Image,
   uploadToDocumentsBucket,
 } from '../utils/image-storage';
+import {
+  isOwnerShopLocationAllowed,
+  OWNER_SHOP_GEOFENCE_ERROR,
+} from '../utils/shop-geofence';
 
 const router = Router();
 const documentUploadParser = express.json({ limit: '28mb' });
@@ -229,6 +233,10 @@ router.post('/shop-registration', validateRequest(ShopRegistrationSchema), async
       return res.status(400).json({ error: 'Invalid latitude or longitude' });
     }
 
+    if (!isOwnerShopLocationAllowed(Number(latitude), Number(longitude))) {
+      return res.status(400).json({ error: OWNER_SHOP_GEOFENCE_ERROR });
+    }
+
     const { data: ownerProfile, error: ownerProfileError } = await supabase
       .from('owner_profile')
       .select('owner_id')
@@ -410,6 +418,10 @@ router.put('/shop-location', validateRequest(UpdateShopLocationSchema), async (r
 
     if (!isValidCoordinate(latitude, -90, 90) || !isValidCoordinate(longitude, -180, 180)) {
       return res.status(400).json({ error: 'Invalid latitude or longitude' });
+    }
+
+    if (!isOwnerShopLocationAllowed(Number(latitude), Number(longitude))) {
+      return res.status(400).json({ error: OWNER_SHOP_GEOFENCE_ERROR });
     }
 
     const { data: ownerProfile, error: ownerProfileError } = await supabase

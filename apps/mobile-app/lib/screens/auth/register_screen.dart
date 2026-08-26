@@ -235,6 +235,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   TextFormField(
                     controller: _passwordController,
                     obscureText: _obscurePassword,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    textCapitalization: TextCapitalization.none,
                     validator: AppValidators.validatePassword,
                     decoration: InputDecoration(
                       hintText: 'Min. 8 characters',
@@ -286,6 +289,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   TextFormField(
                     controller: _confirmPasswordController,
                     obscureText: _obscureConfirmPassword,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    textCapitalization: TextCapitalization.none,
                     validator: (val) {
                       if (val == null || val.isEmpty) return 'Please confirm your password';
                       if (val != _passwordController.text) return 'Passwords do not match';

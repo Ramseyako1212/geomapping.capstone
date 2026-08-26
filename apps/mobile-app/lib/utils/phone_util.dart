@@ -28,19 +28,27 @@ String? normalizePhilippinePhone(String? input) {
   return null;
 }
 
-/// Strip stored E.164 to 10-digit national for +63 input fields.
+/// Strip stored E.164 / local variants to 10-digit national for +63 input fields.
+/// Never returns a value that still starts with 63 / +63 — the UI already shows +63.
 String nationalFromStored(String? stored) {
   if (stored == null || stored.trim().isEmpty) return '';
-  final trimmed = stored.trim();
-  if (phoneE164RegExp.hasMatch(trimmed)) {
-    return trimmed.substring(3);
+
+  final normalized = normalizePhilippinePhone(stored);
+  if (normalized != null && normalized.startsWith('+63')) {
+    return normalized.substring(3);
   }
-  if (trimmed.startsWith('+63')) {
-    final digits = trimmed.substring(3).replaceAll(RegExp(r'[^0-9]'), '');
-    return digits.length > 10 ? digits.substring(0, 10) : digits;
+
+  var digits = stored.trim().replaceAll(RegExp(r'[^0-9]'), '');
+  if (digits.startsWith('63') && digits.length >= 12) {
+    digits = digits.substring(2);
   }
-  final digits = trimmed.replaceAll(RegExp(r'[^0-9]'), '');
-  return digits.length > 10 ? digits.substring(0, 10) : digits;
+  if (digits.startsWith('0') && digits.length > 1) {
+    digits = digits.substring(1);
+  }
+  if (digits.length > 10) {
+    digits = digits.substring(0, 10);
+  }
+  return digits;
 }
 
 bool isValidPhilippinePhone(String? input) {

@@ -26,13 +26,22 @@ export function normalizePhilippinePhone(
   return null;
 }
 
-/** Strip stored E.164 to 10-digit national for display in +63 fields */
+/** Strip stored E.164 / local variants to 10-digit national for +63 input fields */
 export function nationalFromStored(stored: string | null | undefined): string {
   if (!stored) return '';
-  const trimmed = String(stored).trim();
-  if (phoneRegex.test(trimmed)) return trimmed.slice(3);
-  if (trimmed.startsWith('+63')) return trimmed.slice(3).replace(/\D/g, '').slice(0, 10);
-  return trimmed.replace(/\D/g, '').slice(0, 10);
+  const normalized = normalizePhilippinePhone(stored);
+  if (normalized && normalized.startsWith('+63')) {
+    return normalized.slice(3);
+  }
+
+  let digits = String(stored).trim().replace(/\D/g, '');
+  if (digits.startsWith('63') && digits.length >= 12) {
+    digits = digits.slice(2);
+  }
+  if (digits.startsWith('0') && digits.length > 1) {
+    digits = digits.slice(1);
+  }
+  return digits.slice(0, 10);
 }
 
 export function isValidPhilippinePhone(input: string | null | undefined): boolean {
