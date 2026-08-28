@@ -28,6 +28,36 @@ class RateLimiter {
   }
 
   /**
+   * Check if request would exceed rate limit (does not increment).
+   */
+  wouldBeRateLimited(
+    key: string,
+    maxRequests: number,
+    windowMs: number
+  ): boolean {
+    const now = Date.now();
+    const record = this.store[key];
+    if (!record) return false;
+    if (now > record.resetTime) return false;
+    return record.count >= maxRequests;
+  }
+
+  /**
+   * Record a failed attempt against the rate limit window.
+   */
+  recordAttempt(key: string, windowMs: number): void {
+    const now = Date.now();
+    if (!this.store[key] || now > this.store[key].resetTime) {
+      this.store[key] = {
+        count: 1,
+        resetTime: now + windowMs,
+      };
+      return;
+    }
+    this.store[key].count++;
+  }
+
+  /**
    * Check if request exceeds rate limit
    */
   isRateLimited(
@@ -199,29 +229,49 @@ export function rateLimitApi(req: Request, res: Response, next: NextFunction) {
 
 /**
  * Middleware: Rate limit registration attempts
- * 3 attempts per hour per IP
+ * Counts failed attempts only (successful sign-up does not consume quota).
  */
 export function rateLimitRegister(req: Request, res: Response, next: NextFunction) {
   const ip = getClientIp(req);
-  const maxAttempts = 3;
+  const email = String(req.body?.email || '').toLowerCase().trim();
   const windowMs = 60 * 60 * 1000; // 1 hour
+  const ipMax = Number(process.env.REGISTER_RATE_LIMIT_IP_MAX || 20);
+  const emailMax = Number(process.env.REGISTER_RATE_LIMIT_EMAIL_MAX || 8);
 
-  if (registerLimiter.isRateLimited(ip, maxAttempts, windowMs)) {
-    const resetTime = registerLimiter.getResetTime(ip);
-    const retryAfter = resetTime ? Math.ceil((resetTime - Date.now()) / 1000) : 3600;
-
-    return res.status(429).json({
-      error: `Too many registration attempts. Please try again in ${retryAfter} seconds.`,
-      retryAfter,
-    });
+  const keys: Array<{ key: string; max: number; windowMs: number }> = [
+    { key: `register:ip:${ip}`, max: ipMax, windowMs },
+  ];
+  if (email) {
+    keys.push({ key: `register:email:${email}`, max: emailMax, windowMs });
   }
 
-  res.set({
-    'X-RateLimit-Limit': String(maxAttempts),
-    'X-RateLimit-Remaining': String(registerLimiter.getRemaining(ip, maxAttempts)),
-  });
+  for (const entry of keys) {
+    if (registerLimiter.wouldBeRateLimited(entry.key, entry.max, entry.windowMs)) {
+      const resetTime = registerLimiter.getResetTime(entry.key);
+      const retryAfter = resetTime ? Math.ceil((resetTime - Date.now()) / 1000) : 3600;
+      const retryMinutes = Math.max(1, Math.ceil(retryAfter / 60));
 
+      return res.status(429).json({
+        error: `Too many registration attempts. Please try again in about ${retryMinutes} minute(s).`,
+        message: `Too many registration attempts. Please try again in about ${retryMinutes} minute(s).`,
+        retryAfter,
+      });
+    }
+  }
+
+  res.locals.registerRateLimitKeys = keys;
   next();
+}
+
+/** Call when a registration attempt fails validation or persistence. */
+export function recordRegisterRateLimitFailure(res: Response): void {
+  const keys = res.locals.registerRateLimitKeys as
+    | Array<{ key: string; windowMs: number }>
+    | undefined;
+  if (!keys) return;
+  for (const { key, windowMs } of keys) {
+    registerLimiter.recordAttempt(key, windowMs);
+  }
 }
 
 /**

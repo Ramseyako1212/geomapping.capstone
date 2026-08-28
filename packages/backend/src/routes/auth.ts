@@ -19,6 +19,7 @@ import { authMiddleware } from '../middleware/auth';
 import {
   rateLimitLogin,
   rateLimitRegister,
+  recordRegisterRateLimitFailure,
   rateLimitPasswordReset,
   rateLimitEmailCheck,
   rateLimitGoogleLogin,
@@ -49,6 +50,23 @@ const GOOGLE_WEB_CLIENT_ID =
   process.env.GOOGLE_WEB_CLIENT_ID?.trim() ||
   '795576483722-kune07tc23bnps6p61d6rivcq1a8fime.apps.googleusercontent.com';
 const oauthClient = new OAuth2Client(GOOGLE_CLIENT_ID);
+
+/** Maps Supabase user insert failures to client-friendly API errors. */
+function respondUserInsertError(res: Response, insertError: { code?: string; message?: string }) {
+  recordRegisterRateLimitFailure(res);
+  if (insertError.code === '23505') {
+    return res.status(409).json({ message: 'Email already registered' });
+  }
+  const detail = String(insertError.message || '');
+  if (detail.includes('auth_check')) {
+    return res.status(503).json({
+      message:
+        'Email sign-up is not enabled on the database yet. Please use Google Sign-In or ask an admin to run the auth_check migration.',
+      error: 'auth_check',
+    });
+  }
+  return null;
+}
 
 /**
  * GET /api/auth/check-email
@@ -414,17 +432,20 @@ router.post('/email-register', rateLimitRegister, validateRequest(RegisterEmailS
 
     // Validate email format
     if (!validateEmail(emailLower)) {
+      recordRegisterRateLimitFailure(res);
       return res.status(400).json({ error: 'Invalid email format' });
     }
 
     // Validate password strength
     const passwordValidation = validatePassword(password);
     if (!passwordValidation.valid) {
+      recordRegisterRateLimitFailure(res);
       return res.status(400).json({ error: passwordValidation.error });
     }
 
     // Validate full name
     if (full_name.trim().length < 2) {
+      recordRegisterRateLimitFailure(res);
       return res.status(400).json({ error: 'Full name must be at least 2 characters' });
     }
 
@@ -440,6 +461,7 @@ router.post('/email-register', rateLimitRegister, validateRequest(RegisterEmailS
     }
 
     if (existingUser) {
+      recordRegisterRateLimitFailure(res);
       return res.status(409).json({ error: 'Email already registered. Please log in.' });
     }
 
@@ -463,7 +485,10 @@ router.post('/email-register', rateLimitRegister, validateRequest(RegisterEmailS
 
     if (insertError) {
       console.error('User creation error:', insertError);
+      const mapped = respondUserInsertError(res, insertError);
+      if (mapped) return mapped;
       if (insertError.code === '23505') { // Unique constraint violation
+        recordRegisterRateLimitFailure(res);
         return res.status(409).json({ error: 'Email already registered' });
       }
       throw insertError;
@@ -515,6 +540,7 @@ router.post('/email-register', rateLimitRegister, validateRequest(RegisterEmailS
     });
   } catch (error: any) {
     console.error('Email register error:', error);
+    recordRegisterRateLimitFailure(res);
     res.status(400).json({ error: error.message || 'Registration failed' });
   }
 });
@@ -681,22 +707,26 @@ router.post('/register', rateLimitRegister, async (req: Request, res: Response) 
     const { email, password, role } = req.body;
 
     if (!email || !password) {
+      recordRegisterRateLimitFailure(res);
       return res.status(400).json({ message: 'Email and password required' });
     }
 
     const selectedRole = role || 'customer';
     if (!['customer', 'owner'].includes(selectedRole)) {
+      recordRegisterRateLimitFailure(res);
       return res.status(400).json({ message: 'Invalid role. Must be customer or owner.' });
     }
 
     const emailLower = String(email).toLowerCase().trim();
 
     if (!validateEmail(emailLower)) {
+      recordRegisterRateLimitFailure(res);
       return res.status(400).json({ message: 'Invalid email format' });
     }
 
     const passwordValidation = validatePassword(password);
     if (!passwordValidation.valid) {
+      recordRegisterRateLimitFailure(res);
       return res.status(400).json({ message: passwordValidation.error || 'Invalid password' });
     }
 
@@ -711,6 +741,7 @@ router.post('/register', rateLimitRegister, async (req: Request, res: Response) 
     }
 
     if (existingUser) {
+      recordRegisterRateLimitFailure(res);
       return res.status(409).json({ message: 'Email already registered' });
     }
 
@@ -731,7 +762,10 @@ router.post('/register', rateLimitRegister, async (req: Request, res: Response) 
       .single();
 
     if (insertError) {
+      const mapped = respondUserInsertError(res, insertError);
+      if (mapped) return mapped;
       if (insertError.code === '23505') {
+        recordRegisterRateLimitFailure(res);
         return res.status(409).json({ message: 'Email already registered' });
       }
       throw insertError;
@@ -808,6 +842,7 @@ router.post('/register', rateLimitRegister, async (req: Request, res: Response) 
     });
   } catch (error: any) {
     console.error('Mobile register error:', error);
+    recordRegisterRateLimitFailure(res);
     res.status(400).json({ message: error.message || 'Registration failed' });
   }
 });

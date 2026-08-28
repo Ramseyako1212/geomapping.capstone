@@ -284,6 +284,28 @@ class AuthService {
     }
   }
 
+  /// Reads API error text from either `message` or `error` fields.
+  String _apiErrorMessage(dynamic body) {
+    if (body is Map) {
+      final map = Map<String, dynamic>.from(body);
+      return map['message']?.toString() ??
+          map['error']?.toString() ??
+          'Request failed';
+    }
+    return 'Request failed';
+  }
+
+  String _registrationErrorMessage(int statusCode, dynamic body) {
+    if (statusCode == 429 && body is Map) {
+      final retryAfter = int.tryParse(body['retryAfter']?.toString() ?? '');
+      if (retryAfter != null && retryAfter > 0) {
+        final mins = (retryAfter / 60).ceil();
+        return 'Too many sign-up attempts. Please wait about $mins minute(s), then try again.';
+      }
+    }
+    return _apiErrorMessage(body);
+  }
+
   /// Register with email and password
   Future<Map<String, dynamic>> registerWithPassword({
     required String email,
@@ -315,9 +337,14 @@ class AuthService {
         };
       } else {
         final error = jsonDecode(response.body);
+        var message = _registrationErrorMessage(response.statusCode, error);
+        if (response.statusCode == 409) {
+          message = 'This email is already registered. Please log in instead.';
+        }
         return {
           'status': 'error',
-          'message': error['message'] ?? 'Registration failed',
+          'message': message,
+          'statusCode': response.statusCode,
           'error': error,
         };
       }
@@ -361,7 +388,7 @@ class AuthService {
         final error = jsonDecode(response.body);
         return {
           'status': 'error',
-          'message': error['message'] ?? 'Login failed',
+          'message': _apiErrorMessage(error),
           'error': error,
         };
       }
