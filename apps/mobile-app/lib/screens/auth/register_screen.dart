@@ -275,7 +275,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     textCapitalization: TextCapitalization.none,
                     validator: AppValidators.validatePassword,
                     decoration: InputDecoration(
-                      hintText: '8+ chars, uppercase, number, symbol',
+                      hintText: 'Min. 8 chars, 1 uppercase, 1 number',
                       prefixIcon: const Icon(LucideIcons.lock),
                       suffixIcon: IconButton(
                         icon: Icon(

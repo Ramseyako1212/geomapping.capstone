@@ -4,10 +4,6 @@ class AppValidators {
   static final RegExp _emailRegExp = RegExp(
     r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$',
   );
-  
-  static final RegExp _passwordRegExp = RegExp(
-    r'^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]{8,}$',
-  );
 
   static final RegExp _nameRegExp = RegExp(r"^[a-zA-Z\s\-']+$");
 
@@ -24,13 +20,18 @@ class AppValidators {
   static String? validatePhone(String? value) {
     return validatePhilippinePhone(value, required: true);
   }
-
   static String? validatePassword(String? value) {
     if (value == null || value.isEmpty) {
       return 'This field is required';
     }
-    if (!_passwordRegExp.hasMatch(value)) {
-      return 'Must be 8+ chars with uppercase, number, and symbol';
+    if (value.length < 8) {
+      return 'Use at least 8 characters';
+    }
+    if (!RegExp(r'[A-Z]').hasMatch(value)) {
+      return 'Include one uppercase letter (A-Z)';
+    }
+    if (!RegExp(r'[0-9]').hasMatch(value)) {
+      return 'Include one number (0-9)';
     }
     return null;
   }
