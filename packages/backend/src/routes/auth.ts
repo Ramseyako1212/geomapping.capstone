@@ -20,6 +20,7 @@ import {
   rateLimitLogin,
   rateLimitRegister,
   recordRegisterRateLimitFailure,
+  recordLoginRateLimitFailure,
   rateLimitPasswordReset,
   rateLimitEmailCheck,
   rateLimitGoogleLogin,
@@ -569,6 +570,7 @@ router.post('/email-login', rateLimitLogin, validateRequest(LoginEmailSchema), a
     }
 
     if (!user) {
+      recordLoginRateLimitFailure(res);
       void AuditService.log({
         action_type: 'LOGIN_FAILED',
         actor_id: emailLower,
@@ -582,6 +584,7 @@ router.post('/email-login', rateLimitLogin, validateRequest(LoginEmailSchema), a
 
     // Check if user registered with password
     if (!user.password_hash) {
+      recordLoginRateLimitFailure(res);
       void AuditService.log({
         action_type: 'LOGIN_FAILED',
         actor_id: user.user_id,
@@ -596,6 +599,7 @@ router.post('/email-login', rateLimitLogin, validateRequest(LoginEmailSchema), a
     // Verify password
     const passwordValid = await verifyPassword(password, user.password_hash);
     if (!passwordValid) {
+      recordLoginRateLimitFailure(res);
       void AuditService.log({
         action_type: 'LOGIN_FAILED',
         actor_id: user.user_id,
@@ -873,19 +877,23 @@ router.post('/login', rateLimitLogin, async (req: Request, res: Response) => {
     }
 
     if (!user) {
+      recordLoginRateLimitFailure(res);
       return res.status(401).json({ message: 'Email or password incorrect' });
     }
 
     if (!user.password_hash) {
+      recordLoginRateLimitFailure(res);
       return res.status(401).json({ message: 'Please use Google Sign-In for this account' });
     }
 
     const passwordValid = await verifyPassword(password, user.password_hash);
     if (!passwordValid) {
+      recordLoginRateLimitFailure(res);
       return res.status(401).json({ message: 'Email or password incorrect' });
     }
 
     if (!user.is_active) {
+      recordLoginRateLimitFailure(res);
       return res.status(401).json({ message: 'Account has been deactivated' });
     }
 
@@ -923,6 +931,7 @@ router.post('/login', rateLimitLogin, async (req: Request, res: Response) => {
     });
   } catch (error: any) {
     console.error('Mobile login error:', error);
+    recordLoginRateLimitFailure(res);
     res.status(401).json({ message: error.message || 'Login failed' });
   }
 });

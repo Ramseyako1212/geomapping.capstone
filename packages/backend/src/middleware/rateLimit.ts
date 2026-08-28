@@ -147,26 +147,39 @@ const apiLimiter = new RateLimiter();
  */
 function getClientIp(req: Request): string {
   return (
-    (req.headers['x-forwarded-for'] as string)?.split(',')[0] ||
+    (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ||
     (req.socket.remoteAddress as string) ||
     'unknown'
   );
 }
 
+/** Auth rate limits are OFF by default for capstone testing. Set AUTH_RATE_LIMIT_ENABLED=true to turn on. */
+export function isAuthRateLimitDisabled(): boolean {
+  const disabled = process.env.DISABLE_AUTH_RATE_LIMIT?.trim().toLowerCase();
+  if (disabled === 'true' || disabled === '1' || disabled === 'yes') return true;
+  if (disabled === 'false' || disabled === '0' || disabled === 'no') return false;
+  const enabled = process.env.AUTH_RATE_LIMIT_ENABLED?.trim().toLowerCase();
+  return enabled !== 'true';
+}
+
 /**
  * Middleware: Rate limit login attempts
- * 5 attempts per 15 minutes per IP
+ * Counts failed attempts only (successful login does not consume quota).
  */
 export function rateLimitLogin(req: Request, res: Response, next: NextFunction) {
-  const ip = getClientIp(req);
-  const isProd = process.env.NODE_ENV === 'production';
-  // Looser limits in dev so defense rehearsals are not blocked after a few typos.
-  const maxAttempts = isProd ? 5 : 30;
-  const windowMs = isProd ? 15 * 60 * 1000 : 5 * 60 * 1000;
+  if (isAuthRateLimitDisabled()) {
+    return next();
+  }
 
-  if (loginLimiter.isRateLimited(ip, maxAttempts, windowMs)) {
-    const resetTime = loginLimiter.getResetTime(ip);
+  const ip = getClientIp(req);
+  const windowMs = Number(process.env.LOGIN_RATE_LIMIT_WINDOW_MS || 15 * 60 * 1000);
+  const maxAttempts = Number(process.env.LOGIN_RATE_LIMIT_MAX || 100);
+  const key = `login:ip:${ip}`;
+
+  if (loginLimiter.wouldBeRateLimited(key, maxAttempts, windowMs)) {
+    const resetTime = loginLimiter.getResetTime(key);
     const retryAfter = resetTime ? Math.ceil((resetTime - Date.now()) / 1000) : 900;
+    const retryMinutes = Math.max(1, Math.ceil(retryAfter / 60));
 
     void AuditService.logSecurityEvent(
       'anonymous',
@@ -176,17 +189,26 @@ export function rateLimitLogin(req: Request, res: Response, next: NextFunction) 
     );
 
     return res.status(429).json({
-      error: `Too many login attempts. Please try again in ${retryAfter} seconds.`,
+      error: `Too many failed login attempts. Please try again in about ${retryMinutes} minute(s).`,
+      message: `Too many failed login attempts. Please try again in about ${retryMinutes} minute(s).`,
       retryAfter,
     });
   }
 
-  res.set({
-    'X-RateLimit-Limit': String(maxAttempts),
-    'X-RateLimit-Remaining': String(loginLimiter.getRemaining(ip, maxAttempts)),
-  });
-
+  res.locals.loginRateLimitKeys = [{ key, windowMs }];
   next();
+}
+
+/** Call when a login attempt fails (wrong password, unknown email, etc.). */
+export function recordLoginRateLimitFailure(res: Response): void {
+  if (isAuthRateLimitDisabled()) return;
+  const keys = res.locals.loginRateLimitKeys as
+    | Array<{ key: string; windowMs: number }>
+    | undefined;
+  if (!keys) return;
+  for (const { key, windowMs } of keys) {
+    loginLimiter.recordAttempt(key, windowMs);
+  }
 }
 
 /**
@@ -196,6 +218,21 @@ export function rateLimitLogin(req: Request, res: Response, next: NextFunction) 
 export function rateLimitApi(req: Request, res: Response, next: NextFunction) {
   // Session validation on every admin page load — do not count toward the global cap.
   if (req.method === 'GET' && (req.path === '/api/auth/me' || req.path.endsWith('/auth/me'))) {
+    return next();
+  }
+
+  // Auth login/register have dedicated limits — avoid double-throttling testers.
+  const authPostPaths = new Set([
+    '/auth/login',
+    '/auth/register',
+    '/auth/email-login',
+    '/auth/email-register',
+  ]);
+  if (req.method === 'POST' && authPostPaths.has(req.path)) {
+    return next();
+  }
+
+  if (isAuthRateLimitDisabled()) {
     return next();
   }
 
@@ -232,6 +269,10 @@ export function rateLimitApi(req: Request, res: Response, next: NextFunction) {
  * Counts failed attempts only (successful sign-up does not consume quota).
  */
 export function rateLimitRegister(req: Request, res: Response, next: NextFunction) {
+  if (isAuthRateLimitDisabled()) {
+    return next();
+  }
+
   const ip = getClientIp(req);
   const email = String(req.body?.email || '').toLowerCase().trim();
   const windowMs = 60 * 60 * 1000; // 1 hour
@@ -336,6 +377,10 @@ export function rateLimitEmailCheck(req: Request, res: Response, next: NextFunct
  * 10 attempts per minute per IP
  */
 export function rateLimitGoogleLogin(req: Request, res: Response, next: NextFunction) {
+  if (isAuthRateLimitDisabled()) {
+    return next();
+  }
+
   const ip = getClientIp(req);
   const maxAttempts = 10;
   const windowMs = 60 * 1000; // 1 minute
