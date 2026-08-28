@@ -1474,24 +1474,52 @@ router.get('/users', authMiddleware, roleMiddleware(['admin']), async (req: Requ
 
     if (usersError) throw usersError;
 
-    // Fetch profiles in parallel
-    const [customerRes, ownerRes, adminRes] = await Promise.all([
-      supabase.from('customer_profile').select('user_id, full_name, contact_number'),
-      supabase.from('owner_profile').select('user_id, full_name, contact_number'),
-      supabase.from('admin_profile').select('user_id, full_name, contact_number')
+    // Fetch profiles in parallel (include profile photos where available)
+    const [customerRes, ownerRichRes, adminRes] = await Promise.all([
+      supabase.from('customer_profile').select('user_id, full_name, contact_number, profile_image_url'),
+      supabase.from('owner_profile').select('user_id, full_name, contact_number, profile_picture'),
+      supabase.from('admin_profile').select('user_id, full_name, contact_number'),
     ]);
 
-    const profileMap = new Map();
+    if (customerRes.error) throw customerRes.error;
+    if (adminRes.error) throw adminRes.error;
 
-    [...(customerRes.data || []), ...(ownerRes.data || []), ...(adminRes.data || [])].forEach(p => {
-      profileMap.set(p.user_id, p);
+    let ownerProfiles = ownerRichRes.data || [];
+    if (ownerRichRes.error) {
+      if (ownerRichRes.error.code === '42703') {
+        const ownerFallback = await supabase
+          .from('owner_profile')
+          .select('user_id, full_name, contact_number');
+        if (ownerFallback.error) throw ownerFallback.error;
+        ownerProfiles = ownerFallback.data || [];
+      } else {
+        throw ownerRichRes.error;
+      }
+    }
+
+    const customerMap = new Map((customerRes.data || []).map((p) => [p.user_id, p]));
+    const ownerMap = new Map(ownerProfiles.map((p) => [p.user_id, p]));
+    const adminMap = new Map((adminRes.data || []).map((p) => [p.user_id, p]));
+
+    const enrichedUsers = users.map((u) => {
+      const profile =
+        u.role === 'customer' ? customerMap.get(u.user_id) :
+        u.role === 'owner' ? ownerMap.get(u.user_id) :
+        u.role === 'admin' ? adminMap.get(u.user_id) :
+        customerMap.get(u.user_id) || ownerMap.get(u.user_id) || adminMap.get(u.user_id);
+
+      const profile_image_url =
+        u.role === 'customer' ? customerMap.get(u.user_id)?.profile_image_url :
+        u.role === 'owner' ? ownerMap.get(u.user_id)?.profile_picture :
+        null;
+
+      return {
+        ...u,
+        full_name: profile?.full_name || 'Unknown User',
+        contact_number: profile?.contact_number || null,
+        profile_image_url: profile_image_url || null,
+      };
     });
-
-    const enrichedUsers = users.map(u => ({
-      ...u,
-      full_name: profileMap.get(u.user_id)?.full_name || 'Unknown User',
-      contact_number: profileMap.get(u.user_id)?.contact_number || null,
-    }));
 
     res.json({ success: true, data: enrichedUsers });
   } catch (error: any) {
@@ -1751,12 +1779,32 @@ router.get('/users/:id', authMiddleware, roleMiddleware(['admin']), async (req: 
     };
 
     if (userRow.role === 'owner') {
-      const { data: ownerProfile, error: ownerErr } = await supabase
+      const ownerFullSelect =
+        'owner_id, full_name, contact_number, government_id_type, government_id_number, registration_status, date_registered, profile_picture';
+      const ownerSafeSelect =
+        'owner_id, full_name, contact_number, government_id_type, government_id_number, registration_status, date_registered';
+
+      let ownerProfile: any = null;
+      const ownerRich = await supabase
         .from('owner_profile')
-        .select('owner_id, full_name, contact_number, government_id_type, government_id_number, registration_status, date_registered')
+        .select(ownerFullSelect)
         .eq('user_id', id)
         .maybeSingle();
-      if (ownerErr) throw ownerErr;
+
+      if (ownerRich.error && ownerRich.error.code === '42703') {
+        const ownerFallback = await supabase
+          .from('owner_profile')
+          .select(ownerSafeSelect)
+          .eq('user_id', id)
+          .maybeSingle();
+        if (ownerFallback.error) throw ownerFallback.error;
+        ownerProfile = ownerFallback.data;
+      } else if (ownerRich.error) {
+        throw ownerRich.error;
+      } else {
+        ownerProfile = ownerRich.data;
+      }
+
       detail.profile = ownerProfile || null;
 
       if (ownerProfile?.owner_id) {

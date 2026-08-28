@@ -24,6 +24,7 @@ type PlatformUser = {
   is_email_verified: boolean;
   full_name: string;
   contact_number: string | null;
+  profile_image_url?: string | null;
 };
 
 type UserDetail = {
@@ -122,6 +123,59 @@ const ownerPersonalIdType = (detail: UserDetail) => {
   return fromRegistration || detail.profile?.government_id_type || "—";
 };
 
+const profilePhotoUrl = (
+  user?: Pick<PlatformUser, 'profile_image_url'> | null,
+  profile?: { profile_image_url?: string | null; profile_picture?: string | null } | null,
+) => user?.profile_image_url || profile?.profile_image_url || profile?.profile_picture || null;
+
+function UserAvatar({
+  name,
+  imageUrl,
+  size = "md",
+}: {
+  name: string;
+  imageUrl?: string | null;
+  size?: "sm" | "md" | "lg";
+}) {
+  const [imgError, setImgError] = useState(false);
+  const initial = (name?.charAt(0) || "?").toUpperCase();
+  const showImage = Boolean(imageUrl) && !imgError;
+
+  useEffect(() => {
+    setImgError(false);
+  }, [imageUrl]);
+
+  const sizeClass =
+    size === "sm"
+      ? "w-10 h-10 rounded-xl text-base"
+      : size === "lg"
+        ? "w-16 h-16 rounded-2xl text-2xl"
+        : "w-12 h-12 rounded-xl text-lg";
+
+  return (
+    <div
+      className={`${sizeClass} shrink-0 overflow-hidden flex items-center justify-center font-black shadow-inner border ${
+        showImage
+          ? "border-white/10 bg-black/20"
+          : size === "lg"
+            ? "bg-teal-500 text-white border-transparent shadow-xl shadow-teal-500/20"
+            : "bg-teal-500/20 text-teal-400 border-teal-500/30"
+      }`}
+    >
+      {showImage ? (
+        <img
+          src={imageUrl!}
+          alt={name}
+          className="w-full h-full object-cover"
+          onError={() => setImgError(true)}
+        />
+      ) : (
+        initial
+      )}
+    </div>
+  );
+}
+
 type ConfirmAction =
   | { type: "suspend"; user: PlatformUser }
   | { type: "reactivate"; user: PlatformUser }
@@ -196,6 +250,19 @@ export default function PlatformUsersPage() {
       const data = await response.json();
       if (data.success) {
         setDetail(data.data);
+        setSelectedUser((prev) => {
+          if (!prev || prev.user_id !== user.user_id) return prev;
+          return {
+            ...prev,
+            full_name: data.data.profile?.full_name || prev.full_name,
+            contact_number: data.data.profile?.contact_number ?? prev.contact_number,
+            profile_image_url:
+              data.data.profile?.profile_image_url ||
+              data.data.profile?.profile_picture ||
+              prev.profile_image_url ||
+              null,
+          };
+        });
       } else {
         setDetailError(data.error || 'Failed to load user detail.');
       }
@@ -227,6 +294,11 @@ export default function PlatformUsersPage() {
             ...prev,
             full_name: data.data.profile?.full_name || prev.full_name,
             contact_number: data.data.profile?.contact_number ?? prev.contact_number,
+            profile_image_url:
+              data.data.profile?.profile_image_url ||
+              data.data.profile?.profile_picture ||
+              prev.profile_image_url ||
+              null,
             role: data.data.user.role,
             is_active: data.data.user.is_active,
           };
@@ -427,9 +499,7 @@ export default function PlatformUsersPage() {
                   <tr key={user.user_id} className="hover:bg-white/5 transition-colors group">
                     <td className="dashboard-table-cell">
                       <div className="flex items-center gap-4">
-                        <div className="w-10 h-10 rounded-xl bg-teal-500/20 flex items-center justify-center text-teal-400 font-black shadow-inner border border-teal-500/30">
-                          {user.full_name.charAt(0).toUpperCase()}
-                        </div>
+                        <UserAvatar name={user.full_name} imageUrl={user.profile_image_url} size="sm" />
                         <div>
                           <div className="font-bold text-sm tracking-tight group-hover:text-teal-400 transition-colors">{user.full_name}</div>
                           <div className="text-[10px] text-white/40 tracking-wider">{user.email}</div>
@@ -514,9 +584,11 @@ export default function PlatformUsersPage() {
             {/* Drawer Header */}
             <div className="shrink-0 p-8 border-b border-white/5 flex items-start justify-between bg-white/5">
               <div className="flex items-center gap-4">
-                <div className="w-16 h-16 rounded-2xl bg-teal-500 flex items-center justify-center text-white font-black text-2xl shadow-xl shadow-teal-500/20">
-                  {selectedUser.full_name.charAt(0).toUpperCase()}
-                </div>
+                <UserAvatar
+                  name={selectedUser.full_name}
+                  imageUrl={profilePhotoUrl(selectedUser, detail?.profile)}
+                  size="lg"
+                />
                 <div>
                   <h2 className="text-xl font-black italic tracking-tighter uppercase">{selectedUser.full_name}</h2>
                   <span className={`inline-flex items-center gap-1.5 mt-2 px-3 py-1 rounded-lg text-[9px] font-black uppercase tracking-widest ${
@@ -552,6 +624,19 @@ export default function PlatformUsersPage() {
                 <>
                   {/* Identity Matrix */}
                   <DetailSection icon={Shield} label="Identity Matrix">
+                    {profilePhotoUrl(selectedUser, detail.profile) && (
+                      <DetailRow
+                        icon={User}
+                        label="Profile Photo"
+                        value={
+                          <img
+                            src={profilePhotoUrl(selectedUser, detail.profile)!}
+                            alt={`${selectedUser.full_name} profile`}
+                            className="w-16 h-16 rounded-xl object-cover border border-white/10"
+                          />
+                        }
+                      />
+                    )}
                     <DetailRow icon={Mail} label="Email" value={detail.user.email}
                       trailing={detail.user.is_email_verified
                         ? <CheckCircle2 className="text-green-500" size={16} />
