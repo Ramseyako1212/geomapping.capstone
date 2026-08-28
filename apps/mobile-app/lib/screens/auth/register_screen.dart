@@ -33,6 +33,34 @@ class _RegisterScreenState extends State<RegisterScreen> {
     super.dispose();
   }
 
+  String _registrationErrorFromResult(Map<String, dynamic> result) {
+    final direct = result['message']?.toString().trim();
+    if (direct != null && direct.isNotEmpty) return direct;
+
+    final statusCode = result['statusCode'];
+    final payload = result['error'];
+    if (payload is Map) {
+      final map = Map<String, dynamic>.from(payload);
+      final apiMessage = map['message']?.toString() ?? map['error']?.toString();
+      if (apiMessage != null && apiMessage.isNotEmpty) {
+        if (statusCode == 429) {
+          final retryAfter = int.tryParse(map['retryAfter']?.toString() ?? '');
+          if (retryAfter != null && retryAfter > 0) {
+            final mins = (retryAfter / 60).ceil();
+            return 'Too many sign-up attempts. Please wait about $mins minute(s), then try again.';
+          }
+        }
+        if (statusCode == 409 ||
+            apiMessage.toLowerCase().contains('already registered')) {
+          return 'This email is already registered. Please log in instead.';
+        }
+        return apiMessage;
+      }
+    }
+
+    return 'Registration failed. Check your internet connection and try again.';
+  }
+
   Future<void> _handleRegister() async {
     if (!_formKey.currentState!.validate()) {
       return;
@@ -71,7 +99,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
         },
       );
     } else {
-      setState(() => _errorMessage = result['message'] ?? 'Registration failed');
+      setState(() => _errorMessage = _registrationErrorFromResult(result));
     }
 
     setState(() => _isLoading = false);
