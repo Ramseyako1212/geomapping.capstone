@@ -28,9 +28,14 @@ import { queueWorker } from './services/queue-worker';
 import { preloadLexicons } from './utils/csv-loader';
 import { Bonjour } from 'bonjour-service';
 import { maintenanceMiddleware } from './middleware/maintenance';
-import { rateLimitApi } from './middleware/rateLimit';
+import { rateLimitApi, resetAuthRateLimitStores, isAuthRateLimitDisabled } from './middleware/rateLimit';
 import { safeRequestLog } from './middleware/requestLog';
 import fs from 'fs';
+
+if (isAuthRateLimitDisabled()) {
+  resetAuthRateLimitStores();
+  console.log('[rate-limit] Auth login/register limits are OFF (capstone testing mode).');
+}
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -157,7 +162,10 @@ app.use('/api/feedbacks', feedbacksRouter);
 
 // Health check endpoint
 app.get('/health', (req, res) => {
-  res.json({ status: 'Backend is running' });
+  res.json({
+    status: 'Backend is running',
+    authRateLimits: isAuthRateLimitDisabled() ? 'off' : 'on',
+  });
 });
 
 // ── Serve the Flutter PWA from the same origin ────────────────────────────

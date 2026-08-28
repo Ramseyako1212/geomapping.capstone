@@ -114,6 +114,11 @@ class RateLimiter {
     delete this.store[key];
   }
 
+  /** Wipe all counters (used after deploy during capstone testing). */
+  clearAll(): void {
+    this.store = {};
+  }
+
   /**
    * Cleanup expired entries
    */
@@ -153,13 +158,20 @@ function getClientIp(req: Request): string {
   );
 }
 
-/** Auth rate limits are OFF by default for capstone testing. Set AUTH_RATE_LIMIT_ENABLED=true to turn on. */
+/** Capstone testing: auth rate limits are hard-disabled. Set AUTH_RATE_LIMIT_ENABLED=true to re-enable. */
 export function isAuthRateLimitDisabled(): boolean {
-  const disabled = process.env.DISABLE_AUTH_RATE_LIMIT?.trim().toLowerCase();
-  if (disabled === 'true' || disabled === '1' || disabled === 'yes') return true;
-  if (disabled === 'false' || disabled === '0' || disabled === 'no') return false;
-  const enabled = process.env.AUTH_RATE_LIMIT_ENABLED?.trim().toLowerCase();
-  return enabled !== 'true';
+  if (process.env.AUTH_RATE_LIMIT_ENABLED?.trim().toLowerCase() === 'true') {
+    return false;
+  }
+  return true;
+}
+
+export function resetAuthRateLimitStores(): void {
+  loginLimiter.clearAll();
+  registerLimiter.clearAll();
+  passwordResetLimiter.clearAll();
+  emailCheckLimiter.clearAll();
+  googleLoginLimiter.clearAll();
 }
 
 /**
