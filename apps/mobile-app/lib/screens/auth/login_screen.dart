@@ -58,6 +58,22 @@ class _LoginScreenState extends State<LoginScreen> {
 
     if (result['status'] == 'success') {
       final role = result['user']?['role']?.toString().toLowerCase();
+      final linked = result['linked_profiles'] as Map<String, dynamic>?;
+      if (linked != null &&
+          linked['has_customer'] == true &&
+          linked['has_owner'] == true &&
+          mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'This account has both Customer and Owner access. Switch anytime in Settings.',
+            ),
+            backgroundColor: Color(0xFF0D9488),
+            behavior: SnackBarBehavior.floating,
+            duration: Duration(seconds: 4),
+          ),
+        );
+      }
       if (result['needsProfileSetup'] == true) {
         navigateAfterAuth(
           context,

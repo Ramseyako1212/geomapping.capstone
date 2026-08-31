@@ -25,6 +25,8 @@ type PlatformUser = {
   full_name: string;
   contact_number: string | null;
   profile_image_url?: string | null;
+  linked_profiles?: { has_customer: boolean; has_owner: boolean };
+  clearance?: string;
 };
 
 type UserDetail = {
@@ -390,7 +392,11 @@ export default function PlatformUsersPage() {
     return users.filter(user => {
       const matchesSearch = user.full_name.toLowerCase().includes(searchQuery.toLowerCase()) || 
                             user.email.toLowerCase().includes(searchQuery.toLowerCase());
-      const matchesTab = activeTab === "all" || user.role === activeTab;
+      const matchesTab =
+        activeTab === "all" ||
+        (activeTab === "customer" && (user.linked_profiles?.has_customer || user.role === "customer")) ||
+        (activeTab === "owner" && (user.linked_profiles?.has_owner || user.role === "owner")) ||
+        (activeTab === "admin" && user.role === "admin");
       return matchesSearch && matchesTab;
     });
   }, [users, searchQuery, activeTab]);
@@ -398,8 +404,8 @@ export default function PlatformUsersPage() {
   const stats = useMemo(() => {
     return {
       total: users.length,
-      customers: users.filter(u => u.role === 'customer').length,
-      owners: users.filter(u => u.role === 'owner').length,
+      customers: users.filter(u => u.linked_profiles?.has_customer || u.role === 'customer').length,
+      owners: users.filter(u => u.linked_profiles?.has_owner || u.role === 'owner').length,
       admins: users.filter(u => u.role === 'admin').length,
     };
   }, [users]);
@@ -508,15 +514,33 @@ export default function PlatformUsersPage() {
                       </div>
                     </td>
                     <td className="dashboard-table-cell">
-                      <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[9px] font-black uppercase tracking-widest ${
-                        user.role === 'admin' ? 'bg-red-500/20 text-red-400' :
-                        user.role === 'owner' ? 'bg-amber-500/20 text-amber-400' :
-                        'bg-blue-500/20 text-blue-400'
-                      }`}>
-                        {user.role === 'admin' ? <ShieldAlert size={10} /> :
-                         user.role === 'owner' ? <UserCog size={10} /> : <User size={10} />}
-                        {user.role}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {user.role === 'admin' ? (
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[9px] font-black uppercase tracking-widest bg-red-500/20 text-red-400">
+                            <ShieldAlert size={10} />
+                            admin
+                          </span>
+                        ) : user.linked_profiles?.has_owner && user.linked_profiles?.has_customer ? (
+                          <>
+                            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[9px] font-black uppercase tracking-widest bg-amber-500/20 text-amber-400">
+                              <UserCog size={10} />
+                              owner
+                            </span>
+                            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[9px] font-black uppercase tracking-widest bg-blue-500/20 text-blue-400">
+                              <User size={10} />
+                              customer
+                            </span>
+                          </>
+                        ) : (
+                          <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[9px] font-black uppercase tracking-widest ${
+                            user.role === 'owner' ? 'bg-amber-500/20 text-amber-400' :
+                            'bg-blue-500/20 text-blue-400'
+                          }`}>
+                            {user.role === 'owner' ? <UserCog size={10} /> : <User size={10} />}
+                            {user.clearance || user.role}
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="dashboard-table-cell">
                       <span className={`text-[10px] font-black tracking-widest uppercase ${

@@ -30,6 +30,8 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
   int _washes = 0;
   Map<String, dynamic>? _activeQueueEntry;
   bool _isQueueLoading = true;
+  bool _canSwitchToOwner = false;
+  bool _switchingRole = false;
 
   @override
   void initState() {
@@ -39,7 +41,7 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
 
   Future<void> _bootstrap() async {
     await _loadUserName();
-    await Future.wait([_loadStats(), _loadQueueStatus()]);
+    await Future.wait([_loadStats(), _loadQueueStatus(), _loadLinkedProfiles()]);
   }
 
   @override
@@ -54,6 +56,32 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
         _userName = user['full_name'] ?? 'User';
         _photoUrl = user['photo_url'] ?? '';
       });
+    }
+  }
+
+  Future<void> _loadLinkedProfiles() async {
+    final me = await _authService.fetchAuthMe();
+    if (!mounted || me['status'] != 'success') return;
+    final linked = me['linked_profiles'];
+    setState(() {
+      _canSwitchToOwner = linked is Map && linked['has_owner'] == true;
+    });
+  }
+
+  Future<void> _switchToOwner() async {
+    setState(() => _switchingRole = true);
+    final result = await _authService.switchRole('owner');
+    if (!mounted) return;
+    setState(() => _switchingRole = false);
+    if (result['status'] == 'success') {
+      Navigator.of(context, rootNavigator: true)
+          .pushNamedAndRemoveUntil('/owner-dashboard', (route) => false);
+    } else {
+      _showProfileSnack(
+        context,
+        result['message']?.toString() ?? 'Could not switch to owner',
+        isError: true,
+      );
     }
   }
 
@@ -332,6 +360,13 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
           color: const Color(0xFFDCEBFF),
           onTap: () => _showAccountDetails(),
         ),
+        if (_canSwitchToOwner)
+          _PreferenceTile(
+            icon: LucideIcons.briefcase,
+            title: _switchingRole ? 'Switching...' : 'Switch to Owner',
+            color: const Color(0xFFF8ECD9),
+            onTap: _switchingRole ? () {} : _switchToOwner,
+          ),
         _PreferenceTile(
           icon: LucideIcons.bell,
           title: 'Push Notifications',
