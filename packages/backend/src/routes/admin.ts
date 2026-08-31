@@ -1484,7 +1484,13 @@ router.get('/users', authMiddleware, roleMiddleware(['admin']), async (req: Requ
     if (customerRes.error) throw customerRes.error;
     if (adminRes.error) throw adminRes.error;
 
-    let ownerProfiles = ownerRichRes.data || [];
+    type OwnerProfileRow = {
+      user_id: string;
+      full_name: string;
+      contact_number: string | null;
+      profile_picture?: string | null;
+    };
+    let ownerProfiles: OwnerProfileRow[] = ownerRichRes.data || [];
     if (ownerRichRes.error) {
       if (ownerRichRes.error.code === '42703') {
         const ownerFallback = await supabase
