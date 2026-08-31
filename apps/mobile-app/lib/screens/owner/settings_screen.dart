@@ -19,6 +19,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Map<String, dynamic> _settings = {};
   bool _isLoading = true;
   bool _isSaving = false;
+  bool _canSwitchToCustomer = false;
+  bool _switchingRole = false;
 
   // Controllers
   late TextEditingController _rulesCtrl;
@@ -39,6 +41,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _minPointsCtrl = TextEditingController(text: '10');
     _pointsPerPercentCtrl = TextEditingController(text: '10');
     _loadSettings();
+    _loadLinkedProfiles();
   }
 
   @override
@@ -49,6 +52,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _minPointsCtrl.dispose();
     _pointsPerPercentCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadLinkedProfiles() async {
+    final me = await _authService.fetchAuthMe();
+    if (!mounted || me['status'] != 'success') return;
+    final linked = me['linked_profiles'];
+    setState(() {
+      _canSwitchToCustomer = linked is Map && linked['has_customer'] == true;
+    });
+  }
+
+  Future<void> _switchToCustomer() async {
+    setState(() => _switchingRole = true);
+    final result = await _authService.switchRole('customer');
+    if (!mounted) return;
+    setState(() => _switchingRole = false);
+    if (result['status'] == 'success') {
+      Navigator.of(context, rootNavigator: true)
+          .pushNamedAndRemoveUntil('/user-dashboard', (route) => false);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(result['message']?.toString() ?? 'Could not switch to customer'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
   }
 
   Future<void> _loadSettings() async {
@@ -326,6 +356,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   title: 'Account',
                   icon: LucideIcons.user,
                   children: [
+                    if (_canSwitchToCustomer)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(LucideIcons.user, color: Color(0xFF0D9488)),
+                        title: Text(
+                          _switchingRole ? 'Switching...' : 'Switch to Customer',
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        onTap: _switchingRole ? null : _switchToCustomer,
+                      ),
                     ListTile(
                       contentPadding: EdgeInsets.zero,
                       leading: const Icon(LucideIcons.logOut, color: Colors.red),

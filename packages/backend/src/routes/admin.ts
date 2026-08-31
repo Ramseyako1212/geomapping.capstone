@@ -1508,22 +1508,36 @@ router.get('/users', authMiddleware, roleMiddleware(['admin']), async (req: Requ
     const adminMap = new Map((adminRes.data || []).map((p) => [p.user_id, p]));
 
     const enrichedUsers = users.map((u) => {
+      const has_customer = customerMap.has(u.user_id);
+      const has_owner = ownerMap.has(u.user_id);
+      const linked_profiles = { has_customer, has_owner };
+      const clearance =
+        has_owner && has_customer
+          ? 'owner/customer'
+          : has_owner
+            ? 'owner'
+            : has_customer
+              ? 'customer'
+              : u.role;
+
+      const customerProf = customerMap.get(u.user_id);
+      const ownerProf = ownerMap.get(u.user_id);
       const profile =
-        u.role === 'customer' ? customerMap.get(u.user_id) :
-        u.role === 'owner' ? ownerMap.get(u.user_id) :
+        u.role === 'customer' ? customerProf :
+        u.role === 'owner' ? ownerProf :
         u.role === 'admin' ? adminMap.get(u.user_id) :
-        customerMap.get(u.user_id) || ownerMap.get(u.user_id) || adminMap.get(u.user_id);
+        customerProf || ownerProf || adminMap.get(u.user_id);
 
       const profile_image_url =
-        u.role === 'customer' ? customerMap.get(u.user_id)?.profile_image_url :
-        u.role === 'owner' ? ownerMap.get(u.user_id)?.profile_picture :
-        null;
+        customerProf?.profile_image_url || ownerProf?.profile_picture || null;
 
       return {
         ...u,
         full_name: profile?.full_name || 'Unknown User',
         contact_number: profile?.contact_number || null,
         profile_image_url: profile_image_url || null,
+        linked_profiles,
+        clearance,
       };
     });
 

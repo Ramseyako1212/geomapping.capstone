@@ -71,6 +71,85 @@ class AuthService {
     return prefs.getString('user_role');
   }
 
+  Map<String, dynamic>? _parseLinkedProfiles(dynamic raw) {
+    if (raw is! Map) return null;
+    return {
+      'has_customer': raw['has_customer'] == true,
+      'has_owner': raw['has_owner'] == true,
+    };
+  }
+
+  /// Current session + linked customer/owner profiles from the API.
+  Future<Map<String, dynamic>> fetchAuthMe() async {
+    final token = await getAuthToken();
+    if (token == null) {
+      return {'status': 'error', 'message': 'Not authenticated'};
+    }
+
+    try {
+      final response = await http.get(
+        Uri.parse(BackendConfig.getApiUrl(path: '/auth/me')),
+        headers: BackendConfig.authHeaders(token),
+      ).timeout(const Duration(seconds: 15));
+
+      if (response.statusCode != 200) {
+        return {'status': 'error', 'message': 'Failed to load account'};
+      }
+
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      final linked = _parseLinkedProfiles(data['linked_profiles']);
+      return {
+        'status': 'success',
+        'user': data['user'],
+        'linked_profiles': linked,
+        'active_role': data['active_role']?.toString() ?? data['user']?['role']?.toString(),
+      };
+    } catch (e) {
+      return {'status': 'error', 'message': e.toString()};
+    }
+  }
+
+  /// Switch active role (customer/owner) and refresh the session token.
+  Future<Map<String, dynamic>> switchRole(String role) async {
+    final token = await getAuthToken();
+    if (token == null) {
+      return {'status': 'error', 'message': 'Not authenticated'};
+    }
+
+    try {
+      final response = await http.post(
+        Uri.parse(BackendConfig.getApiUrl(path: '/auth/select-role')),
+        headers: BackendConfig.authHeaders(token),
+        body: jsonEncode({'role': role}),
+      ).timeout(const Duration(seconds: 15));
+
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      if (response.statusCode != 200 || data['success'] != true) {
+        return {
+          'status': 'error',
+          'message': _apiErrorMessage(data),
+        };
+      }
+
+      final user = (data['user'] ?? {}) as Map<String, dynamic>;
+      await _saveSession(
+        token: data['token']?.toString() ?? token,
+        user: user,
+      );
+
+      return {
+        'status': 'success',
+        'user': user,
+        'role': data['active_role']?.toString() ?? user['role']?.toString() ?? role,
+        'linked_profiles': _parseLinkedProfiles(data['linked_profiles']),
+        'needsProfileSetup': data['needsProfileSetup'] == true,
+        'message': data['message']?.toString() ?? 'Role switched',
+      };
+    } catch (e) {
+      return {'status': 'error', 'message': e.toString()};
+    }
+  }
+
   Future<void> clearSession() async {
     final prefs = await SharedPreferences.getInstance();
     await SecureTokenStorage.deleteToken();
@@ -333,7 +412,10 @@ class AuthService {
           'status': 'success',
           'user': data['user'],
           'token': data['token'],
-          'message': 'Registration successful',
+          'message': data['message']?.toString() ?? 'Registration successful',
+          'linked_role': data['linked_role'] == true,
+          'linked_profiles': _parseLinkedProfiles(data['linked_profiles']),
+          'needsProfileSetup': data['needsProfileSetup'] == true,
         };
       } else {
         final error = jsonDecode(response.body);
@@ -385,7 +467,8 @@ class AuthService {
           'user': data['user'],
           'token': data['token'],
           'needsProfileSetup': data['needsProfileSetup'] == true,
-          'message': 'Login successful',
+          'linked_profiles': _parseLinkedProfiles(data['linked_profiles']),
+          'message': data['message']?.toString() ?? 'Login successful',
         };
       } else {
         final error = jsonDecode(response.body);
