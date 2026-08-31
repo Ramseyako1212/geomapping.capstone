@@ -54,6 +54,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
             apiMessage.toLowerCase().contains('already registered')) {
           return 'This email is already registered. Please log in instead.';
         }
+        if (statusCode == 503 || map['error']?.toString() == 'auth_check') {
+          return map['message']?.toString() ??
+              'Email sign-up is not enabled on the server database yet. '
+                  'Ask an admin to run the auth_check migration in Supabase.';
+        }
         return apiMessage;
       }
     }
@@ -88,7 +93,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
     if (!mounted) return;
 
     if (result['status'] == 'success') {
-      // Navigate to profile setup for customer or owner registration
       navigateAfterAuth(
         context,
         '/profile-setup',
@@ -487,7 +491,14 @@ class _RegisterScreenState extends State<RegisterScreen> {
                         ),
                         recognizer: TapGestureRecognizer()
                           ..onTap = () {
-                            Navigator.pushReplacementNamed(context, '/login');
+                            final signInRole =
+                                ModalRoute.of(context)?.settings.arguments as String? ??
+                                    'customer';
+                            Navigator.pushReplacementNamed(
+                              context,
+                              '/login',
+                              arguments: signInRole,
+                            );
                           },
                       ),
                     ],

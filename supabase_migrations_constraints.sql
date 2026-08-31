@@ -1,6 +1,14 @@
 -- WASHQUEUE Validation Constraints Migration
 -- Run this in the Supabase SQL Editor to enforce data integrity
 
+-- 0. Email/password sign-up (customer + owner) — run this FIRST if mobile email register fails
+ALTER TABLE users DROP CONSTRAINT IF EXISTS auth_check;
+ALTER TABLE users ADD CONSTRAINT auth_check CHECK (
+  (role = 'admin' AND password_hash IS NOT NULL AND google_id IS NULL)
+  OR (role IN ('customer', 'owner') AND google_id IS NOT NULL AND password_hash IS NULL)
+  OR (role IN ('customer', 'owner') AND password_hash IS NOT NULL AND google_id IS NULL)
+);
+
 -- 1. Sanitize existing data (Convert 09... to +639...)
 UPDATE customer_profile SET contact_number = '+63' || SUBSTRING(contact_number FROM 2) WHERE contact_number LIKE '09%' AND length(contact_number) = 11;
 UPDATE owner_profile SET contact_number = '+63' || SUBSTRING(contact_number FROM 2) WHERE contact_number LIKE '09%' AND length(contact_number) = 11;

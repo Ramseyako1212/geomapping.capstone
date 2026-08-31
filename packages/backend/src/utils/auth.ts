@@ -1,4 +1,5 @@
 import bcrypt from 'bcrypt';
+import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 
 const _raw_jwt = process.env.JWT_SECRET;
@@ -92,12 +93,10 @@ export function validatePassword(password: string): { valid: boolean; error?: st
 }
 
 /**
- * Generate email verification token (as random string, not JWT)
- * This can be stored and verified against database
+ * Generate email verification token (random hex, stored in DB and used in verify links)
  */
-export function generateVerificationToken(email: string): string {
-  // Generate a random 32-character token
-  return jwt.sign({ email, type: 'email_verification', timestamp: Date.now() }, JWT_SECRET, { expiresIn: '24h' });
+export function generateVerificationToken(_email: string): string {
+  return crypto.randomBytes(8).toString('hex').toUpperCase();
 }
 
 /**

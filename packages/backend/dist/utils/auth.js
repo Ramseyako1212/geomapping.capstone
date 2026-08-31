@@ -16,6 +16,7 @@ exports.verifyVerificationToken = verifyVerificationToken;
 exports.generateResetToken = generateResetToken;
 exports.verifyResetToken = verifyResetToken;
 const bcrypt_1 = __importDefault(require("bcrypt"));
+const crypto_1 = __importDefault(require("crypto"));
 const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
 const _raw_jwt = process.env.JWT_SECRET;
 const _raw_refresh = process.env.REFRESH_SECRET;
@@ -99,12 +100,10 @@ function validatePassword(password) {
     return { valid: true };
 }
 /**
- * Generate email verification token (as random string, not JWT)
- * This can be stored and verified against database
+ * Generate email verification token (random hex, stored in DB and used in verify links)
  */
-function generateVerificationToken(email) {
-    // Generate a random 32-character token
-    return jsonwebtoken_1.default.sign({ email, type: 'email_verification', timestamp: Date.now() }, JWT_SECRET, { expiresIn: '24h' });
+function generateVerificationToken(_email) {
+    return crypto_1.default.randomBytes(8).toString('hex').toUpperCase();
 }
 /**
  * Verify email verification token

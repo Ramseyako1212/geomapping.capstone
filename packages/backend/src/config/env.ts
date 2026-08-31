@@ -36,24 +36,31 @@ export function validateEnv(): void {
   }
 }
 
+const LOCAL_DEV_ORIGINS = [
+  'http://localhost:3000',
+  'http://localhost:3001',
+  'http://localhost:3002',
+  'http://localhost:8080',
+  'http://127.0.0.1:3000',
+  'http://127.0.0.1:3001',
+  'http://127.0.0.1:3002',
+  'http://127.0.0.1:8080',
+  'https://matcher-overbook-untwist.ngrok-free.dev',
+];
+
 /** Comma-separated origins, e.g. http://localhost:3000,http://localhost:3002 */
 export function getCorsOrigins(): string[] {
   const raw = process.env.CORS_ORIGINS?.trim();
   if (raw) {
     return raw.split(',').map((o) => o.trim()).filter(Boolean);
   }
-  if (isProd) {
-    return [];
-  }
-  return [
-    'http://localhost:3000',
-    'http://localhost:3001',
-    'http://localhost:3002',
-    'http://127.0.0.1:3000',
-    'http://127.0.0.1:3001',
-    'http://127.0.0.1:3002',
-    'https://matcher-overbook-untwist.ngrok-free.dev',
-  ];
+  // Production Render: still allow localhost for Flutter web dev (`flutter run -d chrome`).
+  return LOCAL_DEV_ORIGINS;
+}
+
+/** Flutter web dev servers use random localhost ports — allow any localhost origin. */
+export function isLocalDevOrigin(origin: string): boolean {
+  return /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
 }
 
 /** Global API rate limit (applied to all /api/* routes in index.ts). */

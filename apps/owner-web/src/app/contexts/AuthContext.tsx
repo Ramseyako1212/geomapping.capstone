@@ -78,6 +78,18 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'https://matcher-overbook-untwist.ngrok-free.dev/api';
 
+export class AuthApiError extends Error {
+  needsVerification?: boolean;
+  email?: string;
+
+  constructor(message: string, options?: { needsVerification?: boolean; email?: string }) {
+    super(message);
+    this.name = 'AuthApiError';
+    this.needsVerification = options?.needsVerification;
+    this.email = options?.email;
+  }
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
@@ -232,7 +244,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       email: apiUser.email,
       google_id: apiUser.google_id,
       role: apiUser.role,
-      is_active: apiUser.is_active,
+      is_active: apiUser.is_active ?? true,
       full_name: apiUser.full_name || '',
       contact_number: apiUser.contact_number,
       avatar: initials,
@@ -292,7 +304,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(tempUser);
       localStorage.setItem('user', JSON.stringify(tempUser));
 
-      return { verification_token: response.verification_token };
+      return { verification_token: response.verification_code || response.verification_token };
     } catch (error) {
       console.error('Email registration error:', error);
       throw error;
@@ -304,19 +316,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const loginWithEmail = async (email: string, password: string) => {
     setIsLoading(true);
     try {
-      const response = await apiCall('/auth/email-login', 'POST', {
-        email,
-        password,
+      const response = await fetch(`${API_URL}/auth/email-login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
       });
 
-      setToken(response.token);
-      if (response.refreshToken) {
-        setRefreshToken(response.refreshToken);
-        localStorage.setItem('refresh_token', response.refreshToken);
-      }
-      localStorage.setItem('auth_token', response.token);
+      const data = await response.json().catch(() => ({}));
 
-      const userData = createUserObject(response.user);
+      if (!response.ok) {
+        if (response.status === 403 && data.needsVerification) {
+          throw new AuthApiError(data.error || 'Please verify your email first', {
+            needsVerification: true,
+            email: data.email || email,
+          });
+        }
+        throw new AuthApiError(data.error || 'API request failed');
+      }
+
+      setToken(data.token);
+      if (data.refreshToken) {
+        setRefreshToken(data.refreshToken);
+        localStorage.setItem('refresh_token', data.refreshToken);
+      }
+      localStorage.setItem('auth_token', data.token);
+
+      const userData = createUserObject(data.user);
       setUser(userData);
       localStorage.setItem('user', JSON.stringify(userData));
     } catch (error) {

@@ -462,7 +462,11 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                         recognizer: TapGestureRecognizer()
                           ..onTap = () {
-                            Navigator.pushReplacementNamed(context, '/role-selection');
+                            Navigator.pushReplacementNamed(
+                              context,
+                              '/register',
+                              arguments: _loginRole,
+                            );
                           },
                       ),
                     ],

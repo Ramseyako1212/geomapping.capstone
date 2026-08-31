@@ -295,7 +295,30 @@ class AuthService {
     return 'Request failed';
   }
 
+  Map<String, dynamic>? _tryParseJsonMap(String body) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map) {
+        return Map<String, dynamic>.from(decoded);
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  String _authCheckMessage(Map<String, dynamic>? payload) {
+    final fromApi = payload?['message']?.toString().trim();
+    if (fromApi != null && fromApi.isNotEmpty) return fromApi;
+    return 'Email sign-up is not enabled on the server database yet. '
+        'Ask an admin to run the auth_check migration in Supabase.';
+  }
+
   String _registrationErrorMessage(int statusCode, dynamic body) {
+    if (statusCode == 503) {
+      if (body is Map) {
+        return _authCheckMessage(Map<String, dynamic>.from(body));
+      }
+      return _authCheckMessage(null);
+    }
     if (statusCode == 429 && body is Map) {
       final retryAfter = int.tryParse(body['retryAfter']?.toString() ?? '');
       if (retryAfter != null && retryAfter > 0) {
@@ -304,6 +327,43 @@ class AuthService {
       }
     }
     return _apiErrorMessage(body);
+  }
+
+  String _networkErrorMessage(Object error, String endpoint) {
+    final text = error.toString().toLowerCase();
+    if (text.contains('failed to fetch') ||
+        text.contains('clientexception') ||
+        text.contains('socketexception') ||
+        text.contains('connection refused') ||
+        text.contains('network is unreachable') ||
+        text.contains('timed out')) {
+      final api = BackendConfig.apiBaseUrl;
+      if (api.contains('localhost') || api.contains('127.0.0.1')) {
+        return 'Cannot reach the backend at $api. '
+            'Start the server: cd packages/backend && npm run dev';
+      }
+      return 'Cannot reach the server ($api). '
+          'Check your internet connection, or run the backend locally and rebuild with '
+          '--dart-define=API_BASE_URL=http://YOUR_PC_IP:3001/api';
+    }
+    return 'Registration error: $error';
+  }
+
+  String _loginNetworkErrorMessage(Object error) {
+    final text = error.toString().toLowerCase();
+    if (text.contains('failed to fetch') ||
+        text.contains('clientexception') ||
+        text.contains('socketexception') ||
+        text.contains('connection refused') ||
+        text.contains('timed out')) {
+      final api = BackendConfig.apiBaseUrl;
+      if (api.contains('localhost') || api.contains('127.0.0.1')) {
+        return 'Cannot reach the backend at $api. '
+            'Start the server: cd packages/backend && npm run dev';
+      }
+      return 'Cannot reach the server ($api). Check your connection or use a local backend.';
+    }
+    return 'Login error: $error';
   }
 
   /// Register with email and password
@@ -315,28 +375,36 @@ class AuthService {
     try {
       final response = await http.post(
         Uri.parse(BackendConfig.getApiUrl(path: '/auth/register')),
-        headers: {'Content-Type': 'application/json'},
+        headers: BackendConfig.jsonApiHeaders,
         body: jsonEncode({
           'email': email,
           'password': password,
           'role': role,
         }),
-      ).timeout(const Duration(seconds: 15));
+      ).timeout(const Duration(seconds: 45));
 
       if (response.statusCode == 201 || response.statusCode == 200) {
         final data = jsonDecode(response.body);
+        final token = data['token']?.toString() ?? '';
+        if (token.isEmpty) {
+          return {
+            'status': 'error',
+            'message': 'Registration succeeded but no session token was returned.',
+          };
+        }
         await _saveSession(
-          token: data['token'] ?? '',
+          token: token,
           user: (data['user'] ?? {}) as Map<String, dynamic>,
         );
         return {
           'status': 'success',
           'user': data['user'],
-          'token': data['token'],
-          'message': 'Registration successful',
+          'token': token,
+          'needsProfileSetup': data['needsProfileSetup'] == true,
+          'message': data['message']?.toString() ?? 'Registration successful',
         };
       } else {
-        final error = jsonDecode(response.body);
+        final error = _tryParseJsonMap(response.body) ?? {};
         var message = _registrationErrorMessage(response.statusCode, error);
         if (response.statusCode == 409) {
           message = 'This email is already registered. Please log in instead.';
@@ -351,7 +419,7 @@ class AuthService {
     } catch (e) {
       return {
         'status': 'error',
-        'message': 'Registration error: $e',
+        'message': _networkErrorMessage(e, '/auth/register'),
         'error': e.toString(),
       };
     }
@@ -366,39 +434,47 @@ class AuthService {
     try {
       final response = await http.post(
         Uri.parse(BackendConfig.getApiUrl(path: '/auth/login')),
-        headers: {'Content-Type': 'application/json'},
+        headers: BackendConfig.jsonApiHeaders,
         body: jsonEncode({
           'email': email,
           'password': password,
           if (role != null) 'role': role,
         }),
-      ).timeout(const Duration(seconds: 15));
+      ).timeout(const Duration(seconds: 45));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
+        final token = data['token']?.toString() ?? '';
+        if (token.isEmpty) {
+          return {
+            'status': 'error',
+            'message': 'Login succeeded but no session token was returned.',
+          };
+        }
         await _saveSession(
-          token: data['token'] ?? '',
+          token: token,
           user: (data['user'] ?? {}) as Map<String, dynamic>,
         );
         return {
           'status': 'success',
           'user': data['user'],
-          'token': data['token'],
+          'token': token,
           'needsProfileSetup': data['needsProfileSetup'] == true,
-          'message': 'Login successful',
+          'message': data['message']?.toString() ?? 'Login successful',
         };
       } else {
-        final error = jsonDecode(response.body);
+        final error = _tryParseJsonMap(response.body) ?? {};
         return {
           'status': 'error',
           'message': _apiErrorMessage(error),
+          'statusCode': response.statusCode,
           'error': error,
         };
       }
     } catch (e) {
       return {
         'status': 'error',
-        'message': 'Login error: $e',
+        'message': _loginNetworkErrorMessage(e),
         'error': e.toString(),
       };
     }

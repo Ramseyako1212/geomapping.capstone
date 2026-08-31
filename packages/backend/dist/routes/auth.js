@@ -60,6 +60,164 @@ const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID?.trim() || '';
 const GOOGLE_WEB_CLIENT_ID = process.env.GOOGLE_WEB_CLIENT_ID?.trim() ||
     '795576483722-kune07tc23bnps6p61d6rivcq1a8fime.apps.googleusercontent.com';
 const oauthClient = new google_auth_library_1.OAuth2Client(GOOGLE_CLIENT_ID);
+/** Maps Supabase user insert failures to client-friendly API errors. */
+function respondUserInsertError(res, insertError) {
+    (0, rateLimit_1.recordRegisterRateLimitFailure)(res);
+    if (insertError.code === '23505') {
+        return res.status(409).json({ message: 'Email already registered' });
+    }
+    const detail = String(insertError.message || '');
+    if (detail.includes('auth_check')) {
+        return res.status(503).json({
+            message: 'Email sign-up is not enabled on the database yet. Please use Google Sign-In or ask an admin to run the auth_check migration.',
+            error: 'auth_check',
+        });
+    }
+    return null;
+}
+async function findEmailVerificationToken(token) {
+    const trimmed = token.trim();
+    const { data, error } = await supabase_1.default
+        .from('email_verification_tokens')
+        .select('*')
+        .eq('token', trimmed)
+        .maybeSingle();
+    if (error && error.code !== 'PGRST116') {
+        throw error;
+    }
+    return data;
+}
+async function completeEmailVerification(tokenRecord) {
+    if (new Date(tokenRecord.expires_at) < new Date()) {
+        return { ok: false, status: 400, error: 'Verification token has expired' };
+    }
+    if (tokenRecord.verified_at) {
+        return { ok: true, alreadyVerified: true };
+    }
+    const { error: updateError } = await supabase_1.default
+        .from('users')
+        .update({ is_email_verified: true })
+        .eq('user_id', tokenRecord.user_id);
+    if (updateError)
+        throw updateError;
+    const { error: tokenUpdateError } = await supabase_1.default
+        .from('email_verification_tokens')
+        .update({ verified_at: new Date().toISOString() })
+        .eq('verification_token_id', tokenRecord.verification_token_id);
+    if (tokenUpdateError) {
+        console.warn('Failed to mark token as used:', tokenUpdateError);
+    }
+    return { ok: true, alreadyVerified: false };
+}
+async function getLinkedProfiles(userId) {
+    const [{ data: customer }, { data: owner }] = await Promise.all([
+        supabase_1.default.from('customer_profile').select('user_id').eq('user_id', userId).maybeSingle(),
+        supabase_1.default.from('owner_profile').select('user_id').eq('user_id', userId).maybeSingle(),
+    ]);
+    return {
+        has_customer: !!customer,
+        has_owner: !!owner,
+    };
+}
+function deriveClearance(linked) {
+    if (linked.has_customer && linked.has_owner)
+        return 'owner/customer';
+    if (linked.has_owner)
+        return 'owner';
+    if (linked.has_customer)
+        return 'customer';
+    return 'none';
+}
+/** Ensure customer_profile / owner_profile exists for the given role. */
+async function ensureRoleProfile(userId, email, role) {
+    const displayName = email.split('@')[0];
+    let needsProfileSetup = false;
+    if (role === 'customer') {
+        const { data: profile } = await supabase_1.default
+            .from('customer_profile')
+            .select('user_id')
+            .eq('user_id', userId)
+            .maybeSingle();
+        if (!profile) {
+            needsProfileSetup = true;
+            await supabase_1.default.from('customer_profile').insert({
+                user_id: userId,
+                full_name: displayName,
+                date_registered: new Date().toISOString(),
+            });
+        }
+    }
+    else {
+        const { data: profile } = await supabase_1.default
+            .from('owner_profile')
+            .select('user_id')
+            .eq('user_id', userId)
+            .maybeSingle();
+        if (!profile) {
+            needsProfileSetup = true;
+            await supabase_1.default.from('owner_profile').insert({
+                user_id: userId,
+                full_name: displayName,
+                registration_status: 'pending',
+                date_registered: new Date().toISOString(),
+            });
+        }
+    }
+    return { needsProfileSetup };
+}
+async function setActiveRole(userId, role) {
+    await supabase_1.default.from('users').update({ role }).eq('user_id', userId);
+}
+async function issueAuthTokens(user, role) {
+    const token = (0, auth_1.generateToken)({
+        user_id: user.user_id,
+        email: user.email,
+        role,
+    });
+    const refreshToken = (0, auth_1.generateRefreshToken)({
+        user_id: user.user_id,
+        email: user.email,
+        role,
+    });
+    const refreshTokenExpiry = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    await supabase_1.default.from('refresh_tokens').insert([
+        {
+            user_id: user.user_id,
+            token: refreshToken,
+            expires_at: refreshTokenExpiry.toISOString(),
+        },
+    ]);
+    return { token, refreshToken };
+}
+/** Apply optional customer/owner role for email login (same idea as Google login). */
+async function applyRequestedLoginRole(userId, email, currentRole, requestedRole) {
+    let finalRole = currentRole;
+    let needsProfileSetup = false;
+    if (requestedRole && ['customer', 'owner'].includes(requestedRole)) {
+        finalRole = requestedRole;
+        if (requestedRole !== currentRole) {
+            await setActiveRole(userId, requestedRole);
+        }
+        const ensured = await ensureRoleProfile(userId, email, requestedRole);
+        needsProfileSetup = ensured.needsProfileSetup;
+    }
+    const linked_profiles = await getLinkedProfiles(userId);
+    return { finalRole, needsProfileSetup, linked_profiles };
+}
+/** Link an additional role onto an existing account (register with same email). */
+async function linkRoleForExistingUser(user, requestedRole) {
+    const linkedBefore = await getLinkedProfiles(user.user_id);
+    const hadRole = requestedRole === 'customer' ? linkedBefore.has_customer : linkedBefore.has_owner;
+    await setActiveRole(user.user_id, requestedRole);
+    const { needsProfileSetup } = await ensureRoleProfile(user.user_id, user.email, requestedRole);
+    const linked_profiles = await getLinkedProfiles(user.user_id);
+    return {
+        finalRole: requestedRole,
+        needsProfileSetup,
+        linked_profiles,
+        roleLinked: !hadRole,
+    };
+}
 /**
  * GET /api/auth/check-email
  * Check if email is already registered
@@ -218,70 +376,26 @@ router.post('/google-login', rateLimit_1.rateLimitGoogleLogin, async (req, res) 
             }
             // Allow switching roles on login if requested
             let finalRole = existingUser.role;
-            if (role && role !== finalRole) {
-                console.log(`Switching user ${existingUser.user_id} role from ${finalRole} to ${role}`);
-                finalRole = role;
-                await supabase_1.default
-                    .from('users')
-                    .update({ role: finalRole })
-                    .eq('user_id', existingUser.user_id);
-            }
-            // Ensure profile exists for the current role and check if setup is needed
             let needsProfileSetup = false;
-            try {
-                if (finalRole === 'customer') {
-                    const { data: profile } = await supabase_1.default
-                        .from('customer_profile')
-                        .select('user_id, contact_number')
-                        .eq('user_id', existingUser.user_id)
-                        .maybeSingle();
-                    if (!profile) {
-                        needsProfileSetup = true;
-                        await supabase_1.default.from('customer_profile').insert({
-                            user_id: existingUser.user_id,
-                            full_name: full_name || existingUser.email.split('@')[0],
-                        });
-                    }
+            if (role && ['customer', 'owner'].includes(role)) {
+                if (role !== finalRole) {
+                    console.log(`Switching user ${existingUser.user_id} role from ${finalRole} to ${role}`);
+                    finalRole = role;
+                    await setActiveRole(existingUser.user_id, role);
                 }
-                else if (finalRole === 'owner') {
-                    const { data: profile } = await supabase_1.default
-                        .from('owner_profile')
-                        .select('user_id, contact_number')
-                        .eq('user_id', existingUser.user_id)
-                        .maybeSingle();
-                    if (!profile) {
-                        needsProfileSetup = true;
-                        await supabase_1.default.from('owner_profile').insert({
-                            user_id: existingUser.user_id,
-                            full_name: full_name || existingUser.email.split('@')[0],
-                            registration_status: 'pending',
-                        });
-                    }
+                const ensured = await ensureRoleProfile(existingUser.user_id, email, role);
+                needsProfileSetup = ensured.needsProfileSetup;
+            }
+            else {
+                // Ensure profile for current role exists
+                if (finalRole === 'customer' || finalRole === 'owner') {
+                    const ensured = await ensureRoleProfile(existingUser.user_id, email, finalRole);
+                    needsProfileSetup = ensured.needsProfileSetup;
                 }
             }
-            catch (err) {
-                console.error('Error ensuring profile exists:', err);
-            }
+            const linked_profiles = await getLinkedProfiles(existingUser.user_id);
             // Generate tokens for existing user
-            const token = (0, auth_1.generateToken)({
-                user_id: existingUser.user_id,
-                email: existingUser.email,
-                role: finalRole,
-            });
-            const refreshToken = (0, auth_1.generateRefreshToken)({
-                user_id: existingUser.user_id,
-                email: existingUser.email,
-                role: finalRole,
-            });
-            // Store refresh token
-            const refreshTokenExpiry = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
-            await supabase_1.default.from('refresh_tokens').insert([
-                {
-                    user_id: existingUser.user_id,
-                    token: refreshToken,
-                    expires_at: refreshTokenExpiry.toISOString(),
-                },
-            ]);
+            const { token, refreshToken } = await issueAuthTokens({ user_id: existingUser.user_id, email: existingUser.email }, finalRole);
             return res.json({
                 success: true,
                 token,
@@ -292,6 +406,10 @@ router.post('/google-login', rateLimit_1.rateLimitGoogleLogin, async (req, res) 
                     role: finalRole,
                 },
                 isNewUser: needsProfileSetup,
+                needsProfileSetup,
+                linked_profiles,
+                active_role: finalRole,
+                clearance: deriveClearance(linked_profiles),
             });
         }
         // Create new user
@@ -339,26 +457,8 @@ router.post('/google-login', rateLimit_1.rateLimitGoogleLogin, async (req, res) 
             console.error('Error creating profile during Google login:', profileError);
             // Continue anyway - profile can be created later
         }
-        // Generate tokens
-        const token = (0, auth_1.generateToken)({
-            user_id: newUser.user_id,
-            email: newUser.email,
-            role: newUser.role,
-        });
-        const refreshToken = (0, auth_1.generateRefreshToken)({
-            user_id: newUser.user_id,
-            email: newUser.email,
-            role: newUser.role,
-        });
-        // Store refresh token
-        const refreshTokenExpiry = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
-        await supabase_1.default.from('refresh_tokens').insert([
-            {
-                user_id: newUser.user_id,
-                token: refreshToken,
-                expires_at: refreshTokenExpiry.toISOString(),
-            },
-        ]);
+        const { token, refreshToken } = await issueAuthTokens({ user_id: newUser.user_id, email: newUser.email }, newUser.role);
+        const linked_profiles = await getLinkedProfiles(newUser.user_id);
         res.status(201).json({
             success: true,
             token,
@@ -370,6 +470,9 @@ router.post('/google-login', rateLimit_1.rateLimitGoogleLogin, async (req, res) 
             },
             isNewUser: true,
             nextStep: role ? 'profile-setup' : 'select-role', // Mobile: profile setup; Web: role selection
+            linked_profiles,
+            active_role: newUser.role,
+            clearance: deriveClearance(linked_profiles),
         });
     }
     catch (error) {
@@ -388,15 +491,18 @@ router.post('/email-register', rateLimit_1.rateLimitRegister, (0, validation_1.v
         const emailLower = email.toLowerCase().trim();
         // Validate email format
         if (!(0, auth_1.validateEmail)(emailLower)) {
+            (0, rateLimit_1.recordRegisterRateLimitFailure)(res);
             return res.status(400).json({ error: 'Invalid email format' });
         }
         // Validate password strength
         const passwordValidation = (0, auth_1.validatePassword)(password);
         if (!passwordValidation.valid) {
+            (0, rateLimit_1.recordRegisterRateLimitFailure)(res);
             return res.status(400).json({ error: passwordValidation.error });
         }
         // Validate full name
         if (full_name.trim().length < 2) {
+            (0, rateLimit_1.recordRegisterRateLimitFailure)(res);
             return res.status(400).json({ error: 'Full name must be at least 2 characters' });
         }
         // Check if email already exists
@@ -409,6 +515,7 @@ router.post('/email-register', rateLimit_1.rateLimitRegister, (0, validation_1.v
             throw selectError;
         }
         if (existingUser) {
+            (0, rateLimit_1.recordRegisterRateLimitFailure)(res);
             return res.status(409).json({ error: 'Email already registered. Please log in.' });
         }
         // Hash password
@@ -429,10 +536,24 @@ router.post('/email-register', rateLimit_1.rateLimitRegister, (0, validation_1.v
             .single();
         if (insertError) {
             console.error('User creation error:', insertError);
+            const mapped = respondUserInsertError(res, insertError);
+            if (mapped)
+                return mapped;
             if (insertError.code === '23505') { // Unique constraint violation
+                (0, rateLimit_1.recordRegisterRateLimitFailure)(res);
                 return res.status(409).json({ error: 'Email already registered' });
             }
             throw insertError;
+        }
+        const { error: profileError } = await supabase_1.default.from('customer_profile').insert({
+            user_id: newUser.user_id,
+            full_name: full_name.trim(),
+            date_registered: new Date().toISOString(),
+        });
+        if (profileError) {
+            console.error('Customer profile creation error:', profileError);
+            await supabase_1.default.from('users').delete().eq('user_id', newUser.user_id);
+            throw profileError;
         }
         // Generate verification token (24 hour expiry)
         const verificationToken = (0, auth_1.generateVerificationToken)(emailLower);
@@ -452,12 +573,8 @@ router.post('/email-register', rateLimit_1.rateLimitRegister, (0, validation_1.v
             console.error('Token storage error:', tokenError);
             throw tokenError;
         }
-        // Generate verification link
-        const verificationLink = `${email_1.emailConfig.frontendUrl}/verify-email?token=${verificationToken}`;
-        // Extract verification code from token (first 6 chars for mobile)
-        const verificationCode = verificationToken.substring(0, 6).toUpperCase();
-        // Send verification email
-        const emailTemplate = email_1.emailTemplates.verificationEmail(verificationLink, verificationCode);
+        const verificationLink = `${email_1.emailConfig.frontendUrl}/verify-email?token=${verificationToken}&email=${encodeURIComponent(emailLower)}`;
+        const emailTemplate = email_1.emailTemplates.verificationEmail(verificationLink, verificationToken);
         const emailSent = await (0, email_1.sendEmail)(emailLower, emailTemplate.subject, emailTemplate.html, emailTemplate.text);
         if (!emailSent) {
             console.warn('Verification email failed to send, but registration continues');
@@ -468,12 +585,12 @@ router.post('/email-register', rateLimit_1.rateLimitRegister, (0, validation_1.v
             user_id: newUser.user_id,
             email: emailLower,
             requiresEmailVerification: true,
-            // For testing/mobile: include code
-            verification_code: verificationCode,
+            verification_code: verificationToken,
         });
     }
     catch (error) {
         console.error('Email register error:', error);
+        (0, rateLimit_1.recordRegisterRateLimitFailure)(res);
         res.status(400).json({ error: error.message || 'Registration failed' });
     }
 });
@@ -497,6 +614,7 @@ router.post('/email-login', rateLimit_1.rateLimitLogin, (0, validation_1.validat
             throw selectError;
         }
         if (!user) {
+            (0, rateLimit_1.recordLoginRateLimitFailure)(res);
             void audit_1.AuditService.log({
                 action_type: 'LOGIN_FAILED',
                 actor_id: emailLower,
@@ -509,6 +627,7 @@ router.post('/email-login', rateLimit_1.rateLimitLogin, (0, validation_1.validat
         }
         // Check if user registered with password
         if (!user.password_hash) {
+            (0, rateLimit_1.recordLoginRateLimitFailure)(res);
             void audit_1.AuditService.log({
                 action_type: 'LOGIN_FAILED',
                 actor_id: user.user_id,
@@ -522,6 +641,7 @@ router.post('/email-login', rateLimit_1.rateLimitLogin, (0, validation_1.validat
         // Verify password
         const passwordValid = await (0, auth_1.verifyPassword)(password, user.password_hash);
         if (!passwordValid) {
+            (0, rateLimit_1.recordLoginRateLimitFailure)(res);
             void audit_1.AuditService.log({
                 action_type: 'LOGIN_FAILED',
                 actor_id: user.user_id,
@@ -588,6 +708,7 @@ router.post('/email-login', rateLimit_1.rateLimitLogin, (0, validation_1.validat
                 user_id: user.user_id,
                 email: user.email,
                 role: user.role,
+                is_active: user.is_active,
             },
         });
     }
@@ -625,30 +746,68 @@ router.post('/register', rateLimit_1.rateLimitRegister, async (req, res) => {
     try {
         const { email, password, role } = req.body;
         if (!email || !password) {
+            (0, rateLimit_1.recordRegisterRateLimitFailure)(res);
             return res.status(400).json({ message: 'Email and password required' });
         }
         const selectedRole = role || 'customer';
         if (!['customer', 'owner'].includes(selectedRole)) {
+            (0, rateLimit_1.recordRegisterRateLimitFailure)(res);
             return res.status(400).json({ message: 'Invalid role. Must be customer or owner.' });
         }
         const emailLower = String(email).toLowerCase().trim();
         if (!(0, auth_1.validateEmail)(emailLower)) {
+            (0, rateLimit_1.recordRegisterRateLimitFailure)(res);
             return res.status(400).json({ message: 'Invalid email format' });
         }
         const passwordValidation = (0, auth_1.validatePassword)(password);
         if (!passwordValidation.valid) {
+            (0, rateLimit_1.recordRegisterRateLimitFailure)(res);
             return res.status(400).json({ message: passwordValidation.error || 'Invalid password' });
         }
         const { data: existingUser, error: existingUserError } = await supabase_1.default
             .from('users')
-            .select('user_id')
+            .select('user_id, email, role, password_hash, google_id, is_active')
             .eq('email', emailLower)
             .maybeSingle();
         if (existingUserError && existingUserError.code !== 'PGRST116') {
             throw existingUserError;
         }
         if (existingUser) {
-            return res.status(409).json({ message: 'Email already registered' });
+            if (!existingUser.is_active) {
+                (0, rateLimit_1.recordRegisterRateLimitFailure)(res);
+                return res.status(403).json({ message: 'Account has been deactivated' });
+            }
+            if (!existingUser.password_hash) {
+                (0, rateLimit_1.recordRegisterRateLimitFailure)(res);
+                return res.status(409).json({
+                    message: 'This email uses Google Sign-In. Sign in with Google to add another role.',
+                });
+            }
+            const passwordValid = await (0, auth_1.verifyPassword)(password, existingUser.password_hash);
+            if (!passwordValid) {
+                (0, rateLimit_1.recordRegisterRateLimitFailure)(res);
+                return res.status(401).json({ message: 'Email already registered. Use your existing password to add this role.' });
+            }
+            const { finalRole, needsProfileSetup, linked_profiles, roleLinked } = await linkRoleForExistingUser(existingUser, selectedRole);
+            const { token, refreshToken } = await issueAuthTokens({ user_id: existingUser.user_id, email: existingUser.email }, finalRole);
+            return res.status(200).json({
+                success: true,
+                user: {
+                    user_id: existingUser.user_id,
+                    email: existingUser.email,
+                    role: finalRole,
+                },
+                token,
+                refreshToken,
+                needsProfileSetup,
+                roleLinked,
+                linked_profiles,
+                active_role: finalRole,
+                clearance: deriveClearance(linked_profiles),
+                message: roleLinked
+                    ? `${selectedRole === 'owner' ? 'Owner' : 'Customer'} profile added to your account.`
+                    : 'Signed in to your existing account.',
+            });
         }
         const password_hash = await (0, auth_1.hashPassword)(password);
         const { data: newUser, error: insertError } = await supabase_1.default
@@ -665,7 +824,11 @@ router.post('/register', rateLimit_1.rateLimitRegister, async (req, res) => {
             .select()
             .single();
         if (insertError) {
+            const mapped = respondUserInsertError(res, insertError);
+            if (mapped)
+                return mapped;
             if (insertError.code === '23505') {
+                (0, rateLimit_1.recordRegisterRateLimitFailure)(res);
                 return res.status(409).json({ message: 'Email already registered' });
             }
             throw insertError;
@@ -705,24 +868,8 @@ router.post('/register', rateLimit_1.rateLimitRegister, async (req, res) => {
                 throw ownerProfileError;
             }
         }
-        const token = (0, auth_1.generateToken)({
-            user_id: newUser.user_id,
-            email: newUser.email,
-            role: newUser.role,
-        });
-        const refreshToken = (0, auth_1.generateRefreshToken)({
-            user_id: newUser.user_id,
-            email: newUser.email,
-            role: newUser.role,
-        });
-        const refreshTokenExpiry = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
-        await supabase_1.default.from('refresh_tokens').insert([
-            {
-                user_id: newUser.user_id,
-                token: refreshToken,
-                expires_at: refreshTokenExpiry.toISOString(),
-            },
-        ]);
+        const { token, refreshToken } = await issueAuthTokens({ user_id: newUser.user_id, email: newUser.email }, newUser.role);
+        const linked_profiles = await getLinkedProfiles(newUser.user_id);
         res.status(201).json({
             success: true,
             user: {
@@ -732,24 +879,32 @@ router.post('/register', rateLimit_1.rateLimitRegister, async (req, res) => {
             },
             token,
             refreshToken,
+            needsProfileSetup: true,
+            linked_profiles,
+            active_role: newUser.role,
+            clearance: deriveClearance(linked_profiles),
             message: 'Registration successful',
         });
     }
     catch (error) {
         console.error('Mobile register error:', error);
+        (0, rateLimit_1.recordRegisterRateLimitFailure)(res);
         res.status(400).json({ message: error.message || 'Registration failed' });
     }
 });
 /**
  * POST /api/auth/login
  * Backward-compatible mobile endpoint
- * Body: { email, password }
+ * Body: { email, password, role?: 'customer' | 'owner' }
  */
 router.post('/login', rateLimit_1.rateLimitLogin, async (req, res) => {
     try {
-        const { email, password } = req.body;
+        const { email, password, role } = req.body;
         if (!email || !password) {
             return res.status(400).json({ message: 'Email and password required' });
+        }
+        if (role && !['customer', 'owner'].includes(role)) {
+            return res.status(400).json({ message: 'Invalid role. Must be customer or owner.' });
         }
         const emailLower = String(email).toLowerCase().trim();
         const { data: user, error: selectError } = await supabase_1.default
@@ -761,50 +916,45 @@ router.post('/login', rateLimit_1.rateLimitLogin, async (req, res) => {
             throw selectError;
         }
         if (!user) {
+            (0, rateLimit_1.recordLoginRateLimitFailure)(res);
             return res.status(401).json({ message: 'Email or password incorrect' });
         }
         if (!user.password_hash) {
-            return res.status(401).json({ message: 'Please use Google Sign-In for this account' });
+            (0, rateLimit_1.recordLoginRateLimitFailure)(res);
+            return res.status(401).json({
+                message: 'This account uses Google Sign-In. Tap "Sign in with Google" instead.',
+            });
         }
         const passwordValid = await (0, auth_1.verifyPassword)(password, user.password_hash);
         if (!passwordValid) {
+            (0, rateLimit_1.recordLoginRateLimitFailure)(res);
             return res.status(401).json({ message: 'Email or password incorrect' });
         }
         if (!user.is_active) {
+            (0, rateLimit_1.recordLoginRateLimitFailure)(res);
             return res.status(401).json({ message: 'Account has been deactivated' });
         }
-        const token = (0, auth_1.generateToken)({
-            user_id: user.user_id,
-            email: user.email,
-            role: user.role,
-        });
-        const refreshToken = (0, auth_1.generateRefreshToken)({
-            user_id: user.user_id,
-            email: user.email,
-            role: user.role,
-        });
-        const refreshTokenExpiry = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
-        await supabase_1.default.from('refresh_tokens').insert([
-            {
-                user_id: user.user_id,
-                token: refreshToken,
-                expires_at: refreshTokenExpiry.toISOString(),
-            },
-        ]);
+        const { finalRole, needsProfileSetup, linked_profiles } = await applyRequestedLoginRole(user.user_id, user.email, user.role, role);
+        const { token, refreshToken } = await issueAuthTokens({ user_id: user.user_id, email: user.email }, finalRole);
         res.json({
             success: true,
             user: {
                 user_id: user.user_id,
                 email: user.email,
-                role: user.role,
+                role: finalRole,
             },
             token,
             refreshToken,
+            needsProfileSetup,
+            linked_profiles,
+            active_role: finalRole,
+            clearance: deriveClearance(linked_profiles),
             message: 'Login successful',
         });
     }
     catch (error) {
         console.error('Mobile login error:', error);
+        (0, rateLimit_1.recordLoginRateLimitFailure)(res);
         res.status(401).json({ message: error.message || 'Login failed' });
     }
 });
@@ -815,44 +965,21 @@ router.post('/login', rateLimit_1.rateLimitLogin, async (req, res) => {
  */
 router.post('/verify-email', async (req, res) => {
     try {
-        const { token } = req.body;
-        if (!token) {
+        const rawToken = req.body?.token;
+        if (!rawToken || typeof rawToken !== 'string') {
             return res.status(400).json({ error: 'Verification token required' });
         }
-        // Verify token from database
-        const { data: tokenRecord, error: tokenError } = await supabase_1.default
-            .from('email_verification_tokens')
-            .select('*')
-            .eq('token', token)
-            .maybeSingle();
-        if (tokenError && tokenError.code !== 'PGRST116') {
-            throw tokenError;
-        }
+        const token = rawToken.trim();
+        const tokenRecord = await findEmailVerificationToken(token);
         if (!tokenRecord) {
             return res.status(400).json({ error: 'Invalid verification token' });
         }
-        // Check if token is expired
-        if (new Date(tokenRecord.expires_at) < new Date()) {
-            return res.status(400).json({ error: 'Verification token has expired' });
+        const result = await completeEmailVerification(tokenRecord);
+        if (!result.ok) {
+            return res.status(result.status).json({ error: result.error });
         }
-        // Check if already verified
-        if (tokenRecord.verified_at) {
-            return res.status(400).json({ error: 'Email already verified' });
-        }
-        // Mark email as verified
-        const { error: updateError } = await supabase_1.default
-            .from('users')
-            .update({ is_email_verified: true })
-            .eq('user_id', tokenRecord.user_id);
-        if (updateError)
-            throw updateError;
-        // Mark token as used
-        const { error: tokenUpdateError } = await supabase_1.default
-            .from('email_verification_tokens')
-            .update({ verified_at: new Date().toISOString() })
-            .eq('verification_token_id', tokenRecord.verification_token_id);
-        if (tokenUpdateError) {
-            console.warn('Failed to mark token as used:', tokenUpdateError);
+        if (result.alreadyVerified) {
+            return res.json({ success: true, message: 'Email already verified', nextStep: 'select-role' });
         }
         res.json({
             success: true,
@@ -872,44 +999,21 @@ router.post('/verify-email', async (req, res) => {
  */
 router.get('/verify-email-link/:token', async (req, res) => {
     try {
-        const { token } = req.params;
+        const rawToken = req.params.token;
+        const token = Array.isArray(rawToken) ? rawToken[0] : rawToken;
         if (!token) {
             return res.status(400).json({ error: 'Verification token required' });
         }
-        // Verify token from database
-        const { data: tokenRecord, error: tokenError } = await supabase_1.default
-            .from('email_verification_tokens')
-            .select('*')
-            .eq('token', token)
-            .maybeSingle();
-        if (tokenError && tokenError.code !== 'PGRST116') {
-            throw tokenError;
-        }
+        const tokenRecord = await findEmailVerificationToken(token);
         if (!tokenRecord) {
             return res.status(400).json({ error: 'Invalid verification token' });
         }
-        // Check if token is expired
-        if (new Date(tokenRecord.expires_at) < new Date()) {
-            return res.status(400).json({ error: 'Verification token has expired' });
+        const result = await completeEmailVerification(tokenRecord);
+        if (!result.ok) {
+            return res.status(result.status).json({ error: result.error });
         }
-        // Check if already verified
-        if (tokenRecord.verified_at) {
+        if (result.alreadyVerified) {
             return res.json({ success: true, message: 'Email already verified' });
-        }
-        // Mark email as verified
-        const { error: updateError } = await supabase_1.default
-            .from('users')
-            .update({ is_email_verified: true })
-            .eq('user_id', tokenRecord.user_id);
-        if (updateError)
-            throw updateError;
-        // Mark token as used
-        const { error: tokenUpdateError } = await supabase_1.default
-            .from('email_verification_tokens')
-            .update({ verified_at: new Date().toISOString() })
-            .eq('verification_token_id', tokenRecord.verification_token_id);
-        if (tokenUpdateError) {
-            console.warn('Failed to mark token as used:', tokenUpdateError);
         }
         res.json({
             success: true,
@@ -977,14 +1081,13 @@ router.post('/resend-verification', async (req, res) => {
         if (tokenError)
             throw tokenError;
         // Send email
-        const verificationLink = `${email_1.emailConfig.frontendUrl}/verify-email?token=${verificationToken}`;
-        const verificationCode = verificationToken.substring(0, 6).toUpperCase();
-        const emailTemplate = email_1.emailTemplates.verificationEmail(verificationLink, verificationCode);
+        const verificationLink = `${email_1.emailConfig.frontendUrl}/verify-email?token=${verificationToken}&email=${encodeURIComponent(emailLower)}`;
+        const emailTemplate = email_1.emailTemplates.verificationEmail(verificationLink, verificationToken);
         await (0, email_1.sendEmail)(emailLower, emailTemplate.subject, emailTemplate.html, emailTemplate.text);
         res.json({
             success: true,
             message: 'Verification email resent',
-            verification_code: verificationCode, // For testing/mobile
+            verification_code: verificationToken,
         });
     }
     catch (error) {
@@ -1249,78 +1352,32 @@ router.post('/select-role', auth_2.authMiddleware, async (req, res) => {
     try {
         const { role } = req.body;
         const user_id = req.user?.user_id;
-        if (!user_id) {
+        const email = req.user?.email;
+        if (!user_id || !email) {
             return res.status(401).json({ error: 'Unauthorized' });
         }
         if (!['customer', 'owner'].includes(role)) {
             return res.status(400).json({ error: 'Invalid role. Must be customer or owner.' });
         }
-        // Update user role
-        const { error: updateError } = await supabase_1.default
-            .from('users')
-            .update({ role })
-            .eq('user_id', user_id);
-        if (updateError)
-            throw updateError;
-        // Get user's full name from Google or email registration
-        const { data: user } = await supabase_1.default
-            .from('users')
-            .select('email')
-            .eq('user_id', user_id)
-            .single();
-        // Create role-specific profile if not exists
-        if (role === 'customer') {
-            const { data: existingProfile, error: existingProfileError } = await supabase_1.default
-                .from('customer_profile')
-                .select('user_id')
-                .eq('user_id', user_id)
-                .maybeSingle();
-            if (existingProfileError && existingProfileError.code !== 'PGRST116') {
-                throw existingProfileError;
-            }
-            if (!existingProfile) {
-                const { error: profileError } = await supabase_1.default.from('customer_profile').insert([
-                    {
-                        user_id,
-                        full_name: '', // Will be filled in /setup-profile
-                        contact_number: null,
-                        profile_image_url: null,
-                        date_registered: new Date().toISOString(),
-                    },
-                ]);
-                if (profileError)
-                    throw profileError;
-            }
-        }
-        else if (role === 'owner') {
-            const { data: existingProfile, error: existingProfileError } = await supabase_1.default
-                .from('owner_profile')
-                .select('user_id')
-                .eq('user_id', user_id)
-                .maybeSingle();
-            if (existingProfileError && existingProfileError.code !== 'PGRST116') {
-                throw existingProfileError;
-            }
-            if (!existingProfile) {
-                const { error: profileError } = await supabase_1.default.from('owner_profile').insert([
-                    {
-                        user_id,
-                        full_name: '', // Will be filled in /shop-setup
-                        contact_number: null,
-                        government_id_type: null,
-                        government_id_number: null,
-                        registration_status: 'pending',
-                        date_registered: new Date().toISOString(),
-                    },
-                ]);
-                if (profileError)
-                    throw profileError;
-            }
-        }
+        await setActiveRole(user_id, role);
+        const { needsProfileSetup } = await ensureRoleProfile(user_id, email, role);
+        const linked_profiles = await getLinkedProfiles(user_id);
+        const { token, refreshToken } = await issueAuthTokens({ user_id, email }, role);
         res.json({
             success: true,
-            message: `Role selected as ${role}`,
+            message: `Switched to ${role}`,
             role,
+            active_role: role,
+            user: {
+                user_id,
+                email,
+                role,
+            },
+            token,
+            refreshToken,
+            needsProfileSetup,
+            linked_profiles,
+            clearance: deriveClearance(linked_profiles),
         });
     }
     catch (error) {
@@ -1374,6 +1431,7 @@ router.get('/me', auth_2.authMiddleware, async (req, res) => {
                 .single();
             profile = adminProfile;
         }
+        const linked_profiles = await getLinkedProfiles(user_id);
         res.json({
             user: {
                 user_id: user.user_id,
@@ -1383,6 +1441,9 @@ router.get('/me', auth_2.authMiddleware, async (req, res) => {
                 created_at: user.created_at,
             },
             profile,
+            linked_profiles,
+            active_role: user.role,
+            clearance: deriveClearance(linked_profiles),
         });
     }
     catch (error) {

@@ -3,7 +3,7 @@ import dotenv from 'dotenv';
 // Load environment variables FIRST - before any other imports
 dotenv.config();
 
-import { validateEnv, getCorsOrigins, getRateLimitConfig } from './config/env';
+import { validateEnv, getCorsOrigins, getRateLimitConfig, isLocalDevOrigin } from './config/env';
 validateEnv();
 
 import path from 'path';
@@ -102,10 +102,8 @@ app.use(
   cors({
     origin(origin, callback) {
       if (!origin) return callback(null, true);
-      if (corsOrigins.length === 0 && process.env.NODE_ENV === 'production') {
-        return callback(new Error('CORS not configured'));
-      }
       if (corsOrigins.includes(origin)) return callback(null, true);
+      if (isLocalDevOrigin(origin)) return callback(null, true);
       if (process.env.NODE_ENV !== 'production') return callback(null, true);
       return callback(new Error('Not allowed by CORS'));
     },

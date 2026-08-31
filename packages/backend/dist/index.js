@@ -33,6 +33,10 @@ const maintenance_1 = require("./middleware/maintenance");
 const rateLimit_1 = require("./middleware/rateLimit");
 const requestLog_1 = require("./middleware/requestLog");
 const fs_1 = __importDefault(require("fs"));
+if ((0, rateLimit_1.isAuthRateLimitDisabled)()) {
+    (0, rateLimit_1.resetAuthRateLimitStores)();
+    console.log('[rate-limit] Auth login/register limits are OFF (capstone testing mode).');
+}
 const app = (0, express_1.default)();
 const PORT = process.env.PORT || 3001;
 const corsOrigins = (0, env_1.getCorsOrigins)();
@@ -91,10 +95,9 @@ app.use((0, cors_1.default)({
     origin(origin, callback) {
         if (!origin)
             return callback(null, true);
-        if (corsOrigins.length === 0 && process.env.NODE_ENV === 'production') {
-            return callback(new Error('CORS not configured'));
-        }
         if (corsOrigins.includes(origin))
+            return callback(null, true);
+        if ((0, env_1.isLocalDevOrigin)(origin))
             return callback(null, true);
         if (process.env.NODE_ENV !== 'production')
             return callback(null, true);
@@ -141,7 +144,10 @@ app.use('/api/notifications', notifications_1.default);
 app.use('/api/feedbacks', feedbacks_1.default);
 // Health check endpoint
 app.get('/health', (req, res) => {
-    res.json({ status: 'Backend is running' });
+    res.json({
+        status: 'Backend is running',
+        authRateLimits: (0, rateLimit_1.isAuthRateLimitDisabled)() ? 'off' : 'on',
+    });
 });
 // ── Serve the Flutter PWA from the same origin ────────────────────────────
 // Same backend serves both the API and the installable web app, so the user

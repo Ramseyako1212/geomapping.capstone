@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { useAuth } from '@/app/contexts/AuthContext';
+import { useAuth, AuthApiError } from '@/app/contexts/AuthContext';
 import { Mail, Loader2, ArrowLeft, AlertCircle, Eye, EyeOff, Zap, ShieldCheck, Lock, User } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -48,6 +48,10 @@ export default function LoginPage() {
       toast.success('Strategic Link Established');
       router.push('/owner-dashboard');
     } catch (err: any) {
+      if (err instanceof AuthApiError && err.needsVerification) {
+        router.push(`/verify-email?email=${encodeURIComponent(err.email || email)}`);
+        return;
+      }
       setError(err.message || 'Authorization rejected.');
     } finally {
       setIsLoading(false);
@@ -73,7 +77,7 @@ export default function LoginPage() {
     try {
       await registerWithEmail(email, password, fullName);
       toast.success('Registration Transmitted. Verify Email.');
-      router.push('/verify-email');
+      router.push(`/verify-email?email=${encodeURIComponent(email)}`);
     } catch (err: any) {
       setError(err.message || 'Account creation aborted.');
     } finally {

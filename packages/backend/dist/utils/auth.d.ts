@@ -35,10 +35,9 @@ export declare function validatePassword(password: string): {
     error?: string;
 };
 /**
- * Generate email verification token (as random string, not JWT)
- * This can be stored and verified against database
+ * Generate email verification token (random hex, stored in DB and used in verify links)
  */
-export declare function generateVerificationToken(email: string): string;
+export declare function generateVerificationToken(_email: string): string;
 /**
  * Verify email verification token
  */

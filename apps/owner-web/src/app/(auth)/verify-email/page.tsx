@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, Suspense } from 'react';
+import { useState, useEffect, useRef, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/app/contexts/AuthContext';
 import { Mail, Loader2, AlertCircle, CheckCircle2, ArrowLeft } from 'lucide-react';
@@ -18,6 +18,39 @@ function VerifyEmailForm() {
   const [isVerified, setIsVerified] = useState(false);
   const [resendSent, setResendSent] = useState(false);
   const [resendCountdown, setResendCountdown] = useState(0);
+  const [isAutoVerifying, setIsAutoVerifying] = useState(false);
+  const autoVerifyStarted = useRef(false);
+
+  const completeVerification = async (token: string) => {
+    setError('');
+    setIsLoading(true);
+
+    try {
+      await verifyEmail(token);
+      setIsVerified(true);
+      toast.success('Email verified successfully!');
+
+      setTimeout(() => {
+        router.push('/choose-role');
+      }, 2000);
+    } catch (err: any) {
+      setError(err.message || 'Verification failed. Please check your code.');
+      toast.error('Verification failed');
+    } finally {
+      setIsLoading(false);
+      setIsAutoVerifying(false);
+    }
+  };
+
+  useEffect(() => {
+    const tokenFromUrl = searchParams.get('token');
+    if (tokenFromUrl && !isVerified && !autoVerifyStarted.current) {
+      autoVerifyStarted.current = true;
+      setVerificationCode(tokenFromUrl.toUpperCase());
+      setIsAutoVerifying(true);
+      void completeVerification(tokenFromUrl);
+    }
+  }, [searchParams, isVerified]);
 
   // Countdown timer for resend button
   useEffect(() => {
@@ -36,23 +69,7 @@ function VerifyEmailForm() {
       return;
     }
 
-    setIsLoading(true);
-
-    try {
-      await verifyEmail(verificationCode);
-      setIsVerified(true);
-      toast.success('Email verified successfully!');
-
-      // Redirect to role selection after 2 seconds
-      setTimeout(() => {
-        router.push('/choose-role');
-      }, 2000);
-    } catch (err: any) {
-      setError(err.message || 'Verification failed. Please check your code.');
-      toast.error('Verification failed');
-    } finally {
-      setIsLoading(false);
-    }
+    await completeVerification(verificationCode);
   };
 
   const handleResendVerification = async () => {
@@ -76,6 +93,15 @@ function VerifyEmailForm() {
       setIsLoading(false);
     }
   };
+
+  if (isAutoVerifying && isLoading && !isVerified) {
+    return (
+      <div className="w-full max-w-sm text-center">
+        <Loader2 size={40} className="animate-spin text-blue-500 mx-auto mb-4" />
+        <p className="text-gray-600">Verifying your email...</p>
+      </div>
+    );
+  }
 
   if (isVerified) {
     return (
@@ -131,8 +157,8 @@ function VerifyEmailForm() {
             type="text"
             value={verificationCode}
             onChange={(e) => setVerificationCode(e.target.value.toUpperCase())}
-            placeholder="e.g. ABC123XYZ789"
-            maxLength={20}
+            placeholder="e.g. A1B2C3D4E5F6G7H8"
+            maxLength={16}
             className="w-full px-4 py-3 border-2 border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent text-center text-lg font-mono tracking-widest"
             disabled={isLoading}
           />

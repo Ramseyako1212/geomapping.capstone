@@ -74,19 +74,33 @@ class BackendConfig {
   static String _currentIp = '';
 
   static String get apiBaseUrl {
-    // Explicit / production API URL wins (Render by default).
+    if (kIsWeb) {
+      final host = Uri.base.host;
+      final origin = Uri.base.origin;
+
+      // PWA served from backend (Render/ngrok/local) — same-origin /api avoids CORS.
+      if (host.contains('onrender.com') ||
+          host.contains('ngrok-free.dev') ||
+          host.contains('ngrok.app')) {
+        return '$origin/api';
+      }
+
+      // Flutter web dev (`flutter run -d chrome`) — use local backend, not remote Render.
+      if (host == 'localhost' || host == '127.0.0.1') {
+        return 'http://$host:3001/api';
+      }
+
+      if (origin.isNotEmpty) return '$origin/api';
+      return '/api';
+    }
+
+    // Native mobile: explicit / production API URL (Render by default).
     if (_envApiBaseUrl.isNotEmpty && !_isPlaceholderApiBase(_envApiBaseUrl)) {
       return _envApiBaseUrl;
     }
 
     if (useNgrok) {
       return ngrokApiBaseUrl;
-    }
-
-    if (kIsWeb) {
-      final origin = Uri.base.origin;
-      if (origin.isNotEmpty) return '$origin/api';
-      return '/api';
     }
 
     return 'http://$lanHost:3001/api';

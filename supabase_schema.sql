@@ -23,7 +23,8 @@ CREATE TABLE users (
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
     CONSTRAINT auth_check CHECK (
         (role = 'admin' AND password_hash IS NOT NULL AND google_id IS NULL)
-        OR (role IN ('customer', 'owner') AND (google_id IS NOT NULL OR password_hash IS NOT NULL))
+        OR (role IN ('customer', 'owner') AND google_id IS NOT NULL AND password_hash IS NULL)
+        OR (role IN ('customer', 'owner') AND password_hash IS NOT NULL AND google_id IS NULL)
     )
 );
 CREATE INDEX idx_users_email ON users(email);
