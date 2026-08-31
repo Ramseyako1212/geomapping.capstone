@@ -235,7 +235,7 @@ export default function ApprovalsPage() {
       setError(null);
       const fieldFixes = rejectFields
         .map((code) => REJECTION_FIELD_OPTIONS.find((opt) => opt.code === code)?.fix)
-        .filter((line): line is string => Boolean(line));
+        .filter((line) => Boolean(line));
       const extraFixes = rejectFixes
         .split("\n")
         .map((line) => line.trim())
