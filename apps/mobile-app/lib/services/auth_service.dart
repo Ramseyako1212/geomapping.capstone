@@ -361,6 +361,7 @@ class AuthService {
   Future<Map<String, dynamic>> loginWithPassword({
     required String email,
     required String password,
+    String? role,
   }) async {
     try {
       final response = await http.post(
@@ -369,6 +370,7 @@ class AuthService {
         body: jsonEncode({
           'email': email,
           'password': password,
+          if (role != null) 'role': role,
         }),
       ).timeout(const Duration(seconds: 15));
 
@@ -382,6 +384,7 @@ class AuthService {
           'status': 'success',
           'user': data['user'],
           'token': data['token'],
+          'needsProfileSetup': data['needsProfileSetup'] == true,
           'message': 'Login successful',
         };
       } else {

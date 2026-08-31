@@ -20,6 +20,16 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _isLoading = false;
   String? _errorMessage;
   bool _obscurePassword = true;
+  String _loginRole = 'customer';
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final arg = ModalRoute.of(context)?.settings.arguments;
+    if (arg is String && (arg == 'customer' || arg == 'owner')) {
+      _loginRole = arg;
+    }
+  }
 
   @override
   void dispose() {
@@ -41,13 +51,24 @@ class _LoginScreenState extends State<LoginScreen> {
     final result = await _authService.loginWithPassword(
       email: _emailController.text.trim(),
       password: _passwordController.text,
+      role: _loginRole,
     );
 
     if (!mounted) return;
 
     if (result['status'] == 'success') {
       final role = result['user']?['role']?.toString().toLowerCase();
-      if (role == 'owner') {
+      if (result['needsProfileSetup'] == true) {
+        navigateAfterAuth(
+          context,
+          '/profile-setup',
+          arguments: {
+            'user': result['user'],
+            'token': result['token'],
+            'role': role ?? _loginRole,
+          },
+        );
+      } else if (role == 'owner') {
         navigateAfterAuth(context, '/owner-dashboard');
       } else {
         navigateAfterAuth(context, '/user-dashboard');
@@ -185,6 +206,39 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
               ),
               const SizedBox(height: 40),
+
+              const Text(
+                'SIGN IN AS',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: 1,
+                  color: Color(0xFF64748B),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: _LoginRoleChip(
+                      label: 'CUSTOMER',
+                      icon: LucideIcons.user,
+                      selected: _loginRole == 'customer',
+                      onTap: () => setState(() => _loginRole = 'customer'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _LoginRoleChip(
+                      label: 'OWNER',
+                      icon: LucideIcons.briefcase,
+                      selected: _loginRole == 'owner',
+                      onTap: () => setState(() => _loginRole = 'owner'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 28),
 
               // Email Field
               Column(
@@ -421,5 +475,57 @@ class _LoginScreenState extends State<LoginScreen> {
       ),
     ),
   );
+  }
+}
+
+class _LoginRoleChip extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _LoginRoleChip({
+    required this.label,
+    required this.icon,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: selected ? const Color(0xFF0D9488).withOpacity(0.12) : Colors.white,
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: selected ? const Color(0xFF0D9488) : const Color(0xFFE2E8F0),
+              width: selected ? 2 : 1,
+            ),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 18, color: selected ? const Color(0xFF0D9488) : const Color(0xFF64748B)),
+              const SizedBox(width: 8),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 0.5,
+                  color: selected ? const Color(0xFF0D9488) : const Color(0xFF64748B),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }

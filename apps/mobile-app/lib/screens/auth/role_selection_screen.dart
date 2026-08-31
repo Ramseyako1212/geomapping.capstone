@@ -98,7 +98,11 @@ class _RoleSelectionScreenState extends State<RoleSelectionScreen> {
               const SizedBox(height: 12),
               WebCtaButton(
                 label: 'ALREADY HAVE AN ACCOUNT? SIGN IN',
-                onPressed: () => Navigator.pushNamed(context, '/login'),
+                onPressed: () => Navigator.pushNamed(
+                  context,
+                  '/login',
+                  arguments: selectedRole ?? 'customer',
+                ),
                 backgroundColor: Colors.white,
                 textColor: const Color(0xFF0D9488),
                 borderColor: const Color(0xFF0D9488),

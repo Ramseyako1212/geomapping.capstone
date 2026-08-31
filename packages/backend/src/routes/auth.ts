@@ -69,6 +69,61 @@ function respondUserInsertError(res: Response, insertError: { code?: string; mes
   return null;
 }
 
+/** Apply optional customer/owner role for email login (same idea as Google login). */
+async function applyRequestedLoginRole(
+  userId: string,
+  email: string,
+  currentRole: string,
+  requestedRole?: string,
+): Promise<{ finalRole: string; needsProfileSetup: boolean }> {
+  let finalRole = currentRole;
+  let needsProfileSetup = false;
+
+  if (
+    requestedRole &&
+    ['customer', 'owner'].includes(requestedRole) &&
+    requestedRole !== currentRole
+  ) {
+    finalRole = requestedRole;
+    await supabase.from('users').update({ role: finalRole }).eq('user_id', userId);
+  }
+
+  const displayName = email.split('@')[0];
+
+  if (finalRole === 'customer') {
+    const { data: profile } = await supabase
+      .from('customer_profile')
+      .select('user_id')
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (!profile) {
+      needsProfileSetup = true;
+      await supabase.from('customer_profile').insert({
+        user_id: userId,
+        full_name: displayName,
+        date_registered: new Date().toISOString(),
+      });
+    }
+  } else if (finalRole === 'owner') {
+    const { data: profile } = await supabase
+      .from('owner_profile')
+      .select('user_id')
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (!profile) {
+      needsProfileSetup = true;
+      await supabase.from('owner_profile').insert({
+        user_id: userId,
+        full_name: displayName,
+        registration_status: 'pending',
+        date_registered: new Date().toISOString(),
+      });
+    }
+  }
+
+  return { finalRole, needsProfileSetup };
+}
+
 /**
  * GET /api/auth/check-email
  * Check if email is already registered
@@ -854,14 +909,18 @@ router.post('/register', rateLimitRegister, async (req: Request, res: Response) 
 /**
  * POST /api/auth/login
  * Backward-compatible mobile endpoint
- * Body: { email, password }
+ * Body: { email, password, role?: 'customer' | 'owner' }
  */
 router.post('/login', rateLimitLogin, async (req: Request, res: Response) => {
   try {
-    const { email, password } = req.body;
+    const { email, password, role } = req.body;
 
     if (!email || !password) {
       return res.status(400).json({ message: 'Email and password required' });
+    }
+
+    if (role && !['customer', 'owner'].includes(role)) {
+      return res.status(400).json({ message: 'Invalid role. Must be customer or owner.' });
     }
 
     const emailLower = String(email).toLowerCase().trim();
@@ -883,7 +942,9 @@ router.post('/login', rateLimitLogin, async (req: Request, res: Response) => {
 
     if (!user.password_hash) {
       recordLoginRateLimitFailure(res);
-      return res.status(401).json({ message: 'Please use Google Sign-In for this account' });
+      return res.status(401).json({
+        message: 'This account uses Google Sign-In. Tap "Sign in with Google" instead.',
+      });
     }
 
     const passwordValid = await verifyPassword(password, user.password_hash);
@@ -897,16 +958,23 @@ router.post('/login', rateLimitLogin, async (req: Request, res: Response) => {
       return res.status(401).json({ message: 'Account has been deactivated' });
     }
 
+    const { finalRole, needsProfileSetup } = await applyRequestedLoginRole(
+      user.user_id,
+      user.email,
+      user.role,
+      role,
+    );
+
     const token = generateToken({
       user_id: user.user_id,
       email: user.email,
-      role: user.role,
+      role: finalRole,
     });
 
     const refreshToken = generateRefreshToken({
       user_id: user.user_id,
       email: user.email,
-      role: user.role,
+      role: finalRole,
     });
 
     const refreshTokenExpiry = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
@@ -923,10 +991,11 @@ router.post('/login', rateLimitLogin, async (req: Request, res: Response) => {
       user: {
         user_id: user.user_id,
         email: user.email,
-        role: user.role,
+        role: finalRole,
       },
       token,
       refreshToken,
+      needsProfileSetup,
       message: 'Login successful',
     });
   } catch (error: any) {
