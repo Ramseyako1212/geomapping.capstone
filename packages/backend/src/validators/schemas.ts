@@ -112,6 +112,13 @@ export const BookingSchema = z.object({
   bay_id: z.string().uuid().optional().nullable(),
 });
 
+export const RescheduleBookingSchema = z.object({
+  scheduled_datetime: z.string()
+    .refine((s) => !isNaN(Date.parse(s)), { message: 'Invalid date format, expected ISO 8601' })
+    .refine((s) => new Date(s) > new Date(), { message: 'Scheduled date must be in the future' }),
+  bay_id: z.string().uuid().optional().nullable(),
+});
+
 // ── Feedback Schemas ──
 
 export const AddShopGalleryPhotoSchema = z.object({

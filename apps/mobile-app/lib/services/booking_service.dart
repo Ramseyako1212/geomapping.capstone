@@ -75,16 +75,42 @@ class BookingService {
     return ApiClient.toErrorMap(response, fallback: 'Failed to cancel booking');
   }
 
+  Future<Map<String, dynamic>> rescheduleBooking({
+    required String appointmentId,
+    required DateTime scheduledDatetime,
+    String? bayId,
+  }) async {
+    final response = await ApiClient.patch(
+      '/bookings/$appointmentId/reschedule',
+      body: {
+        'scheduled_datetime': scheduledDatetime.toUtc().toIso8601String(),
+        if (bayId != null && bayId.isNotEmpty) 'bay_id': bayId,
+      },
+    );
+    if (response.isSuccess && response.body != null) {
+      return {
+        'status': 'success',
+        'message': response.body!['message'] ?? 'Booking rescheduled',
+        'appointment': response.body!['appointment'],
+      };
+    }
+    return ApiClient.toErrorMap(response, fallback: 'Failed to reschedule booking');
+  }
+
   Future<Map<String, dynamic>> getAvailability(
     String shopId,
     DateTime date, {
     String? serviceId,
+    String? excludeAppointmentId,
   }) async {
     final dateStr =
         '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
     var path = '/bookings/availability/$shopId?date=$dateStr';
     if (serviceId != null && serviceId.isNotEmpty) {
       path += '&service_id=$serviceId';
+    }
+    if (excludeAppointmentId != null && excludeAppointmentId.isNotEmpty) {
+      path += '&exclude_appointment_id=$excludeAppointmentId';
     }
     final response = await ApiClient.get(path);
     if (response.isSuccess && response.body != null) {

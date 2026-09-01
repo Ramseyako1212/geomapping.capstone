@@ -48,6 +48,7 @@ class _BackendShopMarker {
   final bool isOpen;
   final DateTime createdAt;
   final bool isSaved;
+  final List<String> serviceNames;
 
   const _BackendShopMarker({
     required this.shopName,
@@ -65,6 +66,7 @@ class _BackendShopMarker {
     this.isOpen = true,
     required this.createdAt,
     this.isSaved = false,
+    this.serviceNames = const [],
   });
 
   double get queueLoad => queueCapacity > 0 ? queueCount / queueCapacity : 0.0;
@@ -484,6 +486,10 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
               : s['shop_photo_url'] != null && s['shop_photo_url'].toString().isNotEmpty
                   ? [s['shop_photo_url'].toString()]
                   : [];
+          final rawServices = s['service_names'];
+          final List<String> serviceNames = rawServices is List
+              ? rawServices.map((e) => e.toString()).where((n) => n.isNotEmpty).toList()
+              : const [];
           shops.add(_BackendShopMarker(
             shopName: s['shop_name'] ?? 'Carwash',
             shopAddress: s['shop_address'] ?? '',
@@ -500,6 +506,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
             isOpen: s['is_open'] ?? true,
             createdAt: s['created_at'] != null ? DateTime.parse(s['created_at']) : DateTime.now(),
             isSaved: s['is_saved'] ?? false,
+            serviceNames: serviceNames,
           ));
         }
 
@@ -1200,10 +1207,15 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
   }
 
   /// Compact dropdown that appears under the search field while the user
-  /// is typing. Lists up to 6 matching shops; tapping any row pans/zooms
-  /// the camera and opens the shop's preview sheet.
+  /// is typing. Shows a preview of matches; tap "See all" or press Search
+  /// to open the full results sheet.
   Widget _buildSearchSuggestions() {
-    final results = _searchSuggestions();
+    final results = _searchAllResults();
+    const previewCount = 5;
+    final preview = results.take(previewCount).toList(growable: false);
+    final hasMore = results.length > previewCount;
+    final query = _searchQuery.trim();
+
     return Container(
       margin: const EdgeInsets.only(top: 8),
       decoration: BoxDecoration(
@@ -1228,7 +1240,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'No shops matched "${_searchQuery.trim()}"',
+                      'No shops matched "$query"',
                       style: WebTypography.roboto(
                         color: const Color(0xFFCBD5E1),
                         fontWeight: FontWeight.w600,
@@ -1242,13 +1254,48 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
           : Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                for (int i = 0; i < results.length; i++)
+                for (int i = 0; i < preview.length; i++)
                   _SearchSuggestionTile(
-                    shop: results[i],
-                    isLast: i == results.length - 1,
+                    shop: preview[i],
+                    isLast: i == preview.length - 1 && !hasMore,
                     currentLocation: _currentLocation,
-                    query: _searchQuery.trim(),
-                    onTap: () => _focusOnShop(results[i]),
+                    query: query,
+                    matchedService: _matchedServiceName(preview[i], query),
+                    onTap: () => _focusOnShop(preview[i]),
+                  ),
+                if (hasMore)
+                  Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      onTap: _showAllSearchResults,
+                      borderRadius: const BorderRadius.vertical(
+                        bottom: Radius.circular(16),
+                      ),
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                        decoration: const BoxDecoration(
+                          border: Border(
+                            top: BorderSide(color: Color(0x22FFFFFF), width: 0.6),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const Icon(LucideIcons.list, size: 16, color: Color(0xFF2DD4BF)),
+                            const SizedBox(width: 8),
+                            Text(
+                              'See all ${results.length} results',
+                              style: WebTypography.roboto(
+                                color: const Color(0xFF2DD4BF),
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
               ],
             ),
@@ -1876,10 +1923,9 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
 
 
 
-  /// Returns up to 6 shop suggestions for the current `_searchQuery`. Matches
-  /// against shop name, address, owner, and a Tagalog-friendly "wash"/"labahan"
-  /// fallback so common keywords still surface results.
-  List<_BackendShopMarker> _searchSuggestions() {
+  /// Returns all shop suggestions for the current `_searchQuery`. Matches
+  /// shop name, address, owner, and active service names.
+  List<_BackendShopMarker> _searchAllResults() {
     final raw = _searchQuery.trim().toLowerCase();
     if (raw.isEmpty) return const [];
 
@@ -1898,10 +1944,10 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
 
     final scored = <MapEntry<_BackendShopMarker, int>>[];
     for (final m in _shopMarkers) {
-      final hay = '${m.shopName} ${m.shopAddress} ${m.ownerName}';
+      final servicesHay = m.serviceNames.join(' ');
+      final hay = '${m.shopName} ${m.shopAddress} ${m.ownerName} $servicesHay';
       if (!haystackMatches(hay)) continue;
 
-      // Score: name prefix > name contains > address contains > anywhere else.
       int score = 0;
       final lowerName = m.shopName.toLowerCase();
       if (lowerName.startsWith(raw)) {
@@ -1913,13 +1959,223 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
       } else {
         score += 10;
       }
+
+      for (final service in m.serviceNames) {
+        final lowerService = service.toLowerCase();
+        if (lowerService.startsWith(raw)) {
+          score += 80;
+        } else if (lowerService.contains(raw)) {
+          score += 45;
+        } else if (terms.every((t) => lowerService.contains(t))) {
+          score += 35;
+        }
+      }
+
       if (m.isOpen) score += 5;
 
       scored.add(MapEntry(m, score));
     }
 
     scored.sort((a, b) => b.value.compareTo(a.value));
-    return scored.take(6).map((e) => e.key).toList(growable: false);
+    return scored.map((e) => e.key).toList(growable: false);
+  }
+
+  String? _matchedServiceName(_BackendShopMarker shop, String query) {
+    final raw = query.trim().toLowerCase();
+    if (raw.isEmpty || shop.serviceNames.isEmpty) return null;
+
+    final terms = raw
+        .split(RegExp(r'\s+'))
+        .where((t) => t.isNotEmpty)
+        .toList(growable: false);
+
+    String? best;
+    int bestScore = 0;
+    for (final service in shop.serviceNames) {
+      final lower = service.toLowerCase();
+      if (!terms.every((t) => lower.contains(t))) continue;
+      int score = lower.startsWith(raw) ? 3 : lower.contains(raw) ? 2 : 1;
+      if (score > bestScore) {
+        bestScore = score;
+        best = service;
+      }
+    }
+    return best;
+  }
+
+  void _fitShopsOnMap(List<_BackendShopMarker> shops) {
+    if (shops.isEmpty) return;
+    final points = shops
+        .map((s) => LatLng(s.latitude, s.longitude))
+        .where((p) => MapGeo.isValidCoord(p.latitude, p.longitude))
+        .toList();
+    if (points.isEmpty) return;
+
+    if (points.length == 1) {
+      _safeMapMove(points.first, 15.0);
+      return;
+    }
+
+    final bounds = LatLngBounds.fromPoints(points);
+    final center = MapGeo.sanitizeLatLng(LatLng(
+      (bounds.north + bounds.south) / 2,
+      (bounds.east + bounds.west) / 2,
+    ));
+    if (center == null) return;
+
+    final latDiff = (bounds.north - bounds.south).abs();
+    final lngDiff = (bounds.east - bounds.west).abs();
+    final maxDiff = latDiff > lngDiff ? latDiff : lngDiff;
+    double destZoom = 14.0;
+    if (maxDiff > 0.5) {
+      destZoom = 10.0;
+    } else if (maxDiff > 0.1) {
+      destZoom = 11.5;
+    } else if (maxDiff > 0.05) {
+      destZoom = 13.0;
+    } else if (maxDiff > 0.02) {
+      destZoom = 14.0;
+    } else {
+      destZoom = 15.0;
+    }
+    _safeMapMove(center, destZoom);
+  }
+
+  void _showAllSearchResults() {
+    final query = _searchQuery.trim();
+    if (query.isEmpty) return;
+
+    final results = _searchAllResults();
+    _searchFocus.unfocus();
+    setState(() => _searchFocused = false);
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (sheetContext) {
+        return DraggableScrollableSheet(
+          initialChildSize: results.length <= 3 ? 0.45 : 0.72,
+          minChildSize: 0.35,
+          maxChildSize: 0.92,
+          builder: (context, scrollController) {
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(24),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withOpacity(0.12),
+                        blurRadius: 24,
+                        offset: const Offset(0, 8),
+                      ),
+                    ],
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 16, 12, 8),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    results.isEmpty ? 'No results' : '${results.length} shop${results.length == 1 ? '' : 's'} found',
+                                    style: WebTypography.roboto(
+                                      color: const Color(0xFF0F172A),
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 18,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    'for "$query"',
+                                    style: WebTypography.roboto(
+                                      color: const Color(0xFF64748B),
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              onPressed: () => Navigator.pop(sheetContext),
+                              icon: const Icon(LucideIcons.x, color: Color(0xFF64748B)),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (results.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                          child: OutlinedButton.icon(
+                            onPressed: () {
+                              Navigator.pop(sheetContext);
+                              _fitShopsOnMap(results);
+                            },
+                            icon: const Icon(LucideIcons.map, size: 16),
+                            label: const Text('Show all on map'),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFF0D9488),
+                              side: const BorderSide(color: Color(0xFF0D9488)),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                          ),
+                        ),
+                      Expanded(
+                        child: results.isEmpty
+                            ? Center(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(24),
+                                  child: Text(
+                                    'Try a shop name, address, or service like "car wash" or "vacuum".',
+                                    textAlign: TextAlign.center,
+                                    style: WebTypography.roboto(
+                                      color: const Color(0xFF64748B),
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 14,
+                                    ),
+                                  ),
+                                ),
+                              )
+                            : ListView.separated(
+                                controller: scrollController,
+                                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                                itemCount: results.length,
+                                separatorBuilder: (_, __) => const SizedBox(height: 4),
+                                itemBuilder: (context, index) {
+                                  final shop = results[index];
+                                  return _SearchResultListTile(
+                                    shop: shop,
+                                    query: query,
+                                    matchedService: _matchedServiceName(shop, query),
+                                    currentLocation: _currentLocation,
+                                    onTap: () {
+                                      Navigator.pop(sheetContext);
+                                      _focusOnShop(shop);
+                                    },
+                                  );
+                                },
+                              ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   void _focusOnShop(_BackendShopMarker shop) {
@@ -3043,10 +3299,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                               focusNode: _searchFocus,
                               textInputAction: TextInputAction.search,
                               cursorColor: const Color(0xFF0D9488),
-                              onSubmitted: (_) {
-                                final results = _searchSuggestions();
-                                if (results.isNotEmpty) _focusOnShop(results.first);
-                              },
+                              onSubmitted: (_) => _showAllSearchResults(),
                               style: WebTypography.roboto(
                                 color: const Color(0xFF0F172A),
                                 fontSize: 15,
@@ -3055,7 +3308,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                               decoration: InputDecoration(
                                 filled: true,
                                 fillColor: Colors.white,
-                                hintText: 'Search shops...',
+                                hintText: 'Search shops or services...',
                                 hintStyle: WebTypography.roboto(
                                   color: const Color(0xFF94A3B8),
                                   fontSize: 15,
@@ -3472,6 +3725,7 @@ class _SearchSuggestionTile extends StatelessWidget {
   final bool isLast;
   final LatLng? currentLocation;
   final String query;
+  final String? matchedService;
   final VoidCallback onTap;
 
   const _SearchSuggestionTile({
@@ -3479,6 +3733,7 @@ class _SearchSuggestionTile extends StatelessWidget {
     required this.isLast,
     required this.currentLocation,
     required this.query,
+    this.matchedService,
     required this.onTap,
   });
 
@@ -3563,6 +3818,19 @@ class _SearchSuggestionTile extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 2),
+                    if (matchedService != null) ...[
+                      Text(
+                        'Service: $matchedService',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Color(0xFF2DD4BF),
+                          fontWeight: FontWeight.w600,
+                          fontSize: 10,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                    ],
                     Text(
                       shop.shopAddress.isEmpty ? 'No address' : shop.shopAddress,
                       maxLines: 1,
@@ -3608,6 +3876,127 @@ class _SearchSuggestionTile extends StatelessWidget {
                     ),
                   ],
                 ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Light-theme list row for the full search results bottom sheet.
+class _SearchResultListTile extends StatelessWidget {
+  final _BackendShopMarker shop;
+  final String query;
+  final String? matchedService;
+  final LatLng? currentLocation;
+  final VoidCallback onTap;
+
+  const _SearchResultListTile({
+    required this.shop,
+    required this.query,
+    this.matchedService,
+    required this.currentLocation,
+    required this.onTap,
+  });
+
+  String _distanceLabel() {
+    if (currentLocation == null) return '';
+    if (!currentLocation!.latitude.isFinite || !currentLocation!.longitude.isFinite) return '';
+    if (!shop.latitude.isFinite || !shop.longitude.isFinite) return '';
+    final km = const Distance().as(
+      LengthUnit.Kilometer,
+      currentLocation!,
+      LatLng(shop.latitude, shop.longitude),
+    );
+    if (km < 1) return '${(km * 1000).round()} m away';
+    return '${km.toStringAsFixed(km < 10 ? 1 : 0)} km away';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dist = _distanceLabel();
+    final loadPillColor = shop.loadColor;
+
+    return Material(
+      color: const Color(0xFFF8FAFC),
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: loadPillColor.withOpacity(0.15),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(LucideIcons.store, size: 20, color: loadPillColor),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      shop.shopName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: WebTypography.roboto(
+                        color: const Color(0xFF0F172A),
+                        fontWeight: FontWeight.w700,
+                        fontSize: 15,
+                      ),
+                    ),
+                    if (matchedService != null) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        'Offers: $matchedService',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: WebTypography.roboto(
+                          color: const Color(0xFF0D9488),
+                          fontWeight: FontWeight.w600,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 2),
+                    Text(
+                      shop.shopAddress.isEmpty ? 'No address' : shop.shopAddress,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: WebTypography.roboto(
+                        color: const Color(0xFF64748B),
+                        fontWeight: FontWeight.w500,
+                        fontSize: 12,
+                      ),
+                    ),
+                    if (dist.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        dist,
+                        style: WebTypography.roboto(
+                          color: const Color(0xFF94A3B8),
+                          fontWeight: FontWeight.w600,
+                          fontSize: 11,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Icon(
+                shop.isOpen ? LucideIcons.checkCircle2 : LucideIcons.clock,
+                size: 16,
+                color: shop.isOpen ? const Color(0xFF0D9488) : const Color(0xFF94A3B8),
               ),
             ],
           ),

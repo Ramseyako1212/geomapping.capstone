@@ -6,7 +6,7 @@ import {
   Settings as SettingsIcon, ShieldCheck, ShieldAlert, KeyRound, UserCog,
   Bell, History as HistoryIcon, Megaphone, Users as UsersIcon, MapPin,
   Mail, CheckCircle2, AlertCircle, Loader2, Save, Eye, EyeOff, LogOut,
-  Server, RefreshCw, Activity, ChevronRight, Lock, Database
+  Server, RefreshCw, Activity, ChevronRight, Lock, Database, CalendarCheck
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { apiFetch } from "@/lib/api";
@@ -418,6 +418,12 @@ export default function SettingsPage() {
           description="Globally lock the platform for migrations or incidents."
           status={overview?.maintenance.enabled ? "Active" : "Offline"}
           tone={overview?.maintenance.enabled ? "danger" : "ok"}
+        />
+        <OpsCard
+          href="/dashboard/bookings"
+          icon={CalendarCheck}
+          title="Booking Logs"
+          description="All customer appointments and owner walk-ins across shops."
         />
         <OpsCard
           href="/dashboard/logs"

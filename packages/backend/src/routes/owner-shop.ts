@@ -21,6 +21,7 @@ import {
   isOwnerShopLocationAllowed,
   OWNER_SHOP_GEOFENCE_ERROR,
 } from '../utils/shop-geofence';
+import { AuditService } from '../services/audit';
 
 const router = Router();
 
@@ -185,6 +186,13 @@ router.put(
 
       if (error) throw error;
 
+      const changed_fields = Object.keys(updates).filter((k) => k !== 'updated_at');
+      void AuditService.logActivity(req.user!.user_id, 'owner', 'SHOP_PROFILE_UPDATED', {
+        targetId: ctx.shop.shop_id,
+        targetType: 'shop_profiles',
+        details: { shop_id: ctx.shop.shop_id, shop_name: data.shop_name, changed_fields },
+      });
+
       res.json({ success: true, shop: data });
     } catch (error: any) {
       console.error('Update shop profile error:', error);
@@ -282,6 +290,12 @@ router.put(
         .update({ updated_at: new Date().toISOString() })
         .eq('shop_id', ctx.shop.shop_id);
 
+      void AuditService.logActivity(req.user!.user_id, 'owner', 'SHOP_HOURS_UPDATED', {
+        targetId: ctx.shop.shop_id,
+        targetType: 'shop_profiles',
+        details: { shop_id: ctx.shop.shop_id, days_set: hours.length },
+      });
+
       res.json({ success: true, operating_hours: data });
     } catch (error: any) {
       console.error('Set operating hours error:', error);
@@ -356,6 +370,12 @@ router.post(
 
       if (error) throw error;
 
+      void AuditService.logActivity(req.user!.user_id, 'owner', 'SERVICE_ADDED', {
+        targetId: data.service_id,
+        targetType: 'services',
+        details: { shop_id: ctx.shop.shop_id, service_name: data.service_name, price: data.price },
+      });
+
       res.status(201).json({ success: true, service: data });
     } catch (error: any) {
       console.error('Create service error:', error);
@@ -402,6 +422,16 @@ router.put(
       if (error) throw error;
       if (!data) return res.status(404).json({ error: 'Service not found' });
 
+      void AuditService.logActivity(req.user!.user_id, 'owner', 'SERVICE_UPDATED', {
+        targetId: service_id as string,
+        targetType: 'services',
+        details: {
+          shop_id: ctx.shop.shop_id,
+          service_name: data.service_name,
+          changed_fields: Object.keys(updates),
+        },
+      });
+
       res.json({ success: true, service: data });
     } catch (error: any) {
       console.error('Update service error:', error);
@@ -446,6 +476,12 @@ router.delete(
         .eq('shop_id', ctx.shop.shop_id);
 
       if (!deleteError) {
+        void AuditService.logActivity(req.user!.user_id, 'owner', 'SERVICE_DELETED', {
+          targetId: service_id as string,
+          targetType: 'services',
+          details: { shop_id: ctx.shop.shop_id, method: 'hard_delete' },
+          severity: 'warning',
+        });
         return res.json({ success: true, message: 'Service permanently deleted' });
       }
 
@@ -460,6 +496,13 @@ router.delete(
 
       if (updateError) throw updateError;
       if (!data) return res.status(404).json({ error: 'Service not found' });
+
+      void AuditService.logActivity(req.user!.user_id, 'owner', 'SERVICE_DELETED', {
+        targetId: service_id as string,
+        targetType: 'services',
+        details: { shop_id: ctx.shop.shop_id, method: 'deactivated', service_name: data.service_name },
+        severity: 'warning',
+      });
 
       res.json({ success: true, message: 'Service deactivated (has historical records)', service: data });
     } catch (error: any) {
@@ -584,6 +627,13 @@ router.put(
 
       const finalBays = data.washing_bays ?? ctx.shop.washing_bays ?? 1;
       await ensureShopBaysSynced(supabase, ctx.shop.shop_id, finalBays);
+
+      const changed_fields = Object.keys(updates).filter((k) => k !== 'updated_at');
+      void AuditService.logActivity(req.user!.user_id, 'owner', 'SHOP_SETTINGS_UPDATED', {
+        targetId: ctx.shop.shop_id,
+        targetType: 'shop_profiles',
+        details: { shop_id: ctx.shop.shop_id, changed_fields },
+      });
 
       res.json({ success: true, settings: data });
     } catch (error: any) {
@@ -759,6 +809,12 @@ router.post(
           }
         }
       }
+
+      void AuditService.logActivity(req.user!.user_id, 'owner', 'SHOP_ANNOUNCEMENT_POSTED', {
+        targetId: data?.announcement_id,
+        targetType: 'announcements',
+        details: { shop_id: ctx.shop.shop_id, title: data?.title, visibility: data?.visibility },
+      });
 
       res.status(201).json({ success: true, announcement: data });
 

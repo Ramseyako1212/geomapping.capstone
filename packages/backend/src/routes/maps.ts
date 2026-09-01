@@ -82,7 +82,8 @@ router.get('/shops', async (req: Request, res: Response) => {
       { data: ownerRows, error: ownerError },
       { data: ratingsData },
       { data: allHours },
-      { data: savedData }
+      { data: savedData },
+      { data: allServices },
     ] = await Promise.all([
       // Step 3: Queue counts
       supabase
@@ -112,7 +113,16 @@ router.get('/shops', async (req: Request, res: Response) => {
       // Step 7: Saved status (only if authenticated)
       authenticatedUserId 
         ? supabase.from('saved_shops').select('shop_id').eq('user_id', authenticatedUserId)
-        : Promise.resolve({ data: [], error: null })
+        : Promise.resolve({ data: [], error: null }),
+
+      // Step 8: Active service names (for map search by service)
+      shopIds.length > 0
+        ? supabase
+            .from('services')
+            .select('shop_id, service_name')
+            .in('shop_id', shopIds)
+            .eq('is_active', true)
+        : Promise.resolve({ data: [], error: null }),
     ]);
 
     if (queueError) throw queueError;
@@ -155,6 +165,16 @@ router.get('/shops', async (req: Request, res: Response) => {
     const savedShopIds = new Set<string>();
     (savedData || []).forEach((s: any) => savedShopIds.add(s.shop_id));
 
+    // Process Step 8: Service names grouped by shop
+    const serviceNamesByShop = new Map<string, string[]>();
+    (allServices || []).forEach((row: any) => {
+      const name = String(row.service_name ?? '').trim();
+      if (!name) return;
+      const list = serviceNamesByShop.get(row.shop_id) || [];
+      if (!list.includes(name)) list.push(name);
+      serviceNamesByShop.set(row.shop_id, list);
+    });
+
     console.log('🛠️ [Maps] Finalizing markers...');
     const markers = enrichedShopRows.map((shop: any) => {
       const business = businessById.get(shop.business_id);
@@ -180,7 +200,8 @@ router.get('/shops', async (req: Request, res: Response) => {
         updated_at: shop.updated_at,
         created_at: shop.created_at || shop.updated_at,
         is_open: isOpen,
-        is_saved: savedShopIds.has(shop.shop_id)
+        is_saved: savedShopIds.has(shop.shop_id),
+        service_names: serviceNamesByShop.get(shop.shop_id) ?? [],
       };
     });
 

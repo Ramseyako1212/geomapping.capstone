@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import supabase from '../config/supabase';
 import { authMiddleware, roleMiddleware } from '../middleware/auth';
+import { AuditService } from '../services/audit';
 import {
   debitShopPoints,
   getShopLoyaltyRules,
@@ -212,6 +213,12 @@ router.post(
       if (!ok) {
         return res.status(400).json({ error: 'Balance changed or insufficient points. Please try again.' });
       }
+
+      void AuditService.logActivity(req.user!.user_id, 'customer', 'POINTS_REDEEMED', {
+        targetId: shop_id,
+        targetType: 'shop_profiles',
+        details: { shop_id, shop_name: rules.shop_name, points: pointsAmount, new_balance: balance - pointsAmount },
+      });
 
       res.json({
         success: true,

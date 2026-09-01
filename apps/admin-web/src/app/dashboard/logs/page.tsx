@@ -65,28 +65,59 @@ const ACTION_LABELS: Record<string, string> = {
   // Auth
   LOGIN_SUCCESS: 'Login success',
   LOGIN_FAILED: 'Login failed',
+  ACCOUNT_REGISTERED: 'Account registered',
+  EMAIL_VERIFIED: 'Email verified',
+  ROLE_SELECTED: 'Role selected',
+  PASSWORD_CHANGED: 'Password changed',
+  PASSWORD_CHANGE_FAILED: 'Password change failed',
   PASSWORD_RESET_REQUESTED: 'Password reset requested',
   PASSWORD_RESET_COMPLETED: 'Password reset completed',
-  // Users
+  ACCOUNT_DEACTIVATED: 'Account deactivated',
+  // Users (admin)
   USER_STATUS_TOGGLE: 'User status changed',
   USER_DELETED: 'User deleted',
+  CUSTOMER_PROFILE_REMOVED: 'Customer profile removed',
   // Shops
   SHOP_REGISTRATION_SUBMITTED: 'Shop registration submitted',
   SHOP_APPROVED: 'Shop approved',
   SHOP_REJECTED: 'Shop rejected',
   SHOP_PROFILE_UPDATED: 'Shop profile updated',
-  // Bookings
+  SHOP_HOURS_UPDATED: 'Shop hours updated',
+  SHOP_SETTINGS_UPDATED: 'Shop settings updated',
+  SHOP_LOCATION_UPDATED: 'Shop location updated',
+  SHOP_ANNOUNCEMENT_POSTED: 'Shop announcement posted',
+  SERVICE_ADDED: 'Service added',
+  SERVICE_UPDATED: 'Service updated',
+  SERVICE_DELETED: 'Service deleted',
+  // Staff
+  STAFF_ADDED: 'Staff added',
+  STAFF_UPDATED: 'Staff updated',
+  STAFF_DEACTIVATED: 'Staff deactivated',
+  STAFF_ACTIVATED: 'Staff activated',
+  STAFF_DELETED: 'Staff deleted',
+  // Bookings / queue
   BOOKING_CREATED: 'Booking created',
   BOOKING_CANCELLED: 'Booking cancelled',
   BOOKING_COMPLETED: 'Booking completed',
+  BOOKING_CONFIRMED: 'Booking confirmed',
+  BOOKING_IN_PROGRESS: 'Booking in progress',
   BOOKING_NO_SHOW: 'Auto no-show',
   WALKIN_ADDED: 'Walk-in added',
+  CUSTOMER_CHECKED_IN: 'Customer checked in',
+  QUEUE_STATUS_CHANGED: 'Queue status changed',
+  QUEUE_ENTRY_REMOVED: 'Queue entry removed',
+  // Loyalty / feedback
+  POINTS_REDEEMED: 'Points redeemed',
+  FEEDBACK_SUBMITTED: 'Feedback submitted',
   // System / Admin
   MAINTENANCE_TOGGLE: 'Maintenance toggled',
   ANNOUNCEMENT_BROADCAST: 'Announcement broadcast',
   MAP_LAYER_ADDED: 'Map layer added',
   MAP_LAYER_UPDATED: 'Map layer updated',
   MAP_LAYER_REMOVED: 'Map layer removed',
+  ADMIN_PROFILE_UPDATED: 'Admin profile updated',
+  ADMIN_SESSIONS_REVOKED: 'Admin sessions revoked',
+  ROLE_ACCESS_DENIED: 'Role access denied',
 };
 
 const prettyAction = (a: string) =>
@@ -164,23 +195,83 @@ const summarizePayload = (
       if (details.address) out.push({ label: 'Address', value: String(details.address) });
       return out;
     }
-    case 'SHOP_PROFILE_UPDATED': {
+    case 'SHOP_PROFILE_UPDATED':
+    case 'SHOP_SETTINGS_UPDATED':
+    case 'STAFF_UPDATED':
+    case 'SERVICE_UPDATED': {
       const fields = details.changed_fields ?? details.fields;
       if (Array.isArray(fields) && fields.length) {
         out.push({ label: 'Changed', value: fields.join(', ') });
       }
+      if (details.shop_name) out.push({ label: 'Shop', value: String(details.shop_name) });
+      if (details.full_name) out.push({ label: 'Name', value: String(details.full_name) });
+      if (details.service_name) out.push({ label: 'Service', value: String(details.service_name) });
       return out;
     }
+    case 'SHOP_HOURS_UPDATED':
+      if (details.days_set !== undefined) out.push({ label: 'Days set', value: String(details.days_set) });
+      return out;
+    case 'SHOP_LOCATION_UPDATED':
+      if (details.source) out.push({ label: 'Source', value: String(details.source) });
+      if (details.latitude !== undefined) out.push({ label: 'Lat', value: String(details.latitude) });
+      if (details.longitude !== undefined) out.push({ label: 'Lng', value: String(details.longitude) });
+      return out;
+    case 'SHOP_ANNOUNCEMENT_POSTED':
+      if (details.title) out.push({ label: 'Title', value: String(details.title) });
+      if (details.visibility) out.push({ label: 'Visibility', value: String(details.visibility) });
+      return out;
+    case 'SERVICE_ADDED':
+    case 'SERVICE_DELETED':
+      if (details.service_name) out.push({ label: 'Service', value: String(details.service_name) });
+      if (details.price !== undefined) out.push({ label: 'Price', value: String(details.price) });
+      if (details.method) out.push({ label: 'Method', value: String(details.method) });
+      return out;
+    case 'STAFF_ADDED':
+    case 'STAFF_DEACTIVATED':
+    case 'STAFF_ACTIVATED':
+    case 'STAFF_DELETED':
+      if (details.full_name) out.push({ label: 'Name', value: String(details.full_name) });
+      if (details.position) out.push({ label: 'Position', value: String(details.position) });
+      return out;
     case 'BOOKING_CREATED':
     case 'BOOKING_CANCELLED':
     case 'BOOKING_COMPLETED':
+    case 'BOOKING_CONFIRMED':
+    case 'BOOKING_IN_PROGRESS':
     case 'BOOKING_NO_SHOW':
-    case 'WALKIN_ADDED': {
+    case 'WALKIN_ADDED':
+    case 'CUSTOMER_CHECKED_IN': {
       if (details.previous_status) out.push({ label: 'Previous', value: String(details.previous_status) });
       if (details.by) out.push({ label: 'By', value: String(details.by) });
+      if (details.customer_name) out.push({ label: 'Customer', value: String(details.customer_name) });
+      if (details.queue_position !== undefined) out.push({ label: 'Position', value: String(details.queue_position) });
       if (details.shop_id) out.push({ label: 'Shop', value: String(details.shop_id) });
       return out;
     }
+    case 'QUEUE_STATUS_CHANGED':
+      if (details.from) out.push({ label: 'From', value: String(details.from) });
+      if (details.to) out.push({ label: 'To', value: String(details.to) });
+      return out;
+    case 'QUEUE_ENTRY_REMOVED':
+      if (details.previous_status) out.push({ label: 'Previous', value: String(details.previous_status) });
+      return out;
+    case 'POINTS_REDEEMED':
+      if (details.shop_name) out.push({ label: 'Shop', value: String(details.shop_name) });
+      if (details.points !== undefined) out.push({ label: 'Points', value: String(details.points) });
+      if (details.new_balance !== undefined) out.push({ label: 'New balance', value: String(details.new_balance) });
+      return out;
+    case 'FEEDBACK_SUBMITTED':
+      if (details.emoji_rating) out.push({ label: 'Rating', value: String(details.emoji_rating) });
+      if (details.has_review !== undefined) out.push({ label: 'Has review', value: details.has_review ? 'Yes' : 'No' });
+      return out;
+    case 'ACCOUNT_REGISTERED':
+    case 'EMAIL_VERIFIED':
+    case 'ROLE_SELECTED':
+    case 'ACCOUNT_DEACTIVATED':
+      if (details.email) out.push({ label: 'Email', value: String(details.email) });
+      if (details.method) out.push({ label: 'Method', value: String(details.method) });
+      if (details.role) out.push({ label: 'Role', value: String(details.role) });
+      return out;
     case 'ANNOUNCEMENT_BROADCAST': {
       if (details.target_audience) out.push({ label: 'Audience', value: String(details.target_audience) });
       if (details.title) out.push({ label: 'Title', value: String(details.title) });
@@ -444,7 +535,7 @@ export default function SystemLogsPage() {
             System Logs
           </h1>
           <p className="text-white/40 text-xs font-bold tracking-widest uppercase">
-            Authentication · Approvals · Loyalty · Maintenance · Operations
+            Customer &amp; owner activity · Authentication · Approvals · Operations
           </p>
         </div>
 

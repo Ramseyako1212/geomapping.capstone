@@ -4,6 +4,7 @@ import '../../services/auth_service.dart';
 import '../../services/booking_service.dart';
 import '../../utils/api_client.dart';
 import 'customer_feedback_screen.dart';
+import 'reschedule_booking_sheet.dart';
 
 class BookingsScreen extends StatefulWidget {
   /// Bumped by [CustomerMainNavigator] when the tab is opened (e.g. after sign-in).
@@ -186,6 +187,63 @@ class _BookingsScreenState extends State<BookingsScreen> {
     if (sp is List && sp.isNotEmpty) return sp[0]['shop_id']?.toString();
     if (sp is Map) return sp['shop_id']?.toString();
     return appt['shop_id']?.toString();
+  }
+
+  String? _serviceId(dynamic appt) {
+    final svc = _serviceMap(appt);
+    return svc?['service_id']?.toString();
+  }
+
+  bool _canReschedule(dynamic appt) {
+    if (!['booked', 'confirmed'].contains(appt['status'])) return false;
+    final queueData = appt['queue'];
+    String? queueStatus;
+    if (queueData is List && queueData.isNotEmpty) {
+      queueStatus = queueData.first['queue_status']?.toString();
+    } else if (queueData is Map) {
+      queueStatus = queueData['queue_status']?.toString();
+    }
+    if (queueStatus == 'called' || queueStatus == 'in_service') return false;
+    return true;
+  }
+
+  Future<void> _openReschedule(dynamic appt) async {
+    final shopId = _shopId(appt);
+    final appointmentId = appt['appointment_id']?.toString();
+    final rawScheduled = appt['scheduled_datetime']?.toString();
+    if (shopId == null || appointmentId == null || rawScheduled == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Cannot reschedule this booking'),
+          backgroundColor: Color(0xFFEF4444),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
+    final currentScheduled = DateTime.tryParse(rawScheduled);
+    if (currentScheduled == null) return;
+
+    final message = await RescheduleBookingSheet.show(
+      context,
+      appointmentId: appointmentId,
+      shopId: shopId,
+      shopName: _shopName(appt),
+      serviceId: _serviceId(appt),
+      currentScheduled: currentScheduled,
+    );
+
+    if (message != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(message),
+          backgroundColor: const Color(0xFF0D9488),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      _loadBookings();
+    }
   }
 
   String _serviceName(dynamic appt) {
@@ -380,6 +438,7 @@ class _BookingsScreenState extends State<BookingsScreen> {
   Widget _buildActiveCard(dynamic appt) {
     final style = _statusStyle(appt['status'] ?? '');
     final canCancel = ['booked', 'confirmed'].contains(appt['status']);
+    final canReschedule = _canReschedule(appt);
     final plate = appt['plate_number'];
     final vehicle = appt['vehicle_type'];
     
@@ -463,19 +522,40 @@ class _BookingsScreenState extends State<BookingsScreen> {
             ),
           ),
         ],
-        if (canCancel) ...[
+        if (canReschedule || canCancel) ...[
           const SizedBox(height: 16),
-          SizedBox(width: double.infinity,
-            child: OutlinedButton.icon(
-              onPressed: () => _cancelBooking(appt['appointment_id']),
-              icon: const Icon(LucideIcons.xCircle, size: 14),
-              label: const Text('Cancel Booking'),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: const Color(0xFFEF4444),
-                side: const BorderSide(color: Color(0xFFEF4444)),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-            ),
+          Row(
+            children: [
+              if (canReschedule)
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => _openReschedule(appt),
+                    icon: const Icon(LucideIcons.calendarClock, size: 14),
+                    label: const Text('Reschedule'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFF0D9488),
+                      side: const BorderSide(color: Color(0xFF0D9488)),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                  ),
+                ),
+              if (canReschedule && canCancel) const SizedBox(width: 10),
+              if (canCancel)
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => _cancelBooking(appt['appointment_id']),
+                    icon: const Icon(LucideIcons.xCircle, size: 14),
+                    label: const Text('Cancel'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFEF4444),
+                      side: const BorderSide(color: Color(0xFFEF4444)),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                  ),
+                ),
+            ],
           ),
         ],
       ]),

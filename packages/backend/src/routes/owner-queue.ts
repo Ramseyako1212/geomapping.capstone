@@ -21,6 +21,7 @@ import {
   getShopLoyaltyRules,
   computeRedeemDiscount,
 } from '../utils/shop-rewards';
+import { AuditService } from '../services/audit';
 
 const router = Router();
 
@@ -380,6 +381,12 @@ router.post(
 
       if (queueErr) throw queueErr;
 
+      void AuditService.logActivity(req.user!.user_id, 'owner', 'CUSTOMER_CHECKED_IN', {
+        targetId: appointment_id,
+        targetType: 'appointments',
+        details: { shop_id, queue_id: queueEntry.queue_id, queue_position: nextPosition },
+      });
+
       res.status(201).json({ success: true, queue_entry: queueEntry });
     } catch (error: any) {
       console.error('Check-in error:', error);
@@ -698,6 +705,17 @@ router.post(
         .single();
 
       if (queueErr) throw queueErr;
+
+      void AuditService.logActivity(user_id, 'owner', 'WALKIN_ADDED', {
+        targetId: walkin.walkin_id,
+        targetType: 'walk_ins',
+        details: {
+          shop_id,
+          customer_name: cleanName,
+          queue_position: nextPosition,
+          service_id,
+        },
+      });
 
       res.status(201).json({
         success: true,
@@ -1210,6 +1228,18 @@ router.patch(
 
       await enrichQueueAssignedStaff(shop_id, [updated]);
 
+      void AuditService.logActivity(req.user!.user_id, 'owner', 'QUEUE_STATUS_CHANGED', {
+        targetId: queue_id as string,
+        targetType: 'queue',
+        details: {
+          shop_id,
+          from: entry.queue_status,
+          to: queue_status,
+          walkin_id: entry.walkin_id ?? null,
+          appointment_id: entry.appointment_id ?? null,
+        },
+      });
+
       res.json({ success: true, queue_entry: updated });
 
     } catch (error: any) {
@@ -1343,6 +1373,18 @@ router.delete(
           .update({ status: 'no_show', updated_at: new Date().toISOString() })
           .eq('appointment_id', entry.appointment_id);
       }
+
+      void AuditService.logActivity(req.user!.user_id, 'owner', 'QUEUE_ENTRY_REMOVED', {
+        targetId: queue_id as string,
+        targetType: 'queue',
+        details: {
+          shop_id,
+          previous_status: entry.queue_status,
+          walkin_id: entry.walkin_id ?? null,
+          appointment_id: entry.appointment_id ?? null,
+        },
+        severity: 'warning',
+      });
 
       res.json({ success: true, message: 'Queue entry removed' });
     } catch (error: any) {

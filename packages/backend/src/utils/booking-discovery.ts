@@ -40,7 +40,8 @@ export async function getAvailableSlots(
   shopId: string,
   dateStr: string, // YYYY-MM-DD (shop-local calendar date)
   intervalMinutes: number = 60,
-  estimatedDuration: number = 60
+  estimatedDuration: number = 60,
+  excludeAppointmentId?: string
 ): Promise<TimeSlot[]> {
   // 1. Fetch Shop Operating Hours for that day
   const probe = new Date(`${dateStr}T12:00:00+08:00`);
@@ -89,7 +90,13 @@ export async function getAvailableSlots(
   const dayStart = new Date(startIso);
   const dayEnd = new Date(endIso);
   const occupancyBlocks = applySchedulingBuffer(
-    await collectBayOccupancy(supabase, shopId, dayStart, dayEnd),
+    await collectBayOccupancy(
+      supabase,
+      shopId,
+      dayStart,
+      dayEnd,
+      excludeAppointmentId ? { appointment_id: excludeAppointmentId } : undefined
+    ),
     bufferMinutes
   );
   const bayRows = await ensureShopBaysSynced(supabase, shopId, capacity);

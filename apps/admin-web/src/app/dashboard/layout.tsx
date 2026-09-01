@@ -11,7 +11,6 @@ import {
   Settings as SettingsIcon, 
   LogOut, 
   Search, 
-  Bell, 
   User, 
   Zap, 
   Layers,
@@ -20,9 +19,11 @@ import {
   Car,
   LayoutGrid,
   ShieldAlert,
-  History
+  History,
+  CalendarCheck,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
+import AdminNotificationBell from "@/components/AdminNotificationBell";
 
 const NAV_ITEMS = [
   { href: "/dashboard", label: "Overview", icon: Grid2x2 },
@@ -33,6 +34,7 @@ const NAV_ITEMS = [
   { href: "/dashboard/infrastructure", label: "Add-on Map Layers", icon: Layers, sublabel: "RESTROOMS & VENDO" },
   { href: "/dashboard/settings", label: "Settings", icon: SettingsIcon },
   { href: "/dashboard/settings/maintenance", label: "Maintenance", icon: ShieldAlert, sublabel: "SYSTEM LOCKDOWN" },
+  { href: "/dashboard/bookings", label: "Booking Logs", icon: CalendarCheck, sublabel: "APPOINTMENTS" },
   { href: "/dashboard/logs", label: "System Logs", icon: History, sublabel: "AUDIT TRAIL" },
 ];
 
@@ -200,10 +202,7 @@ export default function DashboardLayout({
           </div>
 
           <div className="flex items-center gap-4">
-            <button className="relative w-12 h-12 bg-white/5 rounded-2xl flex items-center justify-center hover:bg-white/10 transition-colors group">
-              <Bell className="w-5 h-5 text-white/40 group-hover:text-white" />
-              <div className="absolute top-3 right-3 w-2 h-2 bg-teal-500 rounded-full shadow-lg shadow-teal-500/50" />
-            </button>
+            <AdminNotificationBell />
             
             <div className="flex items-center gap-3 md:gap-4 md:pl-6 md:border-l md:border-white/5">
               <div className="text-right hidden sm:block">

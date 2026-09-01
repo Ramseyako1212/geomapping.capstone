@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import supabase from '../config/supabase';
 import { authMiddleware, roleMiddleware } from '../middleware/auth';
 import { normalizePhilippinePhone } from '../utils/phone';
+import { AuditService } from '../services/audit';
 
 const router = Router();
 
@@ -192,6 +193,12 @@ router.post(
 
       if (error) throw error;
 
+      void AuditService.logActivity(req.user!.user_id, 'owner', 'STAFF_ADDED', {
+        targetId: data.employee_id,
+        targetType: 'employees',
+        details: { shop_id, full_name: data.full_name, position: data.position ?? null },
+      });
+
       res.status(201).json({ success: true, employee: data });
     } catch (error: any) {
       console.error('Create staff error:', error);
@@ -285,6 +292,12 @@ router.put(
 
       if (error) throw error;
 
+      void AuditService.logActivity(req.user!.user_id, 'owner', 'STAFF_UPDATED', {
+        targetId: employee_id as string,
+        targetType: 'employees',
+        details: { shop_id, changed_fields: Object.keys(updates), full_name: data.full_name },
+      });
+
       res.json({ success: true, employee: data });
     } catch (error: any) {
       console.error('Update staff error:', error);
@@ -318,6 +331,13 @@ router.patch(
       if (error) throw error;
       if (!data) return res.status(404).json({ error: 'Employee not found' });
 
+      void AuditService.logActivity(req.user!.user_id, 'owner', 'STAFF_DEACTIVATED', {
+        targetId: employee_id as string,
+        targetType: 'employees',
+        details: { shop_id, full_name: data.full_name },
+        severity: 'warning',
+      });
+
       res.json({ success: true, employee: data });
     } catch (error: any) {
       console.error('Deactivate staff error:', error);
@@ -350,6 +370,12 @@ router.patch(
 
       if (error) throw error;
       if (!data) return res.status(404).json({ error: 'Employee not found' });
+
+      void AuditService.logActivity(req.user!.user_id, 'owner', 'STAFF_ACTIVATED', {
+        targetId: employee_id as string,
+        targetType: 'employees',
+        details: { shop_id, full_name: data.full_name },
+      });
 
       res.json({ success: true, employee: data });
     } catch (error: any) {
@@ -393,6 +419,13 @@ router.delete(
         .eq('shop_id', shop_id);
 
       if (error) throw error;
+
+      void AuditService.logActivity(req.user!.user_id, 'owner', 'STAFF_DELETED', {
+        targetId: employee_id as string,
+        targetType: 'employees',
+        details: { shop_id },
+        severity: 'warning',
+      });
 
       res.json({ success: true, message: 'Employee deleted' });
     } catch (error: any) {

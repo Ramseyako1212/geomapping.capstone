@@ -93,4 +93,30 @@ export async function createNotification(
   }
 }
 
+/** Notify every active admin user (e.g. new shop registration pending review). */
+export async function notifyAllAdmins(
+  title: string,
+  body: string,
+  type: 'appointment' | 'queue' | 'announcement' | 'system' | 'loyalty' = 'system'
+) {
+  try {
+    const { data: admins, error } = await supabase
+      .from('users')
+      .select('user_id')
+      .eq('role', 'admin')
+      .eq('is_active', true);
+
+    if (error) {
+      console.error('[notifyAllAdmins] lookup failed:', error.message);
+      return;
+    }
+
+    for (const admin of admins ?? []) {
+      await createNotification(admin.user_id, title, body, type);
+    }
+  } catch (error: any) {
+    console.error('[notifyAllAdmins] exception:', error?.message || error);
+  }
+}
+
 export default router;

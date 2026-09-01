@@ -2604,4 +2604,238 @@ router.post('/profile/sign-out-others', authMiddleware, roleMiddleware(['admin']
   }
 });
 
+function embedOne<T>(value: T | T[] | null | undefined): T | null {
+  if (!value) return null;
+  return Array.isArray(value) ? (value[0] ?? null) : value;
+}
+
+/**
+ * GET /api/admin/bookings
+ * Platform-wide booking / walk-in log for admins.
+ *
+ * Query: limit, offset, status, shop_id, source (appointment|walkin),
+ *        date_from, date_to, q (customer or shop name)
+ */
+router.get('/bookings', authMiddleware, roleMiddleware(['admin']), async (req: Request, res: Response) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+
+    const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200);
+    const offset = Math.max(Number(req.query.offset) || 0, 0);
+    const status = typeof req.query.status === 'string' ? req.query.status.trim() : '';
+    const shop_id = typeof req.query.shop_id === 'string' ? req.query.shop_id.trim() : '';
+    const source = typeof req.query.source === 'string' && req.query.source === 'walkin'
+      ? 'walkin'
+      : 'appointment';
+    const date_from = typeof req.query.date_from === 'string' ? req.query.date_from : '';
+    const date_to = typeof req.query.date_to === 'string' ? req.query.date_to : '';
+    const q = typeof req.query.q === 'string'
+      ? req.query.q.trim().replace(/[%_,.()]/g, ' ').trim()
+      : '';
+
+    if (source === 'walkin') {
+      let query = supabase
+        .from('walk_ins')
+        .select(`
+          walkin_id,
+          shop_id,
+          service_id,
+          customer_name,
+          customer_contact,
+          plate_number,
+          vehicle_type,
+          entry_datetime,
+          status,
+          notes,
+          shop_profiles ( shop_id, shop_name, shop_address ),
+          services ( service_id, service_name, price )
+        `, { count: 'exact' });
+
+      if (status) query = query.eq('status', status);
+      if (shop_id) query = query.eq('shop_id', shop_id);
+      if (date_from) query = query.gte('entry_datetime', date_from);
+      if (date_to) query = query.lte('entry_datetime', date_to);
+      if (q) {
+        const { data: shops } = await supabase
+          .from('shop_profiles')
+          .select('shop_id')
+          .ilike('shop_name', `%${q}%`)
+          .limit(50);
+        const shopIds = (shops || []).map((s: { shop_id: string }) => s.shop_id);
+        if (shopIds.length > 0) {
+          query = query.or(`customer_name.ilike.%${q}%,shop_id.in.(${shopIds.join(',')})`);
+        } else {
+          query = query.ilike('customer_name', `%${q}%`);
+        }
+      }
+
+      const { data, count, error } = await query
+        .order('entry_datetime', { ascending: false })
+        .range(offset, offset + limit - 1);
+
+      if (error) throw error;
+
+      const rows = (data || []).map((row: any) => {
+        const shop = embedOne(row.shop_profiles);
+        const service = embedOne(row.services);
+        return {
+          id: row.walkin_id,
+          source: 'walkin' as const,
+          customer_name: row.customer_name || 'Walk-in',
+          customer_contact: row.customer_contact || null,
+          shop_id: row.shop_id,
+          shop_name: shop?.shop_name || 'Unknown shop',
+          shop_address: shop?.shop_address || null,
+          service_name: service?.service_name || null,
+          service_price: service?.price ?? null,
+          status: row.status,
+          scheduled_at: row.entry_datetime,
+          created_at: row.entry_datetime,
+          payment_method: null,
+          points_to_redeem: 0,
+          plate_number: row.plate_number || null,
+          vehicle_type: row.vehicle_type || null,
+        };
+      });
+
+      return res.json({ success: true, data: rows, total: count || 0, limit, offset, source });
+    }
+
+    let query = supabase
+      .from('appointments')
+      .select(`
+        appointment_id,
+        customer_id,
+        shop_id,
+        service_id,
+        status,
+        scheduled_datetime,
+        payment_method,
+        points_spent,
+        points_to_redeem,
+        created_at,
+        updated_at,
+        customer_profile ( customer_id, full_name, contact_number ),
+        shop_profiles ( shop_id, shop_name, shop_address ),
+        services ( service_id, service_name, price )
+      `, { count: 'exact' });
+
+    if (status) query = query.eq('status', status);
+    if (shop_id) query = query.eq('shop_id', shop_id);
+    if (date_from) query = query.gte('scheduled_datetime', date_from);
+    if (date_to) query = query.lte('scheduled_datetime', date_to);
+
+    if (q) {
+      const [custRes, shopRes] = await Promise.all([
+        supabase.from('customer_profile').select('customer_id').ilike('full_name', `%${q}%`).limit(50),
+        supabase.from('shop_profiles').select('shop_id').ilike('shop_name', `%${q}%`).limit(50),
+      ]);
+      const customerIds = (custRes.data || []).map((c: { customer_id: string }) => c.customer_id);
+      const shopIds = (shopRes.data || []).map((s: { shop_id: string }) => s.shop_id);
+      const ors: string[] = [];
+      if (customerIds.length) ors.push(`customer_id.in.(${customerIds.join(',')})`);
+      if (shopIds.length) ors.push(`shop_id.in.(${shopIds.join(',')})`);
+      if (ors.length === 0) {
+        return res.json({ success: true, data: [], total: 0, limit, offset, source });
+      }
+      query = query.or(ors.join(','));
+    }
+
+    const { data, count, error } = await query
+      .order('scheduled_datetime', { ascending: false })
+      .range(offset, offset + limit - 1);
+
+    if (error) throw error;
+
+    const rows = (data || []).map((row: any) => {
+      const customer = embedOne(row.customer_profile);
+      const shop = embedOne(row.shop_profiles);
+      const service = embedOne(row.services);
+      return {
+        id: row.appointment_id,
+        source: 'appointment' as const,
+        customer_name: customer?.full_name || 'Customer',
+        customer_contact: customer?.contact_number || null,
+        shop_id: row.shop_id,
+        shop_name: shop?.shop_name || 'Unknown shop',
+        shop_address: shop?.shop_address || null,
+        service_name: service?.service_name || null,
+        service_price: service?.price ?? null,
+        status: row.status,
+        scheduled_at: row.scheduled_datetime,
+        created_at: row.created_at,
+        payment_method: row.payment_method || null,
+        points_to_redeem: row.points_to_redeem ?? 0,
+        plate_number: row.plate_number || null,
+        vehicle_type: row.vehicle_type || null,
+      };
+    });
+
+    res.json({ success: true, data: rows, total: count || 0, limit, offset, source });
+  } catch (error: any) {
+    console.error('Admin fetch bookings error:', error);
+    res.status(500).json({ error: error.message || 'Failed to fetch bookings' });
+  }
+});
+
+/**
+ * GET /api/admin/bookings/stats
+ */
+router.get('/bookings/stats', authMiddleware, roleMiddleware(['admin']), async (req: Request, res: Response) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const source = typeof req.query.source === 'string' && req.query.source === 'walkin'
+      ? 'walkin'
+      : 'appointment';
+    const table = source === 'walkin' ? 'walk_ins' : 'appointments';
+    const timeCol = source === 'walkin' ? 'entry_datetime' : 'created_at';
+    const now = new Date();
+    const day = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
+    const week = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
+
+    const statuses = source === 'walkin'
+      ? ['waiting', 'in_progress', 'completed', 'no_show']
+      : ['booked', 'confirmed', 'in_progress', 'completed', 'cancelled', 'no_show'];
+
+    const [recentRes, weekCountRes, shopsRes, ...statusCounts] = await Promise.all([
+      supabase.from(table).select('status').gte(timeCol, day),
+      supabase.from(table).select('*', { count: 'exact', head: true }).gte(timeCol, week),
+      supabase.from('shop_profiles').select('shop_id, shop_name').order('shop_name'),
+      ...statuses.map((s) =>
+        supabase.from(table).select('*', { count: 'exact', head: true }).eq('status', s)
+      ),
+    ]);
+
+    if (recentRes.error) throw recentRes.error;
+
+    const last24h: Record<string, number> = { total: (recentRes.data || []).length };
+    for (const s of statuses) last24h[s] = 0;
+    for (const row of recentRes.data || []) {
+      if (row.status && last24h[row.status] !== undefined) last24h[row.status] += 1;
+    }
+
+    const byStatus: Record<string, number> = {};
+    statuses.forEach((s, i) => {
+      byStatus[s] = statusCounts[i]?.count || 0;
+    });
+
+    res.json({
+      success: true,
+      stats: {
+        last24h,
+        last7d: weekCountRes.count || 0,
+        byStatus,
+        total: Object.values(byStatus).reduce((a, b) => a + b, 0),
+        shops: (shopsRes.data || []).map((s: { shop_id: string; shop_name: string }) => ({
+          shop_id: s.shop_id,
+          shop_name: s.shop_name,
+        })),
+      },
+    });
+  } catch (error: any) {
+    console.error('Admin booking stats error:', error);
+    res.status(500).json({ error: error.message || 'Failed to fetch booking stats' });
+  }
+});
+
 export default router;

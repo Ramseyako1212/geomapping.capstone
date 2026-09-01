@@ -9,6 +9,7 @@ import {
   FEEDBACK_APPOINTMENT_ID_SETUP_HINT,
   isAppointmentIdColumnMissing,
 } from '../utils/feedback-linkage';
+import { AuditService } from '../services/audit';
 
 const router = Router();
 
@@ -150,6 +151,17 @@ router.post(
       if (fbErr.code === '23505') return res.status(409).json({ error: 'Feedback already submitted for this service' });
       throw fbErr;
     }
+
+    void AuditService.logActivity(req.user!.user_id, 'customer', 'FEEDBACK_SUBMITTED', {
+      targetId: shop_id,
+      targetType: 'shop_profiles',
+      details: {
+        shop_id,
+        service_record_id,
+        emoji_rating: emoji_rating ?? null,
+        has_review: Boolean(review_text?.trim()),
+      },
+    });
 
     // 2. Run sentiment analysis (text + emoji, or emoji-only)
     let analysis: any = null;

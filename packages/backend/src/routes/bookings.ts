@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import supabase from '../config/supabase';
 import { authMiddleware, roleMiddleware } from '../middleware/auth';
 import { validateRequest } from '../middleware/validation';
-import { BookingSchema } from '../validators/schemas';
+import { BookingSchema, RescheduleBookingSchema } from '../validators/schemas';
 import { createNotification } from './notifications';
 import { getAvailableSlots } from '../utils/booking-discovery';
 import { AuditService } from '../services/audit';
@@ -843,6 +843,325 @@ router.delete(
 );
 
 // ───────────────────────────────────────────────────────────────────────────
+// PATCH /api/bookings/:appointment_id/reschedule
+// Customer changes date/time (and optional bay) for an active booking.
+// Does NOT change service, payment, loyalty, or queue position.
+// ───────────────────────────────────────────────────────────────────────────
+router.patch(
+  '/:appointment_id/reschedule',
+  authMiddleware,
+  roleMiddleware(['customer']),
+  validateRequest(RescheduleBookingSchema),
+  async (req: Request, res: Response) => {
+    try {
+      const customer_id = await getCustomerId(req.user!.user_id);
+      if (!customer_id) {
+        return res.status(404).json({ error: 'Customer profile not found' });
+      }
+
+      const { appointment_id } = req.params;
+      const { scheduled_datetime, bay_id: requestedBayIdRaw } = req.body;
+      const requestedBayId =
+        typeof requestedBayIdRaw === 'string' && requestedBayIdRaw.trim()
+          ? requestedBayIdRaw.trim()
+          : null;
+
+      const { data: existing, error: fetchErr } = await supabase
+        .from('appointments')
+        .select(`
+          appointment_id,
+          customer_id,
+          shop_id,
+          service_id,
+          status,
+          scheduled_datetime,
+          bay_id,
+          payment_method,
+          points_spent,
+          points_to_redeem,
+          services ( service_id, service_name, estimated_duration_minutes ),
+          shop_profiles ( shop_id, shop_name )
+        `)
+        .eq('appointment_id', appointment_id)
+        .eq('customer_id', customer_id)
+        .maybeSingle();
+
+      if (fetchErr) throw fetchErr;
+      if (!existing) {
+        return res.status(404).json({ error: 'Booking not found' });
+      }
+
+      if (!['booked', 'confirmed'].includes(existing.status)) {
+        return res.status(409).json({
+          error: `Cannot reschedule a booking that is already ${existing.status}`,
+        });
+      }
+
+      const { data: queueRow } = await supabase
+        .from('queue')
+        .select('queue_id, queue_status')
+        .eq('appointment_id', appointment_id)
+        .in('queue_status', ['waiting', 'called', 'in_service'])
+        .maybeSingle();
+
+      if (queueRow && ['called', 'in_service'].includes(queueRow.queue_status)) {
+        return res.status(409).json({
+          error: 'Cannot reschedule while your vehicle is being called or is already in service',
+        });
+      }
+
+      const shop_id = existing.shop_id as string;
+      const service: any = Array.isArray((existing as any).services)
+        ? (existing as any).services[0]
+        : (existing as any).services;
+      const shopName =
+        (existing as any).shop_profiles?.shop_name ?? 'the car wash';
+      const serviceDuration = service?.estimated_duration_minutes ?? 60;
+
+      const scheduledDate = parseShopLocalDateTime(scheduled_datetime);
+      if (Number.isNaN(scheduledDate.getTime())) {
+        return res.status(400).json({ error: 'Invalid scheduled_datetime' });
+      }
+      if (scheduledDate <= new Date()) {
+        return res.status(400).json({ error: 'Scheduled time must be in the future' });
+      }
+
+      const maxDate = new Date();
+      maxDate.setDate(maxDate.getDate() + 30);
+      if (scheduledDate > maxDate) {
+        return res.status(400).json({ error: 'Booking cannot be more than 30 days in advance' });
+      }
+
+      const prevScheduled = new Date(existing.scheduled_datetime);
+      if (Math.abs(scheduledDate.getTime() - prevScheduled.getTime()) < 60_000) {
+        return res.json({
+          success: true,
+          message: 'Booking time unchanged',
+          appointment: existing,
+        });
+      }
+
+      const { dayOfWeek, timeVal: scheduledTimeVal } = getShopLocalDayAndTime(scheduledDate);
+
+      const { data: hours } = await supabase
+        .from('operating_hours')
+        .select('*')
+        .eq('shop_id', shop_id)
+        .eq('day_of_week', dayOfWeek)
+        .maybeSingle();
+
+      if (hours) {
+        if (hours.is_closed) {
+          return res.status(400).json({ error: 'Shop is closed on this day' });
+        }
+        const openRaw = hours.open_time || hours.opening_time;
+        const closeRaw = hours.close_time || hours.closing_time;
+        if (openRaw && closeRaw) {
+          const [openH, openM] = String(openRaw).split(':').map(Number);
+          const [closeH, closeM] = String(closeRaw).split(':').map(Number);
+          const openVal = openH * 100 + openM;
+          const closeVal = closeH * 100 + closeM;
+          if (scheduledTimeVal < openVal || scheduledTimeVal > closeVal) {
+            return res.status(400).json({
+              error: `Shop is only open between ${openRaw} and ${closeRaw}`,
+            });
+          }
+        }
+      }
+
+      const { washingBays, bufferMinutes } = await getShopBaySettings(supabase, shop_id);
+      const newStart = scheduledDate;
+      const newEnd = holdEndForJob(newStart, serviceDuration, bufferMinutes);
+
+      const windowStart = new Date(newStart.getTime() - 24 * 3600000);
+      const blocks = applySchedulingBuffer(
+        await collectBayOccupancy(supabase, shop_id, windowStart, newEnd, {
+          appointment_id: appointment_id as string,
+        }),
+        bufferMinutes
+      );
+      const overlappingCount = countOverlappingBlocks(blocks, newStart, newEnd);
+
+      if (overlappingCount >= washingBays) {
+        return res.status(409).json({
+          error: `All ${washingBays} washing bay(s) are occupied during this time. Please choose a different slot.`,
+        });
+      }
+
+      const slotStart = new Date(scheduledDate.getTime() - 30 * 60000).toISOString();
+      const slotEnd = new Date(scheduledDate.getTime() + 30 * 60000).toISOString();
+
+      const { data: conflicts } = await supabase
+        .from('appointments')
+        .select('appointment_id')
+        .eq('customer_id', customer_id)
+        .neq('appointment_id', appointment_id)
+        .gte('scheduled_datetime', slotStart)
+        .lte('scheduled_datetime', slotEnd)
+        .in('status', ['booked', 'confirmed', 'in_progress']);
+
+      if (conflicts && conflicts.length > 0) {
+        return res.status(409).json({
+          error: 'You already have another booking during this time slot. Please choose a different time.',
+        });
+      }
+
+      const bayHoldEnd = holdEndForJob(scheduledDate, serviceDuration, bufferMinutes);
+
+      let updated: any = null;
+      try {
+        updated = await withShopBayLock(shop_id, async () => {
+          const assignedBayId = await assignBayForInterval(
+            supabase,
+            shop_id,
+            scheduledDate,
+            serviceDuration,
+            {
+              preferredBayId: requestedBayId ?? existing.bay_id ?? null,
+              requirePreferred: Boolean(requestedBayId),
+              exclude: { appointment_id: appointment_id as string },
+            }
+          );
+
+          const bayRows = await ensureShopBaysSynced(supabase, shop_id, washingBays);
+          if (bayRows.length > 0 && !assignedBayId) {
+            const err: any = new Error(
+              requestedBayId
+                ? 'That washing bay is no longer available for this time. Please pick another bay or slot.'
+                : 'No washing bay is available for this time. Please choose a different slot.'
+            );
+            err.status = 409;
+            throw err;
+          }
+
+          const payload: Record<string, unknown> = {
+            scheduled_datetime: scheduledDate.toISOString(),
+            updated_at: new Date().toISOString(),
+            ...(assignedBayId
+              ? { bay_id: assignedBayId, bay_hold_end: bayHoldEnd.toISOString() }
+              : { bay_id: null }),
+          };
+
+          const selectCols = `
+            appointment_id,
+            status,
+            scheduled_datetime,
+            bay_id,
+            vehicle_type,
+            plate_number,
+            notes,
+            updated_at,
+            payment_method,
+            points_spent,
+            points_to_redeem,
+            shop_profiles ( shop_id, shop_name, shop_address, contact_number ),
+            services ( service_id, service_name, price, estimated_duration_minutes ),
+            shop_bays ( bay_id, bay_number, label )
+          `;
+
+          let { data, error } = await supabase
+            .from('appointments')
+            .update(payload)
+            .eq('appointment_id', appointment_id)
+            .select(selectCols)
+            .single();
+
+          if (error && String(error.message || '').toLowerCase().includes('bay_hold_end')) {
+            const { bay_hold_end: _ignored, ...withoutHold } = payload;
+            ({ data, error } = await supabase
+              .from('appointments')
+              .update(withoutHold)
+              .eq('appointment_id', appointment_id)
+              .select(selectCols)
+              .single());
+          }
+
+          if (error) {
+            if (isExclusionViolation(error)) {
+              const err: any = new Error(
+                'That time slot was just taken. Please choose another slot or bay.'
+              );
+              err.status = 409;
+              throw err;
+            }
+            throw error;
+          }
+          return data;
+        });
+      } catch (lockErr: any) {
+        if (lockErr?.status === 409) {
+          return res.status(409).json({ error: lockErr.message });
+        }
+        throw lockErr;
+      }
+
+      const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+      const dayName = days[scheduledDate.getDay()];
+      const timeStr = scheduledDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const customerMsg = `Your appointment at ${shopName} is now ${dayName} at ${timeStr}.`;
+
+      await createNotification(
+        req.user!.user_id,
+        'Booking rescheduled',
+        customerMsg,
+        'appointment'
+      );
+
+      try {
+        const { data: shopRow } = await supabase
+          .from('shop_profiles')
+          .select('business_id')
+          .eq('shop_id', shop_id)
+          .maybeSingle();
+        if (shopRow?.business_id) {
+          const { data: biz } = await supabase
+            .from('approved_business_records')
+            .select('owner_id')
+            .eq('business_id', shopRow.business_id)
+            .maybeSingle();
+          if (biz?.owner_id) {
+            const { data: ownerProf } = await supabase
+              .from('owner_profile')
+              .select('user_id')
+              .eq('owner_id', biz.owner_id)
+              .maybeSingle();
+            if (ownerProf?.user_id) {
+              await createNotification(
+                ownerProf.user_id,
+                'Customer rescheduled booking',
+                `An appointment was moved to ${dayName} at ${timeStr}.`,
+                'appointment'
+              );
+            }
+          }
+        }
+      } catch (notifyErr) {
+        console.warn('[Reschedule] Owner notification failed (non-fatal):', notifyErr);
+      }
+
+      void AuditService.log({
+        action_type: 'BOOKING_RESCHEDULED',
+        actor_id: req.user!.user_id,
+        actor_role: 'customer',
+        target_id: appointment_id as string,
+        target_type: 'appointments',
+        details: {
+          shop_id,
+          previous_scheduled_datetime: existing.scheduled_datetime,
+          new_scheduled_datetime: updated.scheduled_datetime,
+        },
+        severity: 'info',
+      });
+
+      res.json({ success: true, message: customerMsg, appointment: updated });
+    } catch (error: any) {
+      console.error('Reschedule booking error:', error);
+      res.status(500).json({ error: error.message || 'Failed to reschedule booking' });
+    }
+  }
+);
+
+// ───────────────────────────────────────────────────────────────────────────
 // GET /api/bookings/availability/:shop_id
 // Fetch available slots for a specific date
 // Query params: ?date=YYYY-MM-DD
@@ -873,7 +1192,16 @@ router.get(
         }
       }
 
-      const slots = await getAvailableSlots(supabase, (shop_id as string), dateStr, 60, estimatedDuration);
+      const slots = await getAvailableSlots(
+        supabase,
+        shop_id as string,
+        dateStr,
+        60,
+        estimatedDuration,
+        typeof req.query.exclude_appointment_id === 'string'
+          ? req.query.exclude_appointment_id
+          : undefined
+      );
       res.json({ shop_id, date: dateStr, slots });
     } catch (error: any) {
       console.error('Fetch availability error:', error);
@@ -1344,20 +1672,16 @@ router.patch(
         }
       }
 
-      // ── Audit log: terminal status transitions worth tracking
-      if (status === 'completed' && existing.status !== 'completed') {
+      // ── Audit log: owner-driven booking status changes
+      if (status !== existing.status) {
+        const actionType =
+          status === 'completed' ? 'BOOKING_COMPLETED'
+          : status === 'cancelled' ? 'BOOKING_CANCELLED'
+          : status === 'confirmed' ? 'BOOKING_CONFIRMED'
+          : status === 'in_progress' ? 'BOOKING_IN_PROGRESS'
+          : 'BOOKING_STATUS_CHANGED';
         void AuditService.log({
-          action_type: 'BOOKING_COMPLETED',
-          actor_id: req.user!.user_id,
-          actor_role: 'owner',
-          target_id: appointment_id as string,
-          target_type: 'appointments',
-          details: { shop_id, previous_status: existing.status },
-          severity: 'info',
-        });
-      } else if (status === 'cancelled' && existing.status !== 'cancelled') {
-        void AuditService.log({
-          action_type: 'BOOKING_CANCELLED',
+          action_type: actionType,
           actor_id: req.user!.user_id,
           actor_role: 'owner',
           target_id: appointment_id as string,

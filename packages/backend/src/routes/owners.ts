@@ -11,6 +11,7 @@ import {
   UpdateShopLocationSchema,
 } from '../validators/schemas';
 import { AuditService } from '../services/audit';
+import { notifyAllAdmins } from './notifications';
 import {
   extensionForMime,
   parseBase64Image,
@@ -339,6 +340,13 @@ router.post('/shop-registration', validateRequest(ShopRegistrationSchema), async
       severity: 'info',
     });
 
+    const shopLabel = pendingRegistration?.shop_name || 'A car wash shop';
+    void notifyAllAdmins(
+      'New shop registration',
+      `${shopLabel} submitted for approval. Review it in Carwash Shops.`,
+      'system'
+    );
+
     res.status(existingPending ? 200 : 201).json({
       success: true,
       message: 'Shop registration submitted for admin approval',
@@ -467,6 +475,12 @@ router.put('/shop-location', validateRequest(UpdateShopLocationSchema), async (r
         throw updatePendingError;
       }
 
+      void AuditService.logActivity(user_id, 'owner', 'SHOP_LOCATION_UPDATED', {
+        targetId: pendingRegistration.pending_id,
+        targetType: 'pending_shop_registrations',
+        details: { latitude: Number(latitude), longitude: Number(longitude), source: 'pending' },
+      });
+
       return res.json({
         success: true,
         source: 'pending_shop_registrations',
@@ -505,6 +519,12 @@ router.put('/shop-location', validateRequest(UpdateShopLocationSchema), async (r
     if (updateShopProfileError) {
       throw updateShopProfileError;
     }
+
+    void AuditService.logActivity(user_id, 'owner', 'SHOP_LOCATION_UPDATED', {
+      targetId: data?.shop_id,
+      targetType: 'shop_profiles',
+      details: { latitude: Number(latitude), longitude: Number(longitude), source: 'approved' },
+    });
 
     res.json({
       success: true,

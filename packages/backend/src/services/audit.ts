@@ -11,6 +11,13 @@ export interface AuditLogEntry {
   severity: 'info' | 'warning' | 'critical';
 }
 
+export function toActorRole(role: unknown): AuditLogEntry['actor_role'] {
+  if (role === 'admin' || role === 'owner' || role === 'customer' || role === 'system') {
+    return role;
+  }
+  return 'customer';
+}
+
 /** In-memory debounce for noisy security logs (per API process). */
 const securityLogDebounce = new Map<string, number>();
 const ROLE_DENIED_DEBOUNCE_MS = 30_000;
@@ -51,6 +58,33 @@ export class AuditService {
     } catch (err) {
       console.error('❌ [AuditService] Fatal error:', err);
     }
+  }
+
+  /**
+   * Helper for customer / owner operational activity (bookings, queue, shop, auth).
+   */
+  static async logActivity(
+    actorId: string,
+    actorRole: unknown,
+    actionType: string,
+    options: {
+      targetId?: string;
+      targetType?: string;
+      details?: Record<string, unknown> | any;
+      ip?: string;
+      severity?: AuditLogEntry['severity'];
+    } = {},
+  ) {
+    return this.log({
+      action_type: actionType,
+      actor_id: actorId,
+      actor_role: toActorRole(actorRole),
+      target_id: options.targetId,
+      target_type: options.targetType,
+      details: options.details ?? {},
+      ip_address: options.ip,
+      severity: options.severity ?? 'info',
+    });
   }
 
   /**
