@@ -2080,7 +2080,13 @@ router.get('/profile', authMiddleware, async (req: Request, res: Response) => {
       }
     }
 
-    res.json({ success: true, profile });
+    if (profile) {
+      profile.photo_url = profile.photo_url || profile.profile_image_url || profile.profile_picture || null;
+      profile.email = email;
+      profile.role = role;
+    }
+
+    res.json({ success: true, profile: profile ?? { email, role } });
   } catch (error: any) {
     console.error('Profile fetch error:', error);
     res.status(500).json({ error: error.message || 'Failed to fetch profile' });

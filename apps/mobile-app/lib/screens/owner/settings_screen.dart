@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../services/owner_dashboard_service.dart';
 import '../../services/auth_service.dart';
+import '../../utils/phone_util.dart';
 import 'operating_hours_screen.dart';
 import 'feedback_insights_screen.dart';
+import 'owner_profile_screen.dart';
 
 
 class SettingsScreen extends StatefulWidget {
@@ -19,6 +21,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Map<String, dynamic> _settings = {};
   bool _isLoading = true;
   bool _isSaving = false;
+  String _ownerName = '';
+  String _ownerEmail = '';
+  String _ownerPhone = '';
+  String _ownerPhoto = '';
 
   // Controllers
   late TextEditingController _rulesCtrl;
@@ -39,6 +45,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _minPointsCtrl = TextEditingController(text: '10');
     _pointsPerPercentCtrl = TextEditingController(text: '10');
     _loadSettings();
+    _loadOwnerProfile();
   }
 
   @override
@@ -49,6 +56,46 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _minPointsCtrl.dispose();
     _pointsPerPercentCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _openOwnerProfile() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (context) => const OwnerProfileScreen()),
+    );
+    if (mounted) _loadOwnerProfile();
+  }
+
+  Future<void> _loadOwnerProfile() async {
+    final profile = await _authService.getUserProfile();
+    final cachedEmail = await _authService.getUserEmail();
+    if (!mounted) return;
+    final photo = profile['photo_url'] ?? profile['profile_picture'] ?? profile['profile_image_url'];
+    setState(() {
+      _ownerName = (profile['full_name'] ?? '').toString().trim();
+      _ownerEmail = (profile['email'] ?? cachedEmail).toString().trim();
+      _ownerPhone = (profile['contact_number'] ?? '').toString().trim();
+      _ownerPhoto = (photo ?? '').toString().trim();
+    });
+  }
+
+  String get _ownerInitials {
+    if (_ownerName.isEmpty) return 'O';
+    final parts = _ownerName.split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
+    if (parts.length == 1) return parts.first[0].toUpperCase();
+    return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
+  }
+
+  String get _ownerSubtitle {
+    if (_ownerEmail.isNotEmpty) return _ownerEmail;
+    if (_ownerPhone.isNotEmpty) {
+      final national = nationalFromStored(_ownerPhone);
+      if (national.length == 10) {
+        return '+63 ${national.substring(0, 3)} ${national.substring(3, 6)} ${national.substring(6)}';
+      }
+      return _ownerPhone;
+    }
+    return 'Tap to view your account details';
   }
 
   Future<void> _loadSettings() async {
@@ -178,6 +225,71 @@ class _SettingsScreenState extends State<SettingsScreen> {
           : ListView(
               padding: const EdgeInsets.all(16),
               children: [
+                GestureDetector(
+                  onTap: _openOwnerProfile,
+                  child: Container(
+                    padding: const EdgeInsets.all(20),
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(colors: [Color(0xFF0D9488), Color(0xFF0F766E)]),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Row(
+                      children: [
+                        CircleAvatar(
+                          radius: 28,
+                          backgroundColor: Colors.white,
+                          backgroundImage: _ownerPhoto.isNotEmpty ? NetworkImage(_ownerPhoto) : null,
+                          child: _ownerPhoto.isEmpty
+                              ? Text(
+                                  _ownerInitials,
+                                  style: const TextStyle(
+                                    color: Color(0xFF0D9488),
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 18,
+                                  ),
+                                )
+                              : null,
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _ownerName.isEmpty ? 'Your profile' : _ownerName,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                _ownerSubtitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(color: Colors.white70, fontSize: 13),
+                              ),
+                              const SizedBox(height: 8),
+                              const Text(
+                                'View profile',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const Icon(LucideIcons.chevronRight, color: Colors.white70, size: 20),
+                      ],
+                    ),
+                  ),
+                ),
+
+                const SizedBox(height: 16),
+
                 // ── Queue Settings ─────────────────────────────────────────
                 _sectionCard(
                   title: 'Queue Settings',
@@ -326,6 +438,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   title: 'Account',
                   icon: LucideIcons.user,
                   children: [
+                    _menuRow(
+                      icon: LucideIcons.userCircle,
+                      iconColor: const Color(0xFF0D9488),
+                      title: 'My Profile',
+                      description: 'View your name, email, and contact details',
+                      onTap: _openOwnerProfile,
+                    ),
+                    const _RowDivider(),
                     ListTile(
                       contentPadding: EdgeInsets.zero,
                       leading: const Icon(LucideIcons.logOut, color: Colors.red),

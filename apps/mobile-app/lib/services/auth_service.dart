@@ -178,7 +178,16 @@ class AuthService {
         // Ensure local storage is updated with latest server data to prevent stale photo/name
         final prefs = await SharedPreferences.getInstance();
         if (profile['full_name'] != null) await prefs.setString('user_name', profile['full_name']);
-        if (profile['photo_url'] != null) await prefs.setString('user_photo', profile['photo_url']);
+        final photo = profile['photo_url'] ?? profile['profile_image_url'] ?? profile['profile_picture'];
+        if (photo != null && photo.toString().isNotEmpty) {
+          profile['photo_url'] = photo.toString();
+          await prefs.setString('user_photo', photo.toString());
+        }
+        final email = (profile['email'] ?? prefs.getString('user_email') ?? '').toString();
+        if (email.isNotEmpty) {
+          profile['email'] = email;
+          await prefs.setString('user_email', email);
+        }
         
         return profile;
       }
@@ -236,6 +245,17 @@ class AuthService {
       }
     } catch (e) {
       return {'status': 'error', 'message': e.toString()};
+    }
+  }
+
+  /// Get current user's email from local session cache.
+  Future<String> getUserEmail() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getString('user_email') ?? '';
+    } catch (e) {
+      print('Error getting user email: $e');
+      return '';
     }
   }
 
