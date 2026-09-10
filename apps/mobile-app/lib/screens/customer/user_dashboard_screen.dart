@@ -354,18 +354,41 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
     );
   }
 
+  Future<void> _confirmLogout() async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Log Out'),
+        content: const Text('Are you sure you want to log out?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            child: const Text('Log Out', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true || !mounted) return;
+
+    await _authService.signOut();
+    if (!mounted) return;
+
+    Future.microtask(() {
+      if (mounted) {
+        Navigator.of(context, rootNavigator: true)
+            .pushNamedAndRemoveUntil('/', (route) => false);
+      }
+    });
+  }
+
   Widget _buildLogoutButton() {
     return TextButton(
-      onPressed: () async {
-        await _authService.signOut();
-        if (!mounted) return;
-        
-        Future.microtask(() {
-          if (mounted) {
-            Navigator.of(context, rootNavigator: true).pushNamedAndRemoveUntil('/', (route) => false);
-          }
-        });
-      },
+      onPressed: _confirmLogout,
       style: TextButton.styleFrom(
         minimumSize: const Size(double.infinity, 50),
         shape: RoundedRectangleBorder(

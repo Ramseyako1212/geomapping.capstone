@@ -169,6 +169,13 @@ export default function SettingsPage() {
       }, 4000);
       return;
     }
+    if (
+      !confirm(
+        `Sign out ${others} other session${others === 1 ? "" : "s"} on this account? You will stay signed in here.`
+      )
+    ) {
+      return;
+    }
     setSigningOut(true);
     setSignOutSuccess(false);
     setSignOutMessage(null);

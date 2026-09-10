@@ -346,6 +346,37 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
       return;
     }
 
+    final shopName = _shopNameController.text.trim();
+    final isResubmit = _existingBusinessPermitUrl != null ||
+        _existingIdFrontUrl != null ||
+        _existingIdBackUrl != null;
+    final proceed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(isResubmit ? 'Resubmit Application' : 'Submit Shop Registration'),
+        content: Text(
+          isResubmit
+              ? 'Resubmit "$shopName" for admin review?'
+              : 'Submit "$shopName" for admin review? You will not be able to operate until approved.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D9488)),
+            child: Text(
+              isResubmit ? 'Resubmit' : 'Submit',
+              style: const TextStyle(color: Colors.white),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (proceed != true || !mounted) return;
+
     setState(() {
       _isSubmitting = true;
       _errorMessage = null;

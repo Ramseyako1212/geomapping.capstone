@@ -194,6 +194,33 @@ class _RescheduleBookingSheetState extends State<RescheduleBookingSheet> {
       return;
     }
 
+    final when = '${scheduled.year}-'
+        '${scheduled.month.toString().padLeft(2, '0')}-'
+        '${scheduled.day.toString().padLeft(2, '0')} '
+        '${scheduled.hour.toString().padLeft(2, '0')}:'
+        '${scheduled.minute.toString().padLeft(2, '0')}';
+    final proceed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Reschedule Booking'),
+        content: Text(
+          'Reschedule this appointment at ${widget.shopName} to $when?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D9488)),
+            child: const Text('Reschedule', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+    if (proceed != true || !mounted) return;
+
     setState(() => _isSaving = true);
     final res = await _bookingService.rescheduleBooking(
       appointmentId: widget.appointmentId,

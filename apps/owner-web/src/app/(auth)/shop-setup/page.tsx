@@ -121,6 +121,14 @@ export default function ShopSetupPage() {
       return;
     }
 
+    if (
+      !confirm(
+        `Submit "${details.name.trim() || 'your shop'}" for admin review? You will not be able to operate until approved.`
+      )
+    ) {
+      return;
+    }
+
     setIsSubmitting(true);
 
     try {

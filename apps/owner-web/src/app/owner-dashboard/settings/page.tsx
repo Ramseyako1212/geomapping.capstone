@@ -53,6 +53,7 @@ export default function SettingsPage() {
   const [bufferMinutes, setBufferMinutes] = useState(5);
   const [isLoadingBays, setIsLoadingBays] = useState(true);
   const [isSavingBays, setIsSavingBays] = useState(false);
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
   useEffect(() => {
     if (!token) return;
@@ -235,12 +236,40 @@ export default function SettingsPage() {
       </div>
 
       <button
-        onClick={logout}
+        onClick={() => setShowLogoutConfirm(true)}
         className="w-full bg-red-50 border-2 border-red-200 text-red-600 py-3.5 rounded-2xl font-bold active:scale-95 transition-transform flex items-center justify-center gap-2"
       >
         <LogOut size={18} />
         Sign Out
       </button>
+
+      {showLogoutConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl space-y-4">
+            <h3 className="text-lg font-bold text-gray-900">Log Out</h3>
+            <p className="text-sm text-gray-600">Are you sure you want to log out?</p>
+            <div className="flex gap-3">
+              <button
+                type="button"
+                onClick={() => setShowLogoutConfirm(false)}
+                className="flex-1 py-3 rounded-xl bg-gray-100 text-gray-700 text-sm font-bold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowLogoutConfirm(false);
+                  logout();
+                }}
+                className="flex-1 py-3 rounded-xl bg-red-500 text-white text-sm font-bold"
+              >
+                Log Out
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

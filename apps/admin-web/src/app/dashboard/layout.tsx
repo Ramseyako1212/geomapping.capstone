@@ -21,6 +21,7 @@ import {
   ShieldAlert,
   History,
   CalendarCheck,
+  AlertTriangle,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import AdminNotificationBell from "@/components/AdminNotificationBell";
@@ -44,6 +45,7 @@ export default function DashboardLayout({
   children: React.ReactNode;
 }) {
   const [isSidebarOpen, setIsSidebarOpen] = React.useState(false);
+  const [showLogoutConfirm, setShowLogoutConfirm] = React.useState(false);
   const pathname = usePathname();
   const router = useRouter();
   const { user, isAuthenticated, isLoading, logout } = useAuth();
@@ -76,6 +78,11 @@ export default function DashboardLayout({
 
   const handleLogout = (e: React.MouseEvent) => {
     e.preventDefault();
+    setShowLogoutConfirm(true);
+  };
+
+  const confirmLogout = () => {
+    setShowLogoutConfirm(false);
     logout();
     router.push("/");
   };
@@ -229,6 +236,36 @@ export default function DashboardLayout({
           {children}
         </main>
       </div>
+
+      {showLogoutConfirm && (
+        <div className="fixed inset-0 z-[3000] flex items-center justify-center bg-teal-950/80 backdrop-blur-sm p-4">
+          <div className="glass-card w-full max-w-md p-6 space-y-5 border border-white/10">
+            <div className="flex items-center gap-3 text-amber-400">
+              <AlertTriangle size={20} />
+              <h2 className="text-lg font-black italic uppercase tracking-tight">Log Out</h2>
+            </div>
+            <p className="text-sm text-white/70">
+              Are you sure you want to log out of the admin dashboard?
+            </p>
+            <div className="flex gap-3">
+              <button
+                type="button"
+                onClick={() => setShowLogoutConfirm(false)}
+                className="flex-1 py-3 bg-white/10 rounded-xl text-[10px] font-black tracking-widest uppercase"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmLogout}
+                className="flex-1 py-3 rounded-xl bg-red-500 text-white text-[10px] font-black tracking-widest uppercase"
+              >
+                Log Out
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

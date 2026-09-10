@@ -229,8 +229,42 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
       return;
     }
 
-    setState(() => _isLoading = true);
     final pointsToRedeem = _redeemEnabled ? _pointsToRedeem : 0;
+    final serviceName = (_selectedService!['service_name'] ?? 'service').toString();
+    final when = _scheduled!;
+    final whenLabel = '${when.year}-'
+        '${when.month.toString().padLeft(2, '0')}-'
+        '${when.day.toString().padLeft(2, '0')} '
+        '${when.hour.toString().padLeft(2, '0')}:'
+        '${when.minute.toString().padLeft(2, '0')}';
+    final redeemLine = pointsToRedeem > 0
+        ? '\n\nRedeem $pointsToRedeem loyalty points for a discount.'
+        : '';
+    final proceed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Confirm Booking'),
+        content: Text(
+          'Book $serviceName at ${widget.shopName} for $whenLabel?'
+          '\n\nVehicle: $vehicleType · $plateNumber'
+          '$redeemLine',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D9488)),
+            child: const Text('Confirm', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+    if (proceed != true || !mounted) return;
+
+    setState(() => _isLoading = true);
     final res = await _bookingService.createBooking(
       shopId: widget.shopId,
       serviceId: _selectedService!['service_id'].toString(),

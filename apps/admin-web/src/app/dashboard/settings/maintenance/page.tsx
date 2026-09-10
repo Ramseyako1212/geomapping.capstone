@@ -215,7 +215,7 @@ export default function MaintenancePage() {
                 onClick={() => {
                   if (!status.enabled) {
                     setShowConfirm(true);
-                  } else {
+                  } else if (confirm("Turn off maintenance and restore normal access for customers and owners?")) {
                     void handleSave({ enabled: false });
                   }
                 }}

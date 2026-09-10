@@ -77,6 +77,11 @@ export default function OperationsPage() {
     const backendStatus = map[newUiStatus];
     if (!backendStatus || backendStatus === item.queue_status) return;
 
+    if (newUiStatus === "completed") {
+      const ok = confirm(`Mark service for ${item.customer} as complete?`);
+      if (!ok) return;
+    }
+
     setUpdating(item.queue_id);
     try {
       await queueContext.updateStatus(item.queue_id, backendStatus);
@@ -234,11 +239,13 @@ export default function OperationsPage() {
                 <div className="grid grid-cols-2 gap-2">
                   <button 
                     onClick={() => {
-                      toast.promise(queueContext.confirmBooking(item.id), {
-                        loading: 'Confirming booking...',
-                        success: 'Booking confirmed and queued!',
-                        error: (err) => err.message || 'Failed to confirm'
-                      });
+                      if (confirm("Accept this booking and add it to the queue?")) {
+                        toast.promise(queueContext.confirmBooking(item.id), {
+                          loading: 'Confirming booking...',
+                          success: 'Booking confirmed and queued!',
+                          error: (err) => err.message || 'Failed to confirm'
+                        });
+                      }
                     }}
                     className="bg-teal-500 hover:bg-teal-400 text-slate-950 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all"
                   >

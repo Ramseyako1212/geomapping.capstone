@@ -179,6 +179,27 @@ class _CustomerFeedbackScreenState extends State<CustomerFeedbackScreen> {
       return;
     }
 
+    final rating = _emojis[_selectedEmojiIndex]['label'];
+    final proceed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Submit Review'),
+        content: Text('Submit your "$rating" review for this service?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D9488)),
+            child: const Text('Submit', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+    if (proceed != true || !mounted) return;
+
     setState(() => _isLoading = true);
 
     final result = await _service.submitFeedback(

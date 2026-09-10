@@ -167,6 +167,36 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
 
   Future<void> _toggleActive(Map<String, dynamic> emp) async {
     final isActive = emp['is_active'] == true;
+    final name = (emp['full_name'] ?? 'this employee').toString();
+    final proceed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(isActive ? 'Deactivate Staff' : 'Activate Staff'),
+        content: Text(
+          isActive
+              ? 'Deactivate "$name"? They will not appear for new jobs.'
+              : 'Activate "$name"? They will be available for assignments again.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: isActive ? Colors.orange : const Color(0xFF0D9488),
+            ),
+            child: Text(
+              isActive ? 'Deactivate' : 'Activate',
+              style: const TextStyle(color: Colors.white),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (proceed != true || !mounted) return;
+
     final result = isActive
         ? await _service.deactivateEmployee(emp['employee_id'])
         : await _service.activateEmployee(emp['employee_id']);

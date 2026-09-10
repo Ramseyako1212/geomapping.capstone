@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ShieldCheck, CheckCircle2, XCircle, MapPin, Loader2, AlertCircle,
-  ChevronRight, Activity, Car, ExternalLink, FileText,
+  AlertTriangle, ChevronRight, Activity, Car, ExternalLink, FileText,
   Image as ImageIcon, History as HistoryIcon, Search, Calendar,
   ChevronDown, ChevronUp, RefreshCw, User as UserIcon
 } from "lucide-react";
@@ -114,6 +114,7 @@ export default function ApprovalsPage() {
   const [payload, setPayload] = useState<ApprovalPayload | null>(null);
   const [expandedDocs, setExpandedDocs] = useState<Record<string, boolean>>({});
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
+  const [approveTarget, setApproveTarget] = useState<ApprovalItem | null>(null);
   const [rejectTarget, setRejectTarget] = useState<ApprovalItem | null>(null);
   const [rejectFields, setRejectFields] = useState<string[]>([]);
   const [rejectNote, setRejectNote] = useState("");
@@ -188,33 +189,34 @@ export default function ApprovalsPage() {
     [payload]
   );
 
-  const handleDecision = async (pendingId: string, decision: "approve" | "reject") => {
-    if (decision === "approve") {
-      const target = pendingApprovals.find((item) => item.pending_id === pendingId);
-      if (
-        target &&
-        !isOwnerShopLocationAllowed(Number(target.shop.latitude), Number(target.shop.longitude))
-      ) {
-        setError(OWNER_SHOP_GEOFENCE_ERROR);
-        return;
-      }
+  const openApproveConfirm = (item: ApprovalItem) => {
+    if (!isOwnerShopLocationAllowed(Number(item.shop.latitude), Number(item.shop.longitude))) {
+      setError(OWNER_SHOP_GEOFENCE_ERROR);
+      return;
     }
+    setError(null);
+    setApproveTarget(item);
+  };
+
+  const submitApprove = async () => {
+    if (!approveTarget) return;
     try {
       setIsMutating(true);
       setError(null);
-      const response = await apiFetch(`/admin/approvals/${pendingId}/${decision}`, {
+      const response = await apiFetch(`/admin/approvals/${approveTarget.pending_id}/approve`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({ review_notes: "Verified and authorized via Admin Command" }),
       });
       if (!response.ok) {
         const body = await response.json().catch(() => ({} as { error?: string }));
-        throw new Error(body?.error || `Protocol ${decision} failed`);
+        throw new Error(body?.error || "Approve request failed");
       }
+      setApproveTarget(null);
       await fetchApprovals();
       if (activeTab === "history") void fetchHistory();
     } catch (err: unknown) {
-      setError(getErrorMessage(err, `Protocol ${decision} failed`));
+      setError(getErrorMessage(err, "Approve request failed"));
     } finally {
       setIsMutating(false);
     }
@@ -482,7 +484,7 @@ export default function ApprovalsPage() {
                         <div className="flex flex-row xl:flex-col gap-3 justify-end mt-4 xl:mt-0 border-t xl:border-t-0 border-white/5 pt-6 xl:pt-0">
                           <button
                             disabled={isMutating || !insideZone}
-                            onClick={() => handleDecision(req.pending_id, "approve")}
+                            onClick={() => openApproveConfirm(req)}
                             className="flex-1 xl:flex-none w-auto xl:w-20 h-16 xl:h-20 rounded-2xl xl:rounded-[32px] bg-white text-[#065F46] flex items-center justify-center hover:scale-105 xl:hover:scale-110 active:scale-95 transition-all shadow-xl shadow-teal-500/20 disabled:opacity-40 disabled:hover:scale-100 disabled:cursor-not-allowed"
                             title={insideZone ? "Authorize Node" : "Blocked — outside service area"}
                           >
@@ -702,6 +704,52 @@ export default function ApprovalsPage() {
           </div>
           <div className="absolute bottom-8 left-1/2 -translate-x-1/2 text-[10px] font-black text-white/20 uppercase tracking-[0.4em]">
             Click anywhere to exit
+          </div>
+        </div>
+      )}
+
+      {approveTarget && (
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-center p-5 bg-black/80 backdrop-blur-sm"
+          onClick={() => !isMutating && setApproveTarget(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-white/10 bg-[#0b1220] p-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3 text-teal-400 mb-4">
+              <AlertTriangle size={20} />
+              <h3 className="text-lg font-black text-white uppercase tracking-tight">
+                Approve Application
+              </h3>
+            </div>
+            <p className="text-sm text-white/70 mb-2">
+              Approve <strong>{approveTarget.shop.shop_name}</strong> for{" "}
+              <strong>{approveTarget.owner.full_name}</strong>?
+            </p>
+            <p className="text-xs text-white/45 mb-5">
+              This will authorize the shop on the map and give the owner full dashboard access.
+              This action cannot be undone from this screen.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={isMutating}
+                onClick={() => setApproveTarget(null)}
+                className="px-4 py-2 rounded-lg bg-white/5 text-white/70 text-xs font-black tracking-widest uppercase"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isMutating}
+                onClick={submitApprove}
+                className="px-4 py-2 rounded-lg bg-teal-500 hover:bg-teal-400 text-white text-xs font-black tracking-widest uppercase flex items-center gap-2"
+              >
+                {isMutating ? <Loader2 size={14} className="animate-spin" /> : null}
+                {isMutating ? "Approving..." : "Approve Shop"}
+              </button>
+            </div>
           </div>
         </div>
       )}

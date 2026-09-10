@@ -118,18 +118,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _saveSettings() async {
-    setState(() => _isSaving = true);
     final bays = int.tryParse(_washingBaysCtrl.text.trim());
     final buffer = int.tryParse(_bayBufferCtrl.text.trim());
     if (bays == null || bays < 1 || bays > 20) {
-      setState(() => _isSaving = false);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Washing bays must be between 1 and 20'), backgroundColor: Colors.red),
       );
       return;
     }
     if (buffer == null || buffer < 0 || buffer > 60) {
-      setState(() => _isSaving = false);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Bay buffer must be between 0 and 60 minutes'), backgroundColor: Colors.red),
       );
@@ -138,19 +135,47 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final minPts = int.tryParse(_minPointsCtrl.text.trim());
     final ptsPerPct = int.tryParse(_pointsPerPercentCtrl.text.trim());
     if (minPts == null || minPts < 0) {
-      setState(() => _isSaving = false);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Minimum redeem points must be 0 or more'), backgroundColor: Colors.red),
       );
       return;
     }
     if (ptsPerPct == null || ptsPerPct < 1 || ptsPerPct > 100) {
-      setState(() => _isSaving = false);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Points per 1% discount must be 1–100'), backgroundColor: Colors.red),
       );
       return;
     }
+
+    final loyaltyLine = _enableLoyalty
+        ? 'Loyalty on: min $minPts pts to redeem, $ptsPerPct pts = 1% off.'
+        : 'Loyalty rewards will be turned off for your shop.';
+    final proceed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Save Settings'),
+        content: Text(
+          'Save shop settings?\n\n'
+          'Washing bays: $bays\n'
+          'Bay buffer: $buffer min\n'
+          '$loyaltyLine',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D9488)),
+            child: const Text('Save', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+    if (proceed != true || !mounted) return;
+
+    setState(() => _isSaving = true);
     final result = await _service.updateSettings({
       'rules_description': _rulesCtrl.text.trim(),
       'washing_bays': bays,
