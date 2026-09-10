@@ -20,7 +20,6 @@ import {
   LayoutGrid,
   ShieldAlert,
   History,
-  CalendarCheck,
   AlertTriangle,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
@@ -35,8 +34,7 @@ const NAV_ITEMS = [
   { href: "/dashboard/infrastructure", label: "Add-on Map Layers", icon: Layers, sublabel: "RESTROOMS & VENDO" },
   { href: "/dashboard/settings", label: "Settings", icon: SettingsIcon },
   { href: "/dashboard/settings/maintenance", label: "Maintenance", icon: ShieldAlert, sublabel: "PAUSE APP" },
-  { href: "/dashboard/bookings", label: "Booking Logs", icon: CalendarCheck, sublabel: "APPOINTMENTS" },
-  { href: "/dashboard/logs", label: "System Logs", icon: History, sublabel: "ACTIVITY LOG" },
+  { href: "/dashboard/logs", label: "Activity Logs", icon: History, sublabel: "BOOKINGS & SYSTEM" },
 ];
 
 export default function DashboardLayout({

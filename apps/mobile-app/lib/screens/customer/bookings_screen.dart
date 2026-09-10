@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../services/auth_service.dart';
@@ -25,12 +26,26 @@ class _BookingsScreenState extends State<BookingsScreen> {
   List<dynamic> _history = [];
   // Tracks appointments reviewed this session so reload doesn't revert the button
   final Set<String> _reviewedThisSession = {};
+  Timer? _countdownTimer;
 
   @override
   void initState() {
     super.initState();
     _loadIfAllowed();
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted || !_hasGraceCountdowns) return;
+      setState(() {});
+    });
   }
+
+  @override
+  void dispose() {
+    _countdownTimer?.cancel();
+    super.dispose();
+  }
+
+  bool get _hasGraceCountdowns =>
+      _active.any((a) => _shouldShowArriveUI(a) && _graceRemaining(a) != null);
 
   @override
   void didUpdateWidget(BookingsScreen oldWidget) {
@@ -203,8 +218,98 @@ class _BookingsScreenState extends State<BookingsScreen> {
     } else if (queueData is Map) {
       queueStatus = queueData['queue_status']?.toString();
     }
-    if (queueStatus == 'called' || queueStatus == 'in_service') return false;
+    if (queueStatus == 'called' ||
+        queueStatus == 'in_service' ||
+        queueStatus == 'drying' ||
+        queueStatus == 'served') {
+      return false;
+    }
     return true;
+  }
+
+  String? _queueStatus(dynamic appt) {
+    final queueData = appt['queue'];
+    if (queueData is List && queueData.isNotEmpty) {
+      return queueData.first['queue_status']?.toString();
+    }
+    if (queueData is Map) {
+      return queueData['queue_status']?.toString();
+    }
+    return null;
+  }
+
+  DateTime? _graceEndTime(dynamic appt) {
+    final queueData = appt['queue'];
+    Map<String, dynamic>? queueMap;
+    if (queueData is List && queueData.isNotEmpty) {
+      queueMap = queueData.first as Map<String, dynamic>?;
+    } else if (queueData is Map) {
+      queueMap = queueData as Map<String, dynamic>;
+    }
+
+    final graceRaw = queueMap?['grace_period_ends_at']?.toString()
+        ?? appt['grace_period_ends_at']?.toString();
+    if (graceRaw != null && graceRaw.isNotEmpty) {
+      return DateTime.tryParse(graceRaw)?.toLocal();
+    }
+
+    final scheduledRaw = appt['scheduled_datetime']?.toString();
+    final scheduled = DateTime.tryParse(scheduledRaw ?? '');
+    if (scheduled == null) return null;
+    return scheduled.toLocal().add(const Duration(minutes: 5));
+  }
+
+  Duration? _graceRemaining(dynamic appt) {
+    final end = _graceEndTime(appt);
+    if (end == null) return null;
+    final remaining = end.difference(DateTime.now());
+    if (remaining.isNegative) return Duration.zero;
+    return remaining;
+  }
+
+  String _formatGraceCountdown(Duration remaining) {
+    final totalSeconds = remaining.inSeconds;
+    final minutes = (totalSeconds ~/ 60).toString().padLeft(2, '0');
+    final seconds = (totalSeconds % 60).toString().padLeft(2, '0');
+    return '$minutes:$seconds';
+  }
+
+  bool _shouldShowArriveUI(dynamic appt) {
+    final status = appt['status']?.toString();
+    if (!['booked', 'confirmed'].contains(status)) return false;
+    if (status == 'in_progress' || status == 'completed') return false;
+
+    final queueStatus = _queueStatus(appt);
+    if (queueStatus == 'called' ||
+        queueStatus == 'in_service' ||
+        queueStatus == 'drying' ||
+        queueStatus == 'served') {
+      return false;
+    }
+    return true;
+  }
+
+  Future<void> _arriveAtShop(String appointmentId) async {
+    final res = await _bookingService.arriveAtShop(appointmentId);
+    if (!mounted) return;
+    if (res['status'] == 'success') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Arrival recorded — the shop has been notified'),
+          backgroundColor: Color(0xFF0D9488),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      _loadBookings();
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res['message'] ?? 'Failed to record arrival'),
+          backgroundColor: const Color(0xFFEF4444),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
   }
 
   Future<void> _openReschedule(dynamic appt) async {
@@ -286,7 +391,13 @@ class _BookingsScreenState extends State<BookingsScreen> {
     return '${months[local.month]} ${local.day}, ${local.year}  $h:$min $ampm';
   }
 
-  Map<String, dynamic> _statusStyle(String status) {
+  Map<String, dynamic> _statusStyle(String status, {String? queueStatus}) {
+    if (queueStatus == 'drying') {
+      return {'label': 'DRYING & DETAILING', 'bg': const Color(0xFFE0F2FE), 'text': const Color(0xFF0284C7), 'icon': LucideIcons.wind};
+    }
+    if (queueStatus == 'called') {
+      return {'label': 'ON SITE', 'bg': const Color(0xFFF3E8FF), 'text': const Color(0xFF7C3AED), 'icon': LucideIcons.mapPin};
+    }
     switch (status) {
       case 'booked':
         return {'label': 'PENDING', 'bg': const Color(0xFFDCEBFF), 'text': const Color(0xFF2563EB), 'icon': LucideIcons.clock};
@@ -436,11 +547,16 @@ class _BookingsScreenState extends State<BookingsScreen> {
   );
 
   Widget _buildActiveCard(dynamic appt) {
-    final style = _statusStyle(appt['status'] ?? '');
+    final queueStatus = _queueStatus(appt);
+    final style = _statusStyle(appt['status'] ?? '', queueStatus: queueStatus);
     final canCancel = ['booked', 'confirmed'].contains(appt['status']);
     final canReschedule = _canReschedule(appt);
+    final showArriveUi = _shouldShowArriveUI(appt);
+    final graceRemaining = showArriveUi ? _graceRemaining(appt) : null;
     final plate = appt['plate_number'];
     final vehicle = appt['vehicle_type'];
+    final vehicleModel = appt['vehicle_model'];
+    final vehicleColor = appt['vehicle_color'];
     
     final queueData = appt['queue'];
     Map<String, dynamic>? currentQueue;
@@ -480,14 +596,82 @@ class _BookingsScreenState extends State<BookingsScreen> {
           if (_price(appt).isNotEmpty)
             Text(_price(appt), style: const TextStyle(fontSize: 13, color: Color(0xFF0D9488), fontWeight: FontWeight.bold)),
         ]),
-        if (vehicle != null || plate != null) ...[
+        if (vehicleModel != null || vehicleColor != null || vehicle != null || plate != null) ...[
           const SizedBox(height: 8),
           Row(children: [
             const Icon(LucideIcons.car, size: 14, color: Color(0xFF94A3B8)),
             const SizedBox(width: 6),
-            Text('${vehicle ?? ''} ${plate != null ? '• $plate' : ''}'.trim(),
-                style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+            Expanded(
+              child: Text(
+                [
+                  if (vehicleModel != null && vehicleModel.toString().isNotEmpty) vehicleModel,
+                  if (vehicleColor != null && vehicleColor.toString().isNotEmpty) vehicleColor,
+                  if (vehicle != null && vehicle.toString().isNotEmpty) vehicle,
+                  if (plate != null && plate.toString().isNotEmpty) plate,
+                ].join(' • '),
+                style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+              ),
+            ),
           ]),
+        ],
+        if (showArriveUi && graceRemaining != null) ...[
+          const SizedBox(height: 16),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: graceRemaining == Duration.zero
+                  ? const Color(0xFFFEF2F2)
+                  : const Color(0xFFFFFBEB),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: graceRemaining == Duration.zero
+                    ? const Color(0xFFFECACA)
+                    : const Color(0xFFFDE68A),
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  graceRemaining == Duration.zero ? LucideIcons.alertCircle : LucideIcons.timer,
+                  size: 16,
+                  color: graceRemaining == Duration.zero
+                      ? const Color(0xFFDC2626)
+                      : const Color(0xFFD97706),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    graceRemaining == Duration.zero
+                        ? 'Grace period ended — tap I Have Arrived when you reach the shop'
+                        : 'Grace period: ${_formatGraceCountdown(graceRemaining)} remaining',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: graceRemaining == Duration.zero
+                          ? const Color(0xFFB91C1C)
+                          : const Color(0xFF92400E),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: () => _arriveAtShop(appt['appointment_id'].toString()),
+              icon: const Icon(LucideIcons.mapPin, size: 16),
+              label: const Text('I Have Arrived'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF0D9488),
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                elevation: 0,
+              ),
+            ),
+          ),
         ],
         if (currentQueue != null && currentQueue['queue_position'] != null) ...[
           const SizedBox(height: 16),

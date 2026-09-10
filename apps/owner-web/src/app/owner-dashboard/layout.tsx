@@ -27,7 +27,6 @@ export default function DashboardLayout({
   const { user, token, isLoading: authLoading, logout } = useAuth();
   const [isCheckingOwnerFlow, setIsCheckingOwnerFlow] = useState(false);
   const [requiresShopSetup, setRequiresShopSetup] = useState(false);
-  const [shopSetupReason, setShopSetupReason] = useState<'missing' | 'rejected'>('missing');
   const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
 
   useEffect(() => {
@@ -58,11 +57,10 @@ export default function DashboardLayout({
         }
 
         const latest = data.latest_shop_registration;
-        const status = latest?.status;
+        const status = (latest?.status || data.owner_registration_status || '').toLowerCase();
 
-        if (!latest) {
+        if (!latest && status !== 'approved') {
           if (!isMounted) return;
-          setShopSetupReason('missing');
           setRequiresShopSetup(true);
           return;
         }
@@ -83,7 +81,6 @@ export default function DashboardLayout({
       } catch (error) {
         // Fail closed: require owner to complete shop setup again.
         if (!isMounted) return;
-        setShopSetupReason('missing');
         setRequiresShopSetup(true);
       } finally {
         if (isMounted) setIsCheckingOwnerFlow(false);
@@ -201,9 +198,7 @@ export default function DashboardLayout({
               <div>
                 <h3 className="text-lg font-black text-white tracking-tight">Configuration Required</h3>
                 <p className="text-sm text-slate-400 mt-1 leading-relaxed">
-                  {shopSetupReason === 'rejected'
-                    ? 'Your previous submission was rejected. Please update your shop details and resubmit.'
-                    : 'System requires initial parameter calibration. Complete shop setup to proceed.'}
+                  System requires initial parameter calibration. Complete shop setup to proceed.
                 </p>
               </div>
             </div>

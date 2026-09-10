@@ -114,13 +114,29 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
     }
 
     final data = result['data'] as Map<String, dynamic>;
+    final ownerStatus = (data['owner_registration_status'] ?? '').toString().toLowerCase();
     final latest = data['latest_shop_registration'] as Map<String, dynamic>?;
+    final latestStatus = (latest?['status'] ?? '').toString().toLowerCase();
+
+    // Reject is final — never open the edit/resubmit form.
+    if (latestStatus == 'rejected' || ownerStatus == 'rejected') {
+      Navigator.pushReplacementNamed(context, '/owner-pending-approval');
+      return;
+    }
+
+    // Still awaiting first review — keep them on the pending screen.
+    if (latestStatus == 'pending') {
+      Navigator.pushReplacementNamed(context, '/owner-pending-approval');
+      return;
+    }
+
     if (latest == null) {
       setState(() => _isPrefillLoading = false);
       return;
     }
 
     // Preserve exact casing from the saved draft (do not force lower/upper).
+    // under_review (Return) may prefill and resubmit.
     _shopNameController.text = (latest['shop_name'] ?? '').toString();
     _shopAddressController.text = (latest['shop_address'] ?? '').toString();
     // Field already shows +63 prefix — only load national 9XXXXXXXXX digits.

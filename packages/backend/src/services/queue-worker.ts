@@ -54,7 +54,7 @@ export class QueueWorker {
       // Find confirmed appointments within the time window
       const { data: due, error } = await supabase
         .from('appointments')
-        .select('appointment_id, shop_id, customer_profile ( user_id )')
+        .select('appointment_id, shop_id, scheduled_datetime, customer_profile ( user_id )')
         .eq('status', 'confirmed')
         .gte('scheduled_datetime', windowStart)
         .lte('scheduled_datetime', windowEnd);
@@ -68,7 +68,7 @@ export class QueueWorker {
           .from('queue')
           .select('queue_id')
           .eq('appointment_id', appt.appointment_id)
-          .in('queue_status', ['waiting', 'called', 'in_service'])
+          .in('queue_status', ['waiting', 'called', 'in_service', 'drying'])
           .maybeSingle();
 
         if (existing) continue; // Already queued
@@ -78,12 +78,18 @@ export class QueueWorker {
           .from('queue')
           .select('queue_position')
           .eq('shop_id', appt.shop_id)
-          .in('queue_status', ['waiting', 'called', 'in_service'])
+          .in('queue_status', ['waiting', 'called', 'in_service', 'drying'])
           .order('queue_position', { ascending: false })
           .limit(1)
           .maybeSingle();
 
         const nextPosition = (lastPos?.queue_position ?? 0) + 1;
+        // Grace ends 5 minutes after scheduled time (matches checkLateAppointments).
+        const scheduledIso = (appt as any).scheduled_datetime as string | undefined;
+        const graceBase = scheduledIso ? new Date(scheduledIso).getTime() : Date.now();
+        const graceEnd = new Date(
+          (Number.isFinite(graceBase) ? graceBase : Date.now()) + this.GRACE_PERIOD
+        ).toISOString();
 
         await supabase.from('queue').insert({
           shop_id: appt.shop_id,
@@ -91,6 +97,7 @@ export class QueueWorker {
           queue_position: nextPosition,
           entry_type: 'appointment',
           queue_status: 'waiting',
+          grace_period_ends_at: graceEnd,
         });
 
         // Notify customer they are now in queue
@@ -99,7 +106,7 @@ export class QueueWorker {
           await createNotification(
             userId,
             'Added to queue',
-            "Your appointment is starting soon. You've been added to the service queue.",
+            "Your appointment is starting soon. You've been added to the service queue. Please arrive within 5 minutes.",
             'queue'
           );
         }
@@ -112,7 +119,7 @@ export class QueueWorker {
   }
 
   /**
-   * Scans for appointments that are more than 30 minutes past their time with no queue entry
+   * Scans for appointments more than 5 minutes past scheduled time without arrival.
    */
   private async checkLateAppointments() {
     if (this.isProcessing) return;
@@ -151,13 +158,29 @@ export class QueueWorker {
   }
 
   /**
-   * Marks an appointment as No-Show and removes it from the live queue
+   * Marks an appointment as No-Show unless the customer already arrived / is in service.
    */
   private async handleNoShow(appt: any) {
     const { appointment_id, customer_id, shop_id, customer_profile } = appt;
     const user_id = (customer_profile as any)?.user_id;
 
     try {
+      // Skip if customer already On Site / In Service / Drying / Complete
+      const { data: activeQueue } = await supabase
+        .from('queue')
+        .select('queue_id, queue_status')
+        .eq('appointment_id', appointment_id)
+        .in('queue_status', ['called', 'in_service', 'drying', 'served'])
+        .limit(1)
+        .maybeSingle();
+
+      if (activeQueue) {
+        console.log(
+          `[QueueWorker] Skipping no-show for ${appointment_id} — already ${activeQueue.queue_status}`
+        );
+        return;
+      }
+
       // 1. Update appointment status
       const { error: updateError } = await supabase
         .from('appointments')
@@ -166,13 +189,20 @@ export class QueueWorker {
 
       if (updateError) throw updateError;
 
-      // 2. Remove from live queue if present
+      // 2. Mark waiting queue entry abandoned (prefer status over hard delete)
       const { error: queueError } = await supabase
         .from('queue')
-        .delete()
-        .eq('appointment_id', appointment_id);
+        .update({
+          queue_status: 'abandoned',
+          left_queue_at: new Date().toISOString(),
+          grace_period_ends_at: null,
+        })
+        .eq('appointment_id', appointment_id)
+        .eq('queue_status', 'waiting');
 
-      if (queueError) throw queueError;
+      if (queueError) {
+        await supabase.from('queue').delete().eq('appointment_id', appointment_id);
+      }
 
       // 3. Notify the customer
       if (user_id) {

@@ -102,16 +102,16 @@ export async function notifyAllAdmins(
   try {
     const { data: admins, error } = await supabase
       .from('users')
-      .select('user_id')
-      .eq('role', 'admin')
-      .eq('is_active', true);
+      .select('user_id, is_active')
+      .eq('role', 'admin');
 
     if (error) {
       console.error('[notifyAllAdmins] lookup failed:', error.message);
       return;
     }
 
-    for (const admin of admins ?? []) {
+    const activeAdmins = (admins ?? []).filter((admin) => admin.is_active !== false);
+    for (const admin of activeAdmins) {
       await createNotification(admin.user_id, title, body, type);
     }
   } catch (error: any) {

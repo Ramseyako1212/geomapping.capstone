@@ -215,7 +215,7 @@ export interface WalkIns {
 }
 
 /** Queue status states */
-export type QueueStatus = 'waiting' | 'called' | 'in_service' | 'served' | 'abandoned';
+export type QueueStatus = 'waiting' | 'called' | 'in_service' | 'drying' | 'served' | 'abandoned';
 
 /** Entry type for queue */
 export type EntryType = 'appointment' | 'walkin';

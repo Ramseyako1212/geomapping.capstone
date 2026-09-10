@@ -16,7 +16,7 @@ class QueueHelpers {
 
   static bool isLiveQueueStatus(String? status) =>
       status != null &&
-      ['waiting', 'called', 'in_service'].contains(status);
+      ['waiting', 'called', 'in_service', 'drying'].contains(status);
 
   static bool appointmentInLiveQueue(dynamic appt) {
     if (appt is! Map) return false;

@@ -349,7 +349,7 @@ router.post(
         .from('queue')
         .select('queue_id')
         .eq('appointment_id', appointment_id)
-        .in('queue_status', ['waiting', 'called', 'in_service'])
+        .in('queue_status', ['waiting', 'called', 'in_service', 'drying'])
         .maybeSingle();
 
       if (existing) return res.status(409).json({ error: 'Customer is already in the queue' });
@@ -359,7 +359,7 @@ router.post(
         .from('queue')
         .select('queue_position')
         .eq('shop_id', shop_id)
-        .in('queue_status', ['waiting', 'called', 'in_service'])
+        .in('queue_status', ['waiting', 'called', 'in_service', 'drying'])
         .order('queue_position', { ascending: false })
         .limit(1)
         .maybeSingle();
@@ -453,7 +453,7 @@ router.post(
           .maybeSingle();
 
         const activeQueue = (recoveredWalkin as any)?.queue?.filter((q: any) =>
-          ['waiting', 'called', 'in_service'].includes(q.queue_status)
+          ['waiting', 'called', 'in_service', 'drying'].includes(q.queue_status)
         );
         if (activeQueue && activeQueue.length > 0) {
           return res.status(400).json({
@@ -602,7 +602,7 @@ router.post(
         .from('queue')
         .select('queue_position')
         .eq('shop_id', shop_id)
-        .in('queue_status', ['waiting', 'called', 'in_service'])
+        .in('queue_status', ['waiting', 'called', 'in_service', 'drying'])
         .order('queue_position', { ascending: false })
         .limit(1)
         .maybeSingle();
@@ -796,6 +796,7 @@ router.patch(
 //   waiting     — customer is in the queue but hasn't arrived yet
 //   called      — "On Site": customer has physically arrived at the shop
 //   in_service  — wash has started
+//   drying      — "Drying & Detailing" after wash
 //   served      — "Service Complete": wash is finished
 //   abandoned   — customer never showed up (set ONLY by the auto no-show
 //                 worker, never via this route)
@@ -803,7 +804,8 @@ router.patch(
 // Allowed manual transitions (owner-driven via the mobile / web UI):
 //   waiting     → called (On Site) | in_service (skip On Site, go straight to wash)
 //   called      → in_service | served | waiting (undo)
-//   in_service  → served | called (undo)
+//   in_service  → drying | served | called (undo)
+//   drying      → served | in_service (undo)
 //
 // Optional body when transitioning to `called`:
 //   assigned_staff_ids: string[]  — up to 5 active employee UUIDs for this shop
@@ -837,7 +839,7 @@ router.patch(
       // (and the corresponding undo transitions) are allowed via this route.
       // 'abandoned' is reachable ONLY through the auto no-show worker and is
       // intentionally NOT accepted here.
-      const validStatuses = ['waiting', 'called', 'in_service', 'served'];
+      const validStatuses = ['waiting', 'called', 'in_service', 'drying', 'served'];
       if (!validStatuses.includes(queue_status)) {
         return res.status(400).json({
           error: `Invalid status. Must be one of: ${validStatuses.join(', ')}. ` +
@@ -858,9 +860,10 @@ router.patch(
 
       // Validate transitions for the new "On Site / In Service / Service Complete" flow.
       const allowedTransitions: Record<string, string[]> = {
-        waiting:    ['called', 'in_service'],            // mark On Site, or skip straight to In Service
-        called:     ['in_service', 'served', 'waiting'], // start wash, complete, or undo back to waiting
-        in_service: ['served', 'called'],                // complete wash, or undo to On Site
+        waiting:    ['called', 'in_service'],
+        called:     ['in_service', 'served', 'waiting'],
+        in_service: ['drying', 'served', 'called'],
+        drying:     ['served', 'in_service'],
       };
 
       const allowed = allowedTransitions[entry.queue_status];
@@ -899,9 +902,10 @@ router.patch(
         updates.assigned_staff_ids = [];
       }
 
-      // Note: we intentionally do NOT set grace_period_ends_at when transitioning
-      // to 'called'. With the new vocabulary, 'called' means "On Site" — the
-      // customer is physically present, so there is no grace timer to start.
+      // On Site clears the 5-minute grace countdown (customer is present).
+      if (queue_status === 'called') {
+        updates.grace_period_ends_at = null;
+      }
 
       const { data: updated, error: updateErr } = await supabase
         .from('queue')
@@ -917,6 +921,7 @@ router.patch(
         const walkinStatusMap: Record<string, string> = {
           called: 'waiting',
           in_service: 'in_progress',
+          drying: 'in_progress',
           served: 'completed',
           abandoned: 'no_show',
         };
@@ -930,6 +935,7 @@ router.patch(
         const apptStatusMap: Record<string, string> = {
           called: 'confirmed',
           in_service: 'in_progress',
+          drying: 'in_progress',
           served: 'completed',
           abandoned: 'no_show',
         };
@@ -1273,11 +1279,11 @@ router.patch(
         .select('queue_id, queue_position')
         .eq('queue_id', queue_id)
         .eq('shop_id', shop_id)
-        .in('queue_status', ['waiting', 'called'])
+        .in('queue_status', ['waiting', 'called', 'in_service', 'drying'])
         .maybeSingle();
 
       if (fetchErr) throw fetchErr;
-      if (!entry) return res.status(404).json({ error: 'Queue entry not found or already in service' });
+      if (!entry) return res.status(404).json({ error: 'Queue entry not found or already completed' });
 
       const oldPosition = entry.queue_position;
       if (oldPosition === new_position) {
@@ -1409,18 +1415,19 @@ router.get(
       const today = new Date();
       today.setHours(0, 0, 0, 0);
 
-      // Active queue count (waiting + called + in_service)
+      // Active queue count (waiting + called + in_service + drying)
       const { data: activeQueue, error: activeErr } = await supabase
         .from('queue')
         .select('queue_id, queue_status')
         .eq('shop_id', shop_id)
-        .in('queue_status', ['waiting', 'called', 'in_service']);
+        .in('queue_status', ['waiting', 'called', 'in_service', 'drying']);
 
       if (activeErr) throw activeErr;
 
       const waiting = activeQueue?.filter((q) => q.queue_status === 'waiting').length ?? 0;
       const called = activeQueue?.filter((q) => q.queue_status === 'called').length ?? 0;
       const in_service = activeQueue?.filter((q) => q.queue_status === 'in_service').length ?? 0;
+      const drying = activeQueue?.filter((q) => q.queue_status === 'drying').length ?? 0;
 
       // Today's served count
       const { count: servedToday, error: servedErr } = await supabase
@@ -1434,7 +1441,13 @@ router.get(
 
       res.json({
         shop_id,
-        active: { waiting, called, in_service, total: waiting + called + in_service },
+        active: {
+          waiting,
+          called,
+          in_service,
+          drying,
+          total: waiting + called + in_service + drying,
+        },
         served_today: servedToday ?? 0,
       });
     } catch (error: any) {

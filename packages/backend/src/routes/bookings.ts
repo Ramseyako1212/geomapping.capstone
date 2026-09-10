@@ -291,6 +291,8 @@ router.post(
         scheduled_datetime,
         vehicle_type,
         plate_number,
+        vehicle_model,
+        vehicle_color,
         notes,
         payment_method,
         points_to_redeem: rawPointsToRedeem,
@@ -331,12 +333,24 @@ router.post(
       // Validate the shop exists and is active
         const { data: shop } = await supabase
         .from('shop_profiles')
-        .select('shop_id, shop_name, queue_capacity, accepts_point_redemption, min_points_for_redemption, reward_type, reward_value')
+        .select('shop_id, shop_name, queue_capacity, accepts_point_redemption, min_points_for_redemption, reward_type, reward_value, manual_status')
         .eq('shop_id', shop_id)
         .maybeSingle();
 
       if (!shop) {
         return res.status(404).json({ error: 'Shop not found' });
+      }
+
+      const manualStatus = String((shop as any).manual_status || 'open').toLowerCase();
+      if (manualStatus === 'busy') {
+        return res.status(403).json({
+          error: 'This shop is currently Busy and is not accepting new bookings. Please try again later.',
+        });
+      }
+      if (manualStatus === 'closed') {
+        return res.status(403).json({
+          error: 'This shop is currently Closed and is not accepting new bookings.',
+        });
       }
 
       if (pointsToRedeemPartial > 0) {
@@ -534,6 +548,8 @@ router.post(
             scheduled_datetime: scheduledDate.toISOString(),
             vehicle_type,
             plate_number,
+            vehicle_model,
+            vehicle_color,
             notes: notes ? `${notes.trim()} (${bookingLabel})` : bookingLabel,
             status: 'confirmed',
             payment_method: payment_method || 'cash',
@@ -551,6 +567,8 @@ router.post(
           bay_id,
           vehicle_type,
           plate_number,
+          vehicle_model,
+          vehicle_color,
           notes,
           created_at,
           payment_method,
@@ -592,7 +610,7 @@ router.post(
           .from('queue')
           .select('queue_position')
           .eq('shop_id', shop_id)
-          .in('queue_status', ['waiting', 'called', 'in_service'])
+          .in('queue_status', ['waiting', 'called', 'in_service', 'drying'])
           .order('queue_position', { ascending: false })
           .limit(1)
           .maybeSingle();
@@ -662,6 +680,8 @@ router.get(
           scheduled_datetime,
           vehicle_type,
           plate_number,
+          vehicle_model,
+          vehicle_color,
           notes,
           created_at,
           updated_at,
@@ -670,7 +690,7 @@ router.get(
           points_to_redeem,
           shop_profiles ( shop_id, shop_name, shop_address, contact_number, latitude, longitude ),
           services ( service_id, service_name, price, estimated_duration_minutes, reward_points ),
-          queue ( queue_id, queue_position, queue_status, joined_at )
+          queue ( queue_id, queue_position, queue_status, joined_at, grace_period_ends_at )
         `)
         .eq('customer_id', customer_id)
         .order('scheduled_datetime', { ascending: false });
@@ -686,8 +706,28 @@ router.get(
 
       const appointments: any[] = data ?? [];
       // Expose customer_id on each row so the mobile app can start live GPS broadcast.
+      // Also expose grace_period_ends_at (scheduled + 5 min) for the on-screen countdown.
       for (const appt of appointments) {
         appt.customer_id = customer_id;
+        const scheduledMs = new Date(appt.scheduled_datetime).getTime();
+        const defaultGrace = Number.isFinite(scheduledMs)
+          ? new Date(scheduledMs + 5 * 60 * 1000).toISOString()
+          : null;
+        let queueGrace: string | null = null;
+        let queueStatus: string | null = null;
+        const q = appt.queue;
+        if (Array.isArray(q) && q.length > 0) {
+          queueGrace = q[0]?.grace_period_ends_at ?? null;
+          queueStatus = q[0]?.queue_status ?? null;
+        } else if (q && typeof q === 'object') {
+          queueGrace = (q as any).grace_period_ends_at ?? null;
+          queueStatus = (q as any).queue_status ?? null;
+        }
+        appt.grace_period_ends_at = queueGrace || defaultGrace;
+        appt.queue_status = queueStatus;
+        appt.can_arrive =
+          ['booked', 'confirmed'].includes(String(appt.status)) &&
+          (!queueStatus || queueStatus === 'waiting');
       }
 
       const legacyFeedbackClaims = await buildLegacyFeedbackClaims(appointments, customer_id);
@@ -843,6 +883,151 @@ router.delete(
 );
 
 // ───────────────────────────────────────────────────────────────────────────
+// POST /api/bookings/:appointment_id/arrive
+// Customer taps "I Have Arrived" — marks queue On Site (called) and clears grace.
+// ───────────────────────────────────────────────────────────────────────────
+router.post(
+  '/:appointment_id/arrive',
+  authMiddleware,
+  roleMiddleware(['customer']),
+  async (req: Request, res: Response) => {
+    try {
+      const customer_id = await getCustomerId(req.user!.user_id);
+      if (!customer_id) {
+        return res.status(404).json({ error: 'Customer profile not found' });
+      }
+
+      const { appointment_id } = req.params;
+
+      const { data: appt, error: apptErr } = await supabase
+        .from('appointments')
+        .select('appointment_id, shop_id, status, scheduled_datetime, customer_id')
+        .eq('appointment_id', appointment_id)
+        .eq('customer_id', customer_id)
+        .maybeSingle();
+
+      if (apptErr) throw apptErr;
+      if (!appt) return res.status(404).json({ error: 'Booking not found' });
+
+      if (!['booked', 'confirmed'].includes(String(appt.status))) {
+        return res.status(400).json({
+          error: `Cannot mark arrival for a booking that is already ${appt.status}`,
+        });
+      }
+
+      const { data: existingQueue } = await supabase
+        .from('queue')
+        .select('queue_id, queue_status, queue_position')
+        .eq('appointment_id', appointment_id)
+        .in('queue_status', ['waiting', 'called', 'in_service', 'drying'])
+        .order('joined_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (existingQueue && ['called', 'in_service', 'drying'].includes(existingQueue.queue_status)) {
+        return res.json({
+          success: true,
+          message: 'You are already marked as arrived',
+          queue: existingQueue,
+        });
+      }
+
+      let queueRow = existingQueue;
+      if (!queueRow) {
+        const { data: lastPos } = await supabase
+          .from('queue')
+          .select('queue_position')
+          .eq('shop_id', appt.shop_id)
+          .in('queue_status', ['waiting', 'called', 'in_service', 'drying'])
+          .order('queue_position', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        const nextPosition = (lastPos?.queue_position ?? 0) + 1;
+        const graceEnd = new Date(
+          new Date(appt.scheduled_datetime).getTime() + 5 * 60 * 1000
+        ).toISOString();
+
+        const { data: inserted, error: insertErr } = await supabase
+          .from('queue')
+          .insert({
+            shop_id: appt.shop_id,
+            appointment_id,
+            queue_position: nextPosition,
+            entry_type: 'appointment',
+            queue_status: 'waiting',
+            grace_period_ends_at: graceEnd,
+          })
+          .select('queue_id, queue_status, queue_position')
+          .single();
+
+        if (insertErr) throw insertErr;
+        queueRow = inserted;
+      }
+
+      const { data: updated, error: updateErr } = await supabase
+        .from('queue')
+        .update({
+          queue_status: 'called',
+          grace_period_ends_at: null,
+        })
+        .eq('queue_id', queueRow!.queue_id)
+        .select()
+        .single();
+
+      if (updateErr) throw updateErr;
+
+      await supabase
+        .from('appointments')
+        .update({ status: 'confirmed', updated_at: new Date().toISOString() })
+        .eq('appointment_id', appointment_id);
+
+      // Notify shop owner
+      try {
+        const { data: shop } = await supabase
+          .from('shop_profiles')
+          .select('shop_name, business_id')
+          .eq('shop_id', appt.shop_id)
+          .maybeSingle();
+        if (shop?.business_id) {
+          const { data: business } = await supabase
+            .from('approved_business_records')
+            .select('owner_id')
+            .eq('business_id', shop.business_id)
+            .maybeSingle();
+          if (business?.owner_id) {
+            const { data: owner } = await supabase
+              .from('owner_profile')
+              .select('user_id')
+              .eq('owner_id', business.owner_id)
+              .maybeSingle();
+            if (owner?.user_id) {
+              await createNotification(
+                owner.user_id,
+                'Customer arrived',
+                `A customer marked "I Have Arrived" at ${shop.shop_name || 'your shop'}.`,
+                'queue'
+              );
+            }
+          }
+        }
+      } catch (notifyErr) {
+        console.warn('Arrive notify owner failed (non-fatal):', notifyErr);
+      }
+
+      res.json({
+        success: true,
+        message: 'You have been marked as On Site',
+        queue: updated,
+      });
+    } catch (error: any) {
+      console.error('Customer arrive error:', error);
+      res.status(500).json({ error: error.message || 'Failed to mark arrival' });
+    }
+  }
+);
+
+// ───────────────────────────────────────────────────────────────────────────
 // PATCH /api/bookings/:appointment_id/reschedule
 // Customer changes date/time (and optional bay) for an active booking.
 // Does NOT change service, payment, loyalty, or queue position.
@@ -901,7 +1086,7 @@ router.patch(
         .from('queue')
         .select('queue_id, queue_status')
         .eq('appointment_id', appointment_id)
-        .in('queue_status', ['waiting', 'called', 'in_service'])
+        .in('queue_status', ['waiting', 'called', 'in_service', 'drying'])
         .maybeSingle();
 
       if (queueRow && ['called', 'in_service'].includes(queueRow.queue_status)) {
@@ -1289,7 +1474,7 @@ router.get(
           .from('queue')
           .select('queue_id, queue_status, queue_position')
           .eq('appointment_id', appt.appointment_id)
-          .in('queue_status', ['waiting', 'called', 'in_service'])
+          .in('queue_status', ['waiting', 'called', 'in_service', 'drying'])
           .maybeSingle();
 
         (appt as any).in_queue = !!inQueue;
@@ -1471,7 +1656,7 @@ router.patch(
             .from('queue')
             .select('queue_id')
             .eq('appointment_id', appointment_id)
-            .in('queue_status', ['waiting', 'called', 'in_service'])
+            .in('queue_status', ['waiting', 'called', 'in_service', 'drying'])
             .maybeSingle();
 
           if (!existingQ) {
@@ -1480,7 +1665,7 @@ router.patch(
               .from('queue')
               .select('queue_position')
               .eq('shop_id', shop_id)
-              .in('queue_status', ['waiting', 'called', 'in_service'])
+              .in('queue_status', ['waiting', 'called', 'in_service', 'drying'])
               .order('queue_position', { ascending: false })
               .limit(1)
               .maybeSingle();

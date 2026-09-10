@@ -23,6 +23,8 @@ class BookingService {
     required String serviceId,
     required DateTime scheduledDatetime,
     String? vehicleType,
+    String? vehicleModel,
+    String? vehicleColor,
     String? plateNumber,
     String? notes,
     int pointsToRedeem = 0,
@@ -35,6 +37,8 @@ class BookingService {
         'service_id': serviceId,
         'scheduled_datetime': scheduledDatetime.toUtc().toIso8601String(),
         if (vehicleType != null && vehicleType.isNotEmpty) 'vehicle_type': vehicleType,
+        if (vehicleModel != null && vehicleModel.isNotEmpty) 'vehicle_model': vehicleModel,
+        if (vehicleColor != null && vehicleColor.isNotEmpty) 'vehicle_color': vehicleColor,
         if (plateNumber != null && plateNumber.isNotEmpty) 'plate_number': plateNumber,
         if (notes != null && notes.isNotEmpty) 'notes': notes,
         if (pointsToRedeem > 0) 'points_to_redeem': pointsToRedeem,
@@ -62,6 +66,18 @@ class BookingService {
       };
     }
     return ApiClient.toErrorMap(response, fallback: 'Failed to fetch bookings');
+  }
+
+  Future<Map<String, dynamic>> arriveAtShop(String appointmentId) async {
+    final response = await ApiClient.post('/bookings/$appointmentId/arrive');
+    if (response.isSuccess && response.body != null) {
+      return {
+        'status': 'success',
+        'message': response.body!['message'] ?? 'Arrival recorded',
+        'appointment': response.body!['appointment'],
+      };
+    }
+    return ApiClient.toErrorMap(response, fallback: 'Failed to record arrival');
   }
 
   Future<Map<String, dynamic>> cancelBooking(String appointmentId) async {

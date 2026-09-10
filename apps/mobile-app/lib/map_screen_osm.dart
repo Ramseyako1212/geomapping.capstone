@@ -657,6 +657,16 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
           if (!m.createdAt.isAfter(sevenDaysAgo)) continue;
         }
         if (_activeFilter == 'Saved' && !m.isSaved) continue;
+        if (_activeFilter != 'All' &&
+            _activeFilter != 'Open now' &&
+            _activeFilter != 'New' &&
+            _activeFilter != 'Saved') {
+          final filterLower = _activeFilter.toLowerCase();
+          final matchesService = m.serviceNames.any(
+            (name) => name.toLowerCase().contains(filterLower),
+          );
+          if (!matchesService) continue;
+        }
         next.add(_buildShopMarker(m));
       }
     }
@@ -1920,8 +1930,54 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
   bool _showPisonet = true;
   String _activeFilter = 'All';
 
+  static const List<String> _staticMapFilters = ['All', 'Open now', 'New', 'Saved'];
 
+  List<String> get _serviceFilterChips {
+    final seen = <String>{};
+    final names = <String>[];
+    for (final shop in _shopMarkers) {
+      for (final service in shop.serviceNames) {
+        final trimmed = service.trim();
+        if (trimmed.isEmpty || seen.contains(trimmed)) continue;
+        seen.add(trimmed);
+        names.add(trimmed);
+      }
+    }
+    names.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    return names.take(8).toList(growable: false);
+  }
 
+  void _setActiveFilter(String filter) {
+    if (_activeFilter == filter) return;
+    setState(() => _activeFilter = filter);
+    _rebuildVisibleMarkers();
+  }
+
+  Widget _buildMapFilterChip(String label) {
+    final selected = _activeFilter == label;
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: FilterChip(
+        label: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            color: selected ? Colors.white : const Color(0xFF475569),
+          ),
+        ),
+        selected: selected,
+        onSelected: (_) => _setActiveFilter(label),
+        selectedColor: const Color(0xFF0D9488),
+        backgroundColor: Colors.white,
+        showCheckmark: false,
+        side: BorderSide(
+          color: selected ? const Color(0xFF0D9488) : const Color(0xFFE2E8F0),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0),
+      ),
+    );
+  }
 
   /// Returns all shop suggestions for the current `_searchQuery`. Matches
   /// shop name, address, owner, and active service names.
@@ -3385,6 +3441,17 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                       ),
                       if (_searchFocused && _searchQuery.trim().isNotEmpty)
                         _buildSearchSuggestions(),
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        height: 36,
+                        child: ListView(
+                          scrollDirection: Axis.horizontal,
+                          children: [
+                            ..._staticMapFilters.map(_buildMapFilterChip),
+                            ..._serviceFilterChips.map(_buildMapFilterChip),
+                          ],
+                        ),
+                      ),
                     ],
                   ),
                 ),

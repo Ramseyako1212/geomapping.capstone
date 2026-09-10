@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/app/contexts/AuthContext';
 import { Store, Phone, Mail, Clock, CheckCircle, AlertCircle, ArrowRight, ArrowLeft, Upload, FileText, Image as ImageIcon, FileCheck, Loader2 } from 'lucide-react';
@@ -38,6 +38,7 @@ export default function ShopSetupPage() {
   const { user, token } = useAuth();
   const [step, setStep] = useState(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isGateLoading, setIsGateLoading] = useState(true);
   const [details, setDetails] = useState<ShopDetails>({
     name: '',
     address: '',
@@ -59,6 +60,51 @@ export default function ShopSetupPage() {
   const idBackInputRef = useRef<HTMLInputElement>(null);
 
   const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
+
+  // Reject is final — never let rejected owners use shop setup / resubmit.
+  // Return (under_review) and first-time / missing apps may continue here.
+  useEffect(() => {
+    if (!token) {
+      setIsGateLoading(false);
+      return;
+    }
+    let cancelled = false;
+    const gate = async () => {
+      try {
+        const response = await fetch(`${API_URL}/owners/shop-registration`, {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: 'no-store',
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Failed to load registration status');
+        if (cancelled) return;
+        const status = String(
+          data.latest_shop_registration?.status || data.owner_registration_status || ''
+        ).toLowerCase();
+        if (status === 'rejected') {
+          router.replace('/approval-rejected');
+          return;
+        }
+        if (status === 'pending') {
+          router.replace('/pending-approval');
+          return;
+        }
+        // under_review → stay (Fix and resubmit). approved → dashboard.
+        if (status === 'approved') {
+          router.replace('/owner-dashboard');
+          return;
+        }
+      } catch {
+        // Allow form if status check fails (first-time owners may have no row yet).
+      } finally {
+        if (!cancelled) setIsGateLoading(false);
+      }
+    };
+    gate();
+    return () => {
+      cancelled = true;
+    };
+  }, [API_URL, router, token]);
 
   const latNum = details.latitude.trim() === '' ? NaN : Number(details.latitude);
   const lngNum = details.longitude.trim() === '' ? NaN : Number(details.longitude);
@@ -218,6 +264,17 @@ export default function ShopSetupPage() {
     if (field === 'idFront' && idFrontInputRef.current) idFrontInputRef.current.value = '';
     if (field === 'idBack' && idBackInputRef.current) idBackInputRef.current.value = '';
   };
+
+  if (isGateLoading) {
+    return (
+      <div className="min-h-full bg-gray-50 flex items-center justify-center p-6">
+        <div className="flex items-center gap-2 text-sm text-gray-600">
+          <Loader2 size={18} className="animate-spin" />
+          Checking registration status…
+        </div>
+      </div>
+    );
+  }
 
   const renderFileUploader = (field: 'businessPermit' | 'idFront' | 'idBack', title: string, subtitle: string, icon: React.ReactNode, ref: React.RefObject<HTMLInputElement | null>) => {
     const file = details[field];

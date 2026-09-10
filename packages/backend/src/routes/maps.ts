@@ -56,7 +56,7 @@ router.get('/shops', async (req: Request, res: Response) => {
     // Step 2: Fetch ONLY shops that belong to an approved business with active owner
     const { data: shopRows, error: shopError } = await supabase
       .from('shop_profiles')
-      .select('shop_id, business_id, shop_name, shop_address, latitude, longitude, contact_number, queue_capacity, shop_photo_url, updated_at, created_at')
+      .select('shop_id, business_id, shop_name, shop_address, latitude, longitude, contact_number, queue_capacity, shop_photo_url, updated_at, created_at, manual_status')
       .in('business_id', approvedBusinessIds)
       .not('latitude', 'is', null)       // Skip shops with missing coordinates
       .not('longitude', 'is', null)
@@ -181,7 +181,10 @@ router.get('/shops', async (req: Request, res: Response) => {
       const owner = business ? ownerById.get(business.owner_id) : null;
 
       const shopHours = hoursByShop.get(shop.shop_id) || [];
-      const isOpen = computeShopIsOpen(shopHours);
+      const manualStatus = String(shop.manual_status || 'open').toLowerCase();
+      const hoursOpen = computeShopIsOpen(shopHours);
+      const isOpen = hoursOpen && manualStatus !== 'closed';
+      const acceptingBookings = manualStatus === 'open' && hoursOpen;
 
       return {
         marker_type: 'approved_shop',
@@ -200,6 +203,8 @@ router.get('/shops', async (req: Request, res: Response) => {
         updated_at: shop.updated_at,
         created_at: shop.created_at || shop.updated_at,
         is_open: isOpen,
+        manual_status: ['open', 'busy', 'closed'].includes(manualStatus) ? manualStatus : 'open',
+        accepting_bookings: acceptingBookings,
         is_saved: savedShopIds.has(shop.shop_id),
         service_names: serviceNamesByShop.get(shop.shop_id) ?? [],
       };

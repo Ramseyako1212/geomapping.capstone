@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import '../../services/auth_service.dart';
 import '../../services/owner_registration_service.dart';
 import '../../utils/web_typography.dart';
 import '../../widgets/web_cta_button.dart';
@@ -13,6 +14,7 @@ class PendingApprovalScreen extends StatefulWidget {
 
 class _PendingApprovalScreenState extends State<PendingApprovalScreen> {
   final OwnerRegistrationService _service = OwnerRegistrationService();
+  final AuthService _authService = AuthService();
   bool _isLoading = true;
   String? _errorMessage;
   String? _adminMessage;
@@ -33,6 +35,7 @@ class _PendingApprovalScreenState extends State<PendingApprovalScreen> {
   };
 
   bool get _isRejected => _status == 'rejected';
+  bool get _needsOwnerAction => _status == 'under_review';
 
   Future<void> _refreshStatus() async {
     setState(() {
@@ -71,6 +74,12 @@ class _PendingApprovalScreenState extends State<PendingApprovalScreen> {
     });
   }
 
+  Future<void> _signOut() async {
+    await _authService.signOut();
+    if (!mounted) return;
+    Navigator.of(context, rootNavigator: true).pushNamedAndRemoveUntil('/', (route) => false);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -87,7 +96,9 @@ class _PendingApprovalScreenState extends State<PendingApprovalScreen> {
         elevation: 0,
         centerTitle: true,
         title: Text(
-          _isRejected ? 'Registration Not Approved' : 'Awaiting Approval',
+          _isRejected
+              ? 'Registration Not Approved'
+              : (_status == 'under_review' ? 'Updates Requested' : 'Awaiting Approval'),
           style: const TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.bold),
         ),
       ),
@@ -110,6 +121,53 @@ class _PendingApprovalScreenState extends State<PendingApprovalScreen> {
                 ),
               ],
               if (_isRejected) ...[
+                if (_adminMessage != null && _adminMessage!.trim().isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  _InfoCard(
+                    title: 'Admin note',
+                    items: [_adminMessage!],
+                    background: const Color(0xFFFEF2F2),
+                    border: const Color(0xFFFECACA),
+                    titleColor: const Color(0xFF991B1B),
+                    textColor: const Color(0xFF7F1D1D),
+                    bulleted: false,
+                  ),
+                ],
+                const SizedBox(height: 16),
+                const _InfoCard(
+                  title: 'What this means',
+                  items: [
+                    'Rejection is final — you cannot edit or resubmit this application',
+                    'Contact support if you believe this was an error',
+                  ],
+                  background: Color(0xFFF8FAFC),
+                  border: Color(0xFFE2E8F0),
+                  titleColor: Color(0xFF0F172A),
+                  textColor: Color(0xFF475569),
+                ),
+                const SizedBox(height: 20),
+                WebCtaButton(
+                  label: 'CHECK APPROVAL STATUS',
+                  onPressed: _isLoading ? null : _refreshStatus,
+                  backgroundColor: const Color(0xFF0D9488),
+                  textColor: Colors.white,
+                  icon: LucideIcons.refreshCw,
+                  isLoading: _isLoading,
+                  wrapLabel: true,
+                  fontSize: 13,
+                ),
+                const SizedBox(height: 12),
+                WebCtaButton(
+                  label: 'SIGN OUT',
+                  onPressed: _signOut,
+                  backgroundColor: Colors.white,
+                  textColor: const Color(0xFF64748B),
+                  borderColor: const Color(0xFFE2E8F0),
+                  icon: LucideIcons.logOut,
+                  wrapLabel: true,
+                  fontSize: 13,
+                ),
+              ] else if (_needsOwnerAction) ...[
                 if (_adminMessage != null && _adminMessage!.trim().isNotEmpty) ...[
                   const SizedBox(height: 16),
                   _InfoCard(
@@ -190,11 +248,21 @@ class _PendingApprovalScreenState extends State<PendingApprovalScreen> {
   }
 
   Widget _buildStatusHeader() {
-    final icon = _isRejected ? LucideIcons.shieldOff : LucideIcons.shieldCheck;
-    final iconColor = _isRejected ? const Color(0xFFDC2626) : const Color(0xFF0D9488);
-    final iconBg = _isRejected ? const Color(0xFFFEF2F2) : const Color(0xFFCCFBF1);
-    final statusColor = _isRejected ? const Color(0xFFB91C1C) : const Color(0xFF0F766E);
-    final statusBg = _isRejected ? const Color(0xFFFEE2E2) : const Color(0xFFCCFBF1);
+    final icon = _isRejected
+        ? LucideIcons.shieldOff
+        : (_needsOwnerAction ? LucideIcons.shieldOff : LucideIcons.shieldCheck);
+    final iconColor = _isRejected
+        ? const Color(0xFFDC2626)
+        : (_needsOwnerAction ? const Color(0xFFD97706) : const Color(0xFF0D9488));
+    final iconBg = _isRejected
+        ? const Color(0xFFFEF2F2)
+        : (_needsOwnerAction ? const Color(0xFFFFFBEB) : const Color(0xFFCCFBF1));
+    final statusColor = _isRejected
+        ? const Color(0xFFB91C1C)
+        : (_needsOwnerAction ? const Color(0xFFB45309) : const Color(0xFF0F766E));
+    final statusBg = _isRejected
+        ? const Color(0xFFFEE2E2)
+        : (_needsOwnerAction ? const Color(0xFFFEF3C7) : const Color(0xFFCCFBF1));
 
     return Column(
       children: [
@@ -208,7 +276,9 @@ class _PendingApprovalScreenState extends State<PendingApprovalScreen> {
         Text(
           _isRejected
               ? 'Your shop registration was not approved.'
-              : 'Your shop registration was submitted.',
+              : (_needsOwnerAction
+                  ? 'Admin returned your application for updates.'
+                  : 'Your shop registration was submitted.'),
           textAlign: TextAlign.center,
           style: WebTypography.roboto(
             color: const Color(0xFF0F172A),
@@ -225,7 +295,7 @@ class _PendingApprovalScreenState extends State<PendingApprovalScreen> {
             borderRadius: BorderRadius.circular(999),
           ),
           child: Text(
-            _status.toUpperCase(),
+            _needsOwnerAction ? 'RETURNED' : _status.toUpperCase(),
             textAlign: TextAlign.center,
             style: WebTypography.roboto(
               color: statusColor,
@@ -238,8 +308,10 @@ class _PendingApprovalScreenState extends State<PendingApprovalScreen> {
         const SizedBox(height: 10),
         Text(
           _isRejected
-              ? 'Fix the items below and resubmit so admin can review again.'
-              : 'We’ll notify you once an admin reviews your shop.',
+              ? 'This decision is final. Contact support if you have questions.'
+              : (_needsOwnerAction
+                  ? 'Fix the items below and resubmit so admin can review again.'
+                  : 'We’ll notify you once an admin reviews your shop.'),
           textAlign: TextAlign.center,
           style: const TextStyle(color: Color(0xFF64748B), height: 1.4),
         ),

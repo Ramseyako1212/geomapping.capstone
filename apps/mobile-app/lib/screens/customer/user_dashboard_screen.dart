@@ -177,7 +177,13 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
     else if (shop is Map) shopName = shop['shop_name'] ?? 'the carwash';
 
     if (queue['queue_status'] == 'in_service') {
-      return const Text('Your car is currently being washed! 🧼', style: TextStyle(color: Color(0xFF0D9488), fontSize: 13, fontWeight: FontWeight.bold));
+      return const Text('Your car is currently being washed!', style: TextStyle(color: Color(0xFF0D9488), fontSize: 13, fontWeight: FontWeight.bold));
+    }
+    if (queue['queue_status'] == 'drying') {
+      return const Text('Drying & Detailing in progress', style: TextStyle(color: Color(0xFF0284C7), fontSize: 13, fontWeight: FontWeight.bold));
+    }
+    if (queue['queue_status'] == 'called') {
+      return const Text('You are On Site — service will begin shortly', style: TextStyle(color: Color(0xFF7C3AED), fontSize: 13, fontWeight: FontWeight.bold));
     }
 
     return Text(

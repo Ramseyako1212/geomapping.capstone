@@ -20,6 +20,7 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
   List<dynamic> _bayStatus = [];
   List<dynamic> _operatingHours = [];
   bool? _shopIsOpen;
+  String _manualStatus = 'open';
   bool _isLoading = true;
   Map<String, dynamic> _stats = {};
   Map<String, dynamic>? _shopProfile;
@@ -63,6 +64,8 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
         _operatingHours = (data['operating_hours'] as List?) ?? const [];
         final apiOpen = data['is_open'] is bool ? data['is_open'] as bool : null;
         _shopIsOpen = ShopOpenStatus.isOpen(_operatingHours, apiIsOpen: apiOpen);
+        final manualStatus = (data['manual_status'] ?? 'open').toString().toLowerCase();
+        _manualStatus = ['open', 'busy', 'closed'].contains(manualStatus) ? manualStatus : 'open';
       }
     });
 
@@ -73,6 +76,7 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
       case 'waiting': return const Color(0xFFF59E0B);
       case 'called': return const Color(0xFF3B82F6);
       case 'in_service': return const Color(0xFF8B5CF6);
+      case 'drying': return const Color(0xFF0EA5E9);
       case 'served': return const Color(0xFF10B981);
       case 'abandoned': return const Color(0xFFEF4444);
       default: return const Color(0xFF94A3B8);
@@ -84,6 +88,7 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
       case 'waiting': return LucideIcons.clock;
       case 'called': return LucideIcons.mapPin;
       case 'in_service': return LucideIcons.wrench;
+      case 'drying': return LucideIcons.wind;
       case 'served': return LucideIcons.checkCircle;
       case 'abandoned': return LucideIcons.xCircle;
       default: return LucideIcons.helpCircle;
@@ -91,15 +96,11 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
   }
 
   String _nextAction(String status) {
-    // Maps the entry's current queue_status to the label of the NEXT action
-    // the owner can take. The new vocabulary is:
-    //   waiting     → "On Site"          (customer arrived; backend stays 'called')
-    //   called      → "In Service"       (start the wash; backend → 'in_service')
-    //   in_service  → "Service Complete" (finish the wash; backend → 'served')
     switch (status) {
       case 'waiting': return 'On Site';
       case 'called': return 'In Service';
-      case 'in_service': return 'Service Complete';
+      case 'in_service': return 'Drying & Detailing';
+      case 'drying': return 'Service Complete';
       default: return '';
     }
   }
@@ -108,8 +109,28 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
     switch (status) {
       case 'waiting': return 'called';
       case 'called': return 'in_service';
-      case 'in_service': return 'served';
+      case 'in_service': return 'drying';
+      case 'drying': return 'served';
       default: return '';
+    }
+  }
+
+  Future<void> _reorderEntry(Map<String, dynamic> entry, int direction) async {
+    final currentPos = (entry['queue_position'] as num?)?.toInt();
+    if (currentPos == null || currentPos < 1) return;
+    final newPos = currentPos + direction;
+    if (newPos < 1) return;
+
+    final result = await _service.reorderQueue(entry['queue_id'].toString(), newPos);
+    if (result['status'] == 'success') {
+      _loadData();
+    } else if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(result['message']?.toString() ?? 'Failed to reorder'),
+          backgroundColor: Colors.red,
+        ),
+      );
     }
   }
 
@@ -880,9 +901,13 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
   @override
   Widget build(BuildContext context) {
     final active = _stats['active'] as Map<String, dynamic>? ?? {};
-    final activeQueue = _queue.where((e) => ['waiting', 'called', 'in_service'].contains(e['queue_status'])).toList()
+    final activeQueue = _queue
+        .where((e) => ['waiting', 'called', 'in_service', 'drying'].contains(e['queue_status']))
+        .toList()
       ..sort((a, b) {
-        // Sort by scheduled appointment time; walk-ins fall back to joined_at
+        final posA = (a['queue_position'] as num?)?.toInt() ?? 9999;
+        final posB = (b['queue_position'] as num?)?.toInt() ?? 9999;
+        if (posA != posB) return posA.compareTo(posB);
         String? rawA = a['appointments']?['scheduled_datetime']?.toString()
             ?? a['walk_ins']?['entry_datetime']?.toString()
             ?? a['joined_at']?.toString();
@@ -893,6 +918,7 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
         final tB = DateTime.tryParse(rawB ?? '')?.millisecondsSinceEpoch ?? 0;
         return tA.compareTo(tB);
       });
+    final dryingCount = activeQueue.where((e) => e['queue_status'] == 'drying').length;
     final listQueue = activeQueue;
 
     return Scaffold(
@@ -926,31 +952,37 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                   ),
                   if (_shopIsOpen != null) ...[
                     const SizedBox(width: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: _shopIsOpen!
-                            ? const Color(0xFFECFDF5)
-                            : const Color(0xFFFEF2F2),
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(
-                          color: _shopIsOpen!
-                              ? const Color(0xFFA7F3D0)
-                              : const Color(0xFFFECACA),
+                    Builder(builder: (context) {
+                      final isBusy = _manualStatus == 'busy';
+                      final isClosed = _manualStatus == 'closed';
+                      final badgeBg = isBusy
+                          ? const Color(0xFFFFFBEB)
+                          : (isClosed ? const Color(0xFFFEF2F2) : const Color(0xFFECFDF5));
+                      final badgeBorder = isBusy
+                          ? const Color(0xFFFDE68A)
+                          : (isClosed ? const Color(0xFFFECACA) : const Color(0xFFA7F3D0));
+                      final badgeText = isBusy
+                          ? const Color(0xFFB45309)
+                          : (isClosed ? const Color(0xFFB91C1C) : const Color(0xFF047857));
+                      final label = isBusy ? 'BUSY' : (isClosed ? 'CLOSED' : 'OPEN');
+                      return Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: badgeBg,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: badgeBorder),
                         ),
-                      ),
-                      child: Text(
-                        _shopIsOpen! ? 'OPEN' : 'CLOSED',
-                        style: TextStyle(
-                          fontSize: 9,
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: 0.6,
-                          color: _shopIsOpen!
-                              ? const Color(0xFF047857)
-                              : const Color(0xFFB91C1C),
+                        child: Text(
+                          label,
+                          style: TextStyle(
+                            fontSize: 9,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 0.6,
+                            color: badgeText,
+                          ),
                         ),
-                      ),
-                    ),
+                      );
+                    }),
                   ],
                 ],
               ),
@@ -992,7 +1024,7 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                   // ── DASHBOARD STATS ──
                   const Text('QUICK STATS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF94A3B8), letterSpacing: 1.5)),
                   const SizedBox(height: 12),
-                  _buildStatsGrid(active),
+                  _buildStatsGrid(active, dryingCount),
                   const SizedBox(height: 24),
                   _buildBayStatusStrip(),
 
@@ -1013,7 +1045,13 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                   if (listQueue.isEmpty)
                     _buildEmptyState()
                   else
-                    ...listQueue.map((entry) => _buildQueueCard(entry)),
+                    ...listQueue.asMap().entries.map(
+                      (e) => _buildQueueCard(
+                        e.value,
+                        listIndex: e.key,
+                        listLength: listQueue.length,
+                      ),
+                    ),
                   
                   const SizedBox(height: 100), // More space for professional feel
                 ],
@@ -1022,7 +1060,8 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
     );
   }
 
-  Widget _buildStatsGrid(Map<String, dynamic> active) {
+  Widget _buildStatsGrid(Map<String, dynamic> active, int dryingCount) {
+    final inService = (active['in_service'] as num?)?.toInt() ?? 0;
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
@@ -1039,9 +1078,9 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
           _divider(),
           Expanded(child: _statItem('Called', '${active['called'] ?? 0}', const Color(0xFF3B82F6), LucideIcons.megaphone)),
           _divider(),
-          Expanded(child: _statItem('Active', '${active['in_service'] ?? 0}', const Color(0xFF8B5CF6), LucideIcons.wrench)),
+          Expanded(child: _statItem('In Wash', '$inService', const Color(0xFF8B5CF6), LucideIcons.wrench)),
           _divider(),
-          Expanded(child: _statItem('Served', '${_stats['served_today'] ?? 0}', const Color(0xFF10B981), LucideIcons.checkCircle)),
+          Expanded(child: _statItem('Drying', '$dryingCount', const Color(0xFF0EA5E9), LucideIcons.wind)),
         ],
       ),
     );
@@ -1222,11 +1261,19 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
     );
   }
 
-  Widget _buildQueueCard(Map<String, dynamic> entry) {
+  Widget _buildQueueCard(
+    Map<String, dynamic> entry, {
+    required int listIndex,
+    required int listLength,
+  }) {
     final status = entry['queue_status'] ?? 'waiting';
     final color = _statusColor(status);
     final position = entry['queue_position'] ?? '?';
     final isWalkin = entry['entry_type'] == 'walkin';
+    final canReorder = ['waiting', 'called', 'in_service', 'drying'].contains(status);
+    final canMoveUp = canReorder && listIndex > 0;
+    final canMoveDown = canReorder && listIndex < listLength - 1;
+    final nextAction = _nextAction(status);
 
     String name = 'Unknown';
     String phone = 'No Contact';
@@ -1332,11 +1379,31 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
+                          if (canReorder) ...[
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                              onPressed: canMoveUp ? () => _reorderEntry(entry, -1) : null,
+                              icon: Icon(
+                                LucideIcons.chevronUp,
+                                size: 18,
+                                color: canMoveUp ? const Color(0xFF64748B) : const Color(0xFFCBD5E1),
+                              ),
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                              onPressed: canMoveDown ? () => _reorderEntry(entry, 1) : null,
+                              icon: Icon(
+                                LucideIcons.chevronDown,
+                                size: 18,
+                                color: canMoveDown ? const Color(0xFF64748B) : const Color(0xFFCBD5E1),
+                              ),
+                            ),
+                          ],
                           const SizedBox(width: 8),
-                          // ── View Details ─────────────────────────────────
-                          // Compact secondary action that opens a full-detail
-                          // sheet with customer info, loyalty balance, locked
-                          // redemption, payment summary, and queue status.
                           OutlinedButton.icon(
                             onPressed: () => _showCustomerDetailsSheet(entry),
                             icon: const Icon(LucideIcons.info, size: 14, color: Color(0xFF0D9488)),
@@ -1495,7 +1562,8 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                       if (!isWalkin &&
                           (status == 'waiting' ||
                               status == 'called' ||
-                              status == 'in_service')) ...[
+                              status == 'in_service' ||
+                              status == 'drying')) ...[
                         const SizedBox(height: 12),
                         SizedBox(
                           width: double.infinity,
@@ -1532,89 +1600,101 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
 
                       const SizedBox(height: 16),
                       
-                      // Bottom Action Button with PopupMenu Selection
                       Row(
                         children: [
-                          Expanded(
-                            child: PopupMenuButton<String>(
-                              offset: const Offset(0, 50),
-                              elevation: 8,
-                              color: Colors.white,
-                              surfaceTintColor: Colors.white,
-                              onSelected: (val) {
-                                if (val == 'remove') {
-                                  _removeEntry(entry['queue_id']);
-                                } else {
-                                  _updateStatus(entry, val);
-                                }
-                              },
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                              itemBuilder: (context) => [
-                                // ── Status flow ──────────────────────────────────────────
-                                //   waiting  → On Site (called) → In Service → Service Complete
-                                //
-                                // The old "Call Customer" / "Re-Call Customer" actions were
-                                // removed — the owner now directly marks the customer as
-                                // physically present ("On Site") when they arrive.
-                                if (status == 'waiting') ...[
-                                  const PopupMenuItem(value: 'called',     child: _ActionItem(LucideIcons.mapPin,       'On Site')),
-                                  const PopupMenuItem(value: 'in_service', child: _ActionItem(LucideIcons.wrench,       'In Service')),
-                                ],
-                                if (status == 'called') ...[
-                                  const PopupMenuItem(value: 'in_service', child: _ActionItem(LucideIcons.wrench,       'In Service')),
-                                  const PopupMenuItem(value: 'served',     child: _ActionItem(LucideIcons.checkCircle,  'Service Complete')),
-                                  const PopupMenuItem(value: 'waiting',    child: _ActionItem(LucideIcons.clock,        'Back to Waiting')),
-                                ],
-                                if (status == 'in_service') ...[
-                                  const PopupMenuItem(value: 'served',     child: _ActionItem(LucideIcons.checkCircle,  'Service Complete')),
-                                  const PopupMenuItem(value: 'called',     child: _ActionItem(LucideIcons.mapPin,       'Back to On Site')),
-                                ],
-                                // No-shows are detected automatically by the backend
-                                // (5-minute grace period after the scheduled time, or
-                                // 5-minute grace after the customer is "called"). No
-                                // manual "Mark as No-Show" action is exposed here.
-                                const PopupMenuDivider(),
-                                const PopupMenuItem(
-                                  value: 'remove',
-                                  child: _ActionItem(LucideIcons.trash2, 'Remove from Queue', color: Colors.red),
-                                ),
-                              ],
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(vertical: 16),
-                                decoration: BoxDecoration(
-                                  gradient: LinearGradient(
-                                    colors: [color, color.withOpacity(0.8)],
-                                    begin: Alignment.topLeft,
-                                    end: Alignment.bottomRight,
-                                  ),
+                          if (nextAction.isNotEmpty)
+                            Expanded(
+                              flex: 3,
+                              child: Material(
+                                color: Colors.transparent,
+                                child: InkWell(
+                                  onTap: () => _advanceStatus(entry),
                                   borderRadius: BorderRadius.circular(16),
-                                  boxShadow: [
-                                    BoxShadow(color: color.withOpacity(0.3), blurRadius: 12, offset: const Offset(0, 6)),
-                                  ],
-                                ),
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Icon(
-                                      status == 'waiting' ? LucideIcons.mapPin : LucideIcons.refreshCcw,
-                                      color: Colors.white,
-                                      size: 18
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Text(
-                                      status == 'waiting' ? 'MARK ON SITE' : 'UPDATE STATUS',
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontWeight: FontWeight.w900,
-                                        fontSize: 14,
-                                        letterSpacing: 0.5
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(vertical: 16),
+                                    decoration: BoxDecoration(
+                                      gradient: LinearGradient(
+                                        colors: [color, color.withOpacity(0.8)],
+                                        begin: Alignment.topLeft,
+                                        end: Alignment.bottomRight,
                                       ),
+                                      borderRadius: BorderRadius.circular(16),
+                                      boxShadow: [
+                                        BoxShadow(color: color.withOpacity(0.3), blurRadius: 12, offset: const Offset(0, 6)),
+                                      ],
                                     ),
-                                    const SizedBox(width: 8),
-                                    const Icon(LucideIcons.chevronDown, color: Colors.white, size: 16),
-                                  ],
+                                    child: Row(
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      children: [
+                                        Icon(_statusIcon(_nextStatus(status)), color: Colors.white, size: 18),
+                                        const SizedBox(width: 10),
+                                        Flexible(
+                                          child: Text(
+                                            nextAction.toUpperCase(),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontWeight: FontWeight.w900,
+                                              fontSize: 13,
+                                              letterSpacing: 0.5,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
                                 ),
                               ),
+                            ),
+                          if (nextAction.isNotEmpty) const SizedBox(width: 8),
+                          PopupMenuButton<String>(
+                            offset: const Offset(0, 50),
+                            elevation: 8,
+                            color: Colors.white,
+                            surfaceTintColor: Colors.white,
+                            onSelected: (val) {
+                              if (val == 'remove') {
+                                _removeEntry(entry['queue_id']);
+                              } else {
+                                _updateStatus(entry, val);
+                              }
+                            },
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                            itemBuilder: (context) => [
+                              if (status == 'waiting') ...[
+                                const PopupMenuItem(value: 'called', child: _ActionItem(LucideIcons.mapPin, 'On Site')),
+                                const PopupMenuItem(value: 'in_service', child: _ActionItem(LucideIcons.wrench, 'In Service')),
+                              ],
+                              if (status == 'called') ...[
+                                const PopupMenuItem(value: 'in_service', child: _ActionItem(LucideIcons.wrench, 'In Service')),
+                                const PopupMenuItem(value: 'drying', child: _ActionItem(LucideIcons.wind, 'Drying & Detailing')),
+                                const PopupMenuItem(value: 'served', child: _ActionItem(LucideIcons.checkCircle, 'Service Complete')),
+                                const PopupMenuItem(value: 'waiting', child: _ActionItem(LucideIcons.clock, 'Back to Waiting')),
+                              ],
+                              if (status == 'in_service') ...[
+                                const PopupMenuItem(value: 'drying', child: _ActionItem(LucideIcons.wind, 'Drying & Detailing')),
+                                const PopupMenuItem(value: 'served', child: _ActionItem(LucideIcons.checkCircle, 'Service Complete')),
+                                const PopupMenuItem(value: 'called', child: _ActionItem(LucideIcons.mapPin, 'Back to On Site')),
+                              ],
+                              if (status == 'drying') ...[
+                                const PopupMenuItem(value: 'served', child: _ActionItem(LucideIcons.checkCircle, 'Service Complete')),
+                                const PopupMenuItem(value: 'in_service', child: _ActionItem(LucideIcons.wrench, 'Back to In Service')),
+                              ],
+                              const PopupMenuDivider(),
+                              const PopupMenuItem(
+                                value: 'remove',
+                                child: _ActionItem(LucideIcons.trash2, 'Remove from Queue', color: Colors.red),
+                              ),
+                            ],
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF8FAFC),
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(color: const Color(0xFFE2E8F0)),
+                              ),
+                              child: const Icon(LucideIcons.moreVertical, color: Color(0xFF64748B), size: 20),
                             ),
                           ),
                         ],
@@ -2340,6 +2420,7 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
       case 'waiting': return 'WAITING';
       case 'called': return 'ON SITE';
       case 'in_service': return 'IN SERVICE';
+      case 'drying': return 'DRYING & DETAILING';
       case 'served': return 'COMPLETED';
       case 'abandoned': return 'NO SHOW';
       default: return s.toUpperCase();

@@ -107,3 +107,38 @@ export function computeShopIsOpen(
     return false;
   }
 }
+
+/** Owner override: open | busy | closed. Hours only apply when manual_status is open. */
+export type ShopManualStatus = 'open' | 'busy' | 'closed';
+
+export function normalizeManualStatus(raw: unknown): ShopManualStatus {
+  const v = String(raw || 'open').toLowerCase();
+  if (v === 'busy' || v === 'closed') return v;
+  return 'open';
+}
+
+/** True when shop may accept new bookings (not busy/closed override). */
+export function shopAcceptsBookings(manualStatus: unknown): boolean {
+  return normalizeManualStatus(manualStatus) === 'open';
+}
+
+/**
+ * Effective open for map/dashboard badges.
+ * - closed override → always closed
+ * - busy → still "open" for display hours, but callers should also expose status
+ * - open → follow operating hours
+ */
+export function computeEffectiveShopOpen(
+  hours: Array<{
+    day_of_week: number;
+    is_closed?: boolean | null;
+    opening_time?: string | null;
+    closing_time?: string | null;
+  }>,
+  manualStatus: unknown,
+  now = new Date()
+): boolean {
+  const status = normalizeManualStatus(manualStatus);
+  if (status === 'closed') return false;
+  return computeShopIsOpen(hours, now);
+}

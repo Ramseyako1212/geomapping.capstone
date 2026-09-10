@@ -25,6 +25,8 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
   String? _selectedBayId;
   Map<String, dynamic>? _selectedService;
   final _vehicleTypeController = TextEditingController();
+  final _vehicleModelController = TextEditingController();
+  final _vehicleColorController = TextEditingController();
   final _plateController = TextEditingController();
   bool _isLoading = false;
   bool _isFetchingServices = false;
@@ -59,6 +61,8 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
     // Re-render when vehicle fields change so the Confirm button enables
     // as soon as both required fields have content.
     _vehicleTypeController.addListener(_onVehicleFieldChanged);
+    _vehicleModelController.addListener(_onVehicleFieldChanged);
+    _vehicleColorController.addListener(_onVehicleFieldChanged);
     _plateController.addListener(_onVehicleFieldChanged);
   }
 
@@ -68,6 +72,8 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
 
   bool get _vehicleInfoComplete =>
       _vehicleTypeController.text.trim().length >= 2 &&
+      _vehicleModelController.text.trim().length >= 2 &&
+      _vehicleColorController.text.trim().length >= 2 &&
       _plateController.text.trim().length >= 3;
 
   Future<void> _fetchPointsBalance() async {
@@ -143,8 +149,12 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
   @override
   void dispose() {
     _vehicleTypeController.removeListener(_onVehicleFieldChanged);
+    _vehicleModelController.removeListener(_onVehicleFieldChanged);
+    _vehicleColorController.removeListener(_onVehicleFieldChanged);
     _plateController.removeListener(_onVehicleFieldChanged);
     _vehicleTypeController.dispose();
+    _vehicleModelController.dispose();
+    _vehicleColorController.dispose();
     _plateController.dispose();
     super.dispose();
   }
@@ -211,6 +221,8 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
     // Vehicle info is now required — the owner needs it to identify the
     // car at the wash bay. Validate before hitting the backend.
     final vehicleType = _vehicleTypeController.text.trim();
+    final vehicleModel = _vehicleModelController.text.trim();
+    final vehicleColor = _vehicleColorController.text.trim();
     final plateNumber = _plateController.text.trim();
     if (vehicleType.isEmpty) {
       _err('Vehicle type is required (e.g. Sedan, SUV, Pickup)');
@@ -218,6 +230,22 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
     }
     if (vehicleType.length < 2) {
       _err('Vehicle type is too short');
+      return;
+    }
+    if (vehicleModel.isEmpty) {
+      _err('Vehicle model is required (e.g. Toyota Vios)');
+      return;
+    }
+    if (vehicleModel.length < 2) {
+      _err('Vehicle model is too short');
+      return;
+    }
+    if (vehicleColor.isEmpty) {
+      _err('Vehicle color is required');
+      return;
+    }
+    if (vehicleColor.length < 2) {
+      _err('Vehicle color is too short');
       return;
     }
     if (plateNumber.isEmpty) {
@@ -246,7 +274,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
         title: const Text('Confirm Booking'),
         content: Text(
           'Book $serviceName at ${widget.shopName} for $whenLabel?'
-          '\n\nVehicle: $vehicleType · $plateNumber'
+          '\n\nVehicle: $vehicleModel ($vehicleColor) · $vehicleType · $plateNumber'
           '$redeemLine',
         ),
         actions: [
@@ -270,6 +298,8 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
       serviceId: _selectedService!['service_id'].toString(),
       scheduledDatetime: _scheduled!,
       vehicleType: vehicleType,
+      vehicleModel: vehicleModel,
+      vehicleColor: vehicleColor,
       plateNumber: plateNumber,
       pointsToRedeem: pointsToRedeem,
       bayId: _selectedBayId,
@@ -547,6 +577,12 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
             'Helps the carwash identify your vehicle at the bay.',
             style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
           ),
+          const SizedBox(height: 12),
+          Row(children: [
+            Expanded(child: _field(ctrl: _vehicleModelController, hint: 'e.g. Toyota Vios', label: 'Vehicle Model', icon: LucideIcons.car)),
+            const SizedBox(width: 12),
+            Expanded(child: _field(ctrl: _vehicleColorController, hint: 'e.g. White', label: 'Color', icon: LucideIcons.palette)),
+          ]),
           const SizedBox(height: 12),
           Row(children: [
             Expanded(child: _field(ctrl: _vehicleTypeController, hint: 'e.g. Sedan', label: 'Vehicle Type', icon: LucideIcons.car)),

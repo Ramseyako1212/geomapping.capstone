@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from "react";
-import { Bell, Shield, Palette, Globe, Database, LogOut, ChevronRight, User, LayoutGrid, Loader2 } from "lucide-react";
+import { Bell, Shield, Palette, Globe, Database, LogOut, ChevronRight, User, LayoutGrid, Loader2, Store } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/app/contexts/AuthContext";
 
@@ -13,6 +13,8 @@ interface SettingItem {
 }
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
+
+type ManualStatus = 'open' | 'busy' | 'closed';
 
 const settings: SettingItem[] = [
   {
@@ -51,8 +53,10 @@ export default function SettingsPage() {
   const { token, user, logout } = useAuth();
   const [washingBays, setWashingBays] = useState(1);
   const [bufferMinutes, setBufferMinutes] = useState(5);
+  const [manualStatus, setManualStatus] = useState<ManualStatus>('open');
   const [isLoadingBays, setIsLoadingBays] = useState(true);
   const [isSavingBays, setIsSavingBays] = useState(false);
+  const [isSavingStatus, setIsSavingStatus] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
   useEffect(() => {
@@ -69,6 +73,8 @@ export default function SettingsPage() {
         if (cancelled) return;
         setWashingBays(Number(data.settings?.washing_bays) || 1);
         setBufferMinutes(Number(data.settings?.bay_buffer_minutes) || 5);
+        const ms = String(data.settings?.manual_status || 'open').toLowerCase();
+        setManualStatus(ms === 'busy' || ms === 'closed' ? ms : 'open');
       } catch (err) {
         if (!cancelled) toast.error(err instanceof Error ? err.message : 'Failed to load bay settings');
       } finally {
@@ -80,6 +86,36 @@ export default function SettingsPage() {
       cancelled = true;
     };
   }, [token]);
+
+  const saveManualStatus = async (next: ManualStatus) => {
+    if (!token || next === manualStatus) return;
+    setIsSavingStatus(true);
+    try {
+      const res = await fetch(`${API_URL}/owner/shop/settings`, {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ manual_status: next }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to update shop status');
+      const ms = String(data.settings?.manual_status || next).toLowerCase();
+      setManualStatus(ms === 'busy' || ms === 'closed' ? ms : 'open');
+      toast.success(
+        next === 'open'
+          ? 'Shop set to Open — accepting bookings'
+          : next === 'busy'
+            ? 'Shop set to Busy — bookings paused'
+            : 'Shop set to Closed'
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to update shop status');
+    } finally {
+      setIsSavingStatus(false);
+    }
+  };
 
   const saveBays = async () => {
     if (!token) return;
@@ -121,6 +157,41 @@ export default function SettingsPage() {
       <div>
         <h1 className="text-2xl font-bold text-white mb-1">Settings</h1>
         <p className="text-sm text-white/50">Manage your shop bays and preferences</p>
+      </div>
+
+      <div className="bg-white/5 border border-white/10 rounded-2xl p-5 space-y-4">
+        <div className="flex items-center gap-3">
+          <div className="w-12 h-12 rounded-xl bg-amber-500/20 text-amber-300 flex items-center justify-center">
+            <Store size={20} />
+          </div>
+          <div>
+            <h2 className="text-sm font-black text-white uppercase tracking-widest">Shop status</h2>
+            <p className="text-xs text-white/50">
+              Open accepts bookings. Busy/Closed turns off new bookings.
+            </p>
+          </div>
+        </div>
+        <div className="grid grid-cols-3 gap-2">
+          {([
+            { id: 'open' as const, label: 'Open', active: 'bg-emerald-500 text-white' },
+            { id: 'busy' as const, label: 'Busy', active: 'bg-amber-500 text-white' },
+            { id: 'closed' as const, label: 'Closed', active: 'bg-rose-500 text-white' },
+          ]).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              disabled={isSavingStatus || isLoadingBays}
+              onClick={() => saveManualStatus(opt.id)}
+              className={`py-3 rounded-xl text-xs font-black uppercase tracking-wider border transition-all disabled:opacity-50 ${
+                manualStatus === opt.id
+                  ? opt.active + ' border-transparent'
+                  : 'bg-slate-900 text-white/70 border-white/10 hover:border-white/30'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       <div className="bg-white/5 border border-white/10 rounded-2xl p-5 space-y-4">

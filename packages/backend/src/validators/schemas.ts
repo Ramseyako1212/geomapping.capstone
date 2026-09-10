@@ -94,6 +94,18 @@ export const BookingSchema = z.object({
       .min(3, 'Plate number is required')
       .max(15, 'Plate number is too long')
   ),
+  vehicle_model: z.preprocess(
+    (val) => (typeof val === 'string' ? val.trim() : val),
+    z.string()
+      .min(2, 'Vehicle model is required (e.g. Toyota Vios)')
+      .max(60, 'Vehicle model is too long')
+  ),
+  vehicle_color: z.preprocess(
+    (val) => (typeof val === 'string' ? val.trim() : val),
+    z.string()
+      .min(2, 'Vehicle color is required')
+      .max(40, 'Vehicle color is too long')
+  ),
   scheduled_datetime: z.string()
     .refine((s) => !isNaN(Date.parse(s)), { message: "Invalid date format, expected ISO 8601" })
     .refine((s) => new Date(s) > new Date(), { message: "Scheduled date must be in the future" }),

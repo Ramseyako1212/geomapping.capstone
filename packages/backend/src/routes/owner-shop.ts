@@ -107,7 +107,8 @@ router.get(
 
       const [enrichedShop] = await enrichShopsWithGallery([ctx.shop]);
       const hoursList = hours ?? [];
-      const isOpen = computeShopIsOpen(hoursList);
+      const manualStatus = String((ctx.shop as any).manual_status || 'open').toLowerCase();
+      const isOpen = computeShopIsOpen(hoursList) && manualStatus !== 'closed';
       const { dayOfWeek } = getShopLocalDayAndTime();
       const todayHours = hoursList.find((h: any) => Number(h.day_of_week) === dayOfWeek) ?? null;
 
@@ -117,6 +118,8 @@ router.get(
         operating_hours: hoursList,
         services: services ?? [],
         is_open: isOpen,
+        manual_status: ['open', 'busy', 'closed'].includes(manualStatus) ? manualStatus : 'open',
+        accepting_bookings: manualStatus === 'open',
         today_hours: todayHours,
       });
     } catch (error: any) {
@@ -528,6 +531,7 @@ router.get(
       const ctx = await getOwnerShopData(req.user!.user_id);
       if (!ctx) return res.status(404).json({ error: 'No approved shop found' });
 
+      const manualStatus = String((ctx.shop as any).manual_status || 'open').toLowerCase();
       const settings = {
         shop_id: ctx.shop.shop_id,
         shop_name: ctx.shop.shop_name,
@@ -540,6 +544,8 @@ router.get(
         min_points_for_redemption: ctx.shop.min_points_for_redemption,
         reward_type: ctx.shop.reward_type ?? 'points',
         reward_value: ctx.shop.reward_value ?? 10,
+        manual_status: ['open', 'busy', 'closed'].includes(manualStatus) ? manualStatus : 'open',
+        accepting_bookings: manualStatus === 'open',
       };
 
       res.json({ settings });
@@ -572,9 +578,18 @@ router.put(
         min_points_for_redemption,
         reward_type,
         reward_value,
+        manual_status,
       } = req.body;
 
       const updates: any = { updated_at: new Date().toISOString() };
+
+      if (manual_status !== undefined) {
+        const status = String(manual_status).toLowerCase();
+        if (!['open', 'busy', 'closed'].includes(status)) {
+          return res.status(400).json({ error: 'manual_status must be open, busy, or closed' });
+        }
+        updates.manual_status = status;
+      }
 
       if (queue_capacity !== undefined) {
         updates.queue_capacity = queue_capacity === null ? null : Number(queue_capacity);

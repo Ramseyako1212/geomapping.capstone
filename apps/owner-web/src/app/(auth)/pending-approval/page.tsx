@@ -5,6 +5,11 @@ import { useRouter } from 'next/navigation';
 import { useAuth } from '@/app/contexts/AuthContext';
 import { Clock, CheckCircle, XCircle, Mail, Phone, RefreshCw, AlertCircle } from 'lucide-react';
 import { toast } from 'sonner';
+import {
+  parseReviewNotes,
+  REJECTION_FIELD_LABELS,
+  type ParsedReviewNotes,
+} from '@/lib/review-notes';
 
 export default function PendingApprovalPage() {
   const router = useRouter();
@@ -12,6 +17,14 @@ export default function PendingApprovalPage() {
   const [isChecking, setIsChecking] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const [isReturned, setIsReturned] = useState(false);
+  const [shopName, setShopName] = useState<string | null>(null);
+  const [notes, setNotes] = useState<ParsedReviewNotes>({
+    fields: [],
+    message: null,
+    required_fixes: [],
+    raw_text: null,
+  });
 
   const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
 
@@ -43,14 +56,17 @@ export default function PendingApprovalPage() {
         } else if (status === 'rejected') {
           toast.error('Your registration was not approved');
           router.push('/approval-rejected');
+        } else if (status === 'under_review') {
+          setIsReturned(true);
+          setShopName(latest?.shop_name ? String(latest.shop_name) : null);
+          setNotes(parseReviewNotes(latest?.review_notes));
         } else {
-          // Still pending, check again in 30 seconds
+          setIsReturned(false);
           timeoutId = setTimeout(checkStatus, 30000);
         }
       } catch (err: any) {
         console.error('Status check error:', err);
         setError('Unable to reach server to check status');
-        // Retry anyway after a longer delay
         timeoutId = setTimeout(checkStatus, 60000);
       } finally {
         setIsChecking(false);
@@ -92,9 +108,15 @@ export default function PendingApprovalPage() {
               </div>
             )}
           </div>
-          <h1 className="text-2xl font-bold text-gray-900 mb-2">Pending Review</h1>
+          <h1 className="text-2xl font-bold text-gray-900 mb-2">
+            {isReturned ? 'Updates requested' : 'Pending Review'}
+          </h1>
           <p className="text-sm text-gray-600">
-            Your shop registration is being reviewed by our admin team
+            {isReturned
+              ? (shopName
+                  ? `${shopName} was returned so you can fix the items below and resubmit.`
+                  : 'Admin returned your application. Fix the items below and resubmit.')
+              : 'Your shop registration is being reviewed by our admin team'}
           </p>
         </div>
 
@@ -110,6 +132,45 @@ export default function PendingApprovalPage() {
 
         {/* Status Card */}
         <div className="bg-white rounded-2xl border border-gray-200 p-6 mb-4">
+          {isReturned ? (
+            <div className="space-y-3">
+              {(notes.message || notes.raw_text) && (
+                <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-left">
+                  <div className="text-xs font-bold uppercase tracking-wide text-amber-800 mb-2">Admin note</div>
+                  <p className="text-sm text-amber-950 whitespace-pre-wrap">
+                    {notes.message || notes.raw_text}
+                  </p>
+                </div>
+              )}
+              {notes.fields.length > 0 && (
+                <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-left">
+                  <div className="text-xs font-bold uppercase tracking-wide text-amber-800 mb-2">What needs fixing</div>
+                  <ul className="space-y-1 text-sm text-amber-950">
+                    {notes.fields.map((code) => (
+                      <li key={code}>• {REJECTION_FIELD_LABELS[code] || code}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {notes.required_fixes.length > 0 && (
+                <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-left">
+                  <div className="text-xs font-bold uppercase tracking-wide text-amber-800 mb-2">Required fixes</div>
+                  <ul className="space-y-1 text-sm text-amber-950">
+                    {notes.required_fixes.map((line, index) => (
+                      <li key={`${line}-${index}`}>• {line}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              <button
+                onClick={() => router.push('/shop-setup')}
+                className="w-full bg-teal-500 text-white py-3 rounded-xl font-bold"
+              >
+                Fix and resubmit
+              </button>
+            </div>
+          ) : (
+          <>
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-2">
               <div className={`w-2 h-2 rounded-full ${isChecking ? 'bg-amber-500 animate-pulse' : 'bg-gray-400'}`} />
@@ -161,6 +222,8 @@ export default function PendingApprovalPage() {
               </div>
             </div>
           </div>
+          </>
+          )}
         </div>
 
         {/* What Happens Next */}

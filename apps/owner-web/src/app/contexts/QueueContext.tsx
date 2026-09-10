@@ -24,9 +24,9 @@ export interface QueueItem {
   distance: string;
 
   // Status — using backend vocab
-  queue_status: 'waiting' | 'called' | 'in_service' | 'served' | 'abandoned';
+  queue_status: 'waiting' | 'called' | 'in_service' | 'drying' | 'served' | 'abandoned';
   // Mapped to UI vocab for the existing UI components
-  status: 'waiting' | 'in-progress' | 'on-site' | 'completed' | 'no-show';
+  status: 'waiting' | 'in-progress' | 'on-site' | 'drying' | 'completed' | 'no-show';
 
   queue_position: number;
   waitDuration: number;
@@ -93,6 +93,7 @@ function mapQueueStatus(qs: string): QueueItem['status'] {
     case 'waiting': return 'waiting';
     case 'called':  return 'on-site';
     case 'in_service': return 'in-progress';
+    case 'drying': return 'drying';
     case 'served':  return 'completed';
     case 'abandoned': return 'no-show';
     default: return 'waiting';
@@ -105,6 +106,7 @@ function mapUiStatus(us: string): QueueItem['queue_status'] {
     case 'waiting':     return 'waiting';
     case 'on-site':     return 'called';
     case 'in-progress': return 'in_service';
+    case 'drying':      return 'drying';
     case 'completed':   return 'served';
     case 'no-show':     return 'abandoned';
     default: return 'waiting';

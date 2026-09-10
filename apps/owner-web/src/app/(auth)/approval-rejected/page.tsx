@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { XCircle, ArrowLeft, RefreshCw, Loader2, AlertCircle } from 'lucide-react';
+import { XCircle, ArrowLeft, Loader2, AlertCircle } from 'lucide-react';
 import { useAuth } from '@/app/contexts/AuthContext';
 import {
   parseReviewNotes,
@@ -79,7 +79,7 @@ export default function ApprovalRejectedPage() {
     notes.fields.length > 0 || notes.required_fixes.length > 0 || Boolean(notes.message);
   const fallbackText =
     notes.raw_text ||
-    'Your shop registration was not approved. Please update your details and resubmit.';
+    'Your shop registration was not approved. This decision is final.';
 
   return (
     <div className="min-h-full bg-gray-50 flex flex-col items-center justify-center p-6">
@@ -91,8 +91,8 @@ export default function ApprovalRejectedPage() {
           <h1 className="text-2xl font-bold text-gray-900 mb-2">Registration Not Approved</h1>
           <p className="text-sm text-gray-600 leading-relaxed">
             {shopName
-              ? `${shopName} was not approved. Fix the items below and resubmit.`
-              : 'Your shop registration was not approved at this time.'}
+              ? `${shopName} was rejected. This decision is final and the application cannot be edited or resubmitted.`
+              : 'Your shop registration was rejected. This application cannot be edited or resubmitted.'}
           </p>
         </div>
 
@@ -122,7 +122,7 @@ export default function ApprovalRejectedPage() {
             {notes.fields.length > 0 && (
               <div className="bg-red-50 border border-red-200 rounded-2xl p-4">
                 <div className="text-xs font-bold uppercase tracking-wide text-red-700 mb-3">
-                  What needs fixing
+                  Review notes
                 </div>
                 <ul className="space-y-2 text-sm text-red-900">
                   {notes.fields.map((code) => (
@@ -133,11 +133,11 @@ export default function ApprovalRejectedPage() {
             )}
 
             {notes.required_fixes.length > 0 && (
-              <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4">
-                <div className="text-xs font-bold uppercase tracking-wide text-amber-800 mb-3">
-                  Required fixes
+              <div className="bg-red-50 border border-red-200 rounded-2xl p-4">
+                <div className="text-xs font-bold uppercase tracking-wide text-red-700 mb-3">
+                  Feedback
                 </div>
-                <ul className="space-y-2 text-sm text-amber-950">
+                <ul className="space-y-2 text-sm text-red-900">
                   {notes.required_fixes.map((line, index) => (
                     <li key={`${line}-${index}`}>• {line}</li>
                   ))}
@@ -147,23 +147,15 @@ export default function ApprovalRejectedPage() {
           </div>
         )}
 
-        <div className="bg-blue-50 border border-blue-200 rounded-2xl p-4 mb-4">
-          <div className="text-sm font-bold text-blue-900 mb-2">What You Can Do</div>
-          <ul className="space-y-2 text-xs text-blue-700">
-            <li>• Update the flagged shop details and documents</li>
-            <li>• Resubmit so admin can review the corrected application</li>
+        <div className="bg-slate-100 border border-slate-200 rounded-2xl p-4 mb-4 text-left">
+          <div className="text-sm font-bold text-slate-900 mb-2">What this means</div>
+          <ul className="space-y-2 text-xs text-slate-600">
+            <li>• Rejection is final — you cannot edit or resubmit this application</li>
+            <li>• Contact support if you believe this was an error</li>
           </ul>
         </div>
 
         <div className="space-y-3">
-          <button
-            onClick={() => router.push('/shop-setup')}
-            className="w-full bg-teal-500 text-white py-4 px-4 rounded-2xl font-bold flex items-center justify-center gap-2 active:scale-95 transition-transform"
-          >
-            <RefreshCw size={20} className="shrink-0" />
-            <span className="leading-tight">Resubmit Application</span>
-          </button>
-
           <button
             onClick={() => setShowLogoutConfirm(true)}
             className="w-full bg-white border border-gray-300 text-gray-700 py-3 rounded-xl font-semibold active:scale-95 transition-transform flex items-center justify-center gap-2"

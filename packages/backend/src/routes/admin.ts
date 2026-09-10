@@ -37,9 +37,9 @@ const ALLOWED_REJECTION_FIELDS = new Set([
   'other',
 ]);
 
-function normalizeReviewNotesPayload(review_notes: any): string {
+function normalizeReviewNotesPayload(review_notes: any, fallback = 'Rejected by admin'): string {
   if (typeof review_notes === 'string') {
-    return review_notes.trim() || 'Rejected by admin';
+    return review_notes.trim() || fallback;
   }
 
   if (review_notes && typeof review_notes === 'object') {
@@ -64,7 +64,7 @@ function normalizeReviewNotesPayload(review_notes: any): string {
     return JSON.stringify(normalized);
   }
 
-  return 'Rejected by admin';
+  return fallback;
 }
 
 function summarizeReviewNotes(normalized: string): string {
@@ -239,7 +239,11 @@ router.get('/approvals', authMiddleware, roleMiddleware(['admin']), async (req: 
   try {
     const requestedStatus = String(req.query.status || 'pending').trim().toLowerCase();
     const statuses =
-      requestedStatus === 'all' ? ['pending', 'under_review', 'approved', 'rejected'] : [requestedStatus];
+      requestedStatus === 'all'
+        ? ['pending', 'under_review', 'approved', 'rejected']
+        : requestedStatus === 'open'
+          ? ['pending', 'under_review']
+          : [requestedStatus];
 
     const { data: pendingRows, error: pendingError } = await supabase
       .from('pending_shop_registrations')
@@ -762,7 +766,7 @@ router.post('/approvals/:pendingId/reject', authMiddleware, roleMiddleware(['adm
 
     const { data: pendingRegistration, error: pendingError } = await supabase
       .from('pending_shop_registrations')
-      .select('pending_id, owner_id, shop_name')
+      .select('pending_id, owner_id, shop_name, status')
       .eq('pending_id', pendingId)
       .maybeSingle();
 
@@ -771,6 +775,12 @@ router.post('/approvals/:pendingId/reject', authMiddleware, roleMiddleware(['adm
     }
     if (!pendingRegistration) {
       return res.status(404).json({ error: 'Pending registration not found' });
+    }
+
+    if (!['pending', 'under_review'].includes(String(pendingRegistration.status))) {
+      return res.status(400).json({
+        error: `Cannot reject a registration with status '${pendingRegistration.status}'`,
+      });
     }
 
     await supabase
@@ -795,7 +805,7 @@ router.post('/approvals/:pendingId/reject', authMiddleware, roleMiddleware(['adm
     await notifyOwnerOfRegistrationDecision(
       pendingRegistration.owner_id,
       'Shop registration not approved',
-      `${shopLabel} was not approved. ${summarizeReviewNotes(normalizedReviewNotes)} Open the app to fix the flagged items and resubmit.`
+      `${shopLabel} was rejected. This decision is final — you cannot edit or resubmit this application. ${summarizeReviewNotes(normalizedReviewNotes)}`
     );
 
     res.json({
@@ -805,6 +815,65 @@ router.post('/approvals/:pendingId/reject', authMiddleware, roleMiddleware(['adm
   } catch (error: any) {
     console.error('Reject registration error:', error);
     res.status(500).json({ error: error.message || 'Failed to reject registration' });
+  }
+});
+
+/**
+ * POST /api/admin/approvals/:pendingId/return
+ * Send the application back to the owner for corrections (not a final reject).
+ */
+router.post('/approvals/:pendingId/return', authMiddleware, roleMiddleware(['admin']), async (req: Request, res: Response) => {
+  try {
+    const { pendingId } = req.params;
+    const { review_notes } = req.body;
+    const normalizedReviewNotes = normalizeReviewNotesPayload(review_notes, 'Returned for updates');
+
+    const { data: pendingRegistration, error: pendingError } = await supabase
+      .from('pending_shop_registrations')
+      .select('pending_id, owner_id, shop_name')
+      .eq('pending_id', pendingId)
+      .maybeSingle();
+
+    if (pendingError) {
+      throw pendingError;
+    }
+    if (!pendingRegistration) {
+      return res.status(404).json({ error: 'Pending registration not found' });
+    }
+
+    await supabase
+      .from('pending_shop_registrations')
+      .update({
+        status: 'under_review',
+        review_notes: normalizedReviewNotes,
+      })
+      .eq('pending_id', pendingId);
+
+    await supabase
+      .from('owner_profile')
+      .update({ registration_status: 'pending' })
+      .eq('owner_id', pendingRegistration.owner_id);
+
+    await AuditService.logAdminAction(req.user!.user_id, 'SHOP_RETURNED', String(pendingId), {
+      owner_id: pendingRegistration.owner_id,
+      shop_name: pendingRegistration.shop_name,
+      notes: normalizedReviewNotes,
+    });
+
+    const shopLabel = pendingRegistration.shop_name || 'your shop';
+    await notifyOwnerOfRegistrationDecision(
+      pendingRegistration.owner_id,
+      'Shop registration returned',
+      `${shopLabel} was returned for updates. ${summarizeReviewNotes(normalizedReviewNotes)} Fix the flagged items and resubmit.`
+    );
+
+    res.json({
+      success: true,
+      message: 'Registration returned to owner',
+    });
+  } catch (error: any) {
+    console.error('Return registration error:', error);
+    res.status(500).json({ error: error.message || 'Failed to return registration' });
   }
 });
 
@@ -2059,7 +2128,7 @@ router.post('/announcements/broadcast', authMiddleware, roleMiddleware(['admin']
     // Determine role filter
     let roleFilter: string[] = [];
     if (target_audience === 'all') {
-      roleFilter = ['customer', 'owner', 'admin'];
+      roleFilter = ['customer', 'owner'];
     } else if (target_audience === 'customers') {
       roleFilter = ['customer'];
     } else if (target_audience === 'owners') {
@@ -2172,6 +2241,78 @@ router.post('/maintenance', authMiddleware, roleMiddleware(['admin']), async (re
   } catch (error: any) {
     console.error('❌ [Maintenance] POST Error:', error);
     res.status(500).json({ error: 'Operation failed' });
+  }
+});
+
+/**
+ * GET /api/admin/auth-activity
+ * Recent registrations, logins, booking cancellations, and no-shows for the admin bell.
+ */
+router.get('/auth-activity', authMiddleware, roleMiddleware(['admin']), async (req: Request, res: Response) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const limit = Math.min(Math.max(Number(req.query.limit) || 30, 1), 50);
+
+    const { data, error } = await supabase
+      .from('system_logs')
+      .select('*')
+      .in('action_type', ['ACCOUNT_REGISTERED', 'LOGIN_SUCCESS', 'BOOKING_CANCELLED', 'BOOKING_NO_SHOW'])
+      .order('created_at', { ascending: false })
+      .limit(limit * 2);
+
+    if (error) throw error;
+
+    const logs = (data || []).filter((l: any) => {
+      if (l.action_type === 'ACCOUNT_REGISTERED' || l.action_type === 'LOGIN_SUCCESS') {
+        return l.actor_role === 'customer' || l.actor_role === 'owner';
+      }
+      return true;
+    }).slice(0, limit);
+
+    const actorIds = Array.from(new Set(logs.map((l: any) => l.actor_id).filter((id: any) => typeof id === 'string' && id.length > 20)));
+    const shopIds = Array.from(new Set(logs.map((l: any) => l.details?.shop_id).filter(Boolean)));
+    const emailByUser = new Map<string, string>();
+    const nameByUser = new Map<string, string>();
+    const shopNameById = new Map<string, string>();
+
+    if (actorIds.length > 0) {
+      const [usersRes, custRes, ownerRes] = await Promise.all([
+        Promise.resolve(supabase.from('users').select('user_id, email').in('user_id', actorIds)),
+        Promise.resolve(supabase.from('customer_profile').select('user_id, full_name').in('user_id', actorIds)),
+        Promise.resolve(supabase.from('owner_profile').select('user_id, full_name').in('user_id', actorIds)),
+      ]);
+      for (const u of usersRes.data || []) emailByUser.set(u.user_id, u.email);
+      for (const p of [...(custRes.data || []), ...(ownerRes.data || [])]) {
+        if (p.full_name && !nameByUser.has(p.user_id)) nameByUser.set(p.user_id, p.full_name);
+      }
+    }
+    if (shopIds.length > 0) {
+      const shopsRes = await Promise.resolve(
+        supabase.from('shop_profiles').select('shop_id, shop_name').in('shop_id', shopIds)
+      );
+      for (const s of shopsRes?.data || []) shopNameById.set(s.shop_id, s.shop_name);
+    }
+
+    const events = logs.map((l: any) => {
+      const details = l.details && typeof l.details === 'object' ? l.details : {};
+      const email = (l.actor_id && emailByUser.get(l.actor_id)) || details.email || null;
+      const name = (l.actor_id && nameByUser.get(l.actor_id)) || details.customer_name || null;
+      return {
+        log_id: l.log_id,
+        action_type: l.action_type,
+        role: l.actor_role,
+        email,
+        name,
+        method: details.method || null,
+        shop_name: (details.shop_id && shopNameById.get(details.shop_id)) || details.shop_name || null,
+        created_at: l.created_at,
+      };
+    });
+
+    res.json({ success: true, events });
+  } catch (error: any) {
+    console.error('Admin auth-activity error:', error);
+    res.status(500).json({ error: error.message || 'Failed to fetch auth activity' });
   }
 });
 

@@ -6,7 +6,7 @@ import {
   Settings as SettingsIcon, ShieldCheck, ShieldAlert, KeyRound, UserCog,
   Bell, History as HistoryIcon, Megaphone, Users as UsersIcon, MapPin,
   Mail, CheckCircle2, AlertCircle, Loader2, Save, Eye, EyeOff, LogOut,
-  Server, RefreshCw, Activity, ChevronRight, Lock, Database, CalendarCheck
+  Server, RefreshCw, Activity, ChevronRight, Lock, Database
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { apiFetch } from "@/lib/api";
@@ -427,16 +427,10 @@ export default function SettingsPage() {
           tone={overview?.maintenance.enabled ? "danger" : "ok"}
         />
         <OpsCard
-          href="/dashboard/bookings"
-          icon={CalendarCheck}
-          title="Booking Logs"
-          description="All customer appointments and owner walk-ins across shops."
-        />
-        <OpsCard
           href="/dashboard/logs"
           icon={HistoryIcon}
-          title="System Logs"
-          description="Audit trail of every important platform event."
+          title="Activity Logs"
+          description="Booking logs and the full system audit trail in one place."
         />
         <OpsCard
           href="/dashboard/approvals"

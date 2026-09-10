@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { 
   Activity, MapPin, Users, ScrollText, Zap, Megaphone, 
-  ShieldCheck, Map, Loader2, AlertCircle, ChevronRight, Layers, CalendarCheck
+  ShieldCheck, Loader2, AlertCircle, ChevronRight, Layers, CalendarCheck
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import AdminOperationalAnalytics, {
@@ -74,7 +74,7 @@ export default function DashboardOverview() {
       title: "ACTIVITY LOGS",
       subtitle: "System logs (24h)",
       color: "text-white/60",
-      href: "/dashboard/logs",
+      href: "/dashboard/logs?tab=system",
     },
     {
       icon: CalendarCheck,
@@ -82,7 +82,7 @@ export default function DashboardOverview() {
       title: "BOOKINGS (7D)",
       subtitle: "Appointments this week",
       color: "text-cyan-400",
-      href: "/dashboard/bookings",
+      href: "/dashboard/logs?tab=bookings",
     },
   ];
 
@@ -119,10 +119,9 @@ export default function DashboardOverview() {
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-2 dashboard-grid">
         {dashboardStats.map((stat, index) => {
           const Icon = stat.icon;
-          const Card = "href" in stat && stat.href ? Link : "div";
-          const extra = "href" in stat && stat.href ? { href: stat.href } : {};
-          return (
-            <Card key={index} {...extra} className="glass-card dashboard-card group hover:bg-white/5 transition-all duration-500">
+          const className = "glass-card dashboard-card group hover:bg-white/5 transition-all duration-500";
+          const body = (
+            <>
               <div className="flex items-start justify-between mb-4">
                 <div className="w-11 h-11 rounded-2xl bg-white/5 flex items-center justify-center group-hover:scale-110 transition-transform duration-500">
                   <Icon className={`w-5 h-5 ${stat.color}`} />
@@ -140,7 +139,19 @@ export default function DashboardOverview() {
                   <div className="text-[10px] font-bold text-white/20 tracking-wide uppercase">{stat.subtitle}</div>
                 </div>
               </div>
-            </Card>
+            </>
+          );
+          if ("href" in stat && stat.href) {
+            return (
+              <Link key={index} href={stat.href} className={className}>
+                {body}
+              </Link>
+            );
+          }
+          return (
+            <div key={index} className={className}>
+              {body}
+            </div>
           );
         })}
       </div>
@@ -155,9 +166,8 @@ export default function DashboardOverview() {
               { href: "/dashboard/approvals", icon: ShieldCheck, label: "Carwash Shops", desc: "Approve registrations", color: "bg-teal-500" },
               { href: "/dashboard/infrastructure", icon: Layers, label: "Add-on Map Layers", desc: "Restrooms & vendo on the map", color: "bg-cyan-600" },
               { href: "/dashboard/network", icon: MapPin, label: "Facilities", desc: "Shops, restrooms & vendo", color: "bg-blue-600" },
-              { href: "/dashboard/map-layers", icon: Map, label: "Map layers", desc: "Turn Pisonet spots on/off", color: "bg-teal-700" },
               { href: "/dashboard/announcements", icon: Megaphone, label: "Announcements", desc: "App-wide notices", color: "bg-slate-700" },
-              { href: "/dashboard/bookings", icon: CalendarCheck, label: "Booking Logs", desc: "Appointments & walk-ins", color: "bg-cyan-700" },
+              { href: "/dashboard/logs", icon: CalendarCheck, label: "Activity Logs", desc: "Bookings & system activity", color: "bg-cyan-700" },
             ].map((link, idx) => (
               <Link key={idx} href={link.href} className="glass-card p-4 flex items-center gap-4 hover:bg-white/10 transition-all group">
                 <div className={`w-12 h-12 rounded-[20px] ${link.color} flex items-center justify-center shadow-lg group-hover:rotate-6 transition-all`}>

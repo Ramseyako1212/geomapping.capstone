@@ -240,7 +240,7 @@ router.post('/shop-registration', validateRequest(ShopRegistrationSchema), async
 
     const { data: ownerProfile, error: ownerProfileError } = await supabase
       .from('owner_profile')
-      .select('owner_id')
+      .select('owner_id, registration_status')
       .eq('user_id', user_id)
       .maybeSingle();
 
@@ -250,6 +250,31 @@ router.post('/shop-registration', validateRequest(ShopRegistrationSchema), async
 
     if (!ownerProfile) {
       return res.status(404).json({ error: 'Owner profile not found. Complete owner setup first.' });
+    }
+
+    if (ownerProfile.registration_status === 'rejected') {
+      return res.status(403).json({
+        error: 'This shop registration was rejected and cannot be edited or resubmitted.',
+      });
+    }
+
+    // Belt-and-suspenders: block even if owner_profile status drifted.
+    const { data: latestAnyRows, error: latestAnyError } = await supabase
+      .from('pending_shop_registrations')
+      .select('pending_id, status')
+      .eq('owner_id', ownerProfile.owner_id)
+      .order('submission_date', { ascending: false })
+      .limit(1);
+
+    if (latestAnyError) {
+      throw latestAnyError;
+    }
+
+    const latestAny = latestAnyRows?.[0];
+    if (latestAny?.status === 'rejected') {
+      return res.status(403).json({
+        error: 'This shop registration was rejected and cannot be edited or resubmitted.',
+      });
     }
 
     const { data: pendingRows, error: pendingFetchError } = await supabase
@@ -341,9 +366,15 @@ router.post('/shop-registration', validateRequest(ShopRegistrationSchema), async
     });
 
     const shopLabel = pendingRegistration?.shop_name || 'A car wash shop';
+    const { data: ownerForNotify } = await supabase
+      .from('owner_profile')
+      .select('full_name')
+      .eq('owner_id', ownerProfile.owner_id)
+      .maybeSingle();
+    const ownerLabel = ownerForNotify?.full_name?.trim() || 'An owner';
     void notifyAllAdmins(
-      'New shop registration',
-      `${shopLabel} submitted for approval. Review it in Carwash Shops.`,
+      'Shop approval request',
+      `${ownerLabel} requested approval for “${shopLabel}”. Review it in Carwash Shops.`,
       'system'
     );
 

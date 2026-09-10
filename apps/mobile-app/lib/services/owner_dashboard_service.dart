@@ -124,6 +124,11 @@ class OwnerDashboardService {
         'assigned_staff_ids': employeeIds,
       });
 
+  Future<Map<String, dynamic>> reorderQueue(String queueId, int newPosition) =>
+      _request('PATCH', '/owner/queue/$queueId/reorder', body: {
+        'new_position': newPosition,
+      });
+
   Future<Map<String, dynamic>> removeFromQueue(String queueId) =>
       _request('DELETE', '/owner/queue/$queueId');
 

@@ -5,7 +5,7 @@ import {
   ShieldCheck, CheckCircle2, XCircle, MapPin, Loader2, AlertCircle,
   AlertTriangle, ChevronRight, Activity, Car, ExternalLink, FileText,
   Image as ImageIcon, History as HistoryIcon, Search, Calendar,
-  ChevronDown, ChevronUp, RefreshCw, User as UserIcon
+  ChevronDown, ChevronUp, RefreshCw, User as UserIcon, Undo2
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
@@ -116,6 +116,7 @@ export default function ApprovalsPage() {
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [approveTarget, setApproveTarget] = useState<ApprovalItem | null>(null);
   const [rejectTarget, setRejectTarget] = useState<ApprovalItem | null>(null);
+  const [reviewKind, setReviewKind] = useState<"return" | "reject">("reject");
   const [rejectFields, setRejectFields] = useState<string[]>([]);
   const [rejectNote, setRejectNote] = useState("");
   const [rejectFixes, setRejectFixes] = useState("");
@@ -185,7 +186,7 @@ export default function ApprovalsPage() {
   useEffect(() => { if (activeTab === "history") fetchHistory(); }, [activeTab, fetchHistory]);
 
   const pendingApprovals = useMemo(
-    () => (payload?.approvals || []).filter(item => item.status === "pending" || item.status === "under_review"),
+    () => (payload?.approvals || []).filter(item => item.status === "pending"),
     [payload]
   );
 
@@ -226,10 +227,12 @@ export default function ApprovalsPage() {
     setRejectFields(prev => prev.includes(code) ? prev.filter(v => v !== code) : [...prev, code]);
   };
 
-  const submitReject = async () => {
+  const submitReviewDecision = async () => {
     if (!rejectTarget) return;
     if (rejectFields.length === 0 && !rejectNote.trim() && !rejectFixes.trim()) {
-      setError("Select at least one rejection reason or provide a note.");
+      setError(reviewKind === "return"
+        ? "Select at least one return reason or provide a note."
+        : "Select at least one rejection reason or provide a note.");
       return;
     }
     try {
@@ -243,7 +246,8 @@ export default function ApprovalsPage() {
         .map((line) => line.trim())
         .filter(Boolean);
       const requiredFixes = [...fieldFixes, ...extraFixes];
-      const response = await apiFetch(`/admin/approvals/${rejectTarget.pending_id}/reject`, {
+      const endpoint = reviewKind === "return" ? "return" : "reject";
+      const response = await apiFetch(`/admin/approvals/${rejectTarget.pending_id}/${endpoint}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({
@@ -255,7 +259,9 @@ export default function ApprovalsPage() {
         }),
       });
       const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(body.error || "Reject request failed");
+      if (!response.ok) {
+        throw new Error(body.error || (reviewKind === "return" ? "Return request failed" : "Reject request failed"));
+      }
       setRejectTarget(null);
       setRejectFields([]);
       setRejectNote("");
@@ -263,7 +269,7 @@ export default function ApprovalsPage() {
       await fetchApprovals();
       if (activeTab === "history") void fetchHistory();
     } catch (err: unknown) {
-      setError(getErrorMessage(err, "Reject request failed"));
+      setError(getErrorMessage(err, reviewKind === "return" ? "Return request failed" : "Reject request failed"));
     } finally {
       setIsMutating(false);
     }
@@ -496,6 +502,22 @@ export default function ApprovalsPage() {
                           <button
                             disabled={isMutating}
                             onClick={() => {
+                              setReviewKind("return");
+                              setRejectTarget(req);
+                              setRejectFields([]);
+                              setRejectNote("");
+                              setRejectFixes("");
+                            }}
+                            className="flex-1 xl:flex-none w-auto xl:w-20 h-16 xl:h-20 rounded-2xl xl:rounded-[32px] bg-amber-400 text-amber-950 flex items-center justify-center hover:scale-105 xl:hover:scale-110 active:scale-95 transition-all shadow-xl shadow-amber-500/20 disabled:opacity-50"
+                            title="Return for updates"
+                          >
+                            <Undo2 size={32} />
+                            <span className="xl:hidden ml-2 font-bold uppercase tracking-wider">Return</span>
+                          </button>
+                          <button
+                            disabled={isMutating}
+                            onClick={() => {
+                              setReviewKind("reject");
                               setRejectTarget(req);
                               setRejectFields([]);
                               setRejectNote("");
@@ -765,9 +787,16 @@ export default function ApprovalsPage() {
           >
             <div className="flex items-start justify-between gap-3 mb-4">
               <div>
-                <h3 className="text-lg font-black text-white">Reject Application</h3>
+                <h3 className="text-lg font-black text-white">
+                  {reviewKind === "return" ? "Return Application" : "Reject Application"}
+                </h3>
                 <p className="text-xs text-white/50 mt-1">
                   {rejectTarget.shop.shop_name} — {rejectTarget.owner.full_name}
+                </p>
+                <p className="text-xs text-white/40 mt-2">
+                  {reviewKind === "return"
+                    ? "The owner can fix the flagged items and resubmit. This is not a final rejection."
+                    : "This is final. The owner cannot edit or resubmit this application."}
                 </p>
               </div>
               <button
@@ -822,10 +851,18 @@ export default function ApprovalsPage() {
               <button
                 type="button"
                 disabled={isMutating}
-                onClick={submitReject}
-                className="px-4 py-2 rounded-lg bg-red-500/80 hover:bg-red-500 text-white text-xs font-black tracking-widest uppercase"
+                onClick={submitReviewDecision}
+                className={`px-4 py-2 rounded-lg text-white text-xs font-black tracking-widest uppercase ${
+                  reviewKind === "return"
+                    ? "bg-amber-500 hover:bg-amber-400 text-amber-950"
+                    : "bg-red-500/80 hover:bg-red-500"
+                }`}
               >
-                {isMutating ? "Submitting..." : "Reject Application"}
+                {isMutating
+                  ? "Submitting..."
+                  : reviewKind === "return"
+                    ? "Return to Owner"
+                    : "Reject Application"}
               </button>
             </div>
           </div>

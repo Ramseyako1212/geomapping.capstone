@@ -13,7 +13,7 @@ export default function OperationsPage() {
   const queueContext = useQueue();
   const staffContext = useStaff();
 
-  const [filter, setFilter] = useState<"all" | "waiting" | "in-progress" | "on-site" | "completed">("all");
+  const [filter, setFilter] = useState<"all" | "waiting" | "in-progress" | "on-site" | "drying" | "completed">("all");
   const [showAssignModal, setShowAssignModal] = useState(false);
   const [selectedQueueItem, setSelectedQueueItem] = useState<QueueItem | null>(null);
   const [viewMode, setViewMode] = useState<"cards" | "tracker">("tracker");
@@ -72,6 +72,7 @@ export default function OperationsPage() {
       'waiting': 'waiting',
       'on-site': 'called',
       'in-progress': 'in_service',
+      'drying': 'drying',
       'completed': 'served',
     };
     const backendStatus = map[newUiStatus];
@@ -103,6 +104,7 @@ export default function OperationsPage() {
       case "waiting": return "bg-yellow-100 text-yellow-800";
       case "in-progress": return "bg-blue-100 text-blue-800";
       case "on-site": return "bg-purple-100 text-purple-800";
+      case "drying": return "bg-cyan-100 text-cyan-800";
       case "completed": return "bg-green-100 text-green-800";
       case "no-show": return "bg-red-100 text-red-800";
       default: return "bg-gray-100 text-gray-800";
@@ -114,6 +116,7 @@ export default function OperationsPage() {
       case "waiting": return <Clock size={14} />;
       case "in-progress": return <AlertCircle size={14} />;
       case "on-site": return <MapPin size={14} />;
+      case "drying": return <AlertCircle size={14} />;
       case "completed": return <CheckCircle size={14} />;
       case "no-show": return <XCircle size={14} />;
     }
@@ -123,7 +126,9 @@ export default function OperationsPage() {
     ? queue
     : queue.filter(item => item.status === filter);
 
-  const activeQueue = queue.filter(q => q.status === "waiting" || q.status === "in-progress");
+  const activeQueue = queue.filter(q =>
+    q.status === "waiting" || q.status === "in-progress" || q.status === "on-site" || q.status === "drying"
+  );
 
   return (
     <div className="space-y-6 animate-in">
@@ -357,7 +362,7 @@ export default function OperationsPage() {
 
       {/* Filter Pills */}
       <div className="flex gap-2 overflow-x-auto pb-2 -mx-4 px-4 scrollbar-hide">
-        {(["all", "waiting", "in-progress", "on-site", "completed"] as const).map(f => (
+        {(["all", "waiting", "in-progress", "on-site", "drying", "completed"] as const).map(f => (
           <button
             key={f}
             onClick={() => setFilter(f)}
@@ -403,6 +408,7 @@ export default function OperationsPage() {
               <div className="flex flex-col items-end gap-2">
                 <div className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[10px] font-black tracking-widest uppercase border ${item.status === 'in-progress' ? 'bg-teal-500/10 text-teal-400 border-teal-500/20' :
                     item.status === 'waiting' ? 'bg-amber-500/10 text-amber-400 border-amber-500/20' :
+                      item.status === 'drying' ? 'bg-sky-500/10 text-sky-400 border-sky-500/20' :
                       item.status === 'completed' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' :
                         'bg-slate-800 text-slate-400 border-slate-700'
                   }`}>
@@ -508,6 +514,7 @@ export default function OperationsPage() {
                   <option value="waiting">⏳ Waiting</option>
                   <option value="on-site">📍 On Site</option>
                   <option value="in-progress">🔄 In Service</option>
+                  <option value="drying">✨ Drying & Detailing</option>
                   <option value="completed">✅ Service Complete</option>
                 </select>
                 <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-slate-500">

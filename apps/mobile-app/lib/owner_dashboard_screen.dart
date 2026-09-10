@@ -96,7 +96,7 @@ class _OwnerDashboardScreenState extends State<OwnerDashboardScreen> {
     }
 
     if (latestStatus == 'rejected' || ownerStatus == 'rejected') {
-      Navigator.pushReplacementNamed(context, '/owner-shop-registration');
+      Navigator.pushReplacementNamed(context, '/owner-pending-approval');
       return;
     }
 
@@ -353,6 +353,9 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome>
   int _unreadNotifications = 0;
   bool _isLoadingStats = true;
   bool? _shopIsOpen;
+  String _manualStatus = 'open';
+  bool _acceptingBookings = true;
+  bool _isUpdatingManualStatus = false;
   String _shopHoursLabel = '';
   String _shopDayLabel = '';
   Timer? _notificationPollTimer;
@@ -455,12 +458,20 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome>
 
       final hours = (data['operating_hours'] as List?) ?? const [];
       final apiOpen = data['is_open'] is bool ? data['is_open'] as bool : null;
+      final manualStatus = (data['manual_status'] ?? 'open').toString().toLowerCase();
+      final acceptingBookings = data['accepting_bookings'] is bool
+          ? data['accepting_bookings'] as bool
+          : manualStatus == 'open';
       final today = data['today_hours'] is Map
           ? Map<String, dynamic>.from(data['today_hours'] as Map)
           : ShopOpenStatus.todayHours(hours);
       if (mounted) {
         setState(() {
           _shopIsOpen = ShopOpenStatus.isOpen(hours, apiIsOpen: apiOpen);
+          _manualStatus = ['open', 'busy', 'closed'].contains(manualStatus)
+              ? manualStatus
+              : 'open';
+          _acceptingBookings = acceptingBookings;
           _shopDayLabel = ShopOpenStatus.todayLabel();
           _shopHoursLabel = ShopOpenStatus.hoursLabel(today);
         });
@@ -475,6 +486,102 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome>
     if (mounted) {
       setState(() => _userName = name);
     }
+  }
+
+  Future<void> _setManualStatus(String status) async {
+    if (_isUpdatingManualStatus || status == _manualStatus) return;
+    setState(() => _isUpdatingManualStatus = true);
+    final result = await _dashboardService.updateSettings({'manual_status': status});
+    if (!mounted) return;
+    setState(() => _isUpdatingManualStatus = false);
+    if (result['status'] == 'success') {
+      final data = result['data'] as Map<String, dynamic>? ?? {};
+      final updated = (data['manual_status'] ?? status).toString().toLowerCase();
+      setState(() {
+        _manualStatus = ['open', 'busy', 'closed'].contains(updated) ? updated : status;
+        _acceptingBookings = data['accepting_bookings'] is bool
+            ? data['accepting_bookings'] as bool
+            : _manualStatus == 'open';
+        if (_manualStatus == 'closed') {
+          _shopIsOpen = false;
+        } else if (_manualStatus == 'open') {
+          _shopIsOpen = true;
+        }
+      });
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(result['message']?.toString() ?? 'Failed to update shop status'),
+          backgroundColor: const Color(0xFFEF4444),
+        ),
+      );
+    }
+  }
+
+  ({Color bg, Color border, Color title, Color subtitle, String label, IconData icon}) _manualStatusStyle() {
+    switch (_manualStatus) {
+      case 'busy':
+        return (
+          bg: const Color(0xFFFFFBEB),
+          border: const Color(0xFFFDE68A),
+          title: const Color(0xFF92400E),
+          subtitle: const Color(0xFFB45309),
+          label: 'Shop is BUSY',
+          icon: LucideIcons.clock,
+        );
+      case 'closed':
+        return (
+          bg: const Color(0xFFFEF2F2),
+          border: const Color(0xFFFECACA),
+          title: const Color(0xFF991B1B),
+          subtitle: const Color(0xFFB91C1C),
+          label: 'Shop is CLOSED',
+          icon: LucideIcons.store,
+        );
+      default:
+        return (
+          bg: const Color(0xFFECFDF5),
+          border: const Color(0xFFA7F3D0),
+          title: const Color(0xFF065F46),
+          subtitle: const Color(0xFF047857),
+          label: 'Shop is OPEN',
+          icon: LucideIcons.store,
+        );
+    }
+  }
+
+  Widget _buildManualStatusChip(String value, String label, Color activeColor) {
+    final selected = _manualStatus == value;
+    return Expanded(
+      child: Material(
+        color: selected ? activeColor.withValues(alpha: 0.15) : Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        child: InkWell(
+          onTap: _isUpdatingManualStatus ? null : () => _setManualStatus(value),
+          borderRadius: BorderRadius.circular(10),
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: selected ? activeColor : const Color(0xFFE2E8F0),
+                width: selected ? 1.5 : 1,
+              ),
+            ),
+            child: Text(
+              label,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+                color: selected ? activeColor : const Color(0xFF64748B),
+                letterSpacing: 0.3,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _buildStaffSummaryItem(Map<String, dynamic> staff) {
@@ -621,74 +728,91 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome>
               ),
               if (_shopIsOpen != null) ...[
                 const SizedBox(height: 10),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: _shopIsOpen!
-                        ? const Color(0xFFECFDF5)
-                        : const Color(0xFFFEF2F2),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: _shopIsOpen!
-                          ? const Color(0xFFA7F3D0)
-                          : const Color(0xFFFECACA),
+                Builder(builder: (context) {
+                  final style = _manualStatusStyle();
+                  return Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: style.bg,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: style.border),
                     ),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        _shopIsOpen! ? LucideIcons.store : LucideIcons.store,
-                        size: 16,
-                        color: _shopIsOpen!
-                            ? const Color(0xFF059669)
-                            : const Color(0xFFDC2626),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
                           children: [
-                            Text(
-                              _shopIsOpen! ? 'Shop is OPEN now' : 'Shop is CLOSED now',
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w800,
-                                color: _shopIsOpen!
-                                    ? const Color(0xFF065F46)
-                                    : const Color(0xFF991B1B),
+                            Icon(style.icon, size: 16, color: style.title),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    style.label,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w800,
+                                      color: style.title,
+                                    ),
+                                  ),
+                                  Text(
+                                    '$_shopDayLabel · $_shopHoursLabel',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: 11, color: style.subtitle),
+                                  ),
+                                  if (!_acceptingBookings) ...[
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      'New bookings are off',
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w700,
+                                        color: style.subtitle,
+                                      ),
+                                    ),
+                                  ],
+                                ],
                               ),
                             ),
-                            Text(
-                              '$_shopDayLabel · $_shopHoursLabel',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: _shopIsOpen!
-                                    ? const Color(0xFF047857)
-                                    : const Color(0xFFB91C1C),
+                            if (_isUpdatingManualStatus)
+                              const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF0D9488)),
+                              )
+                            else
+                              TextButton(
+                                onPressed: () => widget.onNavigate(4),
+                                style: TextButton.styleFrom(
+                                  foregroundColor: const Color(0xFF0D9488),
+                                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                child: const Text(
+                                  'Hours',
+                                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+                                ),
                               ),
-                            ),
                           ],
                         ),
-                      ),
-                      TextButton(
-                        onPressed: () => widget.onNavigate(4),
-                        style: TextButton.styleFrom(
-                          foregroundColor: const Color(0xFF0D9488),
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          minimumSize: Size.zero,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            _buildManualStatusChip('open', 'Open', const Color(0xFF059669)),
+                            const SizedBox(width: 6),
+                            _buildManualStatusChip('busy', 'Busy', const Color(0xFFD97706)),
+                            const SizedBox(width: 6),
+                            _buildManualStatusChip('closed', 'Closed', const Color(0xFFDC2626)),
+                          ],
                         ),
-                        child: const Text(
-                          'Hours',
-                          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+                      ],
+                    ),
+                  );
+                }),
               ],
               const SizedBox(height: 16),
 
