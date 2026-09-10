@@ -1,0 +1,691 @@
+﻿id,title,description,preconditions,postconditions,tags,priority,severity,type,behavior,automation,status,is_flaky,layer,steps_type,steps_actions,steps_result,steps_data,milestone_id,milestone,suite_id,suite_parent_id,suite,suite_without_cases,parameters,is_muted
+,,,,,,,,,,,,,,,,,,,,1,,Authentication & User Account Security,1,,
+,,,,,,,,,,,,,,,,,,,,2,,"Geo-Mapping, Shop Discovery & Route Navigation",1,,
+,,,,,,,,,,,,,,,,,,,,3,,"Digital Queuing, Appointment Scheduling & Booking Management",1,,
+,,,,,,,,,,,,,,,,,,,,4,,"Real-Time Service Tracking, Queue Control & Grace Period Enforcement",1,,
+,,,,,,,,,,,,,,,,,,,,5,,"Customer Feedback, VADER Sentiment Analysis & Loyalty Rewards",1,,
+,,,,,,,,,,,,,,,,,,,,6,,"Owner Operational Dashboard, Bay Control & Workforce Management",1,,
+,,,,,,,,,,,,,,,,,,,,7,,"Admin Shop Registration Approval, Map Layer Control & Audit Logging",1,,
+1,TC-001: Customer logs in with valid credentials,Verify customer authentication with registered email and password.,Customer has a registered account and system is online.,System authenticates customer and redirects to Customer dashboard.,"auth,customer,login",high,critical,regression,positive,is-not-automated,actual,no,ui,classic,"1. Open WashQueue app login screen
+2. Enter registered customer email and password
+3. Tap Login button
+","1. Login screen is displayed
+2. Credentials entered in input fields
+3. System authenticates user and opens Customer dashboard
+","1. App URL / Screen
+2. Email: customer@example.com, Password: Password123!
+3. 
+",,WashQueue Release 1.0,1,,Authentication & User Account Security,,,no
+2,TC-002: Car wash owner logs in with valid credentials,Verify shop owner authentication with registered owner account.,Car wash owner has an approved registered account.,System authenticates owner and redirects to Owner dashboard.,"auth,owner,login",high,critical,regression,positive,is-not-automated,actual,no,ui,classic,"1. Open login page
+2. Enter owner email and password
+3. Tap Login button
+","1. Login page displays
+2. Credentials entered
+3. System opens Owner operational dashboard
+","1. 
+2. Email: owner@carwash.com, Password: OwnerPassword123!
+3. 
+",,WashQueue Release 1.0,1,,Authentication & User Account Security,,,no
+3,TC-003: System administrator logs in with valid credentials,Verify system admin authentication on web platform.,System admin account exists with admin role.,System authenticates admin and displays Admin Web Platform.,"auth,admin,login",high,critical,regression,positive,is-not-automated,actual,no,ui,classic,"1. Open Admin Web Platform URL
+2. Enter admin email and password
+3. Click Login button
+","1. Admin portal loads
+2. Admin credentials entered
+3. Admin portal dashboard opens with management controls
+","1. Admin Portal URL
+2. Email: admin@washqueue.com, Password: AdminSecurePassword123!
+3. 
+",,WashQueue Release 1.0,1,,Authentication & User Account Security,,,no
+4,TC-004: User attempts login with incorrect password,Verify system response when user enters wrong password.,User account exists in system database.,Login rejected and error notice displayed.,"auth,negative",normal,major,regression,positive,is-not-automated,actual,no,ui,classic,"1. Navigate to login page
+2. Enter registered email and invalid password
+3. Click Login button
+","1. Login page displayed
+2. Invalid credentials entered
+3. System blocks login and displays error notice
+","1. 
+2. Email: customer@example.com, Password: WrongPassword!
+3. 
+",,WashQueue Release 1.0,1,,Authentication & User Account Security,,,no
+5,TC-005: User attempts login with unregistered email,Verify system response when login email does not exist.,Email address is not present in database.,Login rejected and error notice displayed.,"auth,negative",normal,major,regression,positive,is-not-automated,actual,no,ui,classic,"1. Navigate to login page
+2. Enter unregistered email address and password
+3. Click Login button
+","1. Login page displayed
+2. Unregistered email entered
+3. System blocks login and displays credential error notice
+","1. 
+2. Email: nonexistent@example.com, Password: Password123!
+3. 
+",,WashQueue Release 1.0,1,,Authentication & User Account Security,,,no
+6,TC-006: Deactivated user attempts login,Verify access blockage for deactivated accounts.,User account status is set to deactivated.,Login blocked with deactivation alert.,"auth,security",high,major,regression,positive,is-not-automated,actual,no,ui,classic,"1. Open login page
+2. Enter email and password of deactivated account
+3. Click Login
+","1. Login page displayed
+2. Credentials entered
+3. System displays account deactivation message
+","1. 
+2. Email: deactivated@example.com, Password: Password123!
+3. 
+",,WashQueue Release 1.0,1,,Authentication & User Account Security,,,no
+7,TC-007: Guest attempts to access restricted customer booking page,Verify security guard redirecting unauthenticated guest users.,User is not logged into any account.,Access blocked and user redirected to login screen.,"auth,guard",high,major,regression,positive,is-not-automated,actual,no,ui,classic,"1. Open app as guest
+2. Direct navigate or click booking URL
+","1. Guest session active
+2. System blocks access and redirects to login screen
+","1. 
+2. URL: /booking/new
+",,WashQueue Release 1.0,1,,Authentication & User Account Security,,,no
+8,TC-008: User session remains idle for 60 minutes,Verify automated session timeout after 60 minutes of inactivity.,User is logged into active session.,Session invalidated and user returned to login screen.,"auth,session,timeout",normal,normal,regression,positive,is-not-automated,actual,no,ui,classic,"1. Log into customer account
+2. Leave app open without user action for 60 minutes
+3. Attempt to click menu link
+","1. Dashboard opens
+2. 60 minutes elapse
+3. System invalidates session and redirects to login screen
+","1. 
+2. Idle duration: 60 mins
+3. 
+",,WashQueue Release 1.0,1,,Authentication & User Account Security,,,no
+9,TC-009: User logs out of the system,Verify explicit logout functionality.,User is logged into active account session.,Active session ended and redirected to login page.,"auth,logout",normal,normal,regression,positive,is-not-automated,actual,no,ui,classic,"1. Tap account profile menu
+2. Tap Logout button
+","1. Profile menu opens
+2. System clears session tokens and displays login screen
+","1. 
+2. 
+",,WashQueue Release 1.0,1,,Authentication & User Account Security,,,no
+10,TC-010: Customer logs in using Google account,Verify Google OAuth Single Sign-On login flow.,Google account authentication is enabled.,User account authenticated via Google and dashboard loaded.,"auth,google,oauth",high,critical,regression,positive,is-not-automated,actual,no,ui,classic,"1. Open login screen
+2. Click Continue with Google button
+3. Select Google account and authorize access
+","1. Login screen displays Google SSO option
+2. Google OAuth prompt opens
+3. System verifies Google account token and opens Customer dashboard
+","1. 
+2. 
+3. Google Account credentials
+",,WashQueue Release 1.0,1,,Authentication & User Account Security,,,no
+11,TC-011: Customer or Owner selects user role during registration onboarding,Verify user role selection screen during initial account registration.,User completes initial email/password registration step.,Selected role assigned to profile and user directed to role onboarding screen.,"auth,registration,role-selection",high,critical,regression,positive,is-not-automated,actual,no,ui,classic,"1. Complete initial email and password entry
+2. Select role option (Customer or Car Wash Owner)
+3. Tap Continue button
+","1. Account registration initiated
+2. Role selection screen displays options
+3. System assigns chosen role to user profile and directs to setup screen
+","1. Email: newuser@example.com
+2. Role: Customer / Owner
+3. 
+",,WashQueue Release 1.0,1,,Authentication & User Account Security,,,no
+12,TC-012: Customer updates profile details and uploads avatar photo,Verify profile information update and avatar photo upload in settings.,Customer is logged into active account session.,Profile details and uploaded avatar image saved successfully.,"auth,profile,photo-upload",normal,major,regression,positive,is-not-automated,actual,no,ui,classic,"1. Open Profile Settings screen
+2. Update full name and valid Philippine contact number (+639171234567)
+3. Choose profile avatar image from device and tap Save Profile
+","1. Profile settings load
+2. Form inputs updated and validated
+3. System uploads avatar image, saves profile updates, and displays confirmation banner
+","1. 
+2. Name: Juan Dela Cruz, Phone: +639171234567
+3. Image: avatar.jpg
+",,WashQueue Release 1.0,1,,Authentication & User Account Security,,,no
+13,TC-013: Customer opens shop map canvas,Verify interactive Leaflet/OSM map display of car wash shops.,Customer app map module loaded.,Map renders displaying car wash shop location markers.,"map,discovery",high,critical,regression,positive,is-not-automated,actual,no,ui,classic,"1. Tap Map tab in Customer App
+2. Observe map canvas and location markers
+","1. Map screen opens
+2. Interactive map renders displaying car wash shop pins across Bacolod City and Third District
+","1. 
+2. 
+",,WashQueue Release 1.0,2,,"Geo-Mapping, Shop Discovery & Route Navigation",,,no
+14,TC-014: Customer views operating hours status on map pin,Verify business hours status badge on shop map markers.,Shops exist with configured operating hours.,Shop pin displays green Open or red Closed badge.,"map,status,hours",normal,normal,regression,positive,is-not-automated,actual,no,ui,classic,"1. View map markers on map screen
+2. Tap a shop location pin
+","1. Map pins display status color indicators
+2. Info popup shows shop name, address, and green Open or red Closed badge
+","1. 
+2. 
+",,WashQueue Release 1.0,2,,"Geo-Mapping, Shop Discovery & Route Navigation",,,no
+15,TC-015: Customer views real-time queue load color indicator,Verify map marker color highlighting based on shop queue load.,Shops have active queue data.,"Map pin displays low (green), moderate (yellow), or busy (red) color.","map,queue-load",high,major,regression,positive,is-not-automated,actual,no,ui,classic,"1. View shop pins on interactive map
+2. Compare pin colors across different shops
+","1. Shop pins render with distinct colors
+2. Green pin indicates low queue, yellow indicates moderate queue, red indicates busy queue
+","1. 
+2. 
+",,WashQueue Release 1.0,2,,"Geo-Mapping, Shop Discovery & Route Navigation",,,no
+16,TC-016: Customer opens car wash shop detail card,Verify shop profile information overlay card.,User taps a shop pin on map.,"Shop profile card displays services, prices, and queue count.","map,shop-profile",normal,normal,regression,positive,is-not-automated,actual,no,ui,classic,"1. Select a shop pin on map
+2. Tap View Details button on popup card
+","1. Shop popup displays summary
+2. Full shop detail card opens displaying services offered, pricing, operating hours, and current bay queue count
+","1. 
+2. 
+",,WashQueue Release 1.0,2,,"Geo-Mapping, Shop Discovery & Route Navigation",,,no
+17,TC-017: Customer searches shop by business name or location,Verify map search filtering functionality.,Multiple shops exist in database.,Map filters pins matching search query.,"map,search",normal,normal,regression,positive,is-not-automated,actual,no,ui,classic,"1. Tap search bar on map screen
+2. Type shop name or barangay keyword
+3. Tap Search button
+","1. Search bar focuses
+2. Query entered
+3. Map filters and highlights matching car wash shops
+","1. 
+2. Search Query: 'Sparkle Wash' or 'Mandalagan'
+3. 
+",,WashQueue Release 1.0,2,,"Geo-Mapping, Shop Discovery & Route Navigation",,,no
+18,TC-018: Customer filters map pins by wash service type,Verify map marker filtering by specific car wash service.,Shops offer varied car wash services.,Map updates showing only shops providing selected service.,"map,filter",normal,normal,regression,positive,is-not-automated,actual,no,ui,classic,"1. Tap Filter icon on map screen
+2. Check service checkbox (e.g. Undercoating Wash)
+3. Tap Apply Filter
+","1. Service filter panel opens
+2. Service selected
+3. Map updates displaying only shops offering Undercoating Wash
+","1. 
+2. Service: Undercoating Wash
+3. 
+",,WashQueue Release 1.0,2,,"Geo-Mapping, Shop Discovery & Route Navigation",,,no
+19,TC-019: Customer requests driving route to selected car wash shop,Verify driving route navigation trigger.,Customer selects shop card.,System requests GPS location permission.,"map,route,gps",high,critical,regression,positive,is-not-automated,actual,no,ui,classic,"1. Select target car wash shop on map
+2. Tap Get Directions button
+","1. Shop detail card displayed
+2. System prompts browser/device location access permission
+","1. 
+2. 
+",,WashQueue Release 1.0,2,,"Geo-Mapping, Shop Discovery & Route Navigation",,,no
+20,TC-020: Customer allows GPS location access for route calculation,Verify location detection and route computation upon granting GPS access.,Location permission prompt visible.,GPS coordinates resolved and route options computed.,"map,route,location",high,critical,regression,positive,is-not-automated,actual,no,ui,classic,"1. Tap Allow on location access prompt
+2. Observe map canvas route rendering
+","1. Location permission granted
+2. System detects current GPS location and renders route paths on map
+","1. Permission: Allow
+2. 
+",,WashQueue Release 1.0,2,,"Geo-Mapping, Shop Discovery & Route Navigation",,,no
+21,TC-021: Customer views 3 available driving route options on map,Verify multi-route generation algorithm displaying 3 path options.,Customer location and shop destination resolved.,Interactive map renders 3 alternate driving paths.,"map,multi-route",high,major,regression,positive,is-not-automated,actual,no,ui,classic,"1. Request route navigation to selected shop
+2. Inspect rendered route overlays on map
+","1. Route engine computes paths
+2. System renders 3 distinct driving route paths on map canvas
+","1. 
+2. 
+",,WashQueue Release 1.0,2,,"Geo-Mapping, Shop Discovery & Route Navigation",,,no
+22,TC-022: System highlights shortest driving route to car wash shop,Verify automatic identification and highlighting of shortest path.,3 driving routes generated on map.,Shortest path highlighted in distinct color with travel time.,"map,shortest-path",high,major,regression,positive,is-not-automated,actual,no,ui,classic,"1. View generated route options on map
+2. Check route legend and travel time labels
+","1. 3 routes visible
+2. System automatically highlights shortest distance route in bright blue with estimated driving time
+","1. 
+2. 
+",,WashQueue Release 1.0,2,,"Geo-Mapping, Shop Discovery & Route Navigation",,,no
+23,TC-023: Customer selects alternative driving route on map,Verify interactive selection of alternative route paths.,Multi-route options rendered on map.,Selected alternative route highlighted and distance updated.,"map,route-selection",normal,normal,regression,positive,is-not-automated,actual,no,ui,classic,"1. Tap second route path option on map
+2. Observe route highlight update
+","1. Route path tapped
+2. System highlights selected alternative route and updates travel distance display
+","1. 
+2. 
+",,WashQueue Release 1.0,2,,"Geo-Mapping, Shop Discovery & Route Navigation",,,no
+24,TC-024: Customer views distance from car wash shop in kilometers,Verify distance measurement text display.,Customer GPS location active.,Accurate distance displayed in kilometers.,"map,distance",normal,normal,regression,positive,is-not-automated,actual,no,ui,classic,"1. View shop card on map screen
+2. Read distance text indicator
+","1. Shop card displayed
+2. System displays accurate distance in kilometers (e.g. 2.4 km) from user location to shop
+","1. 
+2. 
+",,WashQueue Release 1.0,2,,"Geo-Mapping, Shop Discovery & Route Navigation",,,no
+25,TC-025: Customer selects car wash service package for booking,Verify car wash package selection in booking wizard.,Customer opens appointment booking wizard.,"Selected service description, duration, and price displayed.","booking,service-select",high,critical,regression,positive,is-not-automated,actual,no,ui,classic,"1. Select target car wash shop
+2. Tap Book Appointment button
+3. Select Full Body Wash package
+","1. Shop details open
+2. Booking wizard opens step 1
+3. Service selected, displaying duration (45 mins) and price (PHP 350.00)
+","1. 
+2. 
+3. Service: Full Body Wash
+",,WashQueue Release 1.0,3,,"Digital Queuing, Appointment Scheduling & Booking Management",,,no
+26,TC-026: Customer selects appointment date on booking calendar,Verify date picker functionality for scheduling.,Service package selected.,Calendar loads available time slots for selected date.,"booking,date-picker",high,critical,regression,positive,is-not-automated,actual,no,ui,classic,"1. Proceed to Step 2 (Date Selection)
+2. Select target date on interactive calendar
+","1. Date picker wizard step displays calendar
+2. Date selected, grid updates showing available time slots for that day
+","1. 
+2. Date: Tomorrow
+",,WashQueue Release 1.0,3,,"Digital Queuing, Appointment Scheduling & Booking Management",,,no
+27,TC-027: Customer selects available time slot for appointment,Verify time slot selection grid.,Available time slots displayed on grid.,Selected time slot highlighted and reserved temporarily.,"booking,time-slot",high,critical,regression,positive,is-not-automated,actual,no,ui,classic,"1. Inspect available time slots grid
+2. Tap 10:00 AM slot
+","1. Time slots grid visible
+2. 10:00 AM slot highlighted and selected
+","1. 
+2. Time Slot: 10:00 AM - 10:45 AM
+",,WashQueue Release 1.0,3,,"Digital Queuing, Appointment Scheduling & Booking Management",,,no
+28,TC-028: Customer selects preferred washing bay,Verify washing bay selection dropdown.,Shop has multiple active washing bays.,Washing bay selection updated in booking summary.,"booking,bay-select",normal,major,regression,positive,is-not-automated,actual,no,ui,classic,"1. Proceed to Washing Bay selection dropdown
+2. Select Bay 2 (or Auto-assign)
+","1. Bay selection options open
+2. Bay 2 selected and added to booking summary
+","1. 
+2. Bay: Washing Bay 2
+",,WashQueue Release 1.0,3,,"Digital Queuing, Appointment Scheduling & Booking Management",,,no
+29,TC-029: Customer enters vehicle details in booking form,"Verify vehicle plate number, model, and color inputs.",Booking form step 4 loaded.,Vehicle information accepted and validated.,"booking,vehicle-info",high,major,regression,positive,is-not-automated,actual,no,ui,classic,"1. Enter vehicle plate number
+2. Enter vehicle brand/model
+3. Select vehicle color and type
+","1. Plate number input accepted
+2. Model input accepted
+3. Vehicle details form validated without errors
+","1. Plate: ABC-1234
+2. Model: Toyota Vios
+3. Color: Black, Type: Sedan
+",,WashQueue Release 1.0,3,,"Digital Queuing, Appointment Scheduling & Booking Management",,,no
+30,TC-030: Customer submits appointment booking request,Verify appointment creation and digital queue ticket generation.,All required booking fields filled.,Booking record saved and digital queue ticket issued.,"booking,submit,ticket",high,critical,regression,positive,is-not-automated,actual,no,ui,classic,"1. Review booking summary
+2. Tap Confirm Booking button
+","1. Complete summary verified
+2. System creates booking record and displays digital queue ticket with QR code and Booking ID
+","1. 
+2. 
+",,WashQueue Release 1.0,3,,"Digital Queuing, Appointment Scheduling & Booking Management",,,no
+31,TC-031: Customer submits booking with missing required fields,Verify form validation blocking submission when fields are missing.,Customer leaves vehicle plate number empty.,Form submission blocked and error field highlighted.,"booking,validation,negative",normal,major,regression,positive,is-not-automated,actual,no,ui,classic,"1. Fill booking form leaving Plate Number blank
+2. Click Confirm Booking button
+","1. Form partially filled
+2. System highlights Plate Number field in red and prevents form submission
+","1. Plate: [BLANK]
+2. 
+",,WashQueue Release 1.0,3,,"Digital Queuing, Appointment Scheduling & Booking Management",,,no
+32,TC-032: Customer attempts booking during shop closed hours,Verify booking blockage outside operating hours.,Customer attempts time slot outside business hours.,Closed time slots disabled and booking prevented.,"booking,operating-hours,guard",high,major,regression,positive,is-not-automated,actual,no,ui,classic,"1. Select date
+2. Attempt to click 9:00 PM slot (shop closes at 6:00 PM)
+","1. Date selected
+2. 9:00 PM slot displays Disabled/Closed status and cannot be selected
+","1. 
+2. Closed Slot: 9:00 PM
+",,WashQueue Release 1.0,3,,"Digital Queuing, Appointment Scheduling & Booking Management",,,no
+33,TC-033: Customer attempts booking fully booked time slot,Verify bay capacity collision guard preventing double booking.,All washing bays booked for target time slot.,Fully booked notice displayed and slot selection blocked.,"booking,capacity,collision",high,critical,regression,positive,is-not-automated,actual,no,ui,classic,"1. Open date schedule
+2. Select a time slot marked fully booked
+","1. Schedule grid loads
+2. System displays 'Slot Fully Booked' notice and prevents selection
+","1. 
+2. Slot: 2:00 PM (Occupied)
+",,WashQueue Release 1.0,3,,"Digital Queuing, Appointment Scheduling & Booking Management",,,no
+34,TC-034: Customer views upcoming appointments in account dashboard,Verify customer active booking list.,Customer has active scheduled bookings.,"Upcoming bookings listed with dates, status, and tickets.","booking,my-bookings",normal,normal,regression,positive,is-not-automated,actual,no,ui,classic,"1. Tap My Bookings tab in Customer App
+2. Inspect listed upcoming appointments
+","1. My Bookings screen opens
+2. System lists active appointments displaying shop name, date, time, bay, and status ticket
+","1. 
+2. 
+",,WashQueue Release 1.0,3,,"Digital Queuing, Appointment Scheduling & Booking Management",,,no
+35,TC-035: Customer cancels pending scheduled appointment,Verify appointment cancellation functionality.,Active booking exists in pending status.,Booking status updated to Cancelled and time slot released.,"booking,cancel",normal,major,regression,positive,is-not-automated,actual,no,ui,classic,"1. Open active booking ticket
+2. Tap Cancel Booking button
+3. Confirm cancellation prompt
+","1. Ticket details displayed
+2. Confirmation dialog opens
+3. System updates booking status to Cancelled and releases time slot
+","1. 
+2. 
+3. Confirm: Yes
+",,WashQueue Release 1.0,3,,"Digital Queuing, Appointment Scheduling & Booking Management",,,no
+36,TC-036: Customer reschedules appointment time slot,Verify rescheduling appointment date/time.,Active scheduled booking exists.,Appointment schedule updated and new ticket issued.,"booking,reschedule",normal,normal,regression,positive,is-not-automated,actual,no,ui,classic,"1. Open active appointment ticket
+2. Tap Reschedule button
+3. Select new date/time slot and save
+","1. Ticket options visible
+2. Reschedule picker opens
+3. System updates appointment time and issues updated confirmation ticket
+","1. 
+2. 
+3. New Slot: 3:00 PM
+",,WashQueue Release 1.0,3,,"Digital Queuing, Appointment Scheduling & Booking Management",,,no
+37,TC-037: Customer views live queue position in real time,Verify live queue position tracking screen.,Customer has active booking in queue.,Current queue sequence position and wait time displayed.,"tracking,queue-position",high,critical,regression,positive,is-not-automated,actual,no,ui,classic,"1. Open active appointment tracking tab
+2. Observe live queue position display
+","1. Live tracking screen opens
+2. System displays current position (e.g. #2 in line) and estimated wait time (15 mins)
+","1. 
+2. 
+",,WashQueue Release 1.0,4,,"Real-Time Service Tracking, Queue Control & Grace Period Enforcement",,,no
+38,TC-038: System updates service stage status to In Progress,Verify status update when vehicle enters active service.,Car wash staff starts servicing vehicle.,Stage label updates from Pending to In Progress.,"tracking,status-in-progress",high,major,regression,positive,is-not-automated,actual,no,ui,classic,"1. Owner/staff advances appointment status on owner dashboard
+2. Check customer tracking screen
+","1. Staff sets status to In Progress
+2. Customer app updates stage badge from Pending to In Progress in real time
+","1. Status: In Progress
+2. 
+",,WashQueue Release 1.0,4,,"Real-Time Service Tracking, Queue Control & Grace Period Enforcement",,,no
+39,TC-039: System updates service stage status to Washing,Verify status update during active washing process.,Vehicle moved to washing bay.,Stage badge updates to Washing.,"tracking,status-washing",normal,normal,regression,positive,is-not-automated,actual,no,ui,classic,"1. Staff updates stage to Washing
+2. Observe customer tracking screen
+","1. Stage updated on owner side
+2. Customer tracking screen displays 'Washing' badge
+","1. Stage: Washing
+2. 
+",,WashQueue Release 1.0,4,,"Real-Time Service Tracking, Queue Control & Grace Period Enforcement",,,no
+40,TC-040: System updates service stage status to Drying & Detailing,Verify status update during drying/detailing phase.,"Washing complete, vehicle in drying area.",Stage badge updates to Drying & Detailing.,"tracking,status-drying",normal,normal,regression,positive,is-not-automated,actual,no,ui,classic,"1. Staff updates stage to Drying
+2. Observe customer app display
+","1. Owner updates stage
+2. Customer app displays 'Drying & Detailing' stage badge
+","1. Stage: Drying
+2. 
+",,WashQueue Release 1.0,4,,"Real-Time Service Tracking, Queue Control & Grace Period Enforcement",,,no
+41,TC-041: System updates service stage status to Completed,Verify service completion transition and alert.,Service finished by shop staff.,Status updated to Completed and completion notification sent.,"tracking,completed",high,critical,regression,positive,is-not-automated,actual,no,ui,classic,"1. Staff marks car wash as Completed
+2. Check customer tracking screen and notification panel
+","1. Completed action triggered
+2. Customer app updates status to Completed and dispatches service completion alert
+","1. Action: Mark Completed
+2. 
+",,WashQueue Release 1.0,4,,"Real-Time Service Tracking, Queue Control & Grace Period Enforcement",,,no
+42,TC-042: Customer receives arrival notification when turn is near,Verify turn arrival reminder notification.,Customer position reaches #1 in queue.,Notification banner prompts customer to proceed to shop.,"tracking,notification,turn-near",high,major,regression,positive,is-not-automated,actual,no,ui,classic,"1. Queue advances bringing customer turn next
+2. Observe customer app notification banner
+","1. Queue sequence updates
+2. System sends notification reminding customer to proceed to shop location
+","1. 
+2. 
+",,WashQueue Release 1.0,4,,"Real-Time Service Tracking, Queue Control & Grace Period Enforcement",,,no
+43,TC-043: Customer confirms physical arrival at car wash shop,Verify physical arrival confirmation button.,Customer arrives at car wash location.,Arrival status confirmed and staff alerted.,"tracking,arrival,confirm",high,critical,regression,positive,is-not-automated,actual,no,ui,classic,"1. Customer arrives at shop location
+2. Tap 'I Have Arrived' button on booking ticket
+","1. Customer at location
+2. System marks customer as Arrived and notifies owner/staff
+","1. 
+2. Action: Confirm Arrival
+",,WashQueue Release 1.0,4,,"Real-Time Service Tracking, Queue Control & Grace Period Enforcement",,,no
+44,TC-044: System initiates 5-minute countdown grace period timer,Verify 5-minute grace period timer start upon appointment start time.,Appointment start time arrives without arrival confirmation.,5-minute countdown timer starts on screens.,"tracking,grace-period,timer",high,critical,regression,positive,is-not-automated,actual,no,ui,classic,"1. Scheduled appointment time arrives (e.g. 10:00 AM)
+2. Customer has not confirmed arrival
+3. Observe countdown timer display
+","1. Start time reached
+2. Arrival unconfirmed
+3. System starts 5-minute arrival grace period countdown timer (05:00... 04:59...)
+","1. Time: 10:00 AM
+2. 
+3. Timer: 5 minutes
+",,WashQueue Release 1.0,4,,"Real-Time Service Tracking, Queue Control & Grace Period Enforcement",,,no
+45,TC-045: Customer confirms arrival within 5-minute grace period,Verify timer cancellation when customer arrives during grace period.,Grace period countdown active (e.g. 2:30 remaining).,Countdown cancelled and customer tagged Arrived.,"tracking,grace-period,success",high,major,regression,positive,is-not-automated,actual,no,ui,classic,"1. View active 5-minute countdown timer
+2. Tap 'I Have Arrived' button before timer reaches 00:00
+","1. Timer active at 02:30
+2. System cancels countdown timer and marks appointment as Arrived
+","1. 
+2. 
+",,WashQueue Release 1.0,4,,"Real-Time Service Tracking, Queue Control & Grace Period Enforcement",,,no
+46,TC-046: Customer fails to confirm arrival within 5 minutes,Verify automated tagging as Missed/No-show when grace period expires.,Grace period countdown reaches 00:00 without arrival.,Appointment status automatically tagged Missed/No-show.,"tracking,grace-period,missed,auto-tag",high,critical,regression,positive,is-not-automated,actual,no,ui,classic,"1. Allow 5-minute countdown timer to expire (reach 00:00)
+2. Observe status transition on customer and owner screens
+","1. Grace period expires
+2. System automatically updates appointment status to Missed / No-show
+","1. Timer: 00:00
+2. 
+",,WashQueue Release 1.0,4,,"Real-Time Service Tracking, Queue Control & Grace Period Enforcement",,,no
+47,TC-047: System frees up washing bay after Missed tagging,Verify bay capacity release following automated Missed tagging.,Appointment tagged Missed/No-show.,Washing bay released and next queue ticket advanced.,"tracking,bay-release",high,critical,regression,positive,is-not-automated,actual,no,ui,classic,"1. Observe bay assignment status after Missed tagging
+2. Check queue sequence
+","1. Status updated to Missed
+2. System releases assigned bay and advances next queue ticket
+","1. 
+2. 
+",,WashQueue Release 1.0,4,,"Real-Time Service Tracking, Queue Control & Grace Period Enforcement",,,no
+48,TC-048: Customer views distance status via GPS distance monitoring,Verify live GPS distance display during customer journey.,"GPS location active, customer en route.",Real-time distance in meters/kilometers displayed.,"tracking,gps,distance",normal,normal,regression,positive,is-not-automated,actual,no,ui,classic,"1. Open tracking screen while traveling
+2. Observe live distance text
+","1. GPS tracking active
+2. System displays remaining distance in meters or kilometers to car wash shop
+","1. 
+2. Distance: 450 meters
+",,WashQueue Release 1.0,4,,"Real-Time Service Tracking, Queue Control & Grace Period Enforcement",,,no
+49,TC-049: Customer submits emoji rating after completed service,Verify post-service emoji rating submission.,Appointment status is Completed.,Emoji rating saved in feedback database.,"feedback,emoji-rating",high,major,regression,positive,is-not-automated,actual,no,ui,classic,"1. Open completed service feedback prompt
+2. Select 5-star / happy emoji rating
+3. Tap Submit Rating
+","1. Feedback prompt displays
+2. 5-star emoji selected
+3. System records emoji rating
+","1. 
+2. Rating: 5 / 5 Emojis
+3. 
+",,WashQueue Release 1.0,5,,"Customer Feedback, VADER Sentiment Analysis & Loyalty Rewards",,,no
+50,TC-050: Customer submits short written review text,Verify review comment text submission.,Feedback form open.,Review comment text saved successfully.,"feedback,review-text",normal,normal,regression,positive,is-not-automated,actual,no,ui,classic,"1. Type review text into comment box
+2. Tap Submit Feedback button
+","1. Comment entered
+2. System saves review text and displays thank-you message
+","1. Text: 'Great car wash, very thorough vacuuming!'
+2. 
+",,WashQueue Release 1.0,5,,"Customer Feedback, VADER Sentiment Analysis & Loyalty Rewards",,,no
+51,TC-051: System classifies review text as Positive sentiment,Verify VADER sentiment engine classifying positive text.,Customer submits positive review text.,Sentiment categorized as Positive and summary updated.,"sentiment,vader,positive",high,major,regression,positive,is-not-automated,actual,no,ui,classic,"1. Submit review: 'Fast service, clean bay, highly recommended!'
+2. Inspect feedback insights in owner panel
+","1. Review submitted
+2. VADER engine computes positive compound score and tags sentiment as Positive
+","1. Text: 'Fast service, clean bay, highly recommended!'
+2. 
+",,WashQueue Release 1.0,5,,"Customer Feedback, VADER Sentiment Analysis & Loyalty Rewards",,,no
+52,TC-052: System classifies review text as Negative sentiment,Verify VADER sentiment engine classifying negative text.,Customer submits critical review text.,Sentiment categorized as Negative and owner alerted.,"sentiment,vader,negative",high,major,regression,positive,is-not-automated,actual,no,ui,classic,"1. Submit review: 'Very dirty bay, long waiting time, unhelpful staff.'
+2. Check owner feedback analytics
+","1. Review submitted
+2. VADER engine computes negative compound score and tags sentiment as Negative
+","1. Text: 'Very dirty bay, long waiting time, unhelpful staff.'
+2. 
+",,WashQueue Release 1.0,5,,"Customer Feedback, VADER Sentiment Analysis & Loyalty Rewards",,,no
+53,TC-053: Customer earns reward points from completed service,Verify point accrual upon service completion.,"Car wash completed, shop has active rewards policy.",Earned reward points added to customer wallet.,"rewards,points-earning",high,major,regression,positive,is-not-automated,actual,no,ui,classic,"1. Complete eligible PHP 350 service
+2. Open Customer Rewards Wallet
+","1. Service completed
+2. System calculates earned points (e.g. 35 pts) and credits to customer wallet balance
+","1. Service Amount: PHP 350.00
+2. Wallet Points: +35 pts
+",,WashQueue Release 1.0,5,,"Customer Feedback, VADER Sentiment Analysis & Loyalty Rewards",,,no
+54,TC-054: Customer views accumulated reward points balance,Verify customer wallet balance display.,Customer has earned reward points.,Total points balance and available rewards displayed.,"rewards,wallet",normal,normal,regression,positive,is-not-automated,actual,no,ui,classic,"1. Open Rewards tab in Customer App
+2. Inspect points wallet card
+","1. Rewards tab opens
+2. System displays total point balance (e.g. 150 pts) and redeemable discount vouchers
+","1. 
+2. 
+",,WashQueue Release 1.0,5,,"Customer Feedback, VADER Sentiment Analysis & Loyalty Rewards",,,no
+55,TC-055: Customer redeems reward points for booking discount,Verify point discount redemption during checkout.,Customer has sufficient point balance for redemption.,Points deducted and booking price reduced.,"rewards,redemption,discount",high,major,regression,positive,is-not-automated,actual,no,ui,classic,"1. Initiate booking checkout
+2. Check Apply Points Discount checkbox
+3. Tap Apply
+","1. Checkout screen displays points option
+2. Points applied
+3. System deducts points and reduces final payment price by discount amount
+","1. 
+2. Points Redeemed: 100 pts (PHP 50 discount)
+3. 
+",,WashQueue Release 1.0,5,,"Customer Feedback, VADER Sentiment Analysis & Loyalty Rewards",,,no
+56,TC-056: Owner configures reward point rules and discount settings,Verify shop reward settings policy toggle in owner settings.,Owner is logged into owner settings panel.,Shop reward policy updated and active.,"rewards,owner-settings",normal,normal,regression,positive,is-not-automated,actual,no,ui,classic,"1. Open Shop Settings -> Rewards Policy
+2. Toggle Enable Points Earning to ON
+3. Set points ratio (1 pt per PHP 10) and save
+","1. Rewards settings page opens
+2. Toggle enabled
+3. System saves rewards policy configuration
+","1. 
+2. Enable: ON
+3. Ratio: 1 pt / PHP 10
+",,WashQueue Release 1.0,5,,"Customer Feedback, VADER Sentiment Analysis & Loyalty Rewards",,,no
+57,TC-057: Owner views customer feedback summary and keyword trends,Verify descriptive keyword extraction summary card.,Customer reviews exist for shop.,Recurring service themes and sentiment trends displayed.,"feedback,analytics,keywords",normal,normal,regression,positive,is-not-automated,actual,no,ui,classic,"1. Open Feedback Insights on owner dashboard
+2. Inspect recurring service theme keywords
+","1. Feedback analytics loads
+2. System displays extracted keyword clouds (e.g. 'fast wash', 'friendly', 'clean bay') and sentiment breakdown
+","1. 
+2. 
+",,WashQueue Release 1.0,5,,"Customer Feedback, VADER Sentiment Analysis & Loyalty Rewards",,,no
+58,TC-058: Customer attempts point redemption with insufficient balance,Verify error message when points balance is too low.,Customer points balance is below redemption threshold.,Redemption blocked with insufficient points notice.,"rewards,redemption,negative",normal,normal,regression,positive,is-not-automated,actual,no,ui,classic,"1. Open checkout with 10 points balance
+2. Attempt to redeem 100 points voucher
+","1. Points option visible
+2. System displays 'Insufficient Points Balance' alert and blocks redemption
+","1. Balance: 10 pts
+2. Target: 100 pts
+",,WashQueue Release 1.0,5,,"Customer Feedback, VADER Sentiment Analysis & Loyalty Rewards",,,no
+59,TC-059: Owner views real-time operational dashboard analytics,Verify owner dashboard stats overview.,Owner logged into owner dashboard.,"Active bay counts, completed cars, daily revenue, and charts displayed.","owner,dashboard,stats",high,critical,regression,positive,is-not-automated,actual,no,ui,classic,"1. Open Owner Operational Dashboard
+2. Review summary stat cards and peak hours chart
+","1. Dashboard opens
+2. System displays active bay queue counts, completed cars today, daily revenue, and peak hours chart
+","1. 
+2. 
+",,WashQueue Release 1.0,6,,"Owner Operational Dashboard, Bay Control & Workforce Management",,,no
+60,TC-060: Owner updates shop operating hours and closing time,Verify operating hours configuration.,Owner editing shop profile schedule.,Updated hours saved and reflected on public map.,"owner,operating-hours",high,major,regression,positive,is-not-automated,actual,no,ui,classic,"1. Open Operating Hours configuration screen
+2. Adjust Opening Time (8:00 AM) and Closing Time (7:00 PM)
+3. Click Save Hours
+","1. Operating hours form displayed
+2. Times adjusted
+3. System saves operating hours and updates public shop map status
+","1. 
+2. Open: 8:00 AM, Close: 7:00 PM
+3. 
+",,WashQueue Release 1.0,6,,"Owner Operational Dashboard, Bay Control & Workforce Management",,,no
+61,TC-061: Owner configures washing bay capacity and Max Queue limits,Verify washing bay count and maximum queue capacity controls.,Owner configuring bay setup.,Bay capacity limits saved and enforced.,"owner,bays,capacity",high,critical,regression,positive,is-not-automated,actual,no,ui,classic,"1. Open Bay Management section
+2. Set active bays count to 3
+3. Set Max Queue limit to 10 vehicles
+4. Click Save Settings
+","1. Bay setup form opens
+2. Parameters entered
+3. Parameters saved
+4. System updates capacity safeguards preventing over-booking
+","1. 
+2. Bays: 3
+3. Max Queue: 10
+4. 
+",,WashQueue Release 1.0,6,,"Owner Operational Dashboard, Bay Control & Workforce Management",,,no
+62,TC-062: Owner encodes walk-in customer into available washing bay,Verify walk-in customer queue entry.,Owner has available bay capacity.,Walk-in customer added to active queue sequence.,"owner,walk-in",high,critical,regression,positive,is-not-automated,actual,no,ui,classic,"1. Tap Add Walk-in Customer button on queue screen
+2. Enter customer vehicle details and select available bay
+3. Click Submit Walk-in
+","1. Walk-in form opens
+2. Vehicle details entered
+3. System adds walk-in customer to active queue without bypassing scheduled bookings
+","1. 
+2. Plate: XYZ-9876, Service: Exterior Wash, Bay: Bay 1
+3. 
+",,WashQueue Release 1.0,6,,"Owner Operational Dashboard, Bay Control & Workforce Management",,,no
+63,TC-063: Owner manages workforce employee profiles and bay duties,Verify employee creation and bay assignment.,Owner on Workforce Management module.,Employee linked to assigned bay duty.,"owner,workforce,staff",normal,major,regression,positive,is-not-automated,actual,no,ui,classic,"1. Open Staff Management screen
+2. Click Add Employee
+3. Enter staff name and assign to Washing Bay 1
+4. Save
+","1. Staff management page loads
+2. Form opens
+3. Employee details entered
+4. System registers employee and assigns bay duty
+","1. 
+2. 
+3. Name: Juan Cruz, Duty: Bay 1
+4. 
+",,WashQueue Release 1.0,6,,"Owner Operational Dashboard, Bay Control & Workforce Management",,,no
+64,TC-064: Owner views staff service productivity metrics,Verify staff productivity reporting.,Employees have completed service tasks.,Total cars washed and average service times displayed per staff.,"owner,workforce,metrics",normal,normal,regression,positive,is-not-automated,actual,no,ui,classic,"1. Open Workforce Productivity Report
+2. Review task completion table per employee
+","1. Report screen loads
+2. System displays total cars washed, average service duration, and tasks completed per employee
+","1. 
+2. 
+",,WashQueue Release 1.0,6,,"Owner Operational Dashboard, Bay Control & Workforce Management",,,no
+65,TC-065: Owner temporarily toggles shop status to Busy or Closed,Verify shop emergency status toggle.,Owner on dashboard screen.,Shop status toggled to Busy/Closed and new bookings disabled.,"owner,shop-status,toggle",high,major,regression,positive,is-not-automated,actual,no,ui,classic,"1. Locate Shop Status toggle on owner dashboard header
+2. Flip toggle from Open to Busy / Closed
+","1. Header toggle visible
+2. System updates shop status badge to Busy/Closed and disables new incoming bookings
+","1. 
+2. Target Status: Busy
+",,WashQueue Release 1.0,6,,"Owner Operational Dashboard, Bay Control & Workforce Management",,,no
+66,TC-066: Owner uploads shop gallery infrastructure photos,Verify photo gallery upload in shop profile.,Owner editing shop gallery.,Image files uploaded and displayed on shop profile gallery.,"owner,gallery,upload",normal,normal,regression,positive,is-not-automated,actual,no,ui,classic,"1. Open Shop Profile -> Gallery Photos
+2. Select image file from device
+3. Click Upload Photo button
+","1. Gallery manager opens
+2. File selected
+3. System validates file format/size, uploads photo, and updates gallery carousel
+","1. 
+2. File: carwash_bay.jpg
+3. 
+",,WashQueue Release 1.0,6,,"Owner Operational Dashboard, Bay Control & Workforce Management",,,no
+67,TC-067: Owner reorders active bay queue sequence,Verify drag-and-drop or priority reordering of queue list.,Multiple vehicles in active queue.,Queue sequence updated while maintaining scheduled priority.,"owner,queue-reorder",normal,major,regression,positive,is-not-automated,actual,no,ui,classic,"1. View active bay queue list
+2. Drag or select reorder option for a vehicle entry
+3. Save updated sequence
+","1. Queue list displayed
+2. Sequence adjusted
+3. System updates queue order and refreshes sequence numbers
+","1. 
+2. Move Vehicle #3 to Position #2
+3. 
+",,WashQueue Release 1.0,6,,"Owner Operational Dashboard, Bay Control & Workforce Management",,,no
+68,TC-068: Owner deactivates inactive workforce employee,Verify staff deactivation toggle.,Employee account exists.,Staff status set to Inactive and bay duty cleared.,"owner,workforce,deactivate",normal,normal,regression,positive,is-not-automated,actual,no,ui,classic,"1. Open Staff Management
+2. Click Deactivate button next to employee entry
+3. Confirm action
+","1. Staff list displayed
+2. Deactivate clicked
+3. System updates employee status to Inactive and removes active bay assignment
+","1. 
+2. Employee ID: EMP-004
+3. 
+",,WashQueue Release 1.0,6,,"Owner Operational Dashboard, Bay Control & Workforce Management",,,no
+69,TC-069: Admin views pending car wash shop registration requests,Verify pending shop application queue in admin web portal.,Car wash owners submitted shop registration applications.,Pending registrations listed with shop details.,"admin,approvals,pending",high,critical,regression,positive,is-not-automated,actual,no,ui,classic,"1. Log into Admin Web Platform
+2. Click Shop Approvals tab
+","1. Admin portal loads
+2. System lists all submitted shop registrations awaiting admin review
+","1. 
+2. 
+",,WashQueue Release 1.0,7,,"Admin Shop Registration Approval, Map Layer Control & Audit Logging",,,no
+70,TC-070: Admin inspects submitted shop details and business permits,Verify application document inspection modal.,Admin clicks a pending registration application.,"Shop profile, owner info, bay count, and permit document previews displayed.","admin,approvals,document-inspection",high,critical,regression,positive,is-not-automated,actual,no,ui,classic,"1. Select a pending shop registration record
+2. Inspect owner details, bay count, and click attached business permit PDF/image preview
+","1. Application detail modal opens
+2. System displays shop details, owner info, bay capacity, and renders attached business permit documents for inspection
+","1. 
+2. Document: BusinessPermit2026.pdf
+",,WashQueue Release 1.0,7,,"Admin Shop Registration Approval, Map Layer Control & Audit Logging",,,no
+71,TC-071: Admin approves valid car wash shop registration,Verify shop registration approval workflow.,Admin inspects application and verifies permits are complete.,Shop status updated to Approved and added to public map.,"admin,approvals,approve",high,critical,regression,positive,is-not-automated,actual,no,ui,classic,"1. Verify application details
+2. Click Approve Registration button
+3. Confirm approval prompt
+","1. Details verified
+2. Approval dialog opens
+3. System changes shop status to Approved, creates active business record, and notifies owner
+","1. 
+2. 
+3. Action: Approve
+",,WashQueue Release 1.0,7,,"Admin Shop Registration Approval, Map Layer Control & Audit Logging",,,no
+72,TC-072: Admin returns shop registration for revision with review notes,Verify Return for Revision workflow when permits are incomplete.,Admin identifies missing permit attachment.,"Status set to Returned for Revision, review notes saved, owner notified.","admin,approvals,return-revision",high,major,regression,positive,is-not-automated,actual,no,ui,classic,"1. Select application with missing document
+2. Click Return for Revision button
+3. Enter review notes explaining missing permit
+4. Confirm return
+","1. Application opened
+2. Form fields display
+3. Notes entered
+4. System sets status to Returned for Revision, saves review notes, and notifies owner to edit submission
+","1. 
+2. 
+3. Notes: 'Please re-upload clear Mayor Business Permit document.'
+4. 
+",,WashQueue Release 1.0,7,,"Admin Shop Registration Approval, Map Layer Control & Audit Logging",,,no
+73,TC-073: Admin rejects invalid car wash shop registration with reason,Verify shop registration rejection workflow.,Application does not meet registration criteria.,"Status updated to Rejected, rejection reason saved, owner notified.","admin,approvals,reject",high,major,regression,positive,is-not-automated,actual,no,ui,classic,"1. Select invalid application
+2. Click Reject Registration button
+3. Enter rejection reason
+4. Confirm rejection
+","1. Application opened
+2. Rejection form opens
+3. Reason entered
+4. System sets status to Rejected, saves rejection reason, and notifies owner
+","1. 
+2. 
+3. Reason: 'Fraudulent business permit uploaded.'
+4. 
+",,WashQueue Release 1.0,7,,"Admin Shop Registration Approval, Map Layer Control & Audit Logging",,,no
+74,TC-074: Owner resubmits corrected shop registration application,Verify owner resubmission of returned application.,Shop application status is Returned for Revision.,Status updated to Resubmitted and placed back in Admin queue.,"owner,resubmit",high,major,regression,positive,is-not-automated,actual,no,ui,classic,"1. Owner logs into Owner App and views review notes
+2. Uploads updated permit attachment
+3. Clicks Resubmit Application
+","1. Notes displayed: 'Please re-upload clear permit.'
+2. New document attached
+3. System updates status to Resubmitted and places application back in Admin approval queue
+","1. 
+2. Attachment: CorrectedPermit.pdf
+3. 
+",,WashQueue Release 1.0,7,,"Admin Shop Registration Approval, Map Layer Control & Audit Logging",,,no
+75,TC-075: Admin configures add-on map tile layers for public map,Verify map layer tile source configuration.,Admin logged into Map Settings module.,Map tile source updated and applied to public map.,"admin,map-layers",normal,normal,regression,positive,is-not-automated,actual,no,ui,classic,"1. Open Map Layer Settings
+2. Select tile provider (OpenStreetMap / Satellite View)
+3. Click Save Layer Settings
+","1. Map settings page loads
+2. Tile provider selected
+3. System updates map layer configuration and applies selected layer overlay
+","1. 
+2. Tile Provider: OpenStreetMap / CartoDB
+3. 
+",,WashQueue Release 1.0,7,,"Admin Shop Registration Approval, Map Layer Control & Audit Logging",,,no
+76,TC-076: Admin views system activity audit log entries,Verify immutable system audit trail viewer.,System activities logged in audit trail database.,"Audit log entries displayed with user ID, action, and timestamp.","admin,audit-log",high,critical,regression,positive,is-not-automated,actual,no,ui,classic,"1. Open Audit Trail & Monitoring module
+2. Inspect activity table entries
+","1. Audit trail page loads
+2. System displays recorded activities with user ID, action type, IP address, and timestamp
+","1. 
+2. 
+",,WashQueue Release 1.0,7,,"Admin Shop Registration Approval, Map Layer Control & Audit Logging",,,no
+77,TC-077: Admin filters audit log entries by date range and user role,Verify audit trail filtering controls.,Audit trail entries exist.,Filtered audit log entries displayed.,"admin,audit-log,filter",normal,normal,regression,positive,is-not-automated,actual,no,ui,classic,"1. Select Date Range filter (Past 7 Days)
+2. Select User Role filter (Owner Actions)
+3. Click Apply Filter
+","1. Filters selected
+2. Filter applied
+3. System displays audit trail records matching date range and user role criteria
+","1. Date: Past 7 Days
+2. Role: Owner
+3. 
+",,WashQueue Release 1.0,7,,"Admin Shop Registration Approval, Map Layer Control & Audit Logging",,,no
+78,TC-078: Admin views list of all approved active car wash businesses,Verify monitoring list of approved businesses.,Approved car wash businesses exist.,List of operating car wash businesses displayed.,"admin,businesses,list",normal,normal,regression,positive,is-not-automated,actual,no,ui,classic,"1. Open Approved Businesses tab in Admin Platform
+2. Review table of active car wash shops
+","1. Page loads
+2. System lists operating car wash businesses, owner contact info, active bays, and approval dates
+","1. 
+2. 
+",,WashQueue Release 1.0,7,,"Admin Shop Registration Approval, Map Layer Control & Audit Logging",,,no
+79,TC-079: Admin creates and publishes system-wide announcement,Verify system announcement creation and broadcast targeting.,Admin on Announcement Management module.,Announcement created and published to target audience.,"admin,announcements,broadcast",normal,normal,regression,positive,is-not-automated,actual,no,ui,classic,"1. Open Announcements section
+2. Enter title and message content
+3. Select target audience (All Users / Owners Only / Customers Only)
+4. Click Publish Announcement
+","1. Announcement form opens
+2. Title and message entered
+3. Target audience selected
+4. System publishes announcement banner visible to selected target users
+","1. 
+2. Title: 'Scheduled Platform Maintenance', Content: 'System maintenance on Sunday 2:00 AM.'
+3. Target: All Users
+4. 
+",,WashQueue Release 1.0,7,,"Admin Shop Registration Approval, Map Layer Control & Audit Logging",,,no
+80,TC-080: Admin manages user role account statuses,Verify user account activation/deactivation in user management.,Admin on User Management module.,User account status updated and access updated accordingly.,"admin,users,management",high,major,regression,positive,is-not-automated,actual,no,ui,classic,"1. Open User Accounts list
+2. Locate target user account
+3. Click Deactivate button
+4. Confirm action
+","1. User accounts table displays
+2. Account located
+3. Deactivate clicked
+4. System updates account status to Deactivated and blocks further login attempts
+","1. 
+2. User: user@example.com
+3. 
+4. Confirm: Yes
+",,WashQueue Release 1.0,7,,"Admin Shop Registration Approval, Map Layer Control & Audit Logging",,,no

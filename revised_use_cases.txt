@@ -1,0 +1,432 @@
+=== Documents/Revised Use Case Scenario.docx PARAGRAPHS ===
+P0 [Heading 1]: 3.6 Use Case Scenario
+P1 [Heading 2]: Table 3
+P2 [Heading 3]: Authentication
+P3 [normal]: Use Case 1: Authentication
+P4 [normal]: Use Case Goal: To allow authorized users to securely access the Hybrid Queuing and Scheduling System according to their assigned role.
+P5 [normal]: Scenario 1: Successful login and access to the assigned dashboard.
+P6 [normal]: Actor: Customer / Owner / Admin
+P7 [normal]: Pre-condition: The system is running and accessible. The user has an active registered account.
+P8 [normal]: Main Flow:
+P9 [normal]: Step 1: The user navigates to the system login page.
+Step 2: The user enters a registered email and password.
+Step 3: The system validates the entered credentials against the user records in the database.
+Step 4: The user clicks the Login button.
+Step 5: The system authenticates the user and determines the assigned role.
+Step 6: The system creates a user session and redirects the user to the appropriate dashboard based on role.
+P10 [normal]: User Action: Enters email and password.
+P11 [normal]: System Response: Validates the provided credentials.
+P12 [normal]: User Action: Clicks "Login."
+P13 [normal]: System Response: Confirms that the credentials are correct, creates a user session, and redirects the user to the assigned dashboard.
+P15 [Heading 2]: Table 4
+P16 [Heading 3]: Browse Shops and Map
+P17 [normal]: Use Case 2: Browse Shops and Map
+P18 [normal]: Use Case Goal: To allow the Customer to explore available shops, view shop information, and access navigation routes to a selected shop through an interactive map interface.
+P19 [normal]: Scenario 1: Successful browsing of shops and navigation to a selected shop.
+P20 [normal]: Actor: Customer
+P21 [normal]: Pre-condition: The user is logged in as a Customer, approved shop records exist in the system, and location access is available when navigation is requested.
+P22 [normal]: Main Flow:
+P23 [normal]: Step 1: The user navigates to the Browse Shops and Map module.
+Step 2: The system displays an interactive map with the locations of available and approved shops.
+Step 3: The user browses the map or searches for a specific shop.
+Step 4: The user selects a shop from the map or shop list.
+Step 5: The system displays the shop details including the shop name, address, services offered, and operating hours.
+Step 6: The system displays the current queue status of the selected shop.
+Step 7: The user selects the navigation option for the selected shop.
+Step 8: The system obtains the Customer's current location.
+Step 9: The system generates three available route options from the Customer's current location to the selected shop.
+Step 10: The system displays the three routes on the map and highlights the shortest route.
+Step 11: The user reviews the available routes and selects or follows the preferred route.
+P24 [normal]: User Action: Selects a shop and requests navigation.
+P25 [normal]: System Response: Displays the shop information and queue status, generates three route options, and highlights the shortest route.
+P27 [Heading 2]: Table 5
+P28 [Heading 3]: Schedule Appointment
+P29 [normal]: Use Case 3: Schedule Appointment
+P30 [normal]: Use Case Goal: To allow the Customer to create an appointment with a selected shop for a specific service, date, time slot, and available washing bay.
+P31 [normal]: Scenario 1: Successful scheduling of an appointment and washing bay selection.
+P32 [normal]: Actor: Customer
+P33 [normal]: Pre-condition: The user is logged in as a Customer, approved shop records exist, and available appointment slots and washing bays exist for the selected shop.
+P34 [normal]: Main Flow:
+P35 [normal]: Step 1: The user navigates to the Schedule Appointment module.
+Step 2: The system displays available shops and their open appointment slots.
+Step 3: The user selects a shop.
+Step 4: The system displays the services offered by the selected shop.
+Step 5: The user selects a service and preferred date and time slot.
+Step 6: The system validates the selected date and time based on the shop's operating hours and existing appointments.
+Step 7: The system checks the washing bays of the selected shop that are available during the selected date and time.
+Step 8: The system displays the available washing bays.
+Step 9: The user selects an available washing bay.
+Step 10: The system validates that the selected washing bay is still available for the selected schedule.
+Step 11: The system displays the complete appointment details including shop, service, date, time, and selected washing bay.
+Step 12: The user reviews the appointment information and clicks Create Appointment.
+Step 13: The system saves the appointment and reserves the selected washing bay for the selected schedule.
+Step 14: The system assigns a reference number to the appointment.
+Step 15: The system sends a confirmation notification to the Customer.
+P36 [normal]: User Action: Selects a shop, service, date, time slot, and available washing bay and confirms the appointment.
+P37 [normal]: System Response: Validates the schedule and washing bay availability, reserves the washing bay, saves the appointment, assigns a reference number, and sends a confirmation notification.
+P39 [Heading 2]: Table 6
+P40 [Heading 3]: Track Service
+P41 [normal]: Use Case 4: Track Service
+P42 [normal]: Use Case Goal: To allow the Customer to monitor the real-time status of their scheduled appointment or queued service.
+P43 [normal]: Scenario 1: Successful tracking of service status.
+P44 [normal]: Actor: Customer
+P45 [normal]: Pre-condition: The user is logged in as a Customer and has an active appointment or queued service record.
+P46 [normal]: Main Flow:
+P47 [normal]: Step 1: The user navigates to the Track Service module.
+Step 2: The system displays the user's active appointments and queue entries.
+Step 3: The user selects a specific appointment or queue entry to track.
+Step 4: The system displays the current service status, estimated wait time, and queue position.
+Step 5: If the appointment has an assigned washing bay, the system displays the assigned washing bay information.
+Step 6: If the user has enabled GPS consent, the system allows the user to share their GPS location.
+Step 7: The system displays distance information between the Customer and the selected car wash shop when location sharing is enabled.
+Step 8: The user reviews the displayed service information and waits for their turn.
+P48 [normal]: User Action: Selects an active appointment or queue entry to track.
+P49 [normal]: System Response: Displays the current service status, estimated wait time, queue position, assigned washing bay when applicable, and distance information when GPS consent is enabled.
+P51 [Heading 2]: Table 7
+P52 [Heading 3]: Submit Feedback
+P53 [normal]: Use Case 5: Submit Feedback
+P54 [normal]: Use Case Goal: To allow the Customer to rate and provide feedback on a completed service.
+P55 [normal]: Scenario 1: Successful submission of feedback and service rating.
+P56 [normal]: Actor: Customer
+P57 [normal]: Pre-condition: The user is logged in as a Customer and has at least one completed service record.
+P58 [normal]: Main Flow:
+P59 [normal]: Step 1: The user navigates to the Submit Feedback module.
+Step 2: The system displays a list of completed services eligible for feedback submission.
+Step 3: The user selects a completed service record.
+Step 4: The system displays the feedback form with an emoji-based rating and comment field.
+Step 5: The user selects a rating and optionally enters a written comment.
+Step 6: The user clicks Submit Feedback.
+Step 7: The system validates the submitted feedback.
+Step 8: The system saves the feedback record.
+Step 9: The system confirms successful submission.
+Step 10: The submitted review becomes available for descriptive and sentiment analysis.
+P60 [normal]: User Action: Selects a completed service, provides a rating and optional written review, and submits the feedback.
+P61 [normal]: System Response: Saves the feedback record, confirms successful submission, and makes the feedback available for analysis.
+P63 [Heading 2]: Table 8
+P64 [Heading 3]: Manage Reward Points
+P65 [normal]: Use Case 6: Manage Reward Points
+P66 [normal]: Use Case Goal: To allow the Customer to view reward points earned from individual car wash shops and redeem those points only at the same shop where they were earned.
+P67 [normal]: Scenario 1: Successful viewing and redemption of shop-specific reward points.
+P68 [normal]: Actor: Customer
+P69 [normal]: Pre-condition: The user is logged in as a Customer and has accumulated reward points from at least one participating car wash shop.
+P70 [normal]: Main Flow:
+P71 [normal]: Step 1: The user navigates to the Manage Reward Points module.
+Step 2: The system displays the Customer's reward points grouped according to the shop where the points were earned.
+Step 3: The system displays the points balance and point transaction history for each participating shop.
+Step 4: The user selects a specific shop.
+Step 5: The system displays the reward points available for that particular shop.
+Step 6: The system displays the available reward or discount based on the point conversion rules configured by that shop's Owner.
+Step 7: The user selects an available reward or discount.
+Step 8: The user clicks Redeem.
+Step 9: The system verifies that the reward points were earned from the same shop where the Customer intends to use them.
+Step 10: The system validates whether the Customer has sufficient points based on the shop's configured point conversion rules.
+Step 11: The system deducts the required points from the Customer's points balance for that specific shop.
+Step 12: The system records the redemption transaction.
+Step 13: The system confirms the successful redemption.
+P72 [normal]: User Action: Selects a shop and chooses a reward or discount using points earned from that shop.
+P73 [normal]: System Response: Validates that the points belong to the selected shop, applies the shop's configured conversion rules, deducts the required points, records the transaction, and confirms the redemption.
+P74 [normal]: Important Rule: Reward points earned from one shop cannot be transferred to or redeemed at another shop.
+P76 [Heading 2]: Table 9
+P77 [Heading 3]: Manage Shop and Services
+P78 [normal]: Use Case 7: Manage Shop and Services
+P79 [normal]: Use Case Goal: To allow the Owner to submit and resubmit shop registration, update the shop profile, manage services and operating hours, and configure the number of washing bays available in the shop.
+P80 [Heading 3]: Scenario 1: Successful submission of a new shop registration.
+P81 [normal]: Actor: Owner
+P82 [normal]: Pre-condition: The user is logged in as an Owner and has not yet received approval for the shop registration.
+P83 [normal]: Main Flow:
+P84 [normal]: Step 1: The Owner navigates to the Manage Shop and Services module.
+Step 2: The Owner selects Submit Shop Registration.
+Step 3: The system displays the shop registration form.
+Step 4: The Owner enters the required shop information such as shop name, address, contact information, and other required details.
+Step 5: The Owner uploads the required shop registration attachments and documents.
+Step 6: The Owner enters the number of washing bays available in the shop.
+Step 7: The Owner reviews the entered shop information and uploaded attachments.
+Step 8: The Owner clicks Submit Registration.
+Step 9: The system validates the required information and attachments.
+Step 10: The system saves the registration as a pending shop registration.
+Step 11: The system forwards the registration to the Admin for review.
+Step 12: The system confirms successful submission to the Owner.
+P85 [normal]: User Action: Completes the shop registration form, uploads required attachments, specifies the number of washing bays, and submits the registration.
+P86 [normal]: System Response: Validates and saves the shop registration and forwards it to the Admin for review.
+P87 [Heading 3]: Scenario 2: Successful resubmission of a returned shop registration.
+P88 [normal]: Actor: Owner
+P89 [normal]: Pre-condition: The user is logged in as an Owner and the Admin has returned the shop registration because information or required attachments are missing or incorrect.
+P90 [normal]: Main Flow:
+P91 [normal]: Step 1: The Owner opens the Manage Shop and Services module.
+Step 2: The system displays the returned shop registration and its current status.
+Step 3: The system displays the Admin's review notes explaining the missing or incorrect information or attachment.
+Step 4: The Owner reviews the Admin's notes.
+Step 5: The Owner edits the incorrect information if necessary.
+Step 6: The Owner uploads or replaces the missing or incorrect attachments.
+Step 7: The Owner reviews the corrected registration.
+Step 8: The Owner clicks Resubmit.
+Step 9: The system validates the corrected registration information and attachments.
+Step 10: The system updates the registration status back to pending review.
+Step 11: The system forwards the corrected registration to the Admin for another review.
+Step 12: The system confirms successful resubmission.
+P92 [normal]: User Action: Reviews the Admin's notes, corrects the required information or attachments, and resubmits the registration.
+P93 [normal]: System Response: Validates the corrected registration, updates its status, and forwards it to the Admin for another review.
+P94 [Heading 3]: Scenario 3: Successful management of approved shop information and services.
+P95 [normal]: Actor: Owner
+P96 [normal]: Pre-condition: The Owner is logged in and the shop registration has been approved.
+P97 [normal]: Main Flow:
+P98 [normal]: Step 1: The Owner navigates to the Manage Shop and Services module.
+Step 2: The system displays the approved shop profile.
+Step 3: The system displays the registered services, operating hours, and number of washing bays.
+Step 4: The Owner selects the information to update.
+Step 5: The Owner edits the shop information, services, service duration, operating hours, or washing bay configuration.
+Step 6: The system validates the entered changes.
+Step 7: The Owner clicks Save.
+Step 8: The system updates the shop profile.
+Step 9: The system confirms the successful update.
+P99 [normal]: User Action: Updates the approved shop profile, services, operating hours, or washing bay configuration.
+P100 [normal]: System Response: Validates and saves the updated shop information.
+P102 [Heading 2]: Table 10
+P103 [Heading 3]: Manage Queue and Walk-ins
+P104 [normal]: Use Case 8: Manage Queue and Walk-ins
+P105 [normal]: Use Case Goal: To allow the Owner to monitor the live queue, manage scheduled Customers, and encode walk-in Customers by assigning an available washing bay without bypassing valid scheduled appointments.
+P106 [normal]: Scenario 1: Successful management of the live queue.
+P107 [normal]: Actor: Owner
+P108 [normal]: Pre-condition: The user is logged in as an Owner, the shop is active, and queue information exists.
+P109 [normal]: Main Flow:
+P110 [normal]: Step 1: The Owner navigates to the Manage Queue and Walk-ins module.
+Step 2: The system displays the live queue.
+Step 3: The system displays scheduled appointments, walk-in entries, queue positions, washing bay assignments, and their current statuses.
+Step 4: The Owner reviews the current queue information.
+Step 5: The Owner may confirm the arrival of a scheduled Customer.
+Step 6: The system updates the queue status based on the Owner's action.
+Step 7: The system maintains the proper queue order and prevents walk-in Customers from bypassing valid scheduled Customers.
+P111 [normal]: User Action: Reviews and manages the live queue.
+P112 [normal]: System Response: Displays and updates queue information while maintaining the proper queue order.
+P113 [Heading 3]: Scenario 2: Successful encoding of a walk-in Customer with washing bay assignment.
+P114 [normal]: Actor: Owner
+P115 [normal]: Pre-condition: The Owner is logged in, the shop is active, and a washing bay is available for the walk-in Customer without affecting valid scheduled appointments.
+P116 [normal]: Main Flow:
+P117 [normal]: Step 1: The Owner opens the Manage Queue and Walk-ins module.
+Step 2: The system displays the live queue and washing bay availability.
+Step 3: The Owner selects Encode Walk-in.
+Step 4: The system displays the walk-in entry form.
+Step 5: The Owner enters the Customer's name, contact information, vehicle information, and requested service.
+Step 6: The system checks the shop's configured washing bays.
+Step 7: The system displays the washing bays currently available for the walk-in service.
+Step 8: The Owner selects an available washing bay.
+Step 9: The system validates that the washing bay remains available.
+Step 10: The Owner confirms the walk-in entry.
+Step 11: The system saves the walk-in record.
+Step 12: The system assigns the selected washing bay and queue number.
+Step 13: The system updates the live queue.
+P118 [normal]: User Action: Encodes the walk-in Customer and selects an available washing bay.
+P119 [normal]: System Response: Validates the washing bay availability, saves the walk-in record, assigns the washing bay and queue number, and updates the live queue.
+P121 [Heading 2]: Table 11
+P122 [Heading 3]: Update Service Status
+P123 [normal]: Use Case 9: Update Service Status
+P124 [normal]: Use Case Goal: To allow the Owner to update the current status of a service being rendered to a Customer.
+P125 [normal]: Scenario 1: Successful update of service status.
+P126 [normal]: Actor: Owner
+P127 [normal]: Pre-condition: The user is logged in as an Owner and active service records exist in the queue.
+P128 [normal]: Main Flow:
+P129 [normal]: Step 1: The Owner navigates to the Update Service Status module.
+Step 2: The system displays the list of active service records in the current queue.
+Step 3: The Owner selects a specific service record.
+Step 4: The system displays the current service status.
+Step 5: The system displays the available status options such as Scheduled, Arrived or On-site, In Service, Completed, and Missed or No-show when applicable.
+Step 6: The Owner selects the appropriate service status.
+Step 7: The system saves the updated status and records the corresponding timestamp.
+Step 8: The system updates the queue record.
+Step 9: The system sends a service status notification to the affected Customer when applicable.
+Step 10: If the service is marked Completed and the shop grants reward points, the system determines the reward points based on the shop's configured reward rules.
+Step 11: The system adds the earned reward points specifically to the Customer's balance for that shop.
+Step 12: The system records the reward point transaction.
+P130 [normal]: User Action: Selects a service record and updates its current status.
+P131 [normal]: System Response: Saves the updated service status, records the timestamp, updates the queue, sends applicable notifications, and grants shop-specific reward points after an eligible completed service.
+P133 [Heading 2]: Table 12
+P134 [Heading 3]: Manage Workforce
+P135 [normal]: Use Case 10: Manage Workforce
+P136 [normal]: Use Case Goal: To allow the Owner to register employees and assign tasks to support shop operations.
+P137 [normal]: Scenario 1: Successful registration of an employee and assignment of tasks.
+P138 [normal]: Actor: Owner
+P139 [normal]: Pre-condition: The user is logged in as an Owner and the workforce management module is accessible.
+P140 [normal]: Main Flow:
+P141 [normal]: Step 1: The Owner navigates to the Manage Workforce module.
+Step 2: The system displays the list of registered employees and their assigned tasks.
+Step 3: The Owner selects to register a new employee or assign a task to an existing employee.
+Step 4: For employee registration, the Owner enters the employee's name, contact details, position, and other required information.
+Step 5: The system validates the entered information.
+Step 6: The system saves the employee record.
+Step 7: For task assignment, the Owner selects an existing employee.
+Step 8: The Owner enters or selects the task to be assigned.
+Step 9: The system saves the task assignment.
+Step 10: The system confirms the successful employee registration or task assignment.
+P142 [normal]: User Action: Registers an employee or assigns a task to an existing employee.
+P143 [normal]: System Response: Validates and saves the employee information or task assignment and confirms the action.
+P145 [Heading 2]: Table 13
+P146 [Heading 3]: Configure Engagement
+P147 [normal]: Use Case 11: Configure Engagement
+P148 [normal]: Use Case Goal: To allow the Owner to configure shop-specific reward point earning rules, point conversion rules, point redemption settings, and publish announcements relevant to the shop.
+P149 [normal]: Scenario 1: Successful configuration of reward point rules and point conversion.
+P150 [normal]: Actor: Owner
+P151 [normal]: Pre-condition: The user is logged in as an Owner and has an approved shop.
+P152 [normal]: Main Flow:
+P153 [normal]: Step 1: The Owner navigates to the Configure Engagement module.
+Step 2: The system displays the current reward settings of the Owner's shop.
+Step 3: The Owner selects to enable or disable the reward points feature.
+Step 4: If enabled, the Owner defines how Customers can earn points from completed services.
+Step 5: The Owner determines the point conversion rule for the shop.
+Step 6: The Owner specifies how many points are required and the corresponding discount or reward value.
+Step 7: The Owner determines whether point redemption is allowed in the shop.
+Step 8: The Owner reviews the configured reward and conversion settings.
+Step 9: The Owner clicks Save.
+Step 10: The system validates the reward configuration.
+Step 11: The system saves the reward earning and point conversion rules specifically for the Owner's shop.
+Step 12: The system applies the configured rules only to points earned and redeemed within the same shop.
+Step 13: The system confirms the successful configuration.
+P154 [normal]: User Action: Configures how Customers earn points and determines the shop's point conversion and redemption rules.
+P155 [normal]: System Response: Validates and saves the shop-specific reward point and conversion configuration.
+P156 [Heading 3]: Scenario 2: Successful publication of a shop announcement.
+P157 [normal]: Actor: Owner
+P158 [normal]: Pre-condition: The Owner is logged in and the engagement configuration module is accessible.
+P159 [normal]: Main Flow:
+P160 [normal]: Step 1: The Owner opens the Configure Engagement module.
+Step 2: The Owner selects Publish Announcement.
+Step 3: The system displays the announcement form.
+Step 4: The Owner enters the announcement title and message content.
+Step 5: The Owner clicks Publish.
+Step 6: The system validates the announcement information.
+Step 7: The system saves and publishes the announcement.
+Step 8: The announcement becomes visible to Customers.
+Step 9: The system confirms successful publication.
+P161 [normal]: User Action: Creates and publishes a shop announcement.
+P162 [normal]: System Response: Saves and publishes the announcement to Customers.
+P164 [Heading 2]: Table 14
+P165 [Heading 3]: View Operational Dashboard
+P166 [normal]: Use Case 12: View Operational Dashboard
+P167 [normal]: Use Case Goal: To allow the Owner to monitor shop operations through walk-in history records and customer feedback and analysis reports.
+P168 [normal]: Scenario 1: Successful viewing of the operational dashboard.
+P169 [normal]: Actor: Owner
+P170 [normal]: Pre-condition: The user is logged in as an Owner and operational data records exist in the system.
+P171 [normal]: Main Flow:
+P172 [normal]: Step 1: The Owner navigates to the View Operational Dashboard module.
+Step 2: The system displays available operational summaries.
+Step 3: The system displays walk-in history records.
+Step 4: The Owner reviews walk-in history to monitor Customer volume.
+Step 5: The system displays customer feedback summaries and analysis results.
+Step 6: The Owner reviews the feedback ratings, written reviews, descriptive analysis, and sentiment analysis results.
+Step 7: The Owner may select a date range or available filter.
+Step 8: The system updates the displayed dashboard information according to the selected filter.
+P173 [normal]: User Action: Opens the Operational Dashboard and reviews walk-in history and feedback analysis.
+P174 [normal]: System Response: Displays operational records, feedback summaries, analysis results, and filtered information based on the selected parameters.
+P176 [Heading 2]: Table 15
+P177 [Heading 3]: Approve Shop Registrations
+P178 [normal]: Use Case 13: Approve Shop Registrations
+P179 [normal]: Use Case Goal: To allow the Admin to review new or resubmitted shop registrations and approve, return for revision, or reject registration requests submitted by Owners.
+P180 [Heading 3]: Scenario 1: Successful review and approval of a shop registration.
+P181 [normal]: Actor: Admin
+P182 [normal]: Pre-condition: The user is logged in as an Admin and pending or resubmitted shop registration requests exist.
+P183 [normal]: Main Flow:
+P184 [normal]: Step 1: The Admin navigates to the Approve Shop Registrations module.
+Step 2: The system displays the list of pending and resubmitted shop registrations.
+Step 3: The Admin selects a registration request.
+Step 4: The system displays the shop details, Owner information, number of washing bays, and submitted attachments.
+Step 5: The Admin reviews the registration information and attachments.
+Step 6: The Admin determines that the registration information and attachments are complete and correct.
+Step 7: The Admin selects Approve.
+Step 8: The system records the Admin's approval decision.
+Step 9: The system changes the registration status to Approved.
+Step 10: The system transfers or creates the approved business record.
+Step 11: The system sends a notification to the Owner informing them that the shop registration has been approved.
+P185 [normal]: User Action: Reviews the registration and selects Approve.
+P186 [normal]: System Response: Records the approval, updates the registration status, creates the approved business record, and notifies the Owner.
+P187 [Heading 3]: Scenario 2: Return registration for revision due to missing or incorrect attachments or information.
+P188 [normal]: Actor: Admin
+P189 [normal]: Pre-condition: The Admin is logged in and a pending shop registration contains missing or incorrect information or attachments.
+P190 [normal]: Main Flow:
+P191 [normal]: Step 1: The Admin selects a pending shop registration.
+Step 2: The system displays the submitted information and attachments.
+Step 3: The Admin reviews the registration.
+Step 4: The Admin identifies the missing or incorrect information or attachments.
+Step 5: The Admin enters review notes explaining what the Owner needs to correct.
+Step 6: The Admin selects Return for Revision.
+Step 7: The system records the Admin's review notes.
+Step 8: The system changes the registration status to Returned for Revision.
+Step 9: The system notifies the Owner that the registration requires correction.
+Step 10: The system makes the registration available to the Owner for editing and resubmission.
+P192 [normal]: User Action: Enters review notes and selects Return for Revision.
+P193 [normal]: System Response: Saves the review notes, changes the status to Returned for Revision, and allows the Owner to correct and resubmit the registration.
+P194 [Heading 3]: Scenario 3: Successful rejection of an invalid shop registration.
+P195 [normal]: Actor: Admin
+P196 [normal]: Pre-condition: The Admin is logged in and a shop registration request exists that does not qualify for approval.
+P197 [normal]: Main Flow:
+P198 [normal]: Step 1: The Admin opens the registration request.
+Step 2: The system displays the registration information and submitted attachments.
+Step 3: The Admin reviews the registration.
+Step 4: The Admin determines that the registration should be rejected.
+Step 5: The Admin enters the reason for rejection.
+Step 6: The Admin selects Reject.
+Step 7: The system records the rejection decision and reason.
+Step 8: The system updates the registration status to Rejected.
+Step 9: The system sends a notification to the Owner informing them of the rejection.
+P199 [normal]: User Action: Reviews the registration, provides the reason, and selects Reject.
+P200 [normal]: System Response: Records the rejection, updates the status, and notifies the Owner.
+P202 [Heading 2]: Table 16
+P203 [Heading 3]: Manage Map Layers
+P204 [normal]: Use Case 14: Manage Map Layers
+P205 [normal]: Use Case Goal: To allow the Admin to configure and maintain the add-on map layers used in the shop browsing interface.
+P206 [normal]: Scenario 1: Successful update of map layer configuration.
+P207 [normal]: Actor: Admin
+P208 [normal]: Pre-condition: The user is logged in as an Admin and the map management module is accessible.
+P209 [normal]: Main Flow:
+P210 [normal]: Step 1: The Admin navigates to the Manage Map Layers module.
+Step 2: The system displays the current map layer configuration and available layer options.
+Step 3: The Admin selects a map layer to add, modify, or remove.
+Step 4: The system displays the configuration information for the selected map layer.
+Step 5: The Admin enters or updates the required map layer information.
+Step 6: The system validates the entered information.
+Step 7: The Admin saves the changes.
+Step 8: The system saves the updated map layer configuration.
+Step 9: The system applies the changes to the public map interface.
+Step 10: The system confirms the successful update.
+P211 [normal]: User Action: Adds, modifies, or removes an add-on map layer.
+P212 [normal]: System Response: Validates and saves the map layer information and applies the updated configuration to the public map.
+P214 [Heading 2]: Table 17
+P215 [Heading 3]: Monitor System
+P216 [normal]: Use Case 15: Monitor System
+P217 [normal]: Use Case Goal: To allow the Admin to oversee system activity by reviewing audit logs and viewing approved businesses.
+P218 [normal]: Scenario 1: Successful monitoring of system activity and approved businesses.
+P219 [normal]: Actor: Admin
+P220 [normal]: Pre-condition: The user is logged in as an Admin and system activity records exist.
+P221 [normal]: Main Flow:
+P222 [normal]: Step 1: The Admin navigates to the Monitor System module.
+Step 2: The system displays options to view Audit Logs or Approved Businesses.
+Step 3: The Admin selects View Audit Logs.
+Step 4: The system displays recorded system activities including login events, registration activities, appointment activities, service actions, reward transactions, and other recorded system changes with corresponding timestamps.
+Step 5: The Admin reviews the audit log records.
+Step 6: The Admin may apply available filters such as date, user, or action type.
+Step 7: The system displays the filtered audit log records.
+Step 8: The Admin may select View Approved Businesses.
+Step 9: The system displays the currently approved businesses and their relevant information.
+P223 [normal]: User Action: Reviews audit logs or approved business records.
+P224 [normal]: System Response: Displays recorded system activities or approved business information based on the Admin's selected option.
+P226 [Heading 2]: Table 18
+P227 [Heading 3]: Publish System Announcements
+P228 [normal]: Use Case 16: Publish System Announcements
+P229 [normal]: Use Case Goal: To allow the Admin to create and publish system-wide announcements visible to the intended users of the platform.
+P230 [normal]: Scenario 1: Successful publication of a system announcement.
+P231 [normal]: Actor: Admin
+P232 [normal]: Pre-condition: The user is logged in as an Admin and the announcement management module is accessible.
+P233 [normal]: Main Flow:
+P234 [normal]: Step 1: The Admin navigates to the Publish System Announcements module.
+Step 2: The system displays the existing published announcements.
+Step 3: The system displays an option to create a new announcement.
+Step 4: The Admin selects Create New Announcement.
+Step 5: The system displays the announcement form with fields for the title, message content, and target audience.
+Step 6: The Admin enters the announcement title and message.
+Step 7: The Admin selects the intended audience such as all users, Owners only, or Customers only.
+Step 8: The Admin clicks Publish.
+Step 9: The system validates the announcement information.
+Step 10: The system saves the announcement record.
+Step 11: The system publishes the announcement to the selected target audience.
+Step 12: The system confirms successful publication.
+P235 [normal]: User Action: Creates an announcement, selects the intended audience, and publishes it.
+P236 [normal]: System Response: Validates and saves the announcement and makes it visible to the selected users.
+
+=== Documents/Revised Use Case Scenario.docx TABLES ===

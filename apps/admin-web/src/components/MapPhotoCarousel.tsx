@@ -14,7 +14,7 @@ type MapPhotoCarouselProps = {
 
 /**
  * Reusable photo carousel for admin UI (landscape-friendly).
- * Fleet Map Leaflet popups use inline HTML; use this in React panels when needed.
+ * Map Leaflet popups use inline HTML; use this in React panels when needed.
  */
 export default function MapPhotoCarousel({
   photoUrls,

@@ -353,7 +353,7 @@ body {
   box-shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
 }
 
-/* Fleet Map — left detail panel (admin glass theme) */
+/* Map — left detail panel (admin glass theme) */
 .network-map-detail-panel {
   border-right: 1px solid rgba(255, 255, 255, 0.08);
 }
@@ -367,7 +367,7 @@ body {
   min-height: 180px;
 }
 
-/* Fleet Map — landscape hover popups with photo carousel */
+/* Map — landscape hover popups with photo carousel */
 .network-map-frame .network-map-leaflet-popup .leaflet-popup-content-wrapper {
   border-radius: 16px;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.28);

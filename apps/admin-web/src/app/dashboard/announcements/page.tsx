@@ -7,9 +7,9 @@ import { apiFetch } from "@/lib/api";
 import DashboardSelect from "@/components/DashboardSelect";
 
 const AUDIENCE_OPTIONS = [
-  { value: "all", label: "ALL NODES (Owners & Customers)" },
-  { value: "owners", label: "VERIFIED OWNERS ONLY" },
-  { value: "customers", label: "CUSTOMERS ONLY" },
+  { value: "all", label: "Everyone (owners & customers)" },
+  { value: "owners", label: "Shop owners only" },
+  { value: "customers", label: "Customers only" },
 ];
 
 export default function AnnouncementsPage() {
@@ -48,15 +48,15 @@ export default function AnnouncementsPage() {
       const data = await response.json();
 
       if (data.success) {
-        setStatusMessage({ text: data.message || "Broadcast published successfully!", type: 'success' });
+        setStatusMessage({ text: data.message || "Announcement sent!", type: 'success' });
         setTitle("");
         setBody("");
       } else {
-        setStatusMessage({ text: data.error || "Failed to publish broadcast.", type: 'error' });
+        setStatusMessage({ text: data.error || "Couldn't send announcement.", type: 'error' });
       }
     } catch (err) {
       console.error("Broadcast error:", err);
-      setStatusMessage({ text: "Network error occurred while broadcasting.", type: 'error' });
+      setStatusMessage({ text: "Network error — try again.", type: 'error' });
     } finally {
       setIsSubmitting(false);
     }
@@ -70,10 +70,10 @@ export default function AnnouncementsPage() {
         <div className="space-y-2">
           <div className="flex items-center gap-3 text-teal-400">
             <Bell size={16} className="animate-pulse" />
-            <span className="text-[10px] font-black tracking-[0.4em] uppercase">Global Dispatch System</span>
+            <span className="text-[10px] font-black tracking-[0.4em] uppercase">Send a message</span>
           </div>
           <h1 className="dashboard-title">Post Announcement</h1>
-          <p className="text-white/40 text-xs font-bold tracking-widest uppercase">Negros Regional Fleet Broadcast</p>
+          <p className="text-white/40 text-xs font-bold tracking-widest uppercase">Notify WashQueue users</p>
         </div>
       </div>
 
@@ -92,14 +92,14 @@ export default function AnnouncementsPage() {
               </div>
               <div>
                 <h2 className="text-2xl font-black italic tracking-tight text-white uppercase">Create Notification</h2>
-                <p className="text-[10px] text-teal-400 font-bold uppercase tracking-widest">Network-Wide Broadcast</p>
+                <p className="text-[10px] text-teal-400 font-bold uppercase tracking-widest">App-wide notice</p>
               </div>
             </div>
 
             <form onSubmit={handlePublish} className="space-y-6">
               
               <div className="space-y-3 mb-4">
-                <label className="text-[10px] font-black text-white/40 uppercase tracking-[0.2em] px-1">Quick Broadcast Presets</label>
+                <label className="text-[10px] font-black text-white/40 uppercase tracking-[0.2em] px-1">Quick message presets</label>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                   {[
                     { icon: Zap, label: "New Release", title: "New Features Released", body: "We have just deployed a major system update! Enjoy a faster queue experience and new tracking features.", color: "text-teal-400" },
@@ -107,7 +107,7 @@ export default function AnnouncementsPage() {
                     { icon: CheckCircle2, label: "System OK", title: "System Update Complete", body: "Our scheduled maintenance is finished. All services are back online and fully synchronized.", color: "text-green-400" },
                     { icon: ShieldAlert, label: "Policy", title: "Important Policy Update", body: "Please review our updated service terms in the profile section. These changes help us serve you better.", color: "text-red-400" },
                     { icon: Sparkles, label: "Performance", title: "Speed Optimization", body: "We've improved our map loading speeds by 50%. Finding your favorite shop is now faster than ever!", color: "text-blue-400" },
-                    { icon: Megaphone, label: "General", title: "Network Announcement", body: "Important update regarding the Negros Regional Fleet service availability for this coming week.", color: "text-amber-400" }
+                    { icon: Megaphone, label: "General", title: "WashQueue Update", body: "Important update regarding WashQueue service availability in Negros for this coming week.", color: "text-amber-400" }
                   ].map((preset, idx) => (
                     <button
                       key={idx}
@@ -133,7 +133,7 @@ export default function AnnouncementsPage() {
                   type="text" 
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="e.g., Scheduled Network Maintenance" 
+                  placeholder="e.g., Scheduled maintenance this weekend" 
                   className="w-full px-5 py-4 bg-white/5 border border-white/5 rounded-2xl text-sm font-bold text-white placeholder-white/20 focus:outline-none focus:ring-2 focus:ring-teal-500/50 transition-all"
                   disabled={isSubmitting}
                 />
@@ -145,21 +145,21 @@ export default function AnnouncementsPage() {
                   rows={5} 
                   value={body}
                   onChange={(e) => setBody(e.target.value)}
-                  placeholder="Write the exact broadcast details here..." 
+                  placeholder="Write your announcement here..." 
                   className="w-full px-5 py-4 bg-white/5 border border-white/5 rounded-2xl text-sm font-bold text-white placeholder-white/20 focus:outline-none focus:ring-2 focus:ring-teal-500/50 transition-all resize-none"
                   disabled={isSubmitting}
                 ></textarea>
               </div>
 
               <div className="space-y-2">
-                <label className="text-[10px] font-black text-white/40 uppercase tracking-[0.2em] px-1">Target Audience</label>
+                <label className="text-[10px] font-black text-white/40 uppercase tracking-[0.2em] px-1">Who should see this?</label>
                 <DashboardSelect
                   value={audience}
                   onChange={setAudience}
                   options={AUDIENCE_OPTIONS}
                   size="lg"
                   disabled={isSubmitting}
-                  aria-label="Target audience"
+                  aria-label="Who should see this"
                 />
               </div>
 
@@ -182,12 +182,12 @@ export default function AnnouncementsPage() {
                 {isSubmitting ? (
                   <>
                     <Activity className="animate-spin" size={16} />
-                    TRANSMITTING...
+                    Sending…
                   </>
                 ) : (
                   <>
                     <Send size={16} />
-                    EXECUTE BROADCAST
+                    Send announcement
                   </>
                 )}
               </button>
@@ -204,13 +204,13 @@ export default function AnnouncementsPage() {
                 <div className="w-10 h-10 rounded-full bg-red-500/20 flex items-center justify-center animate-pulse">
                   <ShieldAlert className="w-5 h-5 text-red-400" />
                 </div>
-                <h3 className="text-xl font-black italic uppercase tracking-tighter text-red-400">Emergency Protocol</h3>
+                <h3 className="text-xl font-black italic uppercase tracking-tighter text-red-400">Urgent notice</h3>
               </div>
               <p className="text-white/40 text-xs font-bold leading-relaxed mb-6">
-                Broadcast critical system-wide alerts. This bypasses standard notification throttling for immediate delivery to all active field nodes.
+                Send an urgent alert right away to everyone using the app.
               </p>
               <button className="px-6 py-3 bg-red-500/10 border border-red-500/30 hover:bg-red-500/20 rounded-xl text-[10px] text-red-400 font-black uppercase tracking-widest transition-all w-full md:w-auto">
-                Arm Override Protocol
+                Send urgent alert
               </button>
             </div>
             <div className="absolute -top-16 -right-16 w-48 h-48 bg-red-500/10 blur-[50px] rounded-full" />
@@ -221,9 +221,9 @@ export default function AnnouncementsPage() {
               <Bell className="w-8 h-8 text-white/20" />
             </div>
             <div>
-              <div className="font-black text-white/40 uppercase text-xs tracking-[0.2em]">Broadcast Ledger</div>
+              <div className="font-black text-white/40 uppercase text-xs tracking-[0.2em]">Past announcements</div>
               <p className="text-white/20 text-[10px] font-bold uppercase mt-2 tracking-widest leading-relaxed max-w-[200px]">
-                Historical transmission logs will appear here once synchronized.
+                Sent messages will show up here.
               </p>
             </div>
           </div>

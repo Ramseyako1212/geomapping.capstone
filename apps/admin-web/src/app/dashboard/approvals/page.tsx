@@ -142,10 +142,10 @@ export default function ApprovalsPage() {
         headers: { Authorization: `Bearer ${token}` },
       });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Data sync failed");
+      if (!response.ok) throw new Error(data.error || "Couldn't load approvals");
       setPayload(data);
     } catch (err: unknown) {
-      setError(getErrorMessage(err, "Network synchronization offline"));
+      setError(getErrorMessage(err, "Couldn't load approvals"));
     } finally {
       setIsLoading(false);
     }
@@ -206,7 +206,7 @@ export default function ApprovalsPage() {
       const response = await apiFetch(`/admin/approvals/${approveTarget.pending_id}/approve`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ review_notes: "Verified and authorized via Admin Command" }),
+        body: JSON.stringify({ review_notes: "Approved by admin" }),
       });
       if (!response.ok) {
         const body = await response.json().catch(() => ({} as { error?: string }));
@@ -270,8 +270,8 @@ export default function ApprovalsPage() {
   };
 
   const statsMatrix = [
-    { label: "PENDING NODES", value: payload?.stats.total_pending ?? 0, icon: Activity, color: "text-teal-400", badge: "LIVE" },
-    { label: "AUTHORIZED TODAY", value: payload?.stats.approved_today ?? 0, icon: ShieldCheck, color: "text-white", badge: "TODAY" },
+    { label: "PENDING SHOPS", value: payload?.stats.total_pending ?? 0, icon: Activity, color: "text-teal-400", badge: "LIVE" },
+    { label: "APPROVED TODAY", value: payload?.stats.approved_today ?? 0, icon: ShieldCheck, color: "text-white", badge: "TODAY" },
     { label: "REJECTED TOTAL", value: payload?.stats.rejected_total ?? 0, icon: XCircle, color: "text-red-400", badge: "ALL TIME" },
     {
       label: "LIVE ON MAP",
@@ -299,7 +299,7 @@ export default function ApprovalsPage() {
         <div className="space-y-2">
           <div className="flex items-center gap-3 text-teal-400">
             <ShieldCheck size={16} className="animate-pulse" />
-            <span className="text-[10px] font-black tracking-[0.4em] uppercase">Security Protocol Active</span>
+            <span className="text-[10px] font-black tracking-[0.4em] uppercase">Shop approval review</span>
           </div>
           <h1 className="dashboard-title">Carwash Shops</h1>
           <p className="text-white/40 text-xs font-bold tracking-widest uppercase">
@@ -372,19 +372,19 @@ export default function ApprovalsPage() {
           {/* Main Approval Queue */}
           <div className="space-y-4">
             <h2 className="text-[10px] font-black text-white/30 tracking-[0.4em] uppercase pl-2">
-              Pending Authorization Queue
+              Shops waiting for approval
             </h2>
 
             <div className="glass-card overflow-hidden">
               {isLoading ? (
                 <div className="dashboard-empty">
                   <Loader2 className="w-12 h-12 animate-spin text-teal-500" />
-                  <span className="text-[10px] font-black tracking-[0.3em] uppercase opacity-40">Syncing Matrix...</span>
+                  <span className="text-[10px] font-black tracking-[0.3em] uppercase opacity-40">Loading…</span>
                 </div>
               ) : pendingApprovals.length === 0 ? (
                 <div className="dashboard-empty text-center space-y-4 opacity-40">
                   <CheckCircle2 size={64} className="mx-auto text-teal-500/50" />
-                  <div className="text-[10px] font-black tracking-[0.4em] uppercase">Queue Fully Authorized</div>
+                  <div className="text-[10px] font-black tracking-[0.4em] uppercase">Nothing pending — you&apos;re all caught up</div>
                 </div>
               ) : (
                 <div className="divide-y divide-white/5">
@@ -486,7 +486,7 @@ export default function ApprovalsPage() {
                             disabled={isMutating || !insideZone}
                             onClick={() => openApproveConfirm(req)}
                             className="flex-1 xl:flex-none w-auto xl:w-20 h-16 xl:h-20 rounded-2xl xl:rounded-[32px] bg-white text-[#065F46] flex items-center justify-center hover:scale-105 xl:hover:scale-110 active:scale-95 transition-all shadow-xl shadow-teal-500/20 disabled:opacity-40 disabled:hover:scale-100 disabled:cursor-not-allowed"
-                            title={insideZone ? "Authorize Node" : "Blocked — outside service area"}
+                            title={insideZone ? "Approve shop" : "Blocked — outside service area"}
                           >
                             {isMutating ? <Loader2 className="w-8 h-8 animate-spin" /> : <CheckCircle2 size={32} />}
                             <span className="xl:hidden ml-2 font-bold uppercase tracking-wider">

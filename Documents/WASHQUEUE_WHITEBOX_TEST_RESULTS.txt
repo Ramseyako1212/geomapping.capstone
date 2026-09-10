@@ -1,0 +1,30 @@
+WASHQUEUE WHITE-BOX TESTING — EXECUTION RESULTS
+=======================================================
+Date executed : 2026-09-01 15:53:53 UTC
+Test command  : npm run test:whitebox
+Test cases    : 15
+Passed        : 15
+Failed        : 0
+Assertions    : 36
+Pass rate     : 100%
+
+INDIVIDUAL RESULTS
+-------------------------------------------------------
+WB01 | Pass | Generated bcrypt hash ($2b$10$…) with 10 salt rounds; verifyPassword matched valid input and rejected invalid input
+WB02 | Pass | Password verified against bcrypt hash; JWT issued and decoded with role=customer for whitebox-customer@test.local
+WB03 | Pass | Customer role on admin-only route returned HTTP 403 "Forbidden: insufficient permissions"; admin role passed middleware
+WB04 | Pass | Expired JWT returned null from verifyToken(); malformed token rejected; authMiddleware returns 401 for missing/invalid tokens
+WB05 | Pass | Invalid Google ID token rejected by OAuth2Client.verifyIdToken() before account lookup (google-login route)
+WB06 | Pass | Buffered prior job blocked 11:00 start; countOverlappingBlocks=1 confirms collision (409 on duplicate booking API)
+WB07 | Pass | Scheduled 12:00 with check at 12:10 exceeds 5-min grace cutoff (12:05); appointment marked eligible for no_show by queue-worker
+WB08 | Pass | VADER compound=0.55, category=very_positive
+WB09 | Pass | Service grants 35 points at PHP 350; 100 redeem points → PHP 35.00 discount (10% cap via points_per_percent=10)
+WB10 | Pass | nextPosition=11 > queue_capacity=10 triggers 409 "Queue is full" (walk-in blocked)
+WB11 | Pass | withShopBayLock serialized 3 concurrent assigners (maxRunning=1); prevents double-book race without partial bay insert
+WB12 | Pass | Haversine distance=6.93 km (6927 m) between Bacolod customer and Talisay shop coords
+WB13 | Pass | OSRM returned 1 route(s); shortest distance=7.43 km, duration=12 min
+WB14 | Pass | Inserted system_logs row log_id=041a7b8c… then verified and cleaned up test entry
+WB15 | Pass | Verified approved registration "EZE Carwash" (pending_id=4507275b…) has linked shop_profiles record shop_id=f44e07e0…
+
+-------------------------------------------------------
+CONCLUSION: All white-box test cases (WB01–WB15) PASSED.

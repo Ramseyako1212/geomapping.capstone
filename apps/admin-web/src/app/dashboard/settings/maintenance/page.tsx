@@ -128,7 +128,7 @@ export default function MaintenancePage() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) {
-        setError(typeof data.error === "string" ? data.error : "Command rejected by server");
+        setError(typeof data.error === "string" ? data.error : "Server couldn't save that change");
         return false;
       }
 
@@ -139,7 +139,7 @@ export default function MaintenancePage() {
       return true;
     } catch (err) {
       console.error("Save error:", err);
-      setError("Protocol interruption: Server unreachable.");
+      setError("Can't reach the server.");
       return false;
     } finally {
       setIsSaving(false);
@@ -151,7 +151,7 @@ export default function MaintenancePage() {
       <div className="dashboard-empty">
         <Loader2 className="w-12 h-12 animate-spin text-teal-500" />
         <span className="text-[10px] font-black tracking-[0.3em] uppercase opacity-40">
-          Accessing Core Settings...
+          Loading maintenance settings…
         </span>
       </div>
     );
@@ -164,18 +164,18 @@ export default function MaintenancePage() {
           <div className="flex items-center gap-3 text-red-500">
             <ShieldAlert size={16} className="animate-pulse shrink-0" />
             <span className="text-[10px] font-black tracking-[0.4em] uppercase">
-              Critical System Override
+              Maintenance controls
             </span>
           </div>
           <h1 className="dashboard-title">Maintenance Mode</h1>
           <p className="text-white/40 text-xs font-bold tracking-widest uppercase">
-            Global Network Shutdown Protocol
+            Temporarily pause the app for everyone
           </p>
         </div>
         {status.enabled ? (
           <div className="glass-card px-4 py-3 border border-red-500/30 bg-red-500/10 shrink-0">
             <p className="text-[10px] font-black text-red-400 uppercase tracking-widest">
-              Maintenance is live — customers see the broadcast below
+              Maintenance is live — customers see the message below
             </p>
           </div>
         ) : null}
@@ -265,14 +265,14 @@ export default function MaintenancePage() {
           </div>
         </div>
 
-        {/* Broadcast editor */}
+        {/* Message editor */}
         <div className="xl:col-span-5 flex flex-col">
           <div className="glass-card p-5 space-y-4 flex-1 flex flex-col">
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <div className="flex items-center gap-3">
                 <Terminal size={18} className="text-teal-400" />
                 <span className="text-[11px] font-black uppercase tracking-[0.2em]">
-                  Broadcast Message
+                  Maintenance message
                 </span>
               </div>
               <span className="text-[10px] font-black text-white/40 uppercase tracking-widest">
@@ -282,7 +282,7 @@ export default function MaintenancePage() {
 
             <div className="space-y-3">
               <label className="text-[10px] font-black text-white/30 uppercase tracking-widest pl-1">
-                System Status Presets
+                Quick message presets
               </label>
               <div className="grid grid-cols-2 gap-2">
                 {PRESETS.map((preset, idx) => (
@@ -340,7 +340,7 @@ export default function MaintenancePage() {
                   <div className="flex items-center gap-2 text-teal-400">
                     <Save size={14} />
                     <span className="text-[10px] font-black uppercase tracking-widest">
-                      Protocol Updated
+                      Saved
                     </span>
                   </div>
                 ) : null}
@@ -450,7 +450,7 @@ export default function MaintenancePage() {
             <div className="space-y-4">
               <div className="space-y-2">
                 <label className="text-[10px] font-black text-white/30 uppercase tracking-widest pl-1">
-                  Review Broadcast Message
+                  Review message
                 </label>
                 <div className="p-4 bg-white/5 border border-white/5 rounded-xl text-sm text-white font-bold leading-relaxed">
                   {displayMessage}

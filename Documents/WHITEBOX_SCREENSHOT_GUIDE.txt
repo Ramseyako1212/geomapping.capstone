@@ -1,0 +1,64 @@
+WASHQUEUE WHITE-BOX SCREENSHOT GUIDE (match sample format)
+============================================================
+
+STEP 0 — Run all tests (screenshot this terminal output for Evidence 4)
+------------------------------------------------------------
+  cd packages\backend
+  npm run test:whitebox
+
+Expected: 15/15 passed, 36 assertions
+
+STEP 1 — Evidence 1 screenshots (Authentication WB01–WB05)
+------------------------------------------------------------
+  A) Code screenshot: open packages/backend/src/utils/auth.ts
+     Show hashPassword() and verifyPassword() (lines 22–32)
+  B) Code screenshot: open packages/backend/src/middleware/auth.ts
+     Show roleMiddleware() (lines 74–98)
+  C) Test screenshot: open packages/backend/src/scripts/test_whitebox_suite.ts
+     Show runWB01() through runWB05()
+  D) Terminal: run npm run test:whitebox — capture WB01–WB05 PASS lines
+  Caption: Figure G.1
+
+STEP 2 — Evidence 2 screenshots (Queue/Logic WB06–WB10)
+------------------------------------------------------------
+  A) packages/backend/src/utils/bay-scheduling-core.ts (overlap logic)
+  B) packages/backend/src/services/queue-worker.ts (GRACE_PERIOD, line 13)
+  C) packages/backend/src/services/analysis.ts (analyzeFeedback)
+  D) Terminal WB06–WB10 PASS lines
+  Caption: Figure G.2
+
+STEP 3 — Evidence 3 screenshots (Data/Spatial WB11–WB15)
+------------------------------------------------------------
+  A) packages/backend/src/utils/bay-scheduling-core.ts (withShopBayLock)
+  B) packages/backend/src/routes/maps.ts (haversineMeters, ~line 334)
+  C) packages/backend/src/services/audit.ts (AuditService.log)
+  D) Terminal WB11–WB15 PASS lines
+  Caption: Figure G.3
+
+STEP 4 — Evidence 4 (Master terminal proof — like sample Figure G.8)
+------------------------------------------------------------
+  Run: cd packages\backend && npm run test:whitebox
+  Screenshot full output ending with:
+    Summary: 15 passed, 0 failed, 36 assertions
+  Caption: Figure G.4: Complete White-Box Test Execution Output
+
+DETAILED ACTUAL RESULTS (for your reference when panel asks):
+------------------------------------------------------------
+WB01 (TC-WAuth001): Generated bcrypt hash ($2b$10$…) with 10 salt rounds; verifyPassword matched valid input and rejected invalid input
+WB02 (TC-WAuth002): Password verified against bcrypt hash; JWT issued and decoded with role=customer for whitebox-customer@test.local
+WB03 (TC-WSec001): Customer role on admin-only route returned HTTP 403 "Forbidden: insufficient permissions"; admin role passed middleware
+WB04 (TC-WAuth003): Expired JWT returned null from verifyToken(); malformed token rejected; authMiddleware returns 401 for missing/invalid tokens
+WB05 (TC-WAuth004): Invalid Google ID token rejected by OAuth2Client.verifyIdToken() before account lookup (google-login route)
+WB06 (TC-WQueue001): Buffered prior job blocked 11:00 start; countOverlappingBlocks=1 confirms collision (409 on duplicate booking API)
+WB07 (TC-WQueue002): Scheduled 12:00 with check at 12:10 exceeds 5-min grace cutoff (12:05); appointment marked eligible for no_show by queue-worker
+WB08 (TC-WQueue003): VADER compound=0.55, category=very_positive
+WB09 (TC-WQueue004): Service grants 35 points at PHP 350; 100 redeem points → PHP 35.00 discount (10% cap via points_per_percent=10)
+WB10 (TC-WQueue005): nextPosition=11 > queue_capacity=10 triggers 409 "Queue is full" (walk-in blocked)
+WB11 (TC-WData001): withShopBayLock serialized 3 concurrent assigners (maxRunning=1); prevents double-book race without partial bay insert
+WB12 (TC-WData002): Haversine distance=6.93 km (6927 m) between Bacolod customer and Talisay shop coords
+WB13 (TC-WData003): OSRM returned 1 route(s); shortest distance=7.43 km, duration=12 min
+WB14 (TC-WData004): Inserted system_logs row log_id=dc300527… then verified and cleaned up test entry
+WB15 (TC-WData005): Verified approved registration "EZE Carwash" (pending_id=4507275b…) has linked shop_profiles record shop_id=f44e07e0…
+
+Terminal log saved at:
+C:\Users\Ramsey\Desktop\CAPSTONE PRODJECT MAPPING\Documents\WHITEBOX_TERMINAL_OUTPUT.txt

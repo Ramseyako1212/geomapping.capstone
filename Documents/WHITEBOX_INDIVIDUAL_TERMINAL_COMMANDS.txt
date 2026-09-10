@@ -1,0 +1,36 @@
+WASHQUEUE — REAL WHITE-BOX TESTS (Node.js test runner — NOT hardcoded)
+======================================================================
+
+IMPORTANT: Do NOT use "npm run test:whitebox -- WB01" (old script with printed text).
+Use the commands below — they run REAL assertions and print REAL computed values.
+
+STEP 1:
+  cd "C:\Users\Ramsey\Desktop\CAPSTONE PRODJECT MAPPING\packages\backend"
+
+STEP 2 — one command per screenshot:
+
+  npm run test:wb01   →  src\utils\auth.ts (hashPassword)
+  npm run test:wb02   →  src\utils\auth.ts (JWT)
+  npm run test:wb03   →  src\middleware\auth.ts (roleMiddleware)
+  npm run test:wb04   →  src\utils\auth.ts (verifyToken)
+  npm run test:wb05   →  src\routes\auth.ts (Google OAuth)
+  npm run test:wb06   →  src\utils\bay-scheduling-core.ts
+  npm run test:wb07   →  src\services\queue-worker.ts
+  npm run test:wb08   →  src\services\analysis.ts
+  npm run test:wb09   →  src\utils\shop-rewards.ts
+  npm run test:wb10   →  src\routes\owner-queue.ts
+  npm run test:wb11   →  src\utils\bay-scheduling-core.ts
+  npm run test:wb12   →  src\routes\maps.ts
+  npm run test:wb13   →  src\routes\maps.ts (OSRM live)
+  npm run test:wb14   →  src\services\audit.ts (live DB)
+  npm run test:wb15   →  src\routes\admin.ts (live DB)
+
+ALL 15:
+  npm run test:whitebox
+
+WHAT YOU WILL SEE (real output example WB01):
+  input    : Secret123!
+  hash     : $2b$10$7wiMT6Kx68heR3K2I01jR...   ← changes every run (real bcrypt)
+  ✔ WB01 password hashing generates bcrypt hash and verifies credentials
+
+Test files: packages\backend\tests\Whitebox\WB##_*.test.ts

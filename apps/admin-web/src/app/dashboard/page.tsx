@@ -34,10 +34,10 @@ export default function DashboardOverview() {
           setAnalytics(data.analytics ?? null);
           setRecentUsers(data.recent_users);
         } else {
-          setError("Data synchronization failed.");
+          setError("Couldn't load dashboard data.");
         }
       } catch (err) {
-        setError("Network cluster unreachable.");
+        setError("Can't reach the server. Check your connection.");
       } finally {
         setIsLoading(false);
       }
@@ -50,28 +50,28 @@ export default function DashboardOverview() {
     {
       icon: MapPin,
       value: stats?.active_shops || "0",
-      title: "ACTIVE NODES",
-      subtitle: "Verified Network Points",
+      title: "ACTIVE SHOPS",
+      subtitle: "Approved shops on the map",
       color: "text-teal-400"
     },
     {
       icon: Users,
       value: stats?.total_users || "0",
       title: "PLATFORM ACCOUNTS",
-      subtitle: "Authenticated Profiles",
+      subtitle: "Signed-up users",
       color: "text-white"
     },
     {
       icon: ShieldCheck,
       value: stats?.pending_approvals || "0",
       title: "QUEUE REQUESTS",
-      subtitle: "Pending Authorization",
+      subtitle: "Waiting for approval",
       color: "text-teal-500"
     },
     {
       icon: ScrollText,
       value: stats?.logs_24h ?? "0",
-      title: "AUDIT EVENTS",
+      title: "ACTIVITY LOGS",
       subtitle: "System logs (24h)",
       color: "text-white/60",
       href: "/dashboard/logs",
@@ -101,10 +101,10 @@ export default function DashboardOverview() {
         <div className="space-y-2">
           <div className="flex items-center gap-3 text-teal-400">
             <Activity size={16} className="animate-pulse" />
-            <span className="text-[10px] font-black tracking-[0.4em] uppercase">System Status: Operational</span>
+            <span className="text-[10px] font-black tracking-[0.4em] uppercase">All systems looking good</span>
           </div>
-          <h1 className="dashboard-title">System Dashboard</h1>
-          <p className="text-white/40 text-xs font-bold tracking-widest uppercase">Negros Regional Fleet Control Nexus</p>
+          <h1 className="dashboard-title">Dashboard</h1>
+          <p className="text-white/40 text-xs font-bold tracking-widest uppercase">Negros Occidental · car wash overview</p>
         </div>
       </div>
 
@@ -115,7 +115,7 @@ export default function DashboardOverview() {
         </div>
       )}
 
-      {/* Stats Matrix */}
+      {/* Stats */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-2 dashboard-grid">
         {dashboardStats.map((stat, index) => {
           const Icon = stat.icon;
@@ -147,18 +147,16 @@ export default function DashboardOverview() {
 
       <AdminOperationalAnalytics analytics={analytics} />
 
-      {/* Control Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-        {/* Strategic Shortcuts */}
         <div className="lg:col-span-2 space-y-4">
-          <h2 className="text-[10px] font-black text-white/30 tracking-[0.4em] uppercase pl-2">Strategic Control</h2>
+          <h2 className="text-[10px] font-black text-white/30 tracking-[0.4em] uppercase pl-2">Quick links</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {[
               { href: "/dashboard/approvals", icon: ShieldCheck, label: "Carwash Shops", desc: "Approve registrations", color: "bg-teal-500" },
               { href: "/dashboard/infrastructure", icon: Layers, label: "Add-on Map Layers", desc: "Restrooms & vendo on the map", color: "bg-cyan-600" },
               { href: "/dashboard/network", icon: MapPin, label: "Facilities", desc: "Shops, restrooms & vendo", color: "bg-blue-600" },
-              { href: "/dashboard/map-layers", icon: Map, label: "Layer Config", desc: "Manage Pisonet layers", color: "bg-teal-700" },
-              { href: "/dashboard/announcements", icon: Megaphone, label: "Broadcaster", desc: "System-wide notices", color: "bg-slate-700" },
+              { href: "/dashboard/map-layers", icon: Map, label: "Map layers", desc: "Turn Pisonet spots on/off", color: "bg-teal-700" },
+              { href: "/dashboard/announcements", icon: Megaphone, label: "Announcements", desc: "App-wide notices", color: "bg-slate-700" },
               { href: "/dashboard/bookings", icon: CalendarCheck, label: "Booking Logs", desc: "Appointments & walk-ins", color: "bg-cyan-700" },
             ].map((link, idx) => (
               <Link key={idx} href={link.href} className="glass-card p-4 flex items-center gap-4 hover:bg-white/10 transition-all group">
@@ -177,10 +175,10 @@ export default function DashboardOverview() {
 
         {/* Activity Feed */}
         <div className="space-y-4">
-          <h2 className="text-[10px] font-black text-white/30 tracking-[0.4em] uppercase pl-2">Network Feed</h2>
+          <h2 className="text-[10px] font-black text-white/30 tracking-[0.4em] uppercase pl-2">Recent activity</h2>
           <div className="glass-card overflow-hidden">
             <div className="p-4 border-b border-white/5 flex items-center justify-between bg-white/5">
-              <span className="text-[10px] font-black tracking-widest uppercase">Recent Deployments</span>
+              <span className="text-[10px] font-black tracking-widest uppercase">New accounts</span>
               <Zap size={14} className="text-teal-400" />
             </div>
             <div className="p-4 space-y-3">
@@ -191,7 +189,7 @@ export default function DashboardOverview() {
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="text-xs font-black truncate text-white/80 tracking-tight">{u.email}</div>
-                    <div className="text-[9px] text-white/30 font-bold uppercase tracking-widest">{u.role} NODE AUTHORIZED</div>
+                    <div className="text-[9px] text-white/30 font-bold uppercase tracking-widest">{u.role} · joined</div>
                   </div>
                   <div className="text-[9px] font-black text-teal-400 opacity-0 group-hover:opacity-100 transition-opacity">OK</div>
                 </div>

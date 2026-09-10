@@ -223,7 +223,7 @@ export default function SettingsPage() {
         <div className="space-y-2">
           <div className="flex items-center gap-3 text-teal-400">
             <SettingsIcon size={16} className="animate-pulse" />
-            <span className="text-[10px] font-black tracking-[0.4em] uppercase">Admin Control Center</span>
+            <span className="text-[10px] font-black tracking-[0.4em] uppercase">Your admin settings</span>
           </div>
           <h1 className="dashboard-title">Settings</h1>
           <p className="text-white/40 text-xs font-bold tracking-widest uppercase">
@@ -415,14 +415,14 @@ export default function SettingsPage() {
         </form>
       </div>
 
-      {/* ─────────── SECTION 3 · PLATFORM OPERATIONS ─────────── */}
-      <SectionHeader icon={Server} title="Platform Operations" subtitle="Tools you'll reach for daily" />
+      {/* ─────────── SECTION 3 · ADMIN TOOLS ─────────── */}
+      <SectionHeader icon={Server} title="Admin tools" subtitle="Tools you'll reach for daily" />
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         <OpsCard
           href="/dashboard/settings/maintenance"
           icon={ShieldAlert}
           title="Maintenance Mode"
-          description="Globally lock the platform for migrations or incidents."
+          description="Temporarily pause the app for everyone during updates."
           status={overview?.maintenance.enabled ? "Active" : "Offline"}
           tone={overview?.maintenance.enabled ? "danger" : "ok"}
         />
@@ -448,7 +448,7 @@ export default function SettingsPage() {
           href="/dashboard/announcements"
           icon={Megaphone}
           title="Announcements"
-          description="Broadcast notifications to customers, owners, or all users."
+          description="Send notices to customers, owners, or everyone."
         />
         <OpsCard
           href="/dashboard/users"

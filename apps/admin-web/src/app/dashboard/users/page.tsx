@@ -623,8 +623,8 @@ export default function PlatformUsersPage() {
 
               {!detailLoading && !detailError && detail && (
                 <>
-                  {/* Identity Matrix */}
-                  <DetailSection icon={Shield} label="Identity Matrix">
+                  {/* Account details */}
+                  <DetailSection icon={Shield} label="Account details">
                     {profilePhotoUrl(selectedUser, detail.profile) && (
                       <DetailRow
                         icon={User}
@@ -765,8 +765,8 @@ export default function PlatformUsersPage() {
                     </DetailSection>
                   )}
 
-                  {/* Network Control */}
-                  <DetailSection icon={Activity} label="Network Control">
+                  {/* Account actions */}
+                  <DetailSection icon={Activity} label="Account actions">
                     <div className="glass-card p-5 border-white/5 space-y-4">
                       <div className="flex items-center justify-between gap-4">
                         <div>

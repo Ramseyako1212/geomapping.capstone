@@ -1,0 +1,532 @@
+WASHQUEUE WHITE-BOX TESTING — DETAILED TITLES, COMMANDS & CODE FILES
+======================================================================
+(Hybrid Queuing and Scheduling System for Car Wash Businesses with Geo-Mapping)
+
+>>> OPEN THIS FILE FOR CLICKABLE LINKS (Ctrl+Click to open code):
+    Documents\WHITEBOX_DETAILED_TITLES.md
+
+HOW TO RUN (terminal — copy/paste):
+  cd "C:\Users\Ramsey\Desktop\CAPSTONE PRODJECT MAPPING\packages\backend"
+
+
+══════════════════════════════════════════════════════════════════════
+SECTION 1 — AUTHENTICATION, PASSWORD HASHING & JWT SECURITY
+Table 51 | Evidence 1 | Figure G.1
+══════════════════════════════════════════════════════════════════════
+
+Full Title:
+  White-Box Testing of the Alpha Testing of Authentication, Password
+  Hashing, JWT Session Validation, and Role-Based Security Functions
+
+──────────────────────────────────────────────────────────────────────
+WB01 | TC-WAuth001
+──────────────────────────────────────────────────────────────────────
+Detailed Title:
+  White-Box Testing of Password Hashing and Bcrypt Credential Verification
+
+Test Description:
+  Password hashing & salt derivation using hashPassword() and verifyPassword()
+
+Tested Code Segment:
+  Function: hashPassword() / verifyPassword()
+
+Input Values:
+  Plaintext password ('Secret123!')
+
+Expected Behavior:
+  Generate secure Bcrypt hash with salt rounds; verify valid password;
+  reject invalid password
+
+Terminal Command:
+  npm run test:wb01
+
+Source Code File (open in editor):
+  C:\Users\Ramsey\Desktop\CAPSTONE PRODJECT MAPPING\packages\backend\src\utils\auth.ts
+  Lines: 22–32
+
+Test Script File:
+  C:\Users\Ramsey\Desktop\CAPSTONE PRODJECT MAPPING\packages\backend\tests\Whitebox\WB01_password_hash.test.ts
+
+Screenshot Caption:
+  Figure G.1-A: Password Hashing and Bcrypt Verification Test Method
+
+──────────────────────────────────────────────────────────────────────
+WB02 | TC-WAuth002
+──────────────────────────────────────────────────────────────────────
+Detailed Title:
+  White-Box Testing of Credential Verification and JWT Session Token Issuance
+
+Test Description:
+  Valid email & password credentials authenticate and issue JWT token
+
+Tested Code Segment:
+  Function: verifyPassword() + generateToken()
+
+Input Values:
+  Valid email & password credentials
+
+Expected Behavior:
+  Authenticate user identity and issue decodable session token with role
+
+Terminal Command:
+  npm run test:wb02
+
+Source Code File:
+  C:\Users\Ramsey\Desktop\CAPSTONE PRODJECT MAPPING\packages\backend\src\utils\auth.ts
+  Lines: 30–39
+
+Test Script File:
+  ...\tests\Whitebox\WB02_credential_jwt.test.ts
+
+Screenshot Caption:
+  Figure G.1-B: Credential Verification and JWT Token Issuance Test Method
+
+──────────────────────────────────────────────────────────────────────
+WB03 | TC-WSec001
+──────────────────────────────────────────────────────────────────────
+Detailed Title:
+  White-Box Testing of Role-Based Route Authorization and Access Control
+
+Test Description:
+  Role middleware intercepts unauthorized customer access to admin routes
+
+Tested Code Segment:
+  Middleware: roleMiddleware()
+
+Input Values:
+  Customer JWT request on Admin route (/api/admin/*)
+
+Expected Behavior:
+  Intercept request and return HTTP 403 Forbidden status
+
+Terminal Command:
+  npm run test:wb03
+
+Source Code File:
+  C:\Users\Ramsey\Desktop\CAPSTONE PRODJECT MAPPING\packages\backend\src\middleware\auth.ts
+  Lines: 74–98
+
+Test Script File:
+  ...\tests\Whitebox\WB03_role_middleware.test.ts
+
+Screenshot Caption:
+  Figure G.1-C: Role-Based Route Access Control Test Method
+
+──────────────────────────────────────────────────────────────────────
+WB04 | TC-WAuth003
+──────────────────────────────────────────────────────────────────────
+Detailed Title:
+  White-Box Testing of JWT Session Expiry and Token Rejection
+
+Test Description:
+  Expired and malformed JWT tokens are invalidated by verifyToken()
+
+Tested Code Segment:
+  Function: verifyToken() / authMiddleware
+
+Input Values:
+  Expired JWT token; malformed token string
+
+Expected Behavior:
+  Invalidate active session and reject unauthorized access (401)
+
+Terminal Command:
+  npm run test:wb04
+
+Source Code File:
+  C:\Users\Ramsey\Desktop\CAPSTONE PRODJECT MAPPING\packages\backend\src\utils\auth.ts
+  Lines: 44–49
+
+Test Script File:
+  ...\tests\Whitebox\WB04_jwt_expiry.test.ts
+
+Screenshot Caption:
+  Figure G.1-D: JWT Session Expiry Validation Test Method
+
+──────────────────────────────────────────────────────────────────────
+WB05 | TC-WAuth004
+──────────────────────────────────────────────────────────────────────
+Detailed Title:
+  White-Box Testing of Google OAuth ID Token Validation
+
+Test Description:
+  Google OAuth token signature validation before account lookup
+
+Tested Code Segment:
+  Function: OAuth2Client.verifyIdToken()
+
+Input Values:
+  Invalid Google OAuth ID token payload
+
+Expected Behavior:
+  Validate Google signature and reject invalid tokens
+
+Terminal Command:
+  npm run test:wb05
+
+Source Code File:
+  C:\Users\Ramsey\Desktop\CAPSTONE PRODJECT MAPPING\packages\backend\src\routes\auth.ts
+  Route: POST /api/auth/google-login
+
+Test Script File:
+  ...\tests\Whitebox\WB05_google_oauth.test.ts
+
+Screenshot Caption:
+  Figure G.1-E: Google OAuth Token Validation Test Method
+
+
+══════════════════════════════════════════════════════════════════════
+SECTION 2 — BAY SCHEDULING, QUEUE LOGIC, SENTIMENT & REWARDS
+Table 52 | Evidence 2 | Figure G.2
+══════════════════════════════════════════════════════════════════════
+
+Full Title:
+  White-Box Testing of the Alpha Testing of Bay Scheduling, Queue State
+  Machines, Grace Period Timers, VADER Sentiment Engine, and Walk-in Capacity
+
+──────────────────────────────────────────────────────────────────────
+WB06 | TC-WQueue001
+──────────────────────────────────────────────────────────────────────
+Detailed Title:
+  White-Box Testing of Washing Bay Slot Collision Guard and Overlap Detection
+
+Test Description:
+  Bay slot collision guard rejects overlapping bookings with 5-min buffer
+
+Tested Code Segment:
+  Function: countOverlappingBlocks()
+
+Input Values:
+  Shop ID, Bay ID, Date & Time slot with 5-minute scheduling buffer
+
+Expected Behavior:
+  Verify bay availability and reject overlapping bookings (HTTP 409)
+
+Terminal Command:
+  npm run test:wb06
+
+Source Code File:
+  C:\Users\Ramsey\Desktop\CAPSTONE PRODJECT MAPPING\packages\backend\src\utils\bay-scheduling-core.ts
+
+Test Script File:
+  ...\tests\Whitebox\WB06_bay_collision.test.ts
+
+Screenshot Caption:
+  Figure G.2-A: Bay Slot Collision Guard Test Method
+
+──────────────────────────────────────────────────────────────────────
+WB07 | TC-WQueue002
+──────────────────────────────────────────────────────────────────────
+Detailed Title:
+  White-Box Testing of Grace Period Countdown and Automatic No-Show Tagging
+
+Test Description:
+  Queue worker marks appointments no_show after 5-minute grace period
+
+Tested Code Segment:
+  Function: QueueWorker.checkLateAppointments()
+
+Input Values:
+  Appointment scheduled 10 minutes ago (> 5 min grace)
+
+Expected Behavior:
+  Trigger status transition to no_show and release washing bay
+
+Terminal Command:
+  npm run test:wb07
+
+Source Code File:
+  C:\Users\Ramsey\Desktop\CAPSTONE PRODJECT MAPPING\packages\backend\src\services\queue-worker.ts
+  Lines: 13, 117–145
+
+Test Script File:
+  ...\tests\Whitebox\WB07_grace_period.test.ts
+
+Screenshot Caption:
+  Figure G.2-B: Grace Period and No-Show Auto-Tagging Test Method
+
+──────────────────────────────────────────────────────────────────────
+WB08 | TC-WQueue003
+──────────────────────────────────────────────────────────────────────
+Detailed Title:
+  White-Box Testing of VADER Sentiment Scoring and Review Polarity Classification
+
+Test Description:
+  VADER sentiment engine classifies customer feedback as positive/negative
+
+Tested Code Segment:
+  Function: AnalysisService.analyzeFeedback()
+
+Input Values:
+  Review text ('Fast wash, great service!')
+
+Expected Behavior:
+  Calculate compound sentiment score and classify as Positive
+
+Terminal Command:
+  npm run test:wb08
+
+Source Code File:
+  C:\Users\Ramsey\Desktop\CAPSTONE PRODJECT MAPPING\packages\backend\src\services\analysis.ts
+
+Test Script File:
+  ...\tests\Whitebox\WB08_vader_sentiment.test.ts
+
+Screenshot Caption:
+  Figure G.2-C: VADER Sentiment Analysis Engine Test Method
+
+──────────────────────────────────────────────────────────────────────
+WB09 | TC-WQueue004
+──────────────────────────────────────────────────────────────────────
+Detailed Title:
+  White-Box Testing of Service Completion Reward Points and Discount Calculation
+
+Test Description:
+  Reward point accrual and redemption discount from shop ratio settings
+
+Tested Code Segment:
+  Function: computeRedeemDiscount()
+
+Input Values:
+  Completed service price (PHP 350.00), 100 redeem points
+
+Expected Behavior:
+  Calculate earned reward points and PHP discount amount correctly
+
+Terminal Command:
+  npm run test:wb09
+
+Source Code File:
+  C:\Users\Ramsey\Desktop\CAPSTONE PRODJECT MAPPING\packages\backend\src\utils\shop-rewards.ts
+  Lines: 51–59
+
+Test Script File:
+  ...\tests\Whitebox\WB09_reward_points.test.ts
+
+Screenshot Caption:
+  Figure G.2-D: Reward Points and Discount Calculation Test Method
+
+──────────────────────────────────────────────────────────────────────
+WB10 | TC-WQueue005
+──────────────────────────────────────────────────────────────────────
+Detailed Title:
+  White-Box Testing of Walk-in Queue Capacity Safeguard and Full-Queue Block
+
+Test Description:
+  Walk-in bay capacity guard blocks entry when queue exceeds max capacity
+
+Tested Code Segment:
+  Function: owner-queue walk-in capacity guard
+
+Input Values:
+  Active queue position 11, maximum shop capacity 10
+
+Expected Behavior:
+  Verify queue capacity before inserting walk-in record (HTTP 409 Queue is full)
+
+Terminal Command:
+  npm run test:wb10
+
+Source Code File:
+  C:\Users\Ramsey\Desktop\CAPSTONE PRODJECT MAPPING\packages\backend\src\routes\owner-queue.ts
+  Lines: 612–614
+
+Test Script File:
+  ...\tests\Whitebox\WB10_walkin_capacity.test.ts
+
+Screenshot Caption:
+  Figure G.2-E: Walk-in Bay Capacity Safeguard Test Method
+
+
+══════════════════════════════════════════════════════════════════════
+SECTION 3 — DATABASE LOCKS, SPATIAL DISTANCE, ROUTES & AUDIT LOGGING
+Table 53 | Evidence 3 | Figure G.3
+══════════════════════════════════════════════════════════════════════
+
+Full Title:
+  White-Box Testing of the Alpha Testing of Database Concurrency Locks,
+  Haversine GPS Distance, OSRM Route Engine, Audit Trail, and Shop Approval
+
+──────────────────────────────────────────────────────────────────────
+WB11 | TC-WData001
+──────────────────────────────────────────────────────────────────────
+Detailed Title:
+  White-Box Testing of Appointment Booking Concurrency Lock and Bay Serialization
+
+Test Description:
+  withShopBayLock() serializes concurrent bay assignments to prevent double-booking
+
+Tested Code Segment:
+  Function: withShopBayLock()
+
+Input Values:
+  Three concurrent bay assignment requests for same shop
+
+Expected Behavior:
+  Serialize writes and preserve database integrity on conflict
+
+Terminal Command:
+  npm run test:wb11
+
+Source Code File:
+  C:\Users\Ramsey\Desktop\CAPSTONE PRODJECT MAPPING\packages\backend\src\utils\bay-scheduling-core.ts
+
+Test Script File:
+  ...\tests\Whitebox\WB11_bay_lock.test.ts
+
+Screenshot Caption:
+  Figure G.3-A: Bay Concurrency Lock Serialization Test Method
+
+──────────────────────────────────────────────────────────────────────
+WB12 | TC-WData002
+──────────────────────────────────────────────────────────────────────
+Detailed Title:
+  White-Box Testing of Haversine GPS Distance Calculation Formula
+
+Test Description:
+  Haversine formula calculates spherical distance between customer and shop GPS
+
+Tested Code Segment:
+  Function: haversineMeters()
+
+Input Values:
+  Customer GPS (10.6765, 122.9509) & Shop GPS (10.737, 122.966)
+
+Expected Behavior:
+  Calculate exact spherical distance in kilometers (~6.93 km)
+
+Terminal Command:
+  npm run test:wb12
+
+Source Code File:
+  C:\Users\Ramsey\Desktop\CAPSTONE PRODJECT MAPPING\packages\backend\src\routes\maps.ts
+  Lines: 334–345
+
+Test Script File:
+  ...\tests\Whitebox\WB12_haversine.test.ts
+
+Screenshot Caption:
+  Figure G.3-B: Haversine Distance Calculation Test Method
+
+──────────────────────────────────────────────────────────────────────
+WB13 | TC-WData003
+──────────────────────────────────────────────────────────────────────
+Detailed Title:
+  White-Box Testing of OSRM Multi-Route Calculation and Shortest Path Selection
+
+Test Description:
+  OSRM route engine returns driving routes and shortest distance path
+
+Tested Code Segment:
+  Function: fetchOsrmUrl() / GET /api/maps/routes
+
+Input Values:
+  Origin coords & Destination shop coords (Bacolod to Talisay)
+
+Expected Behavior:
+  Evaluate driving routes and identify shortest distance path
+
+Terminal Command:
+  npm run test:wb13
+
+Source Code File:
+  C:\Users\Ramsey\Desktop\CAPSTONE PRODJECT MAPPING\packages\backend\src\routes\maps.ts
+  Lines: 363–370
+
+Test Script File:
+  ...\tests\Whitebox\WB13_osrm_routes.test.ts
+
+Screenshot Caption:
+  Figure G.3-C: OSRM Route Engine and Shortest Path Test Method
+
+──────────────────────────────────────────────────────────────────────
+WB14 | TC-WData004
+──────────────────────────────────────────────────────────────────────
+Detailed Title:
+  White-Box Testing of Immutable Audit Trail Event Logger
+
+Test Description:
+  AuditService records timestamped entries into system_logs table
+
+Tested Code Segment:
+  Function: AuditService.log()
+
+Input Values:
+  User ID, action_type, IP address, event payload
+
+Expected Behavior:
+  Record timestamped entry into system audit trail table
+
+Terminal Command:
+  npm run test:wb14
+
+Source Code File:
+  C:\Users\Ramsey\Desktop\CAPSTONE PRODJECT MAPPING\packages\backend\src\services\audit.ts
+  Lines: 43–60
+
+Test Script File:
+  ...\tests\Whitebox\WB14_audit_log.test.ts
+
+Screenshot Caption:
+  Figure G.3-D: Audit Trail Event Logger Test Method
+
+──────────────────────────────────────────────────────────────────────
+WB15 | TC-WData005
+──────────────────────────────────────────────────────────────────────
+Detailed Title:
+  White-Box Testing of Admin Shop Registration Approval State Machine
+
+Test Description:
+  Approved shop registration transitions to live shop_profiles record
+
+Tested Code Segment:
+  Function: POST /api/admin/approvals/:pendingId/approve
+
+Input Values:
+  Shop pending_id, target status ('approved')
+
+Expected Behavior:
+  Update shop registration state and link owner notification
+
+Terminal Command:
+  npm run test:wb15
+
+Source Code File:
+  C:\Users\Ramsey\Desktop\CAPSTONE PRODJECT MAPPING\packages\backend\src\routes\admin.ts
+  Lines: 581–750
+
+Test Script File:
+  ...\tests\Whitebox\WB15_shop_approval.test.ts
+
+Screenshot Caption:
+  Figure G.3-E: Shop Registration Approval State Machine Test Method
+
+
+══════════════════════════════════════════════════════════════════════
+EVIDENCE 4 — MASTER TERMINAL OUTPUT (ALL 15 TESTS)
+Figure G.4
+══════════════════════════════════════════════════════════════════════
+
+Detailed Title:
+  Complete White-Box Test Execution Output (15 Passed Tests, 36 Assertions)
+
+Terminal Command:
+  npm run test:whitebox
+
+Screenshot Caption:
+  Figure G.4: Complete Node.js White-Box Test Execution Output
+               (15 Passed Tests, 36 Assertions)
+
+
+══════════════════════════════════════════════════════════════════════
+SUMMARY FOR THESIS TABLE COLUMNS
+══════════════════════════════════════════════════════════════════════
+
+For each row in Tables 51–53 use:
+  Actual Behavior : Matches expected output
+  Result          : Pass
+  Remarks         : [source file path from above]
+
+Overall document title for Chapter 4.2:
+  White-Box Code Logic, Cryptography, Queue State Machines, Spatial
+  Services, and Database Integrity Testing of the WashQueue System

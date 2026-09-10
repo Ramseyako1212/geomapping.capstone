@@ -775,7 +775,7 @@ export default function NetworkPage() {
         >
           <div className="p-3 border-b border-white/5 shrink-0 space-y-2">
             <h2 className="text-[10px] font-black text-white/50 uppercase tracking-[0.2em]">
-              Nodes on map
+              Places on map
             </h2>
             <div className="relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-white/30" />

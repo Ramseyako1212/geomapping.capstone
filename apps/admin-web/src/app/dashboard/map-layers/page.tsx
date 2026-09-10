@@ -57,7 +57,7 @@ export default function MapLayersPage() {
   return (
     <div className="dashboard-page">
       <div className="flex justify-between items-center">
-        <h1 className="text-3xl font-bold text-gray-900">Map Synchronization</h1>
+        <h1 className="text-3xl font-bold text-gray-900">Map shop sync</h1>
       </div>
 
       {loading ? <p className="text-sm text-gray-500">Loading map records...</p> : null}

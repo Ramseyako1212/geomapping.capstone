@@ -1,0 +1,33 @@
+﻿
+> backend@1.0.0 test:whitebox
+> ts-node --transpile-only src/scripts/test_whitebox_suite.ts
+
+
+ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ
+  WASHQUEUE WHITE-BOX TEST SUITE (WB01ΓÇôWB15)
+ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ
+
+Γ£à WB01 PASS ΓÇö Generated bcrypt hash ($2b$10$ΓÇª) with 10 salt rounds; verifyPassword matched valid input aΓÇª
+Γ£à WB02 PASS ΓÇö Password verified against bcrypt hash; JWT issued and decoded with role=customer for whiteΓÇª
+Γ£à WB03 PASS ΓÇö Customer role on admin-only route returned HTTP 403 "Forbidden: insufficient permissions";ΓÇª
+Γ£à WB04 PASS ΓÇö Expired JWT returned null from verifyToken(); malformed token rejected; authMiddleware retΓÇª
+Γ£à WB05 PASS ΓÇö Invalid Google ID token rejected by OAuth2Client.verifyIdToken() before account lookup (goΓÇª
+Γ£à WB06 PASS ΓÇö Buffered prior job blocked 11:00 start; countOverlappingBlocks=1 confirms collision (409 oΓÇª
+Γ£à WB07 PASS ΓÇö Scheduled 12:00 with check at 12:10 exceeds 5-min grace cutoff (12:05); appointment markedΓÇª
+[csv-loader] Γ£à Sentiment lexicon loaded ΓÇö 1041 entries
+[csv-loader] Γ£à Descriptive lexicon loaded ΓÇö 512 entries
+[analysis] text="Fast wash, great service!ΓÇª" | VADER=0.659 scrubbed=0.625 | CSV=0.500 (2 matches) | emoji=ΓÇö | FINAL=0.553 | category=very_positive
+Γ£à WB08 PASS ΓÇö VADER compound=0.55, category=very_positiveΓÇª
+Γ£à WB09 PASS ΓÇö Service grants 35 points at PHP 350; 100 redeem points ΓåÆ PHP 35.00 discount (10% cap via pΓÇª
+Γ£à WB10 PASS ΓÇö nextPosition=11 > queue_capacity=10 triggers 409 "Queue is full" (walk-in blocked)ΓÇª
+Γ£à WB11 PASS ΓÇö withShopBayLock serialized 3 concurrent assigners (maxRunning=1); prevents double-book racΓÇª
+Γ£à WB12 PASS ΓÇö Haversine distance=6.93 km (6927 m) between Bacolod customer and Talisay shop coordsΓÇª
+Γ£à WB13 PASS ΓÇö OSRM returned 1 route(s); shortest distance=7.43 km, duration=12 minΓÇª
+Γ£à WB14 PASS ΓÇö Inserted system_logs row log_id=cfc08e2aΓÇª then verified and cleaned up test entryΓÇª
+Γ£à WB15 PASS ΓÇö Verified approved registration "EZE Carwash" (pending_id=4507275bΓÇª) has linked shop_profilΓÇª
+
+ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ
+  Summary: 15 passed, 0 failed, 36 assertions
+ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ
+
+Results written to C:\Users\Ramsey\Desktop\CAPSTONE PRODJECT MAPPING\packages\backend\whitebox-results.json

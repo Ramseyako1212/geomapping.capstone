@@ -48,7 +48,7 @@ export default function AdminLoginPage() {
       await login(email, password);
       router.push("/dashboard");
     } catch (err: any) {
-      setError(err.message || "Secure link establishment failed.");
+      setError(err.message || "Sign-in failed. Check email and password.");
     } finally {
       setIsLoggingIn(false);
     }
@@ -69,14 +69,14 @@ export default function AdminLoginPage() {
             <Zap className="w-10 h-10 text-[#0D9488] fill-[#0D9488]" />
           </div>
           <h1 className="text-4xl font-black italic tracking-tighter uppercase mb-2">WASHQUEUE</h1>
-          <p className="text-teal-400 font-black tracking-[0.4em] uppercase text-[10px] opacity-80">Precision Control Hub</p>
+          <p className="text-teal-400 font-black tracking-[0.4em] uppercase text-[10px] opacity-80">Admin sign-in</p>
         </div>
 
         {/* Auth Card */}
         <div className="glass-card p-10 space-y-8">
           <div className="space-y-2">
-            <h2 className="text-xl font-bold uppercase tracking-tight">Security Access</h2>
-            <p className="text-white/40 text-xs font-bold uppercase tracking-widest">Identify yourself to initialize system</p>
+            <h2 className="text-xl font-bold uppercase tracking-tight">Admin login</h2>
+            <p className="text-white/40 text-xs font-bold uppercase tracking-widest">Sign in to manage WashQueue</p>
           </div>
 
           <form onSubmit={handleLogin} className="space-y-6">
@@ -91,14 +91,14 @@ export default function AdminLoginPage() {
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     className="w-full bg-white/5 border border-white/5 rounded-2xl pl-12 pr-6 py-4 focus:outline-none focus:ring-2 focus:ring-teal-500/50 transition-all font-medium text-sm placeholder:text-white/10"
-                    placeholder="name@precision.com"
+                    placeholder="you@email.com"
                     suppressHydrationWarning
                   />
                 </div>
               </div>
 
               <div className="space-y-2">
-                <label className="text-[10px] font-black text-white/30 uppercase tracking-widest ml-1">Secure Token</label>
+                <label className="text-[10px] font-black text-white/30 uppercase tracking-widest ml-1">Password</label>
                 <div className="relative group">
                   <Lock className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-white/20 group-focus-within:text-teal-400 transition-colors" />
                   <input
@@ -130,12 +130,12 @@ export default function AdminLoginPage() {
               {isLoggingIn ? (
                 <>
                   <Loader2 className="w-5 h-5 animate-spin" />
-                  INITIALIZING...
+                  Signing in…
                 </>
               ) : (
                 <>
                   <ShieldCheck className="w-5 h-5" />
-                  AUTHORIZE ACCESS
+                  Sign in
                 </>
               )}
             </button>
@@ -158,13 +158,13 @@ export default function AdminLoginPage() {
                     : "bg-red-500"
               }`}
             />
-            V.2.4.0 NODE_SYNC
+            v2.4.0
           </div>
           <div className="text-white/30 text-right max-w-[55%]">
             {authBootstrapping
-              ? "CHECKING SESSION..."
+              ? "CHECKING SESSION…"
               : apiStatus === "checking"
-                ? "LINKING API..."
+                ? "CONNECTING…"
                 : apiStatus === "online"
                   ? "API ONLINE — READY"
                   : "API OFFLINE — START BACKEND :3001"}

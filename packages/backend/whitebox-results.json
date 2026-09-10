@@ -1,0 +1,191 @@
+{
+  "generated_at": "2026-09-02T01:02:10.489Z",
+  "summary": {
+    "passed": 15,
+    "failed": 0,
+    "total": 15,
+    "assertions": 36
+  },
+  "results": [
+    {
+      "id": "WB01",
+      "table": 51,
+      "tested_code_segment": "hashPassword() / verifyPassword()",
+      "test_description": "Password hashing & salt derivation",
+      "input_values": "Plaintext password ('Secret123!')",
+      "expected_behavior": "Generate secure Bcrypt hash with salt rounds",
+      "actual_behavior": "Generated bcrypt hash ($2b$10$…) with 10 salt rounds; verifyPassword matched valid input and rejected invalid input",
+      "result": "Pass",
+      "remarks": "packages/backend/src/utils/auth.ts",
+      "assertions": 4
+    },
+    {
+      "id": "WB02",
+      "table": 51,
+      "tested_code_segment": "verifyPassword() + generateToken()",
+      "test_description": "Credential verification guard",
+      "input_values": "Valid email & password credentials",
+      "expected_behavior": "Authenticate user identity and issue session token",
+      "actual_behavior": "Password verified against bcrypt hash; JWT issued and decoded with role=customer for whitebox-customer@test.local",
+      "result": "Pass",
+      "remarks": "packages/backend/src/utils/auth.ts — email-login flow",
+      "assertions": 4
+    },
+    {
+      "id": "WB03",
+      "table": 51,
+      "tested_code_segment": "roleMiddleware()",
+      "test_description": "Role-based route authorization",
+      "input_values": "Customer request on Admin route (/api/admin/*)",
+      "expected_behavior": "Intercept request and return 403 Forbidden status",
+      "actual_behavior": "Customer role on admin-only route returned HTTP 403 \"Forbidden: insufficient permissions\"; admin role passed middleware",
+      "result": "Pass",
+      "remarks": "packages/backend/src/middleware/auth.ts",
+      "assertions": 3
+    },
+    {
+      "id": "WB04",
+      "table": 51,
+      "tested_code_segment": "verifyToken() / authMiddleware",
+      "test_description": "JWT session validation & expiry",
+      "input_values": "Expired or missing JWT token",
+      "expected_behavior": "Invalidate active session and reject unauthorized access",
+      "actual_behavior": "Expired JWT returned null from verifyToken(); malformed token rejected; authMiddleware returns 401 for missing/invalid tokens",
+      "result": "Pass",
+      "remarks": "packages/backend/src/utils/auth.ts + middleware/auth.ts",
+      "assertions": 3
+    },
+    {
+      "id": "WB05",
+      "table": 51,
+      "tested_code_segment": "OAuth2Client.verifyIdToken()",
+      "test_description": "Google OAuth token validation",
+      "input_values": "Invalid Google OAuth ID token payload",
+      "expected_behavior": "Validate Google signature and reject invalid tokens",
+      "actual_behavior": "Invalid Google ID token rejected by OAuth2Client.verifyIdToken() before account lookup (google-login route)",
+      "result": "Pass",
+      "remarks": "packages/backend/src/routes/auth.ts — POST /api/auth/google-login",
+      "assertions": 1
+    },
+    {
+      "id": "WB06",
+      "table": 52,
+      "tested_code_segment": "countOverlappingBlocks() / assignBayForInterval()",
+      "test_description": "Washing bay slot collision guard",
+      "input_values": "Shop ID, Bay ID, Date & Time slot with 5-min buffer",
+      "expected_behavior": "Verify bay availability and reject overlapping bookings",
+      "actual_behavior": "Buffered prior job blocked 11:00 start; countOverlappingBlocks=1 confirms collision (409 on duplicate booking API)",
+      "result": "Pass",
+      "remarks": "packages/backend/src/utils/bay-scheduling-core.ts + routes/bookings.ts",
+      "assertions": 3
+    },
+    {
+      "id": "WB07",
+      "table": 52,
+      "tested_code_segment": "QueueWorker.checkLateAppointments()",
+      "test_description": "Grace period countdown & auto-tagging",
+      "input_values": "Appointment scheduled 10 min ago (> 5 min grace)",
+      "expected_behavior": "Trigger status transition to no_show and release bay",
+      "actual_behavior": "Scheduled 12:00 with check at 12:10 exceeds 5-min grace cutoff (12:05); appointment marked eligible for no_show by queue-worker",
+      "result": "Pass",
+      "remarks": "packages/backend/src/services/queue-worker.ts — GRACE_PERIOD=5min",
+      "assertions": 2
+    },
+    {
+      "id": "WB08",
+      "table": 52,
+      "tested_code_segment": "AnalysisService.analyzeFeedback()",
+      "test_description": "VADER sentiment scoring & polarity",
+      "input_values": "Review text ('Fast wash, great service!')",
+      "expected_behavior": "Calculate compound score and classify as Positive",
+      "actual_behavior": "VADER compound=0.55, category=very_positive",
+      "result": "Pass",
+      "remarks": "packages/backend/src/services/analysis.ts",
+      "assertions": 2
+    },
+    {
+      "id": "WB09",
+      "table": 52,
+      "tested_code_segment": "computeRedeemDiscount() / service reward_points",
+      "test_description": "Service completion point accrual & redemption",
+      "input_values": "Completed service price (PHP 350.00), 100 redeem points",
+      "expected_behavior": "Calculate earned reward points and discount from shop ratio settings",
+      "actual_behavior": "Service grants 35 points at PHP 350; 100 redeem points → PHP 35.00 discount (10% cap via points_per_percent=10)",
+      "result": "Pass",
+      "remarks": "packages/backend/src/utils/shop-rewards.ts + owner-queue completion flow",
+      "assertions": 3
+    },
+    {
+      "id": "WB10",
+      "table": 52,
+      "tested_code_segment": "owner-queue walk-in capacity guard",
+      "test_description": "Walk-in bay capacity safeguard",
+      "input_values": "Active queue position 11, max capacity 10",
+      "expected_behavior": "Verify queue capacity before inserting walk-in record",
+      "actual_behavior": "nextPosition=11 > queue_capacity=10 triggers 409 \"Queue is full\" (walk-in blocked)",
+      "result": "Pass",
+      "remarks": "packages/backend/src/routes/owner-queue.ts — Step 7 capacity check",
+      "assertions": 2
+    },
+    {
+      "id": "WB11",
+      "table": 53,
+      "tested_code_segment": "withShopBayLock()",
+      "test_description": "Appointment booking concurrency lock",
+      "input_values": "Three concurrent bay assignment requests for same shop",
+      "expected_behavior": "Serialize writes and preserve database integrity on conflict",
+      "actual_behavior": "withShopBayLock serialized 3 concurrent assigners (maxRunning=1); prevents double-book race without partial bay insert",
+      "result": "Pass",
+      "remarks": "packages/backend/src/utils/bay-scheduling-core.ts",
+      "assertions": 1
+    },
+    {
+      "id": "WB12",
+      "table": 53,
+      "tested_code_segment": "haversineMeters()",
+      "test_description": "Haversine distance calculation formula",
+      "input_values": "Customer GPS (10.6765, 122.9509) & Shop GPS (10.737, 122.966)",
+      "expected_behavior": "Calculate exact spherical distance in kilometers",
+      "actual_behavior": "Haversine distance=6.93 km (6927 m) between Bacolod customer and Talisay shop coords",
+      "result": "Pass",
+      "remarks": "packages/backend/src/routes/maps.ts",
+      "assertions": 1
+    },
+    {
+      "id": "WB13",
+      "table": 53,
+      "tested_code_segment": "GET /api/maps/routes (OSRM proxy)",
+      "test_description": "Multi-route calculation & path sorting",
+      "input_values": "Origin coords & Destination shop coords (Bacolod→Talisay)",
+      "expected_behavior": "Evaluate driving routes and identify shortest distance path",
+      "actual_behavior": "OSRM returned 1 route(s); shortest distance=7.43 km, duration=12 min",
+      "result": "Pass",
+      "remarks": "packages/backend/src/routes/maps.ts — fetchOsrmUrl()",
+      "assertions": 2
+    },
+    {
+      "id": "WB14",
+      "table": 53,
+      "tested_code_segment": "AuditService.log()",
+      "test_description": "Immutable audit trail event logger",
+      "input_values": "User ID, action_type WHITEBOX_TEST_WB14, payload",
+      "expected_behavior": "Record timestamped entry into system audit trail table",
+      "actual_behavior": "Inserted system_logs row log_id=dc300527… then verified and cleaned up test entry",
+      "result": "Pass",
+      "remarks": "packages/backend/src/services/audit.ts — system_logs table",
+      "assertions": 3
+    },
+    {
+      "id": "WB15",
+      "table": 53,
+      "tested_code_segment": "POST /api/admin/approvals/:pendingId/approve",
+      "test_description": "Admin shop registration state machine",
+      "input_values": "Shop pending_id, target status ('approved')",
+      "expected_behavior": "Update shop registration state and dispatch owner notification",
+      "actual_behavior": "Verified approved registration \"EZE Carwash\" (pending_id=4507275b…) has linked shop_profiles record shop_id=f44e07e0…",
+      "result": "Pass",
+      "remarks": "packages/backend/src/routes/admin.ts — approve handler",
+      "assertions": 2
+    }
+  ]
+}

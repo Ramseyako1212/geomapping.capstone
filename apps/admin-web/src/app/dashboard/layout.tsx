@@ -34,9 +34,9 @@ const NAV_ITEMS = [
   { href: "/dashboard/users", label: "Platform Users", icon: UserCog },
   { href: "/dashboard/infrastructure", label: "Add-on Map Layers", icon: Layers, sublabel: "RESTROOMS & VENDO" },
   { href: "/dashboard/settings", label: "Settings", icon: SettingsIcon },
-  { href: "/dashboard/settings/maintenance", label: "Maintenance", icon: ShieldAlert, sublabel: "SYSTEM LOCKDOWN" },
+  { href: "/dashboard/settings/maintenance", label: "Maintenance", icon: ShieldAlert, sublabel: "PAUSE APP" },
   { href: "/dashboard/bookings", label: "Booking Logs", icon: CalendarCheck, sublabel: "APPOINTMENTS" },
-  { href: "/dashboard/logs", label: "System Logs", icon: History, sublabel: "AUDIT TRAIL" },
+  { href: "/dashboard/logs", label: "System Logs", icon: History, sublabel: "ACTIVITY LOG" },
 ];
 
 export default function DashboardLayout({
@@ -120,14 +120,14 @@ export default function DashboardLayout({
             </div>
             <div>
               <div className="font-black text-2xl tracking-tighter italic">WASHQUEUE</div>
-              <div className="text-[10px] text-teal-400 font-black tracking-[0.2em] uppercase opacity-80">Precision Fleet</div>
+              <div className="text-[10px] text-teal-400 font-black tracking-[0.2em] uppercase opacity-80">Car wash queues</div>
             </div>
           </div>
         </div>
 
-        {/* Navigation Nexus */}
+        {/* Navigation */}
         <div className="px-4 mb-1">
-          <div className="text-[10px] text-white/30 tracking-[0.3em] font-black uppercase">Map Control Center</div>
+          <div className="text-[10px] text-white/30 tracking-[0.3em] font-black uppercase">Admin menu</div>
         </div>
 
         <nav className="flex-1 px-3 space-y-1 overflow-y-auto scrollbar-hide">
@@ -164,7 +164,7 @@ export default function DashboardLayout({
           })}
         </nav>
 
-        {/* User Intelligence Section */}
+        {/* Account */}
         <div className="p-3 mt-auto border-t border-white/5 bg-black/20">
           <button 
             onClick={handleLogout}
@@ -173,7 +173,7 @@ export default function DashboardLayout({
             <div className="w-9 h-9 rounded-xl bg-white/5 flex items-center justify-center group-hover:bg-red-500/20 group-hover:text-red-400 transition-colors">
               <LogOut className="w-5 h-5" />
             </div>
-            <span className="font-bold text-sm tracking-widest uppercase">Terminate</span>
+            <span className="font-bold text-sm tracking-widest uppercase">Log out</span>
           </button>
         </div>
       </aside>
@@ -186,9 +186,8 @@ export default function DashboardLayout({
         />
       )}
 
-      {/* Main Execution Area */}
+      {/* Main content */}
       <div className="flex-1 flex flex-col overflow-hidden">
-        {/* High-Level Header */}
         <header className="px-4 md:px-6 py-3 flex items-center justify-between border-b border-white/5 bg-black/10 backdrop-blur-md z-10">
           <div className="flex-1 max-w-xl hidden md:block">
             <div className="relative group">
@@ -215,7 +214,7 @@ export default function DashboardLayout({
               <div className="text-right hidden sm:block">
                 <div className="font-black text-sm tracking-tight">{user?.full_name}</div>
                 <div className="text-[9px] text-teal-400 font-black tracking-[0.2em] uppercase opacity-60">
-                  {user?.role} NODE
+                  {user?.role}
                 </div>
               </div>
               <div className="w-10 h-10 md:w-12 md:h-12 bg-white rounded-xl md:rounded-2xl flex items-center justify-center shadow-xl shadow-teal-500/20 text-[#0D9488] font-black text-lg">
