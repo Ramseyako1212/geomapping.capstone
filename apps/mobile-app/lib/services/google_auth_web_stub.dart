@@ -6,6 +6,7 @@ class GoogleAuthWeb {
     required String role,
     required String clientId,
     bool isRegister = false,
+    String? redirectUri,
   }) {
     throw UnsupportedError('Google redirect sign-in is only available on web');
   }

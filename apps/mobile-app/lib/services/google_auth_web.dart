@@ -5,6 +5,7 @@ import 'dart:math';
 import 'google_auth_web_stub.dart';
 
 /// PWA-safe Google OAuth via full-page redirect (no popup).
+/// Uses OpenID `id_token` (same credential the Android app sends to `/auth/google-login`).
 class GoogleAuthWeb {
   static const _roleKey = 'google_oauth_role';
   static const _registerKey = 'google_oauth_is_register';
@@ -15,14 +16,19 @@ class GoogleAuthWeb {
   static const _errorKey = 'google_oauth_error';
   static const _nonceKey = 'google_oauth_nonce';
 
-  static String redirectUri() =>
-      '${html.window.location.origin}/google-auth-callback.html';
+  static String _redirectOverride = '';
+
+  static String redirectUri() {
+    if (_redirectOverride.isNotEmpty) return _redirectOverride;
+    return '${html.window.location.origin}/google-auth-callback.html';
+  }
 
   /// Navigates away from the app to Google; returns when user lands back on `/`.
   static void startRedirectSignIn({
     required String role,
     required String clientId,
     bool isRegister = false,
+    String? redirectUri,
   }) {
     final storage = html.window.sessionStorage;
     storage[_roleKey] = role;
@@ -36,16 +42,34 @@ class GoogleAuthWeb {
     final nonce = _randomNonce();
     storage[_nonceKey] = nonce;
 
-    // Prefer authorization code (works with GOOGLE_CLIENT_SECRET on backend).
-    // Google returns ?code= to redirect_uri.
+    final redirect = (redirectUri != null && redirectUri.isNotEmpty)
+        ? redirectUri
+        : GoogleAuthWeb.redirectUri();
+    _redirectOverride = redirect;
+
+    final returnOrigin = html.window.location.origin;
+    final state = base64Url.encode(
+      utf8.encode(
+        jsonEncode({
+          'role': role,
+          'n': nonce,
+          'return_origin': returnOrigin,
+          'r': isRegister ? 1 : 0,
+        }),
+      ),
+    );
+
+    // Implicit OpenID token — same id_token the mobile app posts to the API.
+    // Does not need GOOGLE_CLIENT_SECRET on the server.
     final uri = Uri.https('accounts.google.com', '/o/oauth2/v2/auth', {
       'client_id': clientId,
-      'redirect_uri': redirectUri(),
-      'response_type': 'code',
+      'redirect_uri': redirect,
+      'response_type': 'id_token',
+      'response_mode': 'fragment',
       'scope': 'openid email profile',
-      'access_type': 'online',
+      'nonce': nonce,
       'prompt': 'select_account',
-      'state': base64Url.encode(utf8.encode(jsonEncode({'role': role, 'n': nonce}))),
+      'state': state,
     });
 
     // Full-page navigation — never window.open (popups are blocked in PWAs).

@@ -47,6 +47,15 @@ const PWA_DIR = process.env.PWA_DIR
 const PWA_INDEX = path.join(PWA_DIR, 'index.html');
 const pwaEnabled = process.env.SERVE_PWA !== 'false' && fs.existsSync(PWA_INDEX);
 
+function resolveGoogleCallbackFile(filename: 'google-auth-callback.html' | 'google-auth-callback.js'): string | null {
+  const candidates = [
+    path.resolve(__dirname, '../public', filename),
+    path.resolve(__dirname, '../../../apps/mobile-app/web', filename),
+    path.join(PWA_DIR, filename),
+  ];
+  return candidates.find((filePath) => fs.existsSync(filePath)) || null;
+}
+
 /** Flutter web needs unsafe-eval + gstatic CanvasKit; default Helmet CSP blocks startup. */
 const flutterPwaCsp = pwaEnabled
   ? {
@@ -166,6 +175,28 @@ app.get('/health', (req, res) => {
   });
 });
 
+function sendGoogleCallback(
+  res: express.Response,
+  filename: 'google-auth-callback.html' | 'google-auth-callback.js'
+) {
+  const file = resolveGoogleCallbackFile(filename);
+  if (!file) {
+    return res.status(404).json({
+      error: 'Google auth callback is not installed on this server',
+    });
+  }
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  return res.sendFile(file);
+}
+
+// Always available — PWA and `flutter run -d chrome` both redirect here.
+app.get('/google-auth-callback.html', (_req, res) =>
+  sendGoogleCallback(res, 'google-auth-callback.html')
+);
+app.get('/google-auth-callback.js', (_req, res) =>
+  sendGoogleCallback(res, 'google-auth-callback.js')
+);
+
 // ── Serve the Flutter PWA from the same origin ────────────────────────────
 // Same backend serves both the API and the installable web app, so the user
 // only needs one command and one URL. CORS preflight is avoided because the
@@ -192,7 +223,7 @@ if (pwaEnabled) {
 
   // SPA fallback: any non-/api path returns index.html so Flutter's router
   // handles deep links like /dashboard, /booking/123, etc.
-  app.get(/^\/(?!api\/|health$).*/, (_req, res) => {
+  app.get(/^\/(?!api\/|health$|google-auth-callback).*/, (_req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.sendFile(PWA_INDEX);
   });
@@ -213,17 +244,15 @@ const server = app.listen(Number(PORT), '0.0.0.0', () => {
   const rl = getRateLimitConfig();
   console.log(`🚀 Server is running on http://0.0.0.0:${PORT}`);
   console.log(`📝 API available at http://0.0.0.0:${PORT}/api/auth`);
-  if (pwaEnabled) {
-    const localOrigin = `http://localhost:${PORT}`;
-    console.log('🔐 PWA Google Sign-In — add these in Google Cloud Console (Web client):');
-    console.log(`   Authorized JavaScript origins: ${localOrigin}`);
-    console.log(`   Authorized redirect URIs: ${localOrigin}/google-auth-callback.html`);
-    const ngrokHint = process.env.NGROK_DOMAIN?.trim();
-    if (ngrokHint) {
-      const ngrokOrigin = ngrokHint.startsWith('http') ? ngrokHint : `https://${ngrokHint}`;
-      console.log(`   (+ ngrok) origins: ${ngrokOrigin}`);
-      console.log(`   (+ ngrok) redirect: ${ngrokOrigin}/google-auth-callback.html`);
-    }
+  const localOrigin = `http://localhost:${PORT}`;
+  console.log('🔐 PWA / web Google Sign-In — Web client in Google Cloud Console:');
+  console.log(`   Authorized JavaScript origins: ${localOrigin}`);
+  console.log(`   Authorized redirect URIs: ${localOrigin}/google-auth-callback.html`);
+  const ngrokHint = process.env.NGROK_DOMAIN?.trim();
+  if (ngrokHint) {
+    const ngrokOrigin = ngrokHint.startsWith('http') ? ngrokHint : `https://${ngrokHint}`;
+    console.log(`   (+ ngrok) origins: ${ngrokOrigin}`);
+    console.log(`   (+ ngrok) redirect: ${ngrokOrigin}/google-auth-callback.html`);
   }
   console.log(
     `🛡️  Rate limit: ${rl.maxRequests} requests per ${rl.windowMs / 1000}s per IP on /api/*`

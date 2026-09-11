@@ -645,10 +645,13 @@ class AuthService {
 
     try {
       String? idToken = pending.idToken;
-      if (pending.authCode != null && pending.authCode!.isNotEmpty) {
+      if ((idToken == null || idToken.isEmpty) &&
+          pending.authCode != null &&
+          pending.authCode!.isNotEmpty) {
         idToken = await _exchangeGoogleAuthCode(
           pending.authCode!,
-          pending.redirectUri ?? GoogleAuthWeb.redirectUri(),
+          pending.redirectUri ??
+              '${BackendConfig.apiOrigin}/google-auth-callback.html',
         );
       }
 
@@ -715,7 +718,7 @@ class AuthService {
       case 'access_denied':
         return 'Google sign-in was cancelled.';
       case 'redirect_uri_mismatch':
-        return 'Google OAuth redirect mismatch. In Google Cloud Console → your Web client → Authorized redirect URIs, add exactly:\n${GoogleAuthWeb.redirectUri()}\n(Also add the same host under Authorized JavaScript origins, without the path.)';
+        return 'Google OAuth redirect mismatch. In Google Cloud Console → your Web client → Authorized redirect URIs, add exactly:\n${BackendConfig.apiOrigin}/google-auth-callback.html\n(Also add ${BackendConfig.apiOrigin} under Authorized JavaScript origins, without the path.)';
       case 'no_credentials':
         return 'Google sign-in did not return credentials. Please try again.';
       case 'storage_blocked':
@@ -734,7 +737,7 @@ class AuthService {
       return 'Google sign-in on web uses a full-page redirect (not popups). '
           'Hard-refresh this page (Ctrl+Shift+R), then try again. '
           'If you use ngrok, add this redirect URI in Google Cloud Console:\n'
-          '${GoogleAuthWeb.redirectUri()}';
+          '${BackendConfig.apiOrigin}/google-auth-callback.html';
     }
     if (isPopupIssue) {
       return 'Google sign-in was blocked or closed. Allow popups for this site and try again.';
@@ -842,10 +845,12 @@ class AuthService {
 
       // Web/PWA: avoid popups (blocked in installed PWAs and many mobile browsers).
       if (kIsWeb) {
+        final redirect = '${BackendConfig.apiOrigin}/google-auth-callback.html';
         GoogleAuthWeb.startRedirectSignIn(
           role: role,
           clientId: _webGoogleClientId,
           isRegister: isRegister,
+          redirectUri: redirect,
         );
         return {'status': 'redirecting'};
       }

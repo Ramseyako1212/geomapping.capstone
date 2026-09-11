@@ -402,11 +402,7 @@ class _LoginScreenState extends State<LoginScreen> {
               const SizedBox(height: 20),
 
               // Google Sign-In Button — enabled on both native and web (PWA).
-              // Web path requires:
-              //   1. `<meta name="google-signin-client_id">` in web/index.html
-              //   2. The Web OAuth client's "Authorized JavaScript origins"
-              //      must list every host serving the PWA (localhost, ngrok,
-              //      prod domain). See README for setup.
+              // Web uses the same /auth/google-login id_token path as the app.
               SizedBox(
                 width: double.infinity,
                 height: 56,

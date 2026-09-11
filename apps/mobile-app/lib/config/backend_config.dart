@@ -85,7 +85,12 @@ class BackendConfig {
         return '$origin/api';
       }
 
-      // Flutter web dev (`flutter run -d chrome`) — use local backend, not remote Render.
+      // Same backend as the Android app (Render by default).
+      if (_envApiBaseUrl.isNotEmpty && !_isPlaceholderApiBase(_envApiBaseUrl)) {
+        return _envApiBaseUrl;
+      }
+
+      // Local API only when no production URL is configured.
       if (host == 'localhost' || host == '127.0.0.1') {
         return 'http://$host:3001/api';
       }
@@ -113,6 +118,20 @@ class BackendConfig {
 
   static String getApiUrl({String path = ''}) {
     return '$apiBaseUrl$path';
+  }
+
+  /// API host without `/api` — used as the Google OAuth redirect origin.
+  static String get apiOrigin {
+    final base = apiBaseUrl;
+    if (base.endsWith('/api')) {
+      return base.substring(0, base.length - 4);
+    }
+    final parsed = Uri.tryParse(base);
+    if (parsed != null && parsed.hasScheme && parsed.host.isNotEmpty) {
+      return parsed.origin;
+    }
+    if (kIsWeb && Uri.base.origin.isNotEmpty) return Uri.base.origin;
+    return '';
   }
 
   static String get healthCheckUrl {
