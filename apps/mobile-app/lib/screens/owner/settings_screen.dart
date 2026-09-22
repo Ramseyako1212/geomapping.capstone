@@ -21,6 +21,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Map<String, dynamic> _settings = {};
   bool _isLoading = true;
   bool _isSaving = false;
+  bool _canSwitchToCustomer = false;
+  bool _switchingRole = false;
   String _ownerName = '';
   String _ownerEmail = '';
   String _ownerPhone = '';
@@ -46,6 +48,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _pointsPerPercentCtrl = TextEditingController(text: '10');
     _loadSettings();
     _loadOwnerProfile();
+    _loadLinkedProfiles();
   }
 
   @override
@@ -64,6 +67,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
       MaterialPageRoute(builder: (context) => const OwnerProfileScreen()),
     );
     if (mounted) _loadOwnerProfile();
+  }
+
+  Future<void> _loadLinkedProfiles() async {
+    final me = await _authService.fetchAuthMe();
+    if (!mounted || me['status'] != 'success') return;
+    final linked = me['linked_profiles'];
+    setState(() {
+      _canSwitchToCustomer = linked is Map && linked['has_customer'] == true;
+    });
+  }
+
+  Future<void> _switchToCustomer() async {
+    setState(() => _switchingRole = true);
+    final result = await _authService.switchRole('customer');
+    if (!mounted) return;
+    setState(() => _switchingRole = false);
+    if (result['status'] == 'success') {
+      Navigator.of(context, rootNavigator: true)
+          .pushNamedAndRemoveUntil('/user-dashboard', (route) => false);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            result['message']?.toString() ?? 'Could not switch to customer',
+          ),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
   }
 
   Future<void> _loadOwnerProfile() async {
@@ -470,6 +502,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       description: 'View your name, email, and contact details',
                       onTap: _openOwnerProfile,
                     ),
+                    if (_canSwitchToCustomer) ...[
+                      const _RowDivider(),
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(LucideIcons.user, color: Color(0xFF0D9488)),
+                        title: Text(
+                          _switchingRole ? 'Switching...' : 'Switch to Customer',
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        onTap: _switchingRole ? null : _switchToCustomer,
+                      ),
+                    ],
                     const _RowDivider(),
                     ListTile(
                       contentPadding: EdgeInsets.zero,
