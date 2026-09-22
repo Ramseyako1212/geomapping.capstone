@@ -724,7 +724,7 @@ router.post('/email-register', rateLimitRegister, validateRequest(RegisterEmailS
  */
 router.post('/email-login', rateLimitLogin, validateRequest(LoginEmailSchema), async (req: Request, res: Response) => {
   try {
-    const { email, password } = req.body;
+    const { email, password, role } = req.body;
 
     const emailLower = email.toLowerCase().trim();
 
@@ -804,34 +804,40 @@ router.post('/email-login', rateLimitLogin, validateRequest(LoginEmailSchema), a
       return res.status(401).json({ error: 'Account has been deactivated' });
     }
 
-    // Generate tokens
-    const token = generateToken({
-      user_id: user.user_id,
-      email: user.email,
-      role: user.role,
-    });
+    // Admin accounts stay admin; customer/owner may request role switch on same email.
+    let finalRole = user.role as string;
+    let needsProfileSetup = false;
+    let linked_profiles = await getLinkedProfiles(user.user_id);
 
-    const refreshToken = generateRefreshToken({
-      user_id: user.user_id,
-      email: user.email,
-      role: user.role,
-    });
+    if (user.role === 'admin') {
+      if (role && role !== 'admin') {
+        return res.status(403).json({ error: 'Admin accounts cannot switch to customer or owner' });
+      }
+      finalRole = 'admin';
+    } else if (role === 'admin') {
+      return res.status(403).json({ error: 'Cannot elevate to admin via login' });
+    } else {
+      const applied = await applyRequestedLoginRole(
+        user.user_id,
+        user.email,
+        user.role,
+        role,
+      );
+      finalRole = applied.finalRole;
+      needsProfileSetup = applied.needsProfileSetup;
+      linked_profiles = applied.linked_profiles;
+    }
 
-    // Store refresh token in database
-    const refreshTokenExpiry = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000); // 30 days
-    await supabase.from('refresh_tokens').insert([
-      {
-        user_id: user.user_id,
-        token: refreshToken,
-        expires_at: refreshTokenExpiry.toISOString(),
-      },
-    ]);
+    const { token, refreshToken } = await issueAuthTokens(
+      { user_id: user.user_id, email: user.email },
+      finalRole,
+    );
 
     void AuditService.log({
       action_type: 'LOGIN_SUCCESS',
       actor_id: user.user_id,
-      actor_role: user.role,
-      details: { email: user.email, method: 'email' },
+      actor_role: finalRole as 'admin' | 'owner' | 'customer' | 'system',
+      details: { email: user.email, method: 'email', requested_role: role || null },
       severity: 'info',
       ip_address: clientIp(req),
     });
@@ -843,9 +849,13 @@ router.post('/email-login', rateLimitLogin, validateRequest(LoginEmailSchema), a
       user: {
         user_id: user.user_id,
         email: user.email,
-        role: user.role,
+        role: finalRole,
         is_active: user.is_active,
       },
+      needsProfileSetup,
+      linked_profiles,
+      active_role: finalRole,
+      clearance: user.role === 'admin' ? 'admin' : deriveClearance(linked_profiles),
     });
   } catch (error: any) {
     console.error('Email login error:', error);
