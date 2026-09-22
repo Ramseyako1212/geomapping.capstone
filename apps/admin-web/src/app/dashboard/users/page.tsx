@@ -432,7 +432,11 @@ export default function PlatformUsersPage() {
     return users.filter(user => {
       const matchesSearch = user.full_name.toLowerCase().includes(searchQuery.toLowerCase()) || 
                             user.email.toLowerCase().includes(searchQuery.toLowerCase());
-      const matchesTab = activeTab === "all" || user.role === activeTab;
+      const matchesTab =
+        activeTab === "all" ||
+        (activeTab === "customer" && (user.linked_profiles?.has_customer || user.role === "customer")) ||
+        (activeTab === "owner" && (user.linked_profiles?.has_owner || user.role === "owner")) ||
+        (activeTab === "admin" && user.role === "admin");
       return matchesSearch && matchesTab;
     });
   }, [users, searchQuery, activeTab]);
@@ -440,8 +444,8 @@ export default function PlatformUsersPage() {
   const stats = useMemo(() => {
     return {
       total: users.length,
-      customers: users.filter(u => u.role === 'customer').length,
-      owners: users.filter(u => u.role === 'owner').length,
+      customers: users.filter(u => u.linked_profiles?.has_customer || u.role === 'customer').length,
+      owners: users.filter(u => u.linked_profiles?.has_owner || u.role === 'owner').length,
       admins: users.filter(u => u.role === 'admin').length,
     };
   }, [users]);

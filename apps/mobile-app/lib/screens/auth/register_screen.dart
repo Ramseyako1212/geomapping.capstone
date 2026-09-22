@@ -93,15 +93,38 @@ class _RegisterScreenState extends State<RegisterScreen> {
     if (!mounted) return;
 
     if (result['status'] == 'success') {
-      navigateAfterAuth(
-        context,
-        '/profile-setup',
-        arguments: {
-          'user': result['user'],
-          'token': result['token'],
-          'role': role,
-        },
-      );
+      if (result['linked_role'] == true && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              role == 'owner'
+                  ? 'Owner profile added to your account. Your customer data is still saved.'
+                  : 'Customer profile added to your account. Your owner shop is still saved.',
+            ),
+            backgroundColor: const Color(0xFF0D9488),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+
+      final savedRole = result['user']?['role']?.toString().toLowerCase() ?? role;
+      final needsSetup = result['needsProfileSetup'] == true;
+
+      if (needsSetup) {
+        navigateAfterAuth(
+          context,
+          '/profile-setup',
+          arguments: {
+            'user': result['user'],
+            'token': result['token'],
+            'role': savedRole,
+          },
+        );
+      } else if (savedRole == 'owner') {
+        navigateAfterAuth(context, '/owner-dashboard');
+      } else {
+        navigateAfterAuth(context, '/user-dashboard');
+      }
     } else {
       setState(() => _errorMessage = _registrationErrorFromResult(result));
     }

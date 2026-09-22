@@ -964,6 +964,7 @@ router.post('/register', rateLimitRegister, async (req: Request, res: Response) 
         refreshToken,
         needsProfileSetup,
         roleLinked,
+        linked_role: roleLinked,
         linked_profiles,
         active_role: finalRole,
         clearance: deriveClearance(linked_profiles),
