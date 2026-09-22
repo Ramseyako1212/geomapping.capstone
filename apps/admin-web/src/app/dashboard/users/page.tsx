@@ -25,6 +25,8 @@ type PlatformUser = {
   full_name: string;
   contact_number: string | null;
   profile_image_url?: string | null;
+  linked_profiles?: { has_owner: boolean; has_customer: boolean };
+  clearance?: 'owner/customer' | 'owner' | 'customer' | 'admin' | 'none' | string;
 };
 
 type UserDetail = {
@@ -253,6 +255,19 @@ export default function PlatformUsersPage() {
         setDetail(data.data);
         setSelectedUser((prev) => {
           if (!prev || prev.user_id !== user.user_id) return prev;
+          const linked = data.data.linked_profiles as
+            | { has_owner?: boolean; has_customer?: boolean }
+            | undefined;
+          let clearance = prev.clearance;
+          if (data.data.user?.role === 'admin') {
+            clearance = 'admin';
+          } else if (linked?.has_customer && linked?.has_owner) {
+            clearance = 'owner/customer';
+          } else if (linked?.has_owner) {
+            clearance = 'owner';
+          } else if (linked?.has_customer) {
+            clearance = 'customer';
+          }
           return {
             ...prev,
             full_name: data.data.profile?.full_name || prev.full_name,
@@ -262,6 +277,13 @@ export default function PlatformUsersPage() {
               data.data.profile?.profile_picture ||
               prev.profile_image_url ||
               null,
+            linked_profiles: linked
+              ? {
+                  has_owner: !!linked.has_owner,
+                  has_customer: !!linked.has_customer,
+                }
+              : prev.linked_profiles,
+            clearance,
           };
         });
       } else {
@@ -291,6 +313,19 @@ export default function PlatformUsersPage() {
         setDetail(data.data);
         setSelectedUser((prev) => {
           if (!prev || prev.user_id !== userId) return prev;
+          const linked = data.data.linked_profiles as
+            | { has_owner?: boolean; has_customer?: boolean }
+            | undefined;
+          let clearance = prev.clearance;
+          if (data.data.user?.role === 'admin') {
+            clearance = 'admin';
+          } else if (linked?.has_customer && linked?.has_owner) {
+            clearance = 'owner/customer';
+          } else if (linked?.has_owner) {
+            clearance = 'owner';
+          } else if (linked?.has_customer) {
+            clearance = 'customer';
+          }
           return {
             ...prev,
             full_name: data.data.profile?.full_name || prev.full_name,
@@ -302,6 +337,13 @@ export default function PlatformUsersPage() {
               null,
             role: data.data.user.role,
             is_active: data.data.user.is_active,
+            linked_profiles: linked
+              ? {
+                  has_owner: !!linked.has_owner,
+                  has_customer: !!linked.has_customer,
+                }
+              : prev.linked_profiles,
+            clearance,
           };
         });
       }
@@ -508,15 +550,32 @@ export default function PlatformUsersPage() {
                       </div>
                     </td>
                     <td className="dashboard-table-cell">
-                      <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[9px] font-black uppercase tracking-widest ${
-                        user.role === 'admin' ? 'bg-red-500/20 text-red-400' :
-                        user.role === 'owner' ? 'bg-amber-500/20 text-amber-400' :
-                        'bg-blue-500/20 text-blue-400'
-                      }`}>
-                        {user.role === 'admin' ? <ShieldAlert size={10} /> :
-                         user.role === 'owner' ? <UserCog size={10} /> : <User size={10} />}
-                        {user.role}
-                      </span>
+                      {(() => {
+                        const clearance = user.clearance || user.role;
+                        const isDual = clearance === 'owner/customer';
+                        const isAdmin = clearance === 'admin' || user.role === 'admin';
+                        const isOwner = !isDual && (clearance === 'owner' || user.role === 'owner');
+                        return (
+                          <div className="flex flex-col gap-1 items-start">
+                            <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[9px] font-black uppercase tracking-widest ${
+                              isAdmin ? 'bg-red-500/20 text-red-400' :
+                              isDual ? 'bg-teal-500/20 text-teal-300' :
+                              isOwner ? 'bg-amber-500/20 text-amber-400' :
+                              'bg-blue-500/20 text-blue-400'
+                            }`}>
+                              {isAdmin ? <ShieldAlert size={10} /> :
+                               isDual ? <Shield size={10} /> :
+                               isOwner ? <UserCog size={10} /> : <User size={10} />}
+                              {isDual ? 'Owner / Customer' : clearance}
+                            </span>
+                            {isDual && (
+                              <span className="text-[9px] font-bold uppercase tracking-widest text-white/35">
+                                Active: {user.role}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td className="dashboard-table-cell">
                       <span className={`text-[10px] font-black tracking-widest uppercase ${
@@ -593,12 +652,20 @@ export default function PlatformUsersPage() {
                 <div>
                   <h2 className="text-xl font-black italic tracking-tighter uppercase">{selectedUser.full_name}</h2>
                   <span className={`inline-flex items-center gap-1.5 mt-2 px-3 py-1 rounded-lg text-[9px] font-black uppercase tracking-widest ${
+                    selectedUser.clearance === 'owner/customer' ? 'bg-teal-500/20 text-teal-300' :
                     selectedUser.role === 'admin' ? 'bg-red-500/20 text-red-400' :
                     selectedUser.role === 'owner' ? 'bg-amber-500/20 text-amber-400' :
                     'bg-blue-500/20 text-blue-400'
                   }`}>
-                    {selectedUser.role} clearance
+                    {selectedUser.clearance === 'owner/customer'
+                      ? 'Owner / Customer clearance'
+                      : `${selectedUser.role} clearance`}
                   </span>
+                  {selectedUser.clearance === 'owner/customer' && (
+                    <div className="mt-1.5 text-[9px] font-bold uppercase tracking-widest text-white/35">
+                      Active session role: {selectedUser.role}
+                    </div>
+                  )}
                 </div>
               </div>
               <button onClick={closeDetails} className="text-white/20 hover:text-white transition-colors bg-white/5 hover:bg-white/20 p-2 rounded-xl">
@@ -657,6 +724,14 @@ export default function PlatformUsersPage() {
                       value={<span className="font-mono text-[10px] break-all">{detail.user.user_id}</span>} />
                   </DetailSection>
 
+                  {/* Dual-role banners (same email = customer + owner) */}
+                  {detail.user.role === 'owner' && detail.linked_profiles?.has_customer && (
+                    <div className="rounded-xl border border-teal-500/25 bg-teal-500/10 px-4 py-3 text-[11px] text-teal-100/90 leading-relaxed">
+                      This email also has a <strong className="text-teal-50">customer account</strong> on the same login.
+                      They can book washes as a customer and manage shops as an owner.
+                    </div>
+                  )}
+
                   {/* Owner-specific */}
                   {detail.user.role === 'owner' && (
                     <>
@@ -707,8 +782,9 @@ export default function PlatformUsersPage() {
                     <>
                       {detail.linked_profiles?.has_owner && (
                         <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-4 py-3 text-[11px] text-amber-200/90 leading-relaxed">
-                          This email also has an <strong className="text-amber-100">owner account</strong> and carwash data.
-                          Removing this customer entry only deletes bookings and rewards history. Owner login and shop stay intact.
+                          This email also has an <strong className="text-amber-100">owner account</strong> on the same login
+                          (and carwash data). Removing this customer entry only deletes bookings and rewards history.
+                          Owner login and shop stay intact.
                         </div>
                       )}
                       <DetailSection icon={Award} label="Loyalty Rewards">

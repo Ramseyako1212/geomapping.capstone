@@ -1588,11 +1588,31 @@ router.get('/users', authMiddleware, roleMiddleware(['admin']), async (req: Requ
         u.role === 'owner' ? ownerMap.get(u.user_id)?.profile_picture :
         null;
 
+      const linked_profiles = {
+        has_customer: customerMap.has(u.user_id),
+        has_owner: ownerMap.has(u.user_id),
+      };
+
+      let clearance: string;
+      if (u.role === 'admin') {
+        clearance = 'admin';
+      } else if (linked_profiles.has_customer && linked_profiles.has_owner) {
+        clearance = 'owner/customer';
+      } else if (linked_profiles.has_owner) {
+        clearance = 'owner';
+      } else if (linked_profiles.has_customer) {
+        clearance = 'customer';
+      } else {
+        clearance = 'none';
+      }
+
       return {
         ...u,
         full_name: profile?.full_name || 'Unknown User',
         contact_number: profile?.contact_number || null,
         profile_image_url: profile_image_url || null,
+        linked_profiles,
+        clearance,
       };
     });
 

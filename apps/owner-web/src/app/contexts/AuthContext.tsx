@@ -260,6 +260,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const response = await apiCall('/auth/google-login', 'POST', {
         id_token: idToken,
+        role: 'owner',
       });
 
       setToken(response.token);
@@ -319,7 +320,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const response = await fetch(`${API_URL}/auth/email-login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email, password, role: 'owner' }),
       });
 
       const data = await response.json().catch(() => ({}));
