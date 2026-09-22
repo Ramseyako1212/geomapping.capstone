@@ -242,7 +242,10 @@ function ApprovalsPageInner() {
   useEffect(() => { if (activeTab === "history") fetchHistory(); }, [activeTab, fetchHistory]);
 
   const pendingApprovals = useMemo(
-    () => (payload?.approvals || []).filter(item => item.status === "pending"),
+    () =>
+      (payload?.approvals || []).filter(
+        (item) => item.status === "pending" || item.status === "under_review"
+      ),
     [payload]
   );
 
@@ -554,6 +557,15 @@ function ApprovalsPageInner() {
                             <div className="flex flex-wrap gap-2">
                               <span className="px-3 py-1 bg-white/5 border border-white/5 rounded-lg text-[9px] font-black tracking-widest uppercase">
                                 ID: {req.pending_id.substring(0, 8)}
+                              </span>
+                              <span
+                                className={`px-3 py-1 rounded-lg text-[9px] font-black tracking-widest uppercase ${
+                                  req.status === "under_review"
+                                    ? "bg-amber-500/20 border border-amber-400/40 text-amber-300"
+                                    : "bg-teal-500/20 border border-teal-400/40 text-teal-300"
+                                }`}
+                              >
+                                {req.status === "under_review" ? "Returned / under review" : "Pending"}
                               </span>
                               <span className="px-3 py-1 bg-teal-500 text-white rounded-lg text-[9px] font-black tracking-widest uppercase">
                                 {req.owner.full_name}
