@@ -2637,11 +2637,11 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                                   const SizedBox(height: 16),
                                   const Text('RATING DISTRIBUTION', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF94A3B8), letterSpacing: 1.2)),
                                   const SizedBox(height: 12),
-                                  _buildRatingBar('🤩', 'Excellent', reviews.where((r) => r['emoji_rating'] == 'Excellent').length, reviews.length, const Color(0xFF0D9488)),
-                                  _buildRatingBar('😊', 'Good', reviews.where((r) => r['emoji_rating'] == 'Good').length, reviews.length, const Color(0xFF10B981)),
-                                  _buildRatingBar('😐', 'Fair', reviews.where((r) => r['emoji_rating'] == 'Fair').length, reviews.length, const Color(0xFFF59E0B)),
-                                  _buildRatingBar('☹️', 'Poor', reviews.where((r) => r['emoji_rating'] == 'Poor').length, reviews.length, const Color(0xFFF97316)),
-                                  _buildRatingBar('😡', 'Very Poor', reviews.where((r) => r['emoji_rating'] == 'Very Poor').length, reviews.length, const Color(0xFFEF4444)),
+                                  _buildRatingBar('Excellent', reviews.where((r) => r['emoji_rating'] == 'Excellent').length, reviews.length, const Color(0xFF0D9488)),
+                                  _buildRatingBar('Good', reviews.where((r) => r['emoji_rating'] == 'Good').length, reviews.length, const Color(0xFF10B981)),
+                                  _buildRatingBar('Fair', reviews.where((r) => r['emoji_rating'] == 'Fair').length, reviews.length, const Color(0xFFF59E0B)),
+                                  _buildRatingBar('Poor', reviews.where((r) => r['emoji_rating'] == 'Poor').length, reviews.length, const Color(0xFFF97316)),
+                                  _buildRatingBar('Very Poor', reviews.where((r) => r['emoji_rating'] == 'Very Poor').length, reviews.length, const Color(0xFFEF4444)),
 
                                   if (reviews.isNotEmpty) ...[
                                     const SizedBox(height: 20),
@@ -3229,24 +3229,23 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
 
     return Row(
       children: [
-        Expanded(child: _sentimentPill('😊', 'Positive', positive, total, const Color(0xFF10B981), const Color(0xFFDDF4E6))),
+        Expanded(child: _sentimentPill('Positive', positive, total, const Color(0xFF10B981), const Color(0xFFDDF4E6))),
         const SizedBox(width: 8),
-        Expanded(child: _sentimentPill('😐', 'Neutral', neutral, total, const Color(0xFFF59E0B), const Color(0xFFFFF7ED))),
+        Expanded(child: _sentimentPill('Neutral', neutral, total, const Color(0xFFF59E0B), const Color(0xFFFFF7ED))),
         const SizedBox(width: 8),
-        Expanded(child: _sentimentPill('😠', 'Negative', negative, total, const Color(0xFFEF4444), const Color(0xFFFFEEEE))),
+        Expanded(child: _sentimentPill('Negative', negative, total, const Color(0xFFEF4444), const Color(0xFFFFEEEE))),
       ],
     );
   }
 
-  Widget _sentimentPill(String emoji, String label, int count, int total, Color color, Color bg) {
+  Widget _sentimentPill(String label, int count, int total, Color color, Color bg) {
     final pct = total > 0 ? (count / total * 100).round() : 0;
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
       decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(14)),
       child: Column(children: [
-        Text(emoji, style: const TextStyle(fontSize: 20)),
-        const SizedBox(height: 4),
         Text('$count', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: color)),
+        const SizedBox(height: 2),
         Text(label, style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: color)),
         Text('$pct%', style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8))),
       ]),
@@ -3254,16 +3253,9 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
   }
 
   Widget _buildReviewItem(Map<String, dynamic> review) {
-    String emoji = '⭐';
-    switch (review['emoji_rating']) {
-      case 'Excellent': emoji = '🤩'; break;
-      case 'Good': emoji = '😊'; break;
-      case 'Fair': emoji = '😐'; break;
-      case 'Poor': emoji = '☹️'; break;
-      case 'Very Poor': emoji = '😡'; break;
-    }
     final date = DateTime.tryParse(review['submitted_at'] ?? '') ?? DateTime.now();
     final dateStr = '${date.day}/${date.month}/${date.year}';
+    final rating = review['emoji_rating']?.toString();
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Column(
@@ -3271,9 +3263,14 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
         children: [
           Row(
             children: [
-              Text(emoji, style: const TextStyle(fontSize: 14)),
-              const SizedBox(width: 8),
               const Text('Customer', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF334155))),
+              if (rating != null && rating.isNotEmpty) ...[
+                const SizedBox(width: 6),
+                Text(
+                  rating,
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF94A3B8)),
+                ),
+              ],
               const Spacer(),
               Text(dateStr, style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8))),
             ],
@@ -3288,16 +3285,14 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
     );
   }
 
-  Widget _buildRatingBar(String emoji, String label, int count, int total, Color color) {
+  Widget _buildRatingBar(String label, int count, int total, Color color) {
     double progress = total > 0 ? count / total : 0.0;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Row(
         children: [
-          Text(emoji, style: const TextStyle(fontSize: 16)),
-          const SizedBox(width: 8),
           SizedBox(
-            width: 72,
+            width: 78,
             child: Text(
               label,
               maxLines: 1,
