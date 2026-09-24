@@ -3229,26 +3229,43 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
 
     return Row(
       children: [
-        Expanded(child: _sentimentPill('😊', 'Positive', positive, total, const Color(0xFF10B981), const Color(0xFFDDF4E6))),
+        Expanded(child: _sentimentPill(LucideIcons.thumbsUp, 'Positive', positive, total, const Color(0xFF16A34A), const Color(0xFFDDF4E6), iconOnFill: true)),
         const SizedBox(width: 8),
-        Expanded(child: _sentimentPill('😐', 'Neutral', neutral, total, const Color(0xFFF59E0B), const Color(0xFFFFF7ED))),
+        Expanded(child: _sentimentPill(LucideIcons.minus, 'Neutral', neutral, total, const Color(0xFF64748B), const Color(0xFFF1F5F9), iconOnFill: false)),
         const SizedBox(width: 8),
-        Expanded(child: _sentimentPill('😠', 'Negative', negative, total, const Color(0xFFEF4444), const Color(0xFFFFEEEE))),
+        Expanded(child: _sentimentPill(LucideIcons.thumbsDown, 'Negative', negative, total, const Color(0xFFEF4444), const Color(0xFFFFEEEE), iconOnFill: true)),
       ],
     );
   }
 
-  Widget _sentimentPill(String emoji, String label, int count, int total, Color color, Color bg) {
+  Widget _sentimentPill(
+    IconData icon,
+    String label,
+    int count,
+    int total,
+    Color color,
+    Color bg, {
+    required bool iconOnFill,
+  }) {
     final pct = total > 0 ? (count / total * 100).round() : 0;
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
-      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(14)),
+      padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
+      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(16)),
       child: Column(children: [
-        Text(emoji, style: const TextStyle(fontSize: 20)),
-        const SizedBox(height: 4),
-        Text('$count', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: color)),
-        Text(label, style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: color)),
-        Text('$pct%', style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8))),
+        Container(
+          width: 36,
+          height: 36,
+          decoration: BoxDecoration(
+            color: iconOnFill ? color : const Color(0xFFE2E8F0),
+            shape: BoxShape.circle,
+          ),
+          child: Icon(icon, size: 18, color: iconOnFill ? Colors.white : const Color(0xFF334155)),
+        ),
+        const SizedBox(height: 8),
+        Text('$count', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: Color(0xFF0F172A))),
+        const SizedBox(height: 2),
+        Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: color)),
+        Text('$pct%', style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8))),
       ]),
     );
   }
