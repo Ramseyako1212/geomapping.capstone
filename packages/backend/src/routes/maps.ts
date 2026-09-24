@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import supabase from '../config/supabase';
 import { enrichLayersWithGallery } from '../utils/infrastructure-gallery';
 import { enrichShopsWithGallery, isShopGalleryTableMissing } from '../utils/shop-gallery';
-import { getShopQueueCapacity } from '../utils/shop-hours';
+import { computeShopIsOpen, getShopQueueCapacity } from '../utils/shop-hours';
 import { getActiveOwnerProfileIds, isShopVisibleToPublic } from '../utils/shop-visibility';
 import {
   uniqueLabelsCaseInsensitive,
@@ -186,9 +186,11 @@ router.get('/shops', async (req: Request, res: Response) => {
       const business = businessById.get(shop.business_id);
       const owner = business ? ownerById.get(business.owner_id) : null;
 
+      const shopHours = hoursByShop.get(shop.shop_id) || [];
       const manualStatus = String(shop.manual_status || 'open').toLowerCase();
-      const isOpen = manualStatus !== 'closed';
-      const acceptingBookings = manualStatus === 'open';
+      const hoursOpen = computeShopIsOpen(shopHours);
+      const isOpen = hoursOpen && manualStatus !== 'closed';
+      const acceptingBookings = manualStatus === 'open' && hoursOpen;
 
       return {
         marker_type: 'approved_shop',

@@ -353,6 +353,7 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome>
   int _unreadNotifications = 0;
   bool _isLoadingStats = true;
   bool? _shopIsOpen;
+  List<dynamic> _operatingHours = const [];
   String _manualStatus = 'open';
   bool _acceptingBookings = true;
   bool _isUpdatingManualStatus = false;
@@ -467,6 +468,7 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome>
           : ShopOpenStatus.todayHours(hours);
       if (mounted) {
         setState(() {
+          _operatingHours = hours;
           _shopIsOpen = ShopOpenStatus.isOpen(hours, apiIsOpen: apiOpen);
           _manualStatus = ['open', 'busy', 'closed'].contains(manualStatus)
               ? manualStatus
@@ -499,14 +501,8 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome>
       final updated = (data['manual_status'] ?? status).toString().toLowerCase();
       setState(() {
         _manualStatus = ['open', 'busy', 'closed'].contains(updated) ? updated : status;
-        _acceptingBookings = data['accepting_bookings'] is bool
-            ? data['accepting_bookings'] as bool
-            : _manualStatus == 'open';
-        if (_manualStatus == 'closed') {
-          _shopIsOpen = false;
-        } else if (_manualStatus == 'open') {
-          _shopIsOpen = true;
-        }
+        _acceptingBookings = _manualStatus == 'open' && ShopOpenStatus.isOpen(_operatingHours);
+        _shopIsOpen = _manualStatus != 'closed' && ShopOpenStatus.isOpen(_operatingHours);
       });
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -519,6 +515,16 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome>
   }
 
   ({Color bg, Color border, Color title, Color subtitle, String label, IconData icon}) _manualStatusStyle() {
+    if (_shopIsOpen == false) {
+      return (
+        bg: const Color(0xFFFEF2F2),
+        border: const Color(0xFFFECACA),
+        title: const Color(0xFF991B1B),
+        subtitle: const Color(0xFFB91C1C),
+        label: 'Shop is CLOSED',
+        icon: LucideIcons.store,
+      );
+    }
     switch (_manualStatus) {
       case 'busy':
         return (

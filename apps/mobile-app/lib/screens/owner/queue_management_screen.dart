@@ -953,8 +953,8 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                   if (_shopIsOpen != null) ...[
                     const SizedBox(width: 6),
                     Builder(builder: (context) {
-                      final isBusy = _manualStatus == 'busy';
-                      final isClosed = _manualStatus == 'closed';
+                      final isBusy = _manualStatus == 'busy' && _shopIsOpen == true;
+                      final isClosed = _manualStatus == 'closed' || _shopIsOpen == false;
                       final badgeBg = isBusy
                           ? const Color(0xFFFFFBEB)
                           : (isClosed ? const Color(0xFFFEF2F2) : const Color(0xFFECFDF5));

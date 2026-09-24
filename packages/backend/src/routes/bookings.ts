@@ -20,6 +20,7 @@ import {
   getShopLocalDayAndTime,
   getShopWashingCapacity,
   parseShopLocalDateTime,
+  computeShopIsOpen,
   shopAcceptsBookings,
   normalizeManualStatus,
 } from '../utils/shop-hours';
@@ -350,6 +351,23 @@ router.post(
             manualStatus === 'busy'
               ? 'This shop is currently Busy and is not accepting new bookings. Please try again later.'
               : 'This shop is currently Closed and is not accepting new bookings.',
+          accepting_bookings: false,
+        });
+      }
+
+      const { data: hoursForOpen } = await supabase
+        .from('operating_hours')
+        .select('day_of_week, is_closed, opening_time, closing_time, open_time, close_time')
+        .eq('shop_id', shop_id);
+      const hoursRows = (hoursForOpen ?? []).map((h: any) => ({
+        day_of_week: h.day_of_week,
+        is_closed: h.is_closed,
+        opening_time: h.opening_time || h.open_time,
+        closing_time: h.closing_time || h.close_time,
+      }));
+      if (hoursRows.length > 0 && !computeShopIsOpen(hoursRows)) {
+        return res.status(403).json({
+          error: 'This shop is closed right now and is not accepting new bookings.',
           accepting_bookings: false,
         });
       }

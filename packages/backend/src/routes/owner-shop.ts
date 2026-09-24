@@ -16,7 +16,7 @@ import {
   getAvailableBaysForWindow,
   getShopBaySettings,
 } from '../utils/bay-scheduling';
-import { getShopLocalDayAndTime, parseShopLocalDateTime, getShopQueueCapacity } from '../utils/shop-hours';
+import { computeShopIsOpen, getShopLocalDayAndTime, parseShopLocalDateTime, getShopQueueCapacity } from '../utils/shop-hours';
 import {
   isOwnerShopLocationAllowed,
   OWNER_SHOP_GEOFENCE_ERROR,
@@ -108,7 +108,8 @@ router.get(
       const [enrichedShop] = await enrichShopsWithGallery([ctx.shop]);
       const hoursList = hours ?? [];
       const manualStatus = String((ctx.shop as any).manual_status || 'open').toLowerCase();
-      const isOpen = manualStatus !== 'closed';
+      const hoursOpen = computeShopIsOpen(hoursList);
+      const isOpen = hoursOpen && manualStatus !== 'closed';
       const { dayOfWeek } = getShopLocalDayAndTime();
       const todayHours = hoursList.find((h: any) => Number(h.day_of_week) === dayOfWeek) ?? null;
 
@@ -119,7 +120,7 @@ router.get(
         services: services ?? [],
         is_open: isOpen,
         manual_status: ['open', 'busy', 'closed'].includes(manualStatus) ? manualStatus : 'open',
-        accepting_bookings: manualStatus === 'open',
+        accepting_bookings: manualStatus === 'open' && hoursOpen,
         today_hours: todayHours,
       });
     } catch (error: any) {
