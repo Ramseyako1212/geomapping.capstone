@@ -1,0 +1,12 @@
+
+> backend@1.0.0 test:wb07
+> jest tests/Whitebox/WB07_grace_period.test.ts --colors
+
+PASS tests/Whitebox/WB07_grace_period.test.ts
+  √ WB07 appointment past 5-minute grace cutoff is eligible for no_show (2 ms)
+
+Test Suites: 1 passed, 1 total
+Tests:       1 passed, 1 total
+Snapshots:   0 total
+Time:        2.494 s
+Ran all test suites matching /tests\\Whitebox\\WB07_grace_period.test.ts/i.

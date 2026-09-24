@@ -1,4 +1,4 @@
-/// Non-web stub — redirect OAuth is web-only.
+/// Non-web stub — Google web popup/redirect is web-only.
 class GoogleAuthWeb {
   static String redirectUri() => '';
 
@@ -8,7 +8,15 @@ class GoogleAuthWeb {
     bool isRegister = false,
     String? redirectUri,
   }) {
-    throw UnsupportedError('Google redirect sign-in is only available on web');
+    throw UnsupportedError('Google web sign-in is only available on web');
+  }
+
+  static Future<GoogleAuthPending> signInWithPopup({
+    required String role,
+    required String clientId,
+    bool isRegister = false,
+  }) {
+    throw UnsupportedError('Google web sign-in is only available on web');
   }
 
   static Future<GoogleAuthPending?> consumePending() async => null;

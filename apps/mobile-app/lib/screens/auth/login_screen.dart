@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../services/auth_service.dart';
+import '../../utils/apk_download.dart';
 import '../../utils/auth_navigation.dart';
 import '../../utils/validators.dart';
 
@@ -36,6 +38,19 @@ class _LoginScreenState extends State<LoginScreen> {
     _emailController.dispose();
     _passwordController.dispose();
     super.dispose();
+  }
+
+  Future<void> _downloadAndroidApp() async {
+    final ok = await openAndroidApkDownload();
+    if (!mounted) return;
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not start the download. Try again in a moment.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
   }
 
   Future<void> _handleLogin() async {
@@ -81,43 +96,8 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _handleGoogleSignIn() async {
-    // Show role selection BEFORE Google sign in so we know where to store the data
-    final String? role = await showModalBottomSheet<String>(
-      context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (context) => Container(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text(
-              'CONTINUE AS',
-              style: TextStyle(
-                fontWeight: FontWeight.w900,
-                fontSize: 16,
-                letterSpacing: 2,
-              ),
-            ),
-            const SizedBox(height: 24),
-            ListTile(
-              leading: const Icon(LucideIcons.user, color: Color(0xFF0D9488)),
-              title: const Text('CUSTOMER', style: TextStyle(fontWeight: FontWeight.bold)),
-              onTap: () => Navigator.pop(context, 'customer'),
-            ),
-            const Divider(),
-            ListTile(
-              leading: const Icon(LucideIcons.briefcase, color: Color(0xFF0D9488)),
-              title: const Text('BUSINESS OWNER', style: TextStyle(fontWeight: FontWeight.bold)),
-              onTap: () => Navigator.pop(context, 'owner'),
-            ),
-          ],
-        ),
-      ),
-    );
-
-    if (role == null) return;
+    // Use the Customer/Owner chip already on this screen — no extra page.
+    final role = _loginRole;
 
     setState(() {
       _isLoading = true;
@@ -336,10 +316,27 @@ class _LoginScreenState extends State<LoginScreen> {
                 ],
               ),
 
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: _isLoading
+                      ? null
+                      : () => Navigator.of(context).pushNamed('/forgot-password'),
+                  child: const Text(
+                    'Forgot password?',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF0D9488),
+                    ),
+                  ),
+                ),
+              ),
+
               // Error Message
               if (_errorMessage != null)
                 Padding(
-                  padding: const EdgeInsets.only(top: 16),
+                  padding: const EdgeInsets.only(top: 8),
                   child: Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
@@ -362,7 +359,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                 ),
 
-              const SizedBox(height: 40),
+              const SizedBox(height: 24),
 
               // Login Button
               SizedBox(
@@ -469,6 +466,42 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                 ),
               ),
+
+              // PWA only: friends open the site in a phone browser and grab the APK.
+              if (kIsWeb) ...[
+                const SizedBox(height: 24),
+                const Divider(color: Color(0xFFE2E8F0)),
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  height: 52,
+                  child: OutlinedButton.icon(
+                    onPressed: _isLoading ? null : _downloadAndroidApp,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFF0D9488),
+                      side: const BorderSide(color: Color(0xFF0D9488), width: 1.5),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                    ),
+                    icon: const Icon(LucideIcons.download, size: 18),
+                    label: const Text(
+                      'DOWNLOAD ANDROID APP',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 1,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Get the native APK for a smoother phone experience.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+                ),
+              ],
             ],
           ),
         ),

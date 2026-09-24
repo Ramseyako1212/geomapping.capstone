@@ -39,7 +39,7 @@ import {
 } from "recharts";
 import { useAuth } from '@/app/contexts/AuthContext';
 import Link from 'next/link';
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
+import { API_URL } from '@/lib/api-base';
 
 function buildWeeklyChart(activity: number[] = []) {
   const rows: { day: string; washes: number }[] = [];

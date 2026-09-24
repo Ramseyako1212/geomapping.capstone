@@ -5,8 +5,10 @@
 ALTER TABLE users DROP CONSTRAINT IF EXISTS auth_check;
 ALTER TABLE users ADD CONSTRAINT auth_check CHECK (
   (role = 'admin' AND password_hash IS NOT NULL AND google_id IS NULL)
-  OR (role IN ('customer', 'owner') AND google_id IS NOT NULL AND password_hash IS NULL)
-  OR (role IN ('customer', 'owner') AND password_hash IS NOT NULL AND google_id IS NULL)
+  OR (
+    role IN ('customer', 'owner')
+    AND (password_hash IS NOT NULL OR google_id IS NOT NULL)
+  )
 );
 
 -- 1. Sanitize existing data (Convert 09... to +639...)

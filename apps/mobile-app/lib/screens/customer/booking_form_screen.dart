@@ -7,12 +7,14 @@ class BookingFormScreen extends StatefulWidget {
   final String shopId;
   final String shopName;
   final List<Map<String, dynamic>> services;
+  final bool acceptingBookings;
 
   const BookingFormScreen({
     super.key,
     required this.shopId,
     required this.shopName,
     required this.services,
+    this.acceptingBookings = true,
   });
 
   @override
@@ -209,6 +211,10 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
   }
 
   Future<void> _confirm() async {
+    if (!widget.acceptingBookings) {
+      _err('This shop is closed or not accepting bookings right now.');
+      return;
+    }
     if (_selectedService == null) { _err('Please select a service'); return; }
     if (_scheduled == null) { _err('Please select a time slot'); return; }
     if (_scheduled!.isBefore(DateTime.now())) { _err('Please select a future time'); return; }
@@ -436,6 +442,34 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (!widget.acceptingBookings) ...[
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              margin: const EdgeInsets.only(bottom: 20),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFEF2F2),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: const Color(0xFFFECACA)),
+              ),
+              child: const Row(
+                children: [
+                  Icon(LucideIcons.store, color: Color(0xFFDC2626), size: 18),
+                  SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'This shop is closed or busy. Booking is unavailable until it opens again.',
+                      style: TextStyle(
+                        color: Color(0xFF991B1B),
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           // Service
           _label('Select Service'),
           const SizedBox(height: 12),
@@ -579,13 +613,13 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
           ),
           const SizedBox(height: 12),
           Row(children: [
-            Expanded(child: _field(ctrl: _vehicleModelController, hint: 'e.g. Toyota Vios', label: 'Vehicle Model', icon: LucideIcons.car)),
+            Expanded(child: _field(ctrl: _vehicleModelController, hint: 'e.g. Toyota Vios', label: 'Model', icon: LucideIcons.car)),
             const SizedBox(width: 12),
             Expanded(child: _field(ctrl: _vehicleColorController, hint: 'e.g. White', label: 'Color', icon: LucideIcons.palette)),
           ]),
           const SizedBox(height: 12),
           Row(children: [
-            Expanded(child: _field(ctrl: _vehicleTypeController, hint: 'e.g. Sedan', label: 'Vehicle Type', icon: LucideIcons.car)),
+            Expanded(child: _field(ctrl: _vehicleTypeController, hint: 'e.g. Sedan', label: 'Type', icon: LucideIcons.tags)),
             const SizedBox(width: 12),
             Expanded(child: _field(ctrl: _plateController, hint: 'e.g. ABC 123', label: 'Plate No.', icon: LucideIcons.hash)),
           ]),
@@ -620,7 +654,10 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
           SizedBox(
             width: double.infinity, height: 56,
             child: ElevatedButton(
-              onPressed: (_isLoading || _selectedService == null || !_vehicleInfoComplete)
+              onPressed: (!widget.acceptingBookings ||
+                      _isLoading ||
+                      _selectedService == null ||
+                      !_vehicleInfoComplete)
                   ? null
                   : _confirm,
               style: ElevatedButton.styleFrom(
@@ -632,7 +669,9 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                 ? const SizedBox(width: 24, height: 24,
                     child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5))
                 : Text(
-                    _vehicleInfoComplete ? 'Confirm Appointment' : 'Add Vehicle Info to Continue',
+                    !widget.acceptingBookings
+                        ? 'Shop Closed — Booking Unavailable'
+                        : (_vehicleInfoComplete ? 'Confirm Appointment' : 'Add Vehicle Info to Continue'),
                     style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
                   ),
             ),

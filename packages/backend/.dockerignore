@@ -1,0 +1,12 @@
+node_modules
+dist
+.env
+.env.*
+*.log
+*.md
+tests
+src/scripts
+**/*.map
+.git
+.gitignore
+fly.toml

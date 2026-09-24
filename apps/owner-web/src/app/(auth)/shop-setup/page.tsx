@@ -17,6 +17,7 @@ import {
   getOwnerShopZoneName,
   OWNER_SHOP_GEOFENCE_ERROR,
 } from '@/lib/shop-geofence';
+import { API_URL } from '@/lib/api-base';
 
 interface ShopDetails {
   name: string;
@@ -58,8 +59,6 @@ export default function ShopSetupPage() {
   const permitInputRef = useRef<HTMLInputElement>(null);
   const idFrontInputRef = useRef<HTMLInputElement>(null);
   const idBackInputRef = useRef<HTMLInputElement>(null);
-
-  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
 
   // Reject is final — never let rejected owners use shop setup / resubmit.
   // Return (under_review) and first-time / missing apps may continue here.

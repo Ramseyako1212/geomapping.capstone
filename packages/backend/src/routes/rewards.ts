@@ -84,38 +84,18 @@ router.get(
 
       const shopIdFilter = typeof req.query.shop_id === 'string' ? req.query.shop_id : null;
 
-      // Aggregate row (sum of shop wallets) — informational
-      let { data: rewards } = await supabase
+      // Parallel reads — sequential awaits made Benefits feel sluggish.
+      const rewardsPromise = supabase
         .from('rewards')
-        .select('*')
+        .select(
+          'reward_id, customer_id, total_points_earned, total_points_redeemed, current_balance, last_updated',
+        )
         .eq('customer_id', customer_id)
         .maybeSingle();
 
-      if (!rewards) {
-        const { data: created, error: createErr } = await supabase
-          .from('rewards')
-          .insert({
-            customer_id,
-            total_points_earned: 0,
-            total_points_redeemed: 0,
-            current_balance: 0,
-          })
-          .select()
-          .single();
-        if (createErr) throw createErr;
-        rewards = created;
-      }
+      const walletsPromise = listCustomerShopWallets(customer_id);
 
-      const shop_wallets = await listCustomerShopWallets(customer_id);
-
-      let shop_wallet = null;
-      let shop_rules = null;
-      if (shopIdFilter) {
-        shop_wallet = await getShopWallet(customer_id, shopIdFilter);
-        shop_rules = await getShopLoyaltyRules(shopIdFilter);
-      }
-
-      const { data: transactions, error: txErr } = await supabase
+      const txPromise = supabase
         .from('point_transactions')
         .select(`
           transaction_id,
@@ -128,19 +108,60 @@ router.get(
         `)
         .eq('customer_id', customer_id)
         .order('transaction_date', { ascending: false })
-        .limit(50);
+        .limit(30);
 
-      if (txErr) throw txErr;
-
-      const filteredTx = shopIdFilter
-        ? (transactions ?? []).filter((t) => t.shop_id === shopIdFilter)
-        : (transactions ?? []);
-
-      const { count: totalServices } = await supabase
+      const countPromise = supabase
         .from('point_transactions')
         .select('transaction_id', { count: 'exact', head: true })
         .eq('customer_id', customer_id)
         .eq('transaction_type', 'earned');
+
+      const shopExtrasPromise = shopIdFilter
+        ? Promise.all([
+            getShopWallet(customer_id, shopIdFilter),
+            getShopLoyaltyRules(shopIdFilter),
+          ])
+        : Promise.resolve([null, null] as const);
+
+      const [
+        { data: rewardsRow, error: rewardsErr },
+        shop_wallets,
+        { data: transactions, error: txErr },
+        { count: totalServices, error: countErr },
+        [shop_wallet, shop_rules],
+      ] = await Promise.all([
+        rewardsPromise,
+        walletsPromise,
+        txPromise,
+        countPromise,
+        shopExtrasPromise,
+      ]);
+
+      if (rewardsErr) throw rewardsErr;
+      if (txErr) throw txErr;
+      if (countErr) throw countErr;
+
+      let rewards = rewardsRow;
+      if (!rewards) {
+        const { data: created, error: createErr } = await supabase
+          .from('rewards')
+          .insert({
+            customer_id,
+            total_points_earned: 0,
+            total_points_redeemed: 0,
+            current_balance: 0,
+          })
+          .select(
+            'reward_id, customer_id, total_points_earned, total_points_redeemed, current_balance, last_updated',
+          )
+          .single();
+        if (createErr) throw createErr;
+        rewards = created;
+      }
+
+      const filteredTx = shopIdFilter
+        ? (transactions ?? []).filter((t) => t.shop_id === shopIdFilter)
+        : (transactions ?? []);
 
       res.json({
         rewards,

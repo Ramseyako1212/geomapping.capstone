@@ -6,8 +6,8 @@ import 'leaflet/dist/leaflet.css';
 import { useAuth } from '@/app/contexts/AuthContext';
 import supabase from '@/lib/supabase';
 import { createCarwashLeafletIcon } from '@/lib/leaflet-carwash-icon';
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
+import { STREET_TILE_ATTRIBUTION, STREET_TILE_SUBDOMAINS, STREET_TILE_URL } from '@/lib/map-tiles';
+import { API_URL } from '@/lib/api-base';
 
 /* ──────────────────────────────────────────────────────────────────────────
    SVG icons for map markers — same technique as admin network page
@@ -113,9 +113,12 @@ export default function CustomerLocationModal({ queueId, customerName, onClose }
       zoomControl: true,
     });
 
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+    L.tileLayer(STREET_TILE_URL, {
+      attribution: STREET_TILE_ATTRIBUTION,
       className: 'map-tiles',
+      maxZoom: 19,
+      subdomains: [...STREET_TILE_SUBDOMAINS],
+      referrerPolicy: 'strict-origin-when-cross-origin',
     }).addTo(map);
 
     // Shop marker — same red Leaflet pinpoint as customer map & admin fleet map
@@ -357,7 +360,7 @@ export default function CustomerLocationModal({ queueId, customerName, onClose }
               <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Customer</span>
             </div>
             <div className="ml-auto text-[9px] text-slate-600 font-bold uppercase tracking-widest">
-              © OpenStreetMap
+              © Esri
             </div>
           </div>
         )}

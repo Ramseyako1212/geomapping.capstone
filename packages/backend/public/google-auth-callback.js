@@ -17,14 +17,26 @@
     }
   }
 
+  function isPrivateIPv4(host) {
+    var parts = host.split('.');
+    if (parts.length !== 4) return false;
+    var n = parts.map(Number);
+    if (n.some(function (x) { return !Number.isInteger(x) || x < 0 || x > 255; })) return false;
+    if (n[0] === 10 || n[0] === 127) return true;
+    if (n[0] === 192 && n[1] === 168) return true;
+    if (n[0] === 172 && n[1] >= 16 && n[1] <= 31) return true;
+    return false;
+  }
+
   function isAllowedReturnOrigin(origin) {
     try {
       var u = new URL(origin);
       if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
       var host = u.hostname;
-      if (host === 'localhost' || host === '127.0.0.1') return true;
-      if (host.endsWith('.onrender.com')) return true;
-      if (host.endsWith('.ngrok-free.dev') || host.endsWith('.ngrok.app')) return true;
+      if (host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1') return true;
+      if (host === 'fly.dev' || host.endsWith('.fly.dev')) return true;
+      if (host === 'washqueue.online' || host.endsWith('.washqueue.online')) return true;
+      if (isPrivateIPv4(host)) return true;
       if (u.origin === window.location.origin) return true;
       return false;
     } catch (_) {
@@ -97,11 +109,21 @@
       return;
     }
     if (code) {
+      var storedRedirect =
+        typeof state.redirect_uri === 'string' && isAllowedReturnOrigin(
+          (function () {
+            try {
+              return new URL(state.redirect_uri).origin;
+            } catch (_) {
+              return '';
+            }
+          })()
+        ) &&
+        String(state.redirect_uri).indexOf('/google-auth-callback.html') !== -1
+          ? state.redirect_uri
+          : window.location.origin + '/google-auth-callback.html';
       sessionStorage.setItem('google_oauth_code', code);
-      sessionStorage.setItem(
-        'google_oauth_redirect_uri',
-        window.location.origin + '/google-auth-callback.html'
-      );
+      sessionStorage.setItem('google_oauth_redirect_uri', storedRedirect);
       sessionStorage.setItem('google_oauth_pending', '1');
       go(home);
       return;

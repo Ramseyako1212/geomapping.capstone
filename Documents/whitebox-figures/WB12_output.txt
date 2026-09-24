@@ -1,0 +1,12 @@
+
+> backend@1.0.0 test:wb12
+> jest tests/Whitebox/WB12_haversine.test.ts --colors
+
+PASS tests/Whitebox/WB12_haversine.test.ts
+  √ WB12 haversine calculates real GPS distance Bacolod to Talisay (2 ms)
+
+Test Suites: 1 passed, 1 total
+Tests:       1 passed, 1 total
+Snapshots:   0 total
+Time:        2.428 s
+Ran all test suites matching /tests\\Whitebox\\WB12_haversine.test.ts/i.

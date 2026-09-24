@@ -651,7 +651,10 @@ class AuthService {
         idToken = await _exchangeGoogleAuthCode(
           pending.authCode!,
           pending.redirectUri ??
-              '${BackendConfig.apiOrigin}/google-auth-callback.html',
+              BackendConfig.webGoogleRedirectUri(
+                pageOrigin: Uri.base.origin,
+                apiOrigin: BackendConfig.apiOrigin,
+              ),
         );
       }
 
@@ -717,8 +720,17 @@ class AuthService {
     switch (code) {
       case 'access_denied':
         return 'Google sign-in was cancelled.';
+      case 'popup_blocked':
+      case 'popup_failed_to_open':
+        return 'Google sign-in popup was blocked. Allow popups for washqueue.online and try again.';
+      case 'popup_failed':
+      case 'gis_unavailable':
+        return 'Could not open Google sign-in. Hard-refresh (Ctrl+Shift+R) and try again.';
+      case 'timeout':
+        return 'Google sign-in timed out. Please try again.';
       case 'redirect_uri_mismatch':
-        return 'Google OAuth redirect mismatch. In Google Cloud Console → your Web client → Authorized redirect URIs, add exactly:\n${BackendConfig.apiOrigin}/google-auth-callback.html\n(Also add ${BackendConfig.apiOrigin} under Authorized JavaScript origins, without the path.)';
+        final origin = kIsWeb ? Uri.base.origin : BackendConfig.apiOrigin;
+        return 'Google OAuth redirect mismatch. In Google Cloud Console → your Web client → Authorized redirect URIs, add exactly:\n$origin/google-auth-callback.html\n(Also add $origin under Authorized JavaScript origins, without the path.)';
       case 'no_credentials':
         return 'Google sign-in did not return credentials. Please try again.';
       case 'storage_blocked':
@@ -733,12 +745,6 @@ class AuthService {
     final isPopupIssue = text.contains('popup_closed') ||
         text.contains('popup_failed') ||
         text.contains('popup_blocked');
-    if (isPopupIssue && kIsWeb) {
-      return 'Google sign-in on web uses a full-page redirect (not popups). '
-          'Hard-refresh this page (Ctrl+Shift+R), then try again. '
-          'If you use ngrok, add this redirect URI in Google Cloud Console:\n'
-          '${BackendConfig.apiOrigin}/google-auth-callback.html';
-    }
     if (isPopupIssue) {
       return 'Google sign-in was blocked or closed. Allow popups for this site and try again.';
     }
@@ -835,7 +841,7 @@ class AuthService {
     };
   }
 
-  /// Sign in with Google (native: popup/SDK; web/PWA: full-page redirect).
+  /// Sign in with Google (native: popup/SDK; web/PWA: GIS popup on same page).
   Future<Map<String, dynamic>> signInWithGoogle({
     required String role, // 'customer' or 'owner'
     bool isRegister = false,
@@ -843,16 +849,45 @@ class AuthService {
     try {
       print('=== Starting Google Sign-In ===');
 
-      // Web/PWA: avoid popups (blocked in installed PWAs and many mobile browsers).
+      // Web/PWA: Google account picker popup — stays on login/register (no extra page).
       if (kIsWeb) {
-        final redirect = '${BackendConfig.apiOrigin}/google-auth-callback.html';
-        GoogleAuthWeb.startRedirectSignIn(
+        final pending = await GoogleAuthWeb.signInWithPopup(
           role: role,
           clientId: _webGoogleClientId,
           isRegister: isRegister,
-          redirectUri: redirect,
         );
-        return {'status': 'redirecting'};
+
+        if (pending.error == 'redirecting') {
+          return {'status': 'redirecting'};
+        }
+        if (pending.error != null && pending.error!.isNotEmpty) {
+          return {
+            'status': 'error',
+            'message': _messageForGoogleOAuthError(pending.error!),
+          };
+        }
+
+        String? idToken = pending.idToken;
+        if ((idToken == null || idToken.isEmpty) &&
+            pending.authCode != null &&
+            pending.authCode!.isNotEmpty) {
+          idToken = await _exchangeGoogleAuthCode(
+            pending.authCode!,
+            pending.redirectUri ?? 'postmessage',
+          );
+        }
+
+        if (idToken == null || idToken.isEmpty) {
+          return {
+            'status': 'error',
+            'message': 'Google sign-in did not complete. Please try again.',
+          };
+        }
+
+        return await _finishGoogleLogin(
+          tokenToVerify: idToken,
+          role: role,
+        );
       }
 
       final native = _nativeGoogleSignIn;
@@ -980,6 +1015,113 @@ class AuthService {
       );
     } catch (e) {
       print('[Auth] clearCustomerLocation failed: $e');
+    }
+  }
+
+  /// Request password reset email (POST /auth/forgot-password)
+  Future<Map<String, dynamic>> requestPasswordReset({required String email}) async {
+    try {
+      final payload = <String, dynamic>{
+        'email': email.trim().toLowerCase(),
+        'app': 'mobile',
+      };
+      final redirectBase = BackendConfig.passwordResetRedirectBase();
+      if (redirectBase != null) {
+        payload['redirect_base'] = redirectBase;
+      }
+      final response = await http
+          .post(
+            Uri.parse(BackendConfig.getApiUrl(path: '/auth/forgot-password')),
+            headers: BackendConfig.jsonApiHeaders,
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 20));
+
+      final data = _tryParseJsonMap(response.body) ?? {};
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        return {
+          'status': 'success',
+          'message': data['message']?.toString() ??
+              'If account exists, password reset email sent',
+          'dev_reset_link': data['dev_reset_link']?.toString(),
+          'warning': data['warning']?.toString(),
+        };
+      }
+      return {
+        'status': 'error',
+        'message': _apiErrorMessage(data),
+      };
+    } catch (e) {
+      return {
+        'status': 'error',
+        'message': _networkErrorMessage(e, '/auth/forgot-password'),
+      };
+    }
+  }
+
+  /// Validate reset token (GET /auth/reset-password/:token)
+  Future<Map<String, dynamic>> validateResetToken(String token) async {
+    try {
+      final response = await http
+          .get(
+            Uri.parse(
+              BackendConfig.getApiUrl(
+                path: '/auth/reset-password/${Uri.encodeComponent(token)}',
+              ),
+            ),
+            headers: BackendConfig.jsonApiHeaders,
+          )
+          .timeout(const Duration(seconds: 15));
+      final data = _tryParseJsonMap(response.body) ?? {};
+      return {
+        'status': 'success',
+        'valid': data['valid'] == true,
+        'error': data['error']?.toString(),
+      };
+    } catch (e) {
+      return {
+        'status': 'error',
+        'valid': false,
+        'message': _networkErrorMessage(e, '/auth/reset-password'),
+      };
+    }
+  }
+
+  /// Complete password reset (POST /auth/reset-password)
+  Future<Map<String, dynamic>> resetPassword({
+    required String token,
+    required String newPassword,
+    required String confirmPassword,
+  }) async {
+    try {
+      final response = await http
+          .post(
+            Uri.parse(BackendConfig.getApiUrl(path: '/auth/reset-password')),
+            headers: BackendConfig.jsonApiHeaders,
+            body: jsonEncode({
+              'token': token,
+              'newPassword': newPassword,
+              'confirmPassword': confirmPassword,
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
+
+      final data = _tryParseJsonMap(response.body) ?? {};
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        return {
+          'status': 'success',
+          'message': data['message']?.toString() ?? 'Password reset successfully',
+        };
+      }
+      return {
+        'status': 'error',
+        'message': _apiErrorMessage(data),
+      };
+    } catch (e) {
+      return {
+        'status': 'error',
+        'message': _networkErrorMessage(e, '/auth/reset-password'),
+      };
     }
   }
 }

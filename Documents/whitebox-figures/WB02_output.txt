@@ -1,0 +1,12 @@
+
+> backend@1.0.0 test:wb02
+> jest tests/Whitebox/WB02_credential_jwt.test.ts --colors
+
+PASS tests/Whitebox/WB02_credential_jwt.test.ts
+  √ WB02 valid credentials verify password and issue decodable JWT (115 ms)
+
+Test Suites: 1 passed, 1 total
+Tests:       1 passed, 1 total
+Snapshots:   0 total
+Time:        3.1 s, estimated 25 s
+Ran all test suites matching /tests\\Whitebox\\WB02_credential_jwt.test.ts/i.

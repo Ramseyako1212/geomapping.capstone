@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -22,7 +23,11 @@ class LocalNotificationService {
     }
     if (_initialized) return;
 
-    await Permission.notification.request();
+    try {
+      await Permission.notification.request().timeout(const Duration(seconds: 8));
+    } catch (e) {
+      debugPrint('Notification permission skipped: $e');
+    }
 
     const AndroidInitializationSettings initializationSettingsAndroid =
         AndroidInitializationSettings('@mipmap/ic_launcher');

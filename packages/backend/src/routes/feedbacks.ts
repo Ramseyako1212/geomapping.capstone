@@ -297,12 +297,17 @@ function buildCategoryComments(
     const ar = Array.isArray(row.analysis_results)
       ? (row.analysis_results[0] as Record<string, unknown> | undefined)
       : (row.analysis_results as Record<string, unknown> | null);
-    if (!ar) continue;
 
-    const complaintThemes = (ar.complaint_themes ?? {}) as Record<string, number>;
-    const complimentThemes = (ar.compliment_themes ?? {}) as Record<string, number>;
-    const complimentKeywords = ((ar.compliment_categories as string[]) ?? []).filter(Boolean);
-    const complaintKeywords = ((ar.complaint_categories as string[]) ?? []).filter(Boolean);
+    const filled = AnalysisService.backfillExperienceThemes({
+      complaint_themes: { ...(((ar?.complaint_themes ?? {}) as Record<string, number>)) },
+      compliment_themes: { ...(((ar?.compliment_themes ?? {}) as Record<string, number>)) },
+      sentiment_category: (ar?.sentiment_category as string) ?? null,
+      emoji_rating: row.emoji_rating,
+    });
+    const complaintThemes = filled.complaint_themes ?? {};
+    const complimentThemes = filled.compliment_themes ?? {};
+    const complimentKeywords = ((ar?.compliment_categories as string[]) ?? []).filter(Boolean);
+    const complaintKeywords = ((ar?.complaint_categories as string[]) ?? []).filter(Boolean);
     const customerName = customerNameFromRow(row, nameByCustomerId);
 
     for (const theme of INSIGHT_THEME_KEYS) {
@@ -313,7 +318,7 @@ function buildCategoryComments(
           emoji_rating: row.emoji_rating,
           review_text: row.review_text,
           submitted_at: row.submitted_at,
-          sentiment_category: (ar.sentiment_category as string) ?? null,
+          sentiment_category: (ar?.sentiment_category as string) ?? null,
           tone: 'compliment',
           matched_themes: [theme],
           matched_keywords: complimentKeywords.slice(0, 12),
@@ -326,7 +331,7 @@ function buildCategoryComments(
           emoji_rating: row.emoji_rating,
           review_text: row.review_text,
           submitted_at: row.submitted_at,
-          sentiment_category: (ar.sentiment_category as string) ?? null,
+          sentiment_category: (ar?.sentiment_category as string) ?? null,
           tone: 'complaint',
           matched_themes: [theme],
           matched_keywords: complaintKeywords.slice(0, 12),
@@ -508,18 +513,18 @@ router.get('/insights', authMiddleware, roleMiddleware(['owner']), async (req: R
       const ar = Array.isArray(r.analysis_results)
         ? r.analysis_results[0]
         : r.analysis_results;
-      return {
+      return AnalysisService.backfillExperienceThemes({
         feedback_id: r.feedback_id,
         emoji_rating: r.emoji_rating,
         review_text: r.review_text,
         submitted_at: r.submitted_at,
         customer_name: customerNameFromRow(r, nameByCustomerId),
         sentiment_category: ar?.sentiment_category ?? null,
-        compliment_themes: ar?.compliment_themes ?? {},
-        complaint_themes: ar?.complaint_themes ?? {},
+        compliment_themes: { ...(ar?.compliment_themes ?? {}) },
+        complaint_themes: { ...(ar?.complaint_themes ?? {}) },
         compliment_categories: ar?.compliment_categories ?? [],
         complaint_categories: ar?.complaint_categories ?? [],
-      };
+      });
     });
 
     const complaintReviewCounts: Record<string, number> = {};
@@ -596,6 +601,17 @@ router.get('/insights', authMiddleware, roleMiddleware(['owner']), async (req: R
       }
     });
 
+    const totalFeedbacks = (allFeedbacks || []).length;
+    let categorizedReviews = 0;
+    let unclassifiedReviews = 0;
+    for (const row of analyzedFeedbacks) {
+      if (AnalysisService.hasThemeHits(row.compliment_themes, row.complaint_themes)) {
+        categorizedReviews += 1;
+      } else {
+        unclassifiedReviews += 1;
+      }
+    }
+
     res.json({
       shop_id,
       sentiment_summary: sentimentCounts,
@@ -609,7 +625,12 @@ router.get('/insights', authMiddleware, roleMiddleware(['owner']), async (req: R
       category_comments: categoryComments,
       analyzed_feedbacks: analyzedFeedbacks,
       total_analyzed: analyzedFeedbackCount || results.length,
-      total_feedbacks: (allFeedbacks || []).length,
+      total_feedbacks: totalFeedbacks,
+      coverage: {
+        total_reviews: totalFeedbacks,
+        categorized_reviews: categorizedReviews,
+        unclassified_reviews: unclassifiedReviews,
+      },
     });
 
   } catch (error: any) {

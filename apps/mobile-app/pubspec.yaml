@@ -31,6 +31,25 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  flutter_launcher_icons: ^0.14.3
+
+flutter_launcher_icons:
+  android: true
+  ios: true
+  web:
+    generate: true
+    image_path: assets/branding/app_icon.png
+    background_color: "#D7F0EA"
+    theme_color: "#0D9488"
+  image_path: assets/branding/app_icon.png
+  adaptive_icon_background: "#D7F0EA"
+  adaptive_icon_foreground: assets/branding/app_icon.png
+  # Logo already has circular padding; don't shrink it further.
+  adaptive_icon_foreground_inset: 0
+  remove_alpha_ios: true
+
 flutter:
   uses-material-design: true
+  assets:
+    - assets/branding/app_icon.png
 

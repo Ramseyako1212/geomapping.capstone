@@ -1,0 +1,17 @@
+
+> backend@1.0.0 test:wb20
+> jest tests/Whitebox/WB20_password_reset.test.ts --colors
+
+PASS tests/Whitebox/WB20_password_reset.test.ts
+  √ WB20 production reset links use the PWA hash route on washqueue.online (2 ms)
+  √ WB20 production ignores localhost, ngrok, and empty redirect_base
+  √ WB20 admin dashboard keeps a path route; PWA owner uses the hash route (1 ms)
+  √ WB20 path URLs redirect to Flutter hash routes
+  √ WB20 missing-table errors are detected without leaking schema details
+  √ WB20 signed reset tokens verify email and hash fingerprint (4 ms)
+
+Test Suites: 1 passed, 1 total
+Tests:       6 passed, 6 total
+Snapshots:   0 total
+Time:        2.965 s, estimated 25 s
+Ran all test suites matching /tests\\Whitebox\\WB20_password_reset.test.ts/i.

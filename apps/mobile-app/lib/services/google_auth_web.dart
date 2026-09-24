@@ -1,11 +1,13 @@
-import 'dart:convert';
+import 'dart:async';
 import 'dart:html' as html;
-import 'dart:math';
+import 'dart:js' as js;
+import 'dart:js_util' as js_util;
 
-import 'google_auth_web_stub.dart';
+import '../config/backend_config.dart';
+import 'google_auth_web_stub.dart' show GoogleAuthPending;
 
-/// PWA-safe Google OAuth via full-page redirect (no popup).
-/// Uses OpenID `id_token` (same credential the Android app sends to `/auth/google-login`).
+/// PWA Google sign-in via GIS popup on the login page (JS bridge).
+/// Falls back to full-page Google OAuth if the popup path fails.
 class GoogleAuthWeb {
   static const _roleKey = 'google_oauth_role';
   static const _registerKey = 'google_oauth_is_register';
@@ -16,19 +18,156 @@ class GoogleAuthWeb {
   static const _errorKey = 'google_oauth_error';
   static const _nonceKey = 'google_oauth_nonce';
 
-  static String _redirectOverride = '';
-
   static String redirectUri() {
-    if (_redirectOverride.isNotEmpty) return _redirectOverride;
-    return '${html.window.location.origin}/google-auth-callback.html';
+    final host = html.window.location.hostname;
+    final pageOrigin = host == 'www.washqueue.online'
+        ? 'https://washqueue.online'
+        : html.window.location.origin;
+    return BackendConfig.webGoogleRedirectUri(
+      pageOrigin: pageOrigin,
+      apiOrigin: BackendConfig.apiOrigin,
+    );
   }
 
-  /// Navigates away from the app to Google; returns when user lands back on `/`.
-  static void startRedirectSignIn({
+  static Future<void> _ensureBridgeLoaded() async {
+    if (js.context.hasProperty('WashQueueGoogleAuth')) return;
+
+    final existing = html.document.querySelector('script[data-wq-bridge="1"]');
+    if (existing != null) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      if (js.context.hasProperty('WashQueueGoogleAuth')) return;
+    }
+
+    final completer = Completer<void>();
+    final script = html.ScriptElement()
+      ..src = '/google-auth-bridge.js'
+      ..async = true
+      ..setAttribute('data-wq-bridge', '1');
+    script.onLoad.listen((_) {
+      if (!completer.isCompleted) completer.complete();
+    });
+    script.onError.listen((_) {
+      if (!completer.isCompleted) {
+        completer.completeError(
+          StateError('Could not load Google auth bridge'),
+        );
+      }
+    });
+    html.document.head!.append(script);
+    await completer.future.timeout(const Duration(seconds: 15));
+  }
+
+  /// Opens Google's account picker; stays on login/register when possible.
+  static Future<GoogleAuthPending> signInWithPopup({
     required String role,
     required String clientId,
     bool isRegister = false,
-    String? redirectUri,
+  }) async {
+    try {
+      await _ensureBridgeLoaded();
+    } catch (_) {
+      _startFullPageGoogleRedirect(
+        role: role,
+        clientId: clientId,
+        isRegister: isRegister,
+      );
+      return GoogleAuthPending(
+        role: role,
+        isRegister: isRegister,
+        error: 'redirecting',
+      );
+    }
+
+    final completer = Completer<GoogleAuthPending>();
+
+    void finish(GoogleAuthPending pending) {
+      if (!completer.isCompleted) completer.complete(pending);
+    }
+
+    try {
+      final bridge = js.context['WashQueueGoogleAuth'];
+      if (bridge == null) {
+        throw StateError('WashQueueGoogleAuth missing');
+      }
+
+      js_util.callMethod(bridge, 'signIn', [
+        clientId,
+        js.allowInterop((token) {
+          final value = token?.toString() ?? '';
+          if (value.isEmpty) {
+            finish(
+              GoogleAuthPending(
+                role: role,
+                isRegister: isRegister,
+                error: 'no_credentials',
+              ),
+            );
+            return;
+          }
+          finish(
+            GoogleAuthPending(
+              idToken: value,
+              role: role,
+              isRegister: isRegister,
+            ),
+          );
+        }),
+        js.allowInterop((code) {
+          final err = code?.toString() ?? 'popup_failed';
+          // Popup blocked / GIS down → full-page Google (no WashQueue intermediate page).
+          if (err == 'popup_blocked' ||
+              err == 'popup_failed_to_open' ||
+              err == 'gis_unavailable' ||
+              err == 'popup_failed') {
+            _startFullPageGoogleRedirect(
+              role: role,
+              clientId: clientId,
+              isRegister: isRegister,
+            );
+            finish(
+              GoogleAuthPending(
+                role: role,
+                isRegister: isRegister,
+                error: 'redirecting',
+              ),
+            );
+            return;
+          }
+          finish(
+            GoogleAuthPending(role: role, isRegister: isRegister, error: err),
+          );
+        }),
+      ]);
+    } catch (_) {
+      _startFullPageGoogleRedirect(
+        role: role,
+        clientId: clientId,
+        isRegister: isRegister,
+      );
+      finish(
+        GoogleAuthPending(
+          role: role,
+          isRegister: isRegister,
+          error: 'redirecting',
+        ),
+      );
+    }
+
+    return completer.future.timeout(
+      const Duration(seconds: 120),
+      onTimeout: () => GoogleAuthPending(
+        role: role,
+        isRegister: isRegister,
+        error: 'timeout',
+      ),
+    );
+  }
+
+  /// Full-page GIS helper (uses Authorized JavaScript origins — no redirect URI).
+  static void _startFullPageGoogleRedirect({
+    required String role,
+    required String clientId,
+    bool isRegister = false,
   }) {
     final storage = html.window.sessionStorage;
     storage[_roleKey] = role;
@@ -36,44 +175,36 @@ class GoogleAuthWeb {
     storage.remove(_pendingKey);
     storage.remove(_idTokenKey);
     storage.remove(_codeKey);
-    storage.remove(_redirectUriKey);
     storage.remove(_errorKey);
+    storage.remove(_nonceKey);
+    storage.remove(_redirectUriKey);
 
-    final nonce = _randomNonce();
-    storage[_nonceKey] = nonce;
-
-    final redirect = (redirectUri != null && redirectUri.isNotEmpty)
-        ? redirectUri
-        : GoogleAuthWeb.redirectUri();
-    _redirectOverride = redirect;
-
-    final returnOrigin = html.window.location.origin;
-    final state = base64Url.encode(
-      utf8.encode(
-        jsonEncode({
-          'role': role,
-          'n': nonce,
-          'return_origin': returnOrigin,
-          'r': isRegister ? 1 : 0,
-        }),
-      ),
+    final host = html.window.location.hostname;
+    final origin = host == 'www.washqueue.online'
+        ? 'https://washqueue.online'
+        : html.window.location.origin;
+    final uri = Uri.parse('$origin/google-sign-in.html').replace(
+      queryParameters: {
+        'role': role,
+        'client_id': clientId,
+        if (isRegister) 'register': '1',
+        'auto': '1',
+      },
     );
-
-    // Implicit OpenID token — same id_token the mobile app posts to the API.
-    // Does not need GOOGLE_CLIENT_SECRET on the server.
-    final uri = Uri.https('accounts.google.com', '/o/oauth2/v2/auth', {
-      'client_id': clientId,
-      'redirect_uri': redirect,
-      'response_type': 'id_token',
-      'response_mode': 'fragment',
-      'scope': 'openid email profile',
-      'nonce': nonce,
-      'prompt': 'select_account',
-      'state': state,
-    });
-
-    // Full-page navigation — never window.open (popups are blocked in PWAs).
     html.window.location.assign(uri.toString());
+  }
+
+  static void startRedirectSignIn({
+    required String role,
+    required String clientId,
+    bool isRegister = false,
+    String? redirectUri,
+  }) {
+    _startFullPageGoogleRedirect(
+      role: role,
+      clientId: clientId,
+      isRegister: isRegister,
+    );
   }
 
   static Future<GoogleAuthPending?> consumePending() async {
@@ -112,11 +243,5 @@ class GoogleAuthWeb {
     }
 
     return null;
-  }
-
-  static String _randomNonce() {
-    final rand = Random.secure();
-    final bytes = List<int>.generate(16, (_) => rand.nextInt(256));
-    return base64Url.encode(bytes);
   }
 }

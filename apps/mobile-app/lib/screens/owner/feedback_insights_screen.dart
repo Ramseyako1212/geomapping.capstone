@@ -60,11 +60,13 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _buildRecommendationCard(),
+                      _buildCoverageCard(),
+                      const SizedBox(height: 16),
+                      _buildEmojiSentimentCard(),
                       const SizedBox(height: 24),
                       _buildKeywordsSection(),
                       const SizedBox(height: 24),
-                      _buildEmojiSentimentCard(),
+                      _buildRecommendationCard(),
                       const SizedBox(height: 24),
                       _buildSentimentCard(),
                       const SizedBox(height: 24),
@@ -91,6 +93,47 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
     return ids.length;
   }
 
+  int _shopReviewCount() {
+    final coverage = _insights['coverage'] as Map?;
+    final fromCoverage = (coverage?['total_reviews'] as num?)?.toInt();
+    if (fromCoverage != null) return fromCoverage;
+    return (_insights['total_feedbacks'] as num?)?.toInt() ?? 0;
+  }
+
+  Widget _buildCoverageCard() {
+    final total = _shopReviewCount();
+    final coverage = _insights['coverage'] as Map? ?? {};
+    final tagged = (coverage['categorized_reviews'] as num?)?.toInt() ?? 0;
+    final untagged = (coverage['unclassified_reviews'] as num?)?.toInt() ?? 0;
+    if (total <= 0) return const SizedBox.shrink();
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            total == 1 ? '1 customer review in this shop' : '$total customer reviews in this shop',
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F172A)),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            untagged == 0
+                ? '$tagged assigned to a topic. Empty category cards mean customers did not mention that topic.'
+                : '$tagged assigned to a topic · $untagged not tagged (neutral or no topic words).',
+            style: const TextStyle(fontSize: 12, color: Color(0xFF64748B), height: 1.35),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildRecommendationCard() {
     final complaints =
         (_insights['complaint_review_counts'] as Map?) ?? (_insights['complaint_themes'] as Map? ?? {});
@@ -106,7 +149,7 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
       }
     });
 
-    if (topCategory.isEmpty) return const SizedBox.shrink();
+    if (topCategory.isEmpty || maxCount < 2) return const SizedBox.shrink();
 
     // Map internal categories to user-friendly names
     final displayNames = {
@@ -415,11 +458,11 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
           child: Text('Performance Categories',
               style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: Color(0xFF0F172A))),
         ),
-        const Padding(
+          const Padding(
           padding: EdgeInsets.only(left: 4, bottom: 12),
           child: Text(
-            'Use View compliments / View complaints on each card to see the exact customer '
-            'feedback the AI assigned to that category.',
+            'A review is counted here only when the text or emoji maps to that topic. '
+            'Overall ratings without topic words appear under Booking & Experience.',
             style: TextStyle(fontSize: 12, color: Color(0xFF64748B), height: 1.35),
           ),
         ),
@@ -631,8 +674,16 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
 
     final total = positiveCount + negativeCount;
     final posPercent = total > 0 ? positiveCount / total : 0.0;
-    final praiseComments = _mergeCategoryComments(subCategories, 'compliments');
-    final issueComments = _mergeCategoryComments(subCategories, 'complaints');
+    final shopTotal = _shopReviewCount();
+    final lowSample = total > 0 && total < 3;
+    final badgeLabel = total == 0
+        ? null
+        : (lowSample
+            ? 'Low sample'
+            : (posPercent > 0.7 ? 'Strong' : (posPercent < 0.4 ? 'Alert' : 'Fair')));
+    final badgeColor = badgeLabel == 'Strong'
+        ? Colors.green
+        : (badgeLabel == 'Alert' ? Colors.red : Colors.amber);
 
     return Container(
       width: double.infinity,
@@ -688,21 +739,21 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
                   ],
                 ),
               ),
-              if (total > 0)
+              if (badgeLabel != null)
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   decoration: BoxDecoration(
-                    color: posPercent > 0.7
-                        ? Colors.green.withOpacity(0.1)
-                        : (posPercent < 0.4 ? Colors.red.withOpacity(0.1) : Colors.amber.withOpacity(0.1)),
+                    color: badgeColor.withOpacity(0.1),
                     borderRadius: BorderRadius.circular(100),
                   ),
                   child: Text(
-                    posPercent > 0.7 ? 'Strong' : (posPercent < 0.4 ? 'Alert' : 'Fair'),
+                    badgeLabel,
                     style: TextStyle(
                       fontSize: 10,
                       fontWeight: FontWeight.bold,
-                      color: posPercent > 0.7 ? Colors.green : (posPercent < 0.4 ? Colors.red : Colors.amber[800]),
+                      color: badgeLabel == 'Strong'
+                          ? Colors.green
+                          : (badgeLabel == 'Alert' ? Colors.red : Colors.amber[800]),
                     ),
                   ),
                 ),
@@ -751,11 +802,13 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
             ),
           ] else ...[
             const SizedBox(height: 16),
-            const Center(
+            Center(
               child: Text(
-                'No feedback in this category yet.\nCustomer comments will appear here after reviews.',
+                shopTotal > 0
+                    ? 'None of the $shopTotal shop reviews mentioned this topic.'
+                    : 'No feedback in this category yet.\nCustomer comments will appear here after reviews.',
                 textAlign: TextAlign.center,
-                style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12, fontStyle: FontStyle.italic, height: 1.35),
+                style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12, fontStyle: FontStyle.italic, height: 1.35),
               ),
             ),
           ],

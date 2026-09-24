@@ -10,6 +10,7 @@ import {
   REJECTION_FIELD_LABELS,
   type ParsedReviewNotes,
 } from '@/lib/review-notes';
+import { API_URL } from '@/lib/api-base';
 
 export default function PendingApprovalPage() {
   const router = useRouter();
@@ -25,8 +26,6 @@ export default function PendingApprovalPage() {
     required_fixes: [],
     raw_text: null,
   });
-
-  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
 
   useEffect(() => {
     let timeoutId: NodeJS.Timeout;

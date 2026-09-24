@@ -1,4 +1,6 @@
 import type { NextConfig } from "next";
+import fs from "fs";
+import path from "path";
 
 const securityHeaders = [
   { key: "X-Frame-Options", value: "DENY" },
@@ -7,7 +9,16 @@ const securityHeaders = [
   { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
 ];
 
+const repoRoot = path.join(__dirname, "..", "..");
+const inMonorepo =
+  path.resolve(repoRoot) !== path.parse(__dirname).root &&
+  fs.existsSync(path.join(repoRoot, "package.json"));
+
 const nextConfig: NextConfig = {
+  output: "standalone",
+  outputFileTracingRoot: inMonorepo ? repoRoot : __dirname,
+  ...(inMonorepo ? { turbopack: { root: repoRoot } } : {}),
+  allowedDevOrigins: ["*.ngrok-free.dev", "*.ngrok.app", "*.trycloudflare.com", "*.loca.lt"],
   async headers() {
     return [
       {

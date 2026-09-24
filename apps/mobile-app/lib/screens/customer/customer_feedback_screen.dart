@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:lucide_icons/lucide_icons.dart';
 import '../../services/feedback_service.dart';
 
 class CustomerFeedbackScreen extends StatefulWidget {
@@ -17,8 +16,6 @@ class _CustomerFeedbackScreenState extends State<CustomerFeedbackScreen> {
   final TextEditingController _reviewController = TextEditingController();
   int _selectedEmojiIndex = -1;
   bool _isLoading = false;
-  String? _analysisResult;
-
 
   final List<Map<String, dynamic>> _emojis = [
     {'emoji': '😡', 'label': 'Very Poor', 'color': Colors.red},
@@ -49,9 +46,8 @@ class _CustomerFeedbackScreenState extends State<CustomerFeedbackScreen> {
             ),
             const SizedBox(height: 32),
             Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: List.generate(_emojis.length, (index) {
-                return _buildEmojiButton(index);
+                return Expanded(child: _buildEmojiButton(index));
               }),
             ),
             const SizedBox(height: 40),
@@ -69,8 +65,6 @@ class _CustomerFeedbackScreenState extends State<CustomerFeedbackScreen> {
                 ),
               ),
             ),
-            const SizedBox(height: 32),
-            if (_analysisResult != null) _buildSentimentResult(),
             const SizedBox(height: 32),
             SizedBox(
               width: double.infinity,
@@ -94,57 +88,42 @@ class _CustomerFeedbackScreenState extends State<CustomerFeedbackScreen> {
   }
 
   Widget _buildEmojiButton(int index) {
-    bool isSelected = _selectedEmojiIndex == index;
+    final isSelected = _selectedEmojiIndex == index;
+    final color = _emojis[index]['color'] as Color;
     return GestureDetector(
       onTap: () => setState(() => _selectedEmojiIndex = index),
+      behavior: HitTestBehavior.opaque,
       child: Column(
         children: [
           Container(
-            padding: const EdgeInsets.all(12),
+            width: 52,
+            height: 52,
+            alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: isSelected ? _emojis[index]['color'].withOpacity(0.1) : Colors.transparent,
+              color: isSelected ? color.withOpacity(0.12) : Colors.transparent,
               shape: BoxShape.circle,
               border: Border.all(
-                color: isSelected ? _emojis[index]['color'] : Colors.transparent,
+                color: isSelected ? color : Colors.transparent,
                 width: 2,
               ),
             ),
             child: Text(
-              _emojis[index]['emoji'],
-              style: const TextStyle(fontSize: 32),
+              _emojis[index]['emoji'] as String,
+              style: const TextStyle(fontSize: 26, height: 1),
             ),
           ),
           const SizedBox(height: 8),
-          Text(
-            _emojis[index]['label'],
-            style: TextStyle(
-              fontSize: 10,
-              fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-              color: isSelected ? _emojis[index]['color'] : const Color(0xFF64748B),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-
-  Widget _buildSentimentResult() {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: const Color(0xFF0F172A).withOpacity(0.05),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-      ),
-      child: Row(
-        children: [
-          const Icon(LucideIcons.brain, color: Color(0xFF0D9488)),
-          const SizedBox(width: 12),
-          Expanded(
+          FittedBox(
+            fit: BoxFit.scaleDown,
             child: Text(
-              'AI Insight: $_analysisResult',
-              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A)),
+              _emojis[index]['label'] as String,
+              maxLines: 1,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                color: isSelected ? color : const Color(0xFF64748B),
+              ),
             ),
           ),
         ],
@@ -152,19 +131,6 @@ class _CustomerFeedbackScreenState extends State<CustomerFeedbackScreen> {
     );
   }
 
-  String _humanizeTheme(String theme) {
-    const map = {
-      'Staff Behavior': 'Staff & Hospitality',
-      'Service Quality': 'Service Quality',
-      'Service Speed': 'Service Speed',
-      'Payment': 'Payment & Pricing',
-      'Shop Facility': 'Shop Facility',
-      'Place Ambiance': 'Ambiance & Comfort',
-      'Booking & Queue': 'Booking Experience',
-      'Customer Experience': 'Overall Experience',
-    };
-    return map[theme] ?? theme;
-  }
 
   void _submitFeedback() async {
     if (_selectedEmojiIndex == -1) {
@@ -218,7 +184,6 @@ class _CustomerFeedbackScreenState extends State<CustomerFeedbackScreen> {
 
       String sentimentMsg = "Thank you for your feedback!";
       String sentimentEmoji = "🙏";
-      String? aiInsight;
 
       if (analysis != null) {
         final cat = analysis['sentiment_category'] as String?;
@@ -238,20 +203,6 @@ class _CustomerFeedbackScreenState extends State<CustomerFeedbackScreen> {
           sentimentMsg = "We sincerely apologize. Your feedback will help us improve.";
           sentimentEmoji = "🙏";
         }
-
-        // Build AI insight summary
-        final themes = (analysis['detected_themes'] as Map? ?? {});
-        if (themes.isNotEmpty) {
-          final topTheme = (themes.entries.toList()
-            ..sort((a, b) => (b.value as num).compareTo(a.value as num)))
-            .first.key;
-          aiInsight = 'AI detected: ${_humanizeTheme(topTheme)}';
-        }
-
-        // Show inline AI insight widget
-        if (mounted && aiInsight != null) {
-          setState(() => _analysisResult = aiInsight);
-        }
       }
 
       if (!mounted) return;
@@ -260,32 +211,7 @@ class _CustomerFeedbackScreenState extends State<CustomerFeedbackScreen> {
         builder: (context) => AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
           title: Text('$sentimentEmoji Review Submitted!'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(sentimentMsg),
-              if (aiInsight != null) ...[
-                const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF0D9488).withOpacity(0.08),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.auto_awesome, size: 16, color: Color(0xFF0D9488)),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(aiInsight!, style: const TextStyle(fontSize: 12, color: Color(0xFF0D9488), fontWeight: FontWeight.w600)),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ],
-          ),
+          content: Text(sentimentMsg),
           actions: [
             TextButton(
               onPressed: () {

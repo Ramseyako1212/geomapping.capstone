@@ -1,0 +1,706 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>WashQueue guide mock screens</title>
+<style>
+  :root {
+    --ink: #0f172a;
+    --muted: #64748b;
+    --line: #e2e8f0;
+    --paper: #f8fafc;
+    --teal: #0d9488;
+    --teal-dark: #0f766e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: #cbd5e1;
+    font-family: "Segoe UI", system-ui, sans-serif;
+    color: var(--ink);
+  }
+  .page {
+    min-height: 100vh;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+  }
+  .page.on { display: flex; }
+  .phone {
+    width: 390px;
+    height: 844px;
+    background: var(--paper);
+    border-radius: 28px;
+    border: 8px solid #0f172a;
+    overflow: hidden;
+    position: relative;
+    box-shadow: 0 20px 50px rgba(15,23,42,.25);
+  }
+  .status {
+    height: 28px;
+    background: white;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 16px;
+    font-size: 11px;
+    font-weight: 700;
+    color: #334155;
+  }
+  .appbar {
+    background: white;
+    border-bottom: 1px solid var(--line);
+    padding: 12px 16px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 900;
+    font-size: 16px;
+  }
+  .appbar .back { width: 28px; height: 28px; border-radius: 999px; background: #f1f5f9; display:grid; place-items:center; font-size:14px; }
+  .scroll { height: calc(844px - 28px - 53px - 64px); overflow: hidden; padding: 16px; }
+  .scroll.tall { height: calc(844px - 28px - 53px); }
+  .scroll.home { height: calc(844px - 28px - 64px); padding: 0; }
+  .scroll.owner { height: calc(844px - 28px - 64px); padding: 14px; }
+  .label {
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: .04em;
+    text-transform: uppercase;
+    color: #334155;
+    margin: 0 0 8px;
+  }
+  .hint { font-size: 12px; color: #94a3b8; margin: -4px 0 12px; }
+  .card {
+    background: white;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 12px 14px;
+    margin-bottom: 14px;
+  }
+  .row { display: flex; align-items: center; gap: 10px; }
+  .grow { flex: 1; min-width: 0; }
+  .price { color: var(--teal); font-weight: 800; white-space: nowrap; }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 8px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: white;
+    font-size: 12px;
+    font-weight: 700;
+    color: #0f172a;
+    margin: 0 6px 6px 0;
+  }
+  .chip.on { background: var(--teal); color: white; border-color: var(--teal); }
+  .chip.off { color: #94a3b8; background: #f8fafc; }
+  .field {
+    background: white;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 10px 12px;
+    margin-bottom: 10px;
+  }
+  .field small { display:block; color:#94a3b8; font-size:10px; font-weight:800; letter-spacing:.04em; margin-bottom:4px; }
+  .field strong { font-size: 13px; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .note {
+    background: #f0fdf9;
+    border: 1px solid #99f6e4;
+    border-radius: 14px;
+    padding: 12px;
+    font-size: 12px;
+    color: #64748b;
+  }
+  .note b { color: var(--ink); display:block; margin-bottom: 8px; }
+  .note li { margin: 0 0 4px; }
+  .cta {
+    width: 100%;
+    height: 52px;
+    border: 0;
+    border-radius: 14px;
+    background: var(--teal);
+    color: white;
+    font-weight: 900;
+    font-size: 15px;
+    margin-top: 8px;
+  }
+  .cta.ghost {
+    background: white;
+    color: var(--teal-dark);
+    border: 1.5px solid var(--teal);
+  }
+  .tabbar {
+    position: absolute;
+    left: 0; right: 0; bottom: 0;
+    height: 64px;
+    background: white;
+    border-top: 1px solid var(--line);
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+  }
+  .tabbar.owner { grid-template-columns: repeat(3, 1fr); }
+  .tab {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    font-size: 10px;
+    font-weight: 700;
+    color: #94a3b8;
+  }
+  .tab.on { color: var(--teal); }
+  .tab .ico { font-size: 16px; }
+  .badge {
+    display:inline-flex;
+    align-items:center;
+    gap:4px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 800;
+  }
+  .ok { background:#d1fae5; color:#065f46; }
+  .warn { background:#fef3c7; color:#92400e; }
+  .bad { background:#fee2e2; color:#991b1b; }
+  .soft { background:#f1f5f9; color:#475569; }
+  .tealsoft { background:#ccfbf1; color:#0f766e; }
+  .hero {
+    height: 160px;
+    background: linear-gradient(135deg, #0f766e, #155e75 55%, #1e3a5f);
+    position: relative;
+  }
+  .hero .tag {
+    position: absolute;
+    left: 12px; bottom: 12px;
+    background: rgba(255,255,255,.92);
+    padding: 4px 8px;
+    border-radius: 8px;
+    font-size: 11px;
+    font-weight: 800;
+  }
+  .shopbody { padding: 14px 16px 80px; }
+  .shopname { font-size: 22px; font-weight: 900; margin: 8px 0 4px; letter-spacing: -.03em; }
+  .actions {
+    display: grid;
+    grid-template-columns: 1fr 1.2fr;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .overlay {
+    position: absolute;
+    inset: 0;
+    background: rgba(15,23,42,.45);
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding: 24px;
+  }
+  .dialog {
+    width: 100%;
+    background: white;
+    border-radius: 22px;
+    padding: 22px;
+  }
+  .dialog h3 { margin: 0 0 8px; font-size: 18px; }
+  .dialog p { margin: 0 0 16px; color: var(--muted); font-size: 13px; line-height: 1.45; }
+  .dialog .btns { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .success-ico {
+    width: 72px; height: 72px; border-radius: 999px; background:#d1fae5;
+    display:grid; place-items:center; margin: 8px auto 16px;
+  }
+  .success-ico span {
+    width: 46px; height: 46px; border-radius: 999px; background:white;
+    display:grid; place-items:center; color: var(--teal); font-size: 22px; font-weight: 900;
+    box-shadow: 0 4px 12px rgba(13,148,136,.25);
+  }
+  .statgrid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin: 10px 0 14px;
+  }
+  .stat {
+    background: white;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 12px;
+  }
+  .stat b { display:block; font-size: 20px; letter-spacing:-.03em; }
+  .stat span { font-size: 11px; color: var(--muted); font-weight: 700; }
+  .qcard {
+    background: white;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    overflow: hidden;
+    margin-bottom: 10px;
+    display: flex;
+  }
+  .qmain { flex: 1; padding: 12px; }
+  .qside {
+    width: 36px;
+    background: #ecfdf5;
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
+    display: grid;
+    place-items: center;
+    font-size: 9px;
+    font-weight: 900;
+    letter-spacing: 1.5px;
+    color: #059669;
+  }
+  .qside.wait { background:#f1f5f9; color:#64748b; }
+  .qside.svc { background:#ecfeff; color:#0e7490; }
+  .qside.dry { background:#fff7ed; color:#c2410c; }
+  .btns-row { display:flex; gap:6px; margin-top:10px; flex-wrap:wrap; }
+  .mini {
+    border: 0;
+    border-radius: 10px;
+    padding: 8px 10px;
+    font-size: 11px;
+    font-weight: 800;
+    background: var(--teal);
+    color: white;
+  }
+  .mini.ghost { background:#f1f5f9; color:#334155; }
+  .mini.red { background:#fee2e2; color:#b91c1c; }
+  .mini.green { background:#d1fae5; color:#065f46; }
+  .section-title { font-size: 18px; font-weight: 900; margin: 0 0 4px; }
+  .sub { color: var(--muted); font-size: 12px; margin: 0 0 12px; }
+  .status-row { display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px; margin: 8px 0 12px; }
+  .status-row button {
+    border: 1.5px solid var(--line);
+    background: white;
+    border-radius: 10px;
+    padding: 8px 0;
+    font-size: 11px;
+    font-weight: 800;
+    color: #64748b;
+  }
+  .status-row button.on { border-color:#059669; background:#ecfdf5; color:#047857; }
+  .list-item {
+    background: white;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 12px;
+    margin-bottom: 8px;
+  }
+  .pts {
+    background: linear-gradient(135deg, #0f766e, #0e7490);
+    color: white;
+    border-radius: 18px;
+    padding: 18px;
+    margin-bottom: 12px;
+  }
+  .pts b { font-size: 34px; letter-spacing: -.04em; }
+  .upload {
+    border: 1.5px dashed #99f6e4;
+    background: #f0fdfa;
+    border-radius: 12px;
+    padding: 14px;
+    text-align: center;
+    color: var(--teal-dark);
+    font-size: 12px;
+    font-weight: 700;
+    margin-bottom: 8px;
+  }
+</style>
+</head>
+<body>
+
+<!-- ========== CUSTOMER: shop open / Book Now ========== -->
+<section class="page on" id="c-shop-open">
+  <div class="phone">
+    <div class="status"><span>9:41</span><span>●●● Wi‑Fi</span></div>
+    <div class="scroll home">
+      <div class="hero"><div class="tag">Shop photos</div></div>
+      <div class="shopbody">
+        <div class="row" style="gap:6px;flex-wrap:wrap;">
+          <span class="badge ok">Open now</span>
+          <span class="badge tealsoft">Featured Car Wash</span>
+          <span class="badge soft">Queue: 2/10</span>
+        </div>
+        <div class="shopname">Tesoro Car Care Center</div>
+        <div class="sub">★ Good · Bacolod City</div>
+        <div class="label">Available services</div>
+        <div class="card row"><div class="grow"><b>Basic Wash</b><div class="hint" style="margin:2px 0 0">+10 points</div></div><div class="price">₱150</div></div>
+        <div class="card row"><div class="grow"><b>Interior Detailing</b><div class="hint" style="margin:2px 0 0">+25 points</div></div><div class="price">₱450</div></div>
+        <div class="label">Operating hours</div>
+        <div class="card" style="font-size:13px;color:#475569;">Mon–Sat 08:00 – 17:00<br>Sun Closed</div>
+        <div class="actions">
+          <button class="cta ghost">Navigate</button>
+          <button class="cta">Book Now</button>
+        </div>
+      </div>
+    </div>
+    <div class="tabbar">
+      <div class="tab on"><div class="ico">◎</div>Explore</div>
+      <div class="tab"><div class="ico">☰</div>Bookings</div>
+      <div class="tab"><div class="ico">★</div>Points</div>
+      <div class="tab"><div class="ico">☺</div>Profile</div>
+    </div>
+  </div>
+</section>
+
+<!-- ========== CUSTOMER: booking form service ========== -->
+<section class="page" id="c-book-service">
+  <div class="phone">
+    <div class="status"><span>9:41</span><span>●●● Wi‑Fi</span></div>
+    <div class="appbar"><div class="back">←</div>Book at Tesoro Car Care</div>
+    <div class="scroll tall">
+      <div class="label">Select Service</div>
+      <div class="card row">
+        <div class="grow">
+          <b>Basic Wash</b>
+          <div><span class="badge tealsoft" style="margin-top:4px;">+10 points</span></div>
+        </div>
+        <div class="price">₱150 ▾</div>
+      </div>
+      <div class="label">Loyalty points</div>
+      <div class="card">
+        <div class="row"><div class="grow"><b>Balance at this shop</b><div class="hint" style="margin:2px 0 0">Redeem optional</div></div><b style="color:var(--teal)">40 pts</b></div>
+      </div>
+      <div class="label">Select Date</div>
+      <div class="card row"><div class="grow"><b>Thu, 24 Sep 2026</b><div class="hint" style="margin:2px 0 0">Tap to change date</div></div><span>📅</span></div>
+      <div class="label">Available Slots</div>
+      <p class="hint">Choose a time that works for you</p>
+      <div>
+        <span class="chip">08:00</span><span class="chip on">09:00</span><span class="chip">10:00</span>
+        <span class="chip">11:00</span><span class="chip off">12:00</span><span class="chip">13:00</span>
+      </div>
+      <div class="label" style="margin-top:10px;">Choose Bay</div>
+      <p class="hint">Pick which wash bay you want</p>
+      <div><span class="chip on">Bay 1</span><span class="chip">Bay 2</span><span class="chip off">Bay 3 (taken)</span></div>
+      <button class="cta" style="margin-top:18px;opacity:.55;">Add Vehicle Info to Continue</button>
+    </div>
+  </div>
+</section>
+
+<!-- ========== CUSTOMER: vehicle + confirm ========== -->
+<section class="page" id="c-book-vehicle">
+  <div class="phone">
+    <div class="status"><span>9:41</span><span>●●● Wi‑Fi</span></div>
+    <div class="appbar"><div class="back">←</div>Book at Tesoro Car Care</div>
+    <div class="scroll tall">
+      <div class="label">Vehicle Info <span style="color:#ef4444">*</span> <span class="badge bad">REQUIRED</span></div>
+      <p class="hint">Helps the carwash identify your vehicle at the bay.</p>
+      <div class="grid2">
+        <div class="field"><small>MODEL</small><strong>Toyota Vios</strong></div>
+        <div class="field"><small>COLOR</small><strong>White</strong></div>
+        <div class="field"><small>TYPE</small><strong>Sedan</strong></div>
+        <div class="field"><small>PLATE NO.</small><strong>ABC 1234</strong></div>
+      </div>
+      <div class="note">
+        <b>Important Notes</b>
+        <div>✓ Arrive 5 minutes before your schedule.</div>
+        <div>✓ The shop must confirm before booking is final.</div>
+        <div>✓ You can cancel anytime from Bookings.</div>
+      </div>
+      <div class="card" style="margin-top:12px;font-size:13px;">
+        <div class="row"><span class="grow">Service</span><b>Basic Wash</b></div>
+        <div class="row"><span class="grow">When</span><b>Thu 09:00 · Bay 1</b></div>
+        <div class="row"><span class="grow">Total</span><b class="price">₱150</b></div>
+      </div>
+      <button class="cta">Confirm Appointment</button>
+    </div>
+  </div>
+</section>
+
+<!-- ========== CUSTOMER: confirm dialog ========== -->
+<section class="page" id="c-book-confirm">
+  <div class="phone">
+    <div class="status"><span>9:41</span><span>●●● Wi‑Fi</span></div>
+    <div class="appbar"><div class="back">←</div>Book at Tesoro Car Care</div>
+    <div class="scroll tall" style="filter:blur(1px);opacity:.55;">
+      <div class="label">Vehicle Info</div>
+      <div class="grid2">
+        <div class="field"><small>MODEL</small><strong>Toyota Vios</strong></div>
+        <div class="field"><small>COLOR</small><strong>White</strong></div>
+      </div>
+      <button class="cta">Confirm Appointment</button>
+    </div>
+    <div class="overlay">
+      <div class="dialog">
+        <h3>Confirm Booking</h3>
+        <p>Book Basic Wash at Tesoro Car Care Center for 2026-09-24 09:00?<br><br>Vehicle: Toyota Vios (White) · Sedan · ABC 1234</p>
+        <div class="btns">
+          <button class="cta ghost">Cancel</button>
+          <button class="cta">Confirm</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ========== CUSTOMER: success ========== -->
+<section class="page" id="c-book-success">
+  <div class="phone">
+    <div class="status"><span>9:41</span><span>●●● Wi‑Fi</span></div>
+    <div class="scroll tall" style="display:flex;align-items:center;">
+      <div class="dialog" style="box-shadow:0 10px 40px rgba(15,23,42,.12);">
+        <div class="success-ico"><span>✓</span></div>
+        <h3 style="text-align:center;">Booking Submitted!</h3>
+        <p style="text-align:center;">Your appointment for Basic Wash at Tesoro Car Care Center is pending confirmation.</p>
+        <button class="cta">Done</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ========== CUSTOMER: bookings signed in ========== -->
+<section class="page" id="c-bookings">
+  <div class="phone">
+    <div class="status"><span>9:41</span><span>●●● Wi‑Fi</span></div>
+    <div class="appbar" style="justify-content:space-between;">My Bookings<span style="font-size:12px;font-weight:700;color:var(--teal);">Refresh</span></div>
+    <div class="scroll">
+      <div class="list-item">
+        <div class="row"><b class="grow">Tesoro Car Care Center</b><span class="badge warn">Pending</span></div>
+        <div class="sub" style="margin:6px 0;">Basic Wash · Thu 24 Sep · 09:00 · Bay 1</div>
+        <div class="sub" style="margin:0;">Toyota Vios · ABC 1234</div>
+        <div class="btns-row">
+          <button class="mini ghost">Reschedule</button>
+          <button class="mini red">Cancel</button>
+        </div>
+      </div>
+      <div class="list-item">
+        <div class="row"><b class="grow">HGQ CARWASH</b><span class="badge ok">Confirmed</span></div>
+        <div class="sub" style="margin:6px 0;">Premium Wash · Fri 25 Sep · 14:00</div>
+        <div class="btns-row">
+          <button class="mini ghost">Reschedule</button>
+          <button class="mini red">Cancel</button>
+        </div>
+      </div>
+      <div class="list-item">
+        <div class="row"><b class="grow">Dons JDM Autospa</b><span class="badge soft">Completed</span></div>
+        <div class="sub" style="margin:6px 0;">Basic Wash · Mon 21 Sep · +10 pts earned</div>
+      </div>
+    </div>
+    <div class="tabbar">
+      <div class="tab"><div class="ico">◎</div>Explore</div>
+      <div class="tab on"><div class="ico">☰</div>Bookings</div>
+      <div class="tab"><div class="ico">★</div>Points</div>
+      <div class="tab"><div class="ico">☺</div>Profile</div>
+    </div>
+  </div>
+</section>
+
+<!-- ========== CUSTOMER: points ========== -->
+<section class="page" id="c-points">
+  <div class="phone">
+    <div class="status"><span>9:41</span><span>●●● Wi‑Fi</span></div>
+    <div class="appbar">Loyalty Points</div>
+    <div class="scroll">
+      <div class="pts">
+        <div style="opacity:.85;font-size:12px;font-weight:700;">TOTAL ACROSS SHOPS</div>
+        <b>55</b>
+        <div style="opacity:.9;font-size:12px;">Points stay with the shop that served you</div>
+      </div>
+      <div class="list-item">
+        <div class="row"><b class="grow">Tesoro Car Care Center</b><b style="color:var(--teal)">40</b></div>
+        <div class="sub" style="margin:4px 0 0;">Redeem on your next booking at this shop</div>
+      </div>
+      <div class="list-item">
+        <div class="row"><b class="grow">Dons JDM Autospa</b><b style="color:var(--teal)">15</b></div>
+        <div class="sub" style="margin:4px 0 0;">Earned from completed washes</div>
+      </div>
+    </div>
+    <div class="tabbar">
+      <div class="tab"><div class="ico">◎</div>Explore</div>
+      <div class="tab"><div class="ico">☰</div>Bookings</div>
+      <div class="tab on"><div class="ico">★</div>Points</div>
+      <div class="tab"><div class="ico">☺</div>Profile</div>
+    </div>
+  </div>
+</section>
+
+<!-- ========== CUSTOMER: profile ========== -->
+<section class="page" id="c-profile">
+  <div class="phone">
+    <div class="status"><span>9:41</span><span>●●● Wi‑Fi</span></div>
+    <div class="appbar">Profile</div>
+    <div class="scroll">
+      <div class="card row">
+        <div style="width:48px;height:48px;border-radius:999px;background:#ccfbf1;display:grid;place-items:center;color:var(--teal);font-weight:900;">G</div>
+        <div class="grow"><b>Guide Customer</b><div class="hint" style="margin:2px 0 0;">+63 912 345 6789</div></div>
+      </div>
+      <div class="list-item"><b>Edit name & phone</b><div class="sub" style="margin:4px 0 0;">Keep your details current for the shop</div></div>
+      <div class="list-item"><b>Saved shops</b><div class="sub" style="margin:4px 0 0;">2 shops bookmarked on the map</div></div>
+      <div class="list-item"><b>Sign out</b><div class="sub" style="margin:4px 0 0;">Returns you to the welcome screen</div></div>
+    </div>
+    <div class="tabbar">
+      <div class="tab"><div class="ico">◎</div>Explore</div>
+      <div class="tab"><div class="ico">☰</div>Bookings</div>
+      <div class="tab"><div class="ico">★</div>Points</div>
+      <div class="tab on"><div class="ico">☺</div>Profile</div>
+    </div>
+  </div>
+</section>
+
+<!-- ========== OWNER: registration ========== -->
+<section class="page" id="o-register">
+  <div class="phone">
+    <div class="status"><span>9:41</span><span>●●● Wi‑Fi</span></div>
+    <div class="appbar"><div class="back">←</div>Register your shop</div>
+    <div class="scroll tall">
+      <p class="section-title">Shop details</p>
+      <p class="sub">Submit once. An administrator reviews the permit and ID.</p>
+      <div class="field"><small>SHOP NAME</small><strong>Sunrise Auto Spa</strong></div>
+      <div class="field"><small>ADDRESS</small><strong>Lacson St, Bacolod City</strong></div>
+      <div class="field"><small>CONTACT</small><strong>+63 917 000 1122</strong></div>
+      <div class="label">Location</div>
+      <button class="cta ghost" style="margin-bottom:8px;">Use my current location</button>
+      <div class="grid2">
+        <div class="field"><small>LATITUDE</small><strong>10.6765</strong></div>
+        <div class="field"><small>LONGITUDE</small><strong>122.9509</strong></div>
+      </div>
+      <div class="badge ok" style="margin-bottom:10px;">Inside Bacolod service area</div>
+      <div class="label">Documents</div>
+      <div class="upload">Upload business permit</div>
+      <div class="upload">Upload ID front</div>
+      <div class="upload">Upload ID back</div>
+      <button class="cta">Submit for approval</button>
+    </div>
+  </div>
+</section>
+
+<!-- ========== OWNER: pending ========== -->
+<section class="page" id="o-pending">
+  <div class="phone">
+    <div class="status"><span>9:41</span><span>●●● Wi‑Fi</span></div>
+    <div class="scroll tall" style="display:flex;align-items:center;">
+      <div style="width:100%;text-align:center;padding:12px;">
+        <div style="width:72px;height:72px;border-radius:999px;background:#fef3c7;margin:0 auto 16px;display:grid;place-items:center;font-size:28px;">⏳</div>
+        <p class="section-title">Waiting for approval</p>
+        <p class="sub">Sunrise Auto Spa was submitted. An administrator will approve or reject it. You cannot open the queue until it is approved.</p>
+        <div class="card" style="text-align:left;">
+          <div class="row"><span class="grow">Status</span><span class="badge warn">Pending</span></div>
+          <div class="row" style="margin-top:8px;"><span class="grow">Submitted</span><b>24 Sep 2026</b></div>
+        </div>
+        <button class="cta ghost">Refresh status</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ========== OWNER: dashboard ========== -->
+<section class="page" id="o-dashboard">
+  <div class="phone">
+    <div class="status"><span>9:41</span><span>●●● Wi‑Fi</span></div>
+    <div class="scroll owner">
+      <p class="section-title">Good morning</p>
+      <p class="sub">Tesoro Car Care Center</p>
+      <div class="card" style="background:#ecfdf5;border-color:#a7f3d0;">
+        <div class="row"><b class="grow" style="color:#065f46;">Shop is OPEN</b><span class="badge ok">Accepting bookings</span></div>
+        <div class="status-row">
+          <button class="on">Open</button>
+          <button>Busy</button>
+          <button>Closed</button>
+        </div>
+        <div class="sub" style="margin:0;">Today · Mon 08:00 – 17:00</div>
+      </div>
+      <div class="statgrid">
+        <div class="stat"><b>2</b><span>In queue</span></div>
+        <div class="stat"><b>₱1,250</b><span>Today revenue</span></div>
+        <div class="stat"><b>3</b><span>Pending bookings</span></div>
+        <div class="stat"><b>40</b><span>Points granted</span></div>
+      </div>
+      <div class="list-item"><b>Jump to Queue</b><div class="sub" style="margin:4px 0 0;">Move cars: On Site → In Service → Complete</div></div>
+      <div class="list-item"><b>Review booking requests</b><div class="sub" style="margin:4px 0 0;">Accept or decline appointments</div></div>
+    </div>
+    <div class="tabbar owner">
+      <div class="tab on"><div class="ico">⌂</div>Dashboard</div>
+      <div class="tab"><div class="ico">☰</div>Queue</div>
+      <div class="tab"><div class="ico">◷</div>Bookings</div>
+    </div>
+  </div>
+</section>
+
+<!-- ========== OWNER: queue ========== -->
+<section class="page" id="o-queue">
+  <div class="phone">
+    <div class="status"><span>9:41</span><span>●●● Wi‑Fi</span></div>
+    <div class="appbar" style="justify-content:space-between;">Live Queue<button class="mini">+ Walk-in</button></div>
+    <div class="scroll">
+      <div class="qcard">
+        <div class="qmain">
+          <div class="row"><b class="grow">Maria Santos</b><span class="badge soft">#1</span></div>
+          <div class="sub" style="margin:4px 0;">Basic Wash · Toyota Vios · ABC 1234</div>
+          <div class="btns-row"><button class="mini">On Site</button><button class="mini ghost">Reorder</button></div>
+        </div>
+        <div class="qside wait">WAITING</div>
+      </div>
+      <div class="qcard">
+        <div class="qmain">
+          <div class="row"><b class="grow">Juan Dela Cruz</b><span class="badge soft">#2</span></div>
+          <div class="sub" style="margin:4px 0;">Interior Detailing · Honda City</div>
+          <div class="btns-row"><button class="mini">In Service</button></div>
+        </div>
+        <div class="qside">ON SITE</div>
+      </div>
+      <div class="qcard">
+        <div class="qmain">
+          <div class="row"><b class="grow">Ana Reyes</b><span class="badge soft">Bay 2</span></div>
+          <div class="sub" style="margin:4px 0;">Premium Wash · in progress</div>
+          <div class="btns-row"><button class="mini">Drying & Detailing</button></div>
+        </div>
+        <div class="qside svc">IN SERVICE</div>
+      </div>
+      <div class="qcard">
+        <div class="qmain">
+          <div class="row"><b class="grow">Walk-in · Carlo</b></div>
+          <div class="sub" style="margin:4px 0;">Basic Wash · almost done</div>
+          <div class="btns-row"><button class="mini green">Service Complete</button></div>
+        </div>
+        <div class="qside dry">DRYING</div>
+      </div>
+    </div>
+    <div class="tabbar owner">
+      <div class="tab"><div class="ico">⌂</div>Dashboard</div>
+      <div class="tab on"><div class="ico">☰</div>Queue</div>
+      <div class="tab"><div class="ico">◷</div>Bookings</div>
+    </div>
+  </div>
+</section>
+
+<!-- ========== OWNER: bookings ========== -->
+<section class="page" id="o-bookings">
+  <div class="phone">
+    <div class="status"><span>9:41</span><span>●●● Wi‑Fi</span></div>
+    <div class="appbar">Booking requests</div>
+    <div class="scroll">
+      <div class="list-item">
+        <div class="row"><b class="grow">Guide Customer</b><span class="badge warn">Pending</span></div>
+        <div class="sub" style="margin:6px 0;">Basic Wash · Thu 09:00 · Bay 1 · Toyota Vios</div>
+        <div class="btns-row">
+          <button class="mini green">Accept</button>
+          <button class="mini red">Decline</button>
+        </div>
+      </div>
+      <div class="list-item">
+        <div class="row"><b class="grow">Kim Lopez</b><span class="badge ok">Accepted</span></div>
+        <div class="sub" style="margin:6px 0;">Premium Wash · Fri 14:00 · Bay 2</div>
+      </div>
+      <div class="list-item">
+        <div class="row"><b class="grow">Rico Tan</b><span class="badge bad">Declined</span></div>
+        <div class="sub" style="margin:6px 0;">Shop was full at that slot</div>
+      </div>
+    </div>
+    <div class="tabbar owner">
+      <div class="tab"><div class="ico">⌂</div>Dashboard</div>
+      <div class="tab"><div class="ico">☰</div>Queue</div>
+      <div class="tab on"><div class="ico">◷</div>Bookings</div>
+    </div>
+  </div>
+</section>
+
+<script>
+  const params = new URLSearchParams(location.search);
+  const id = params.get('s') || 'c-shop-open';
+  document.querySelectorAll('.page').forEach(p => p.classList.toggle('on', p.id === id));
+  document.title = 'screen:' + id;
+</script>
+</body>
+</html>

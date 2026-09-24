@@ -2418,11 +2418,11 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
   String _statusLabel(String s) {
     switch (s) {
       case 'waiting': return 'WAITING';
-      case 'called': return 'ON SITE';
+      case 'called': return 'ARRIVED';
       case 'in_service': return 'IN SERVICE';
       case 'drying': return 'DRYING & DETAILING';
       case 'served': return 'COMPLETED';
-      case 'abandoned': return 'NO SHOW';
+      case 'abandoned': return 'MISSED / NO-SHOW';
       default: return s.toUpperCase();
     }
   }

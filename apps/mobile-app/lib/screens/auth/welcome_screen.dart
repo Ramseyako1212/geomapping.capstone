@@ -1,7 +1,8 @@
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../services/auth_service.dart';
+import '../../utils/apk_download.dart';
 import '../../utils/app_messenger.dart';
 import '../../utils/auth_navigation.dart';
 import '../../utils/responsive.dart';
@@ -26,10 +27,9 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
   @override
   void initState() {
     super.initState();
-    // On web/PWA show UI immediately; session check runs in background (slow on ngrok).
-    if (kIsWeb) {
-      _isChecking = false;
-    }
+    // Show the welcome buttons immediately. Permission prompts behind a
+    // full-screen spinner made the installed APK look frozen.
+    _isChecking = false;
     _initializeApp();
   }
 
@@ -44,24 +44,18 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
       }
 
       if (!kIsWeb) {
-        setState(() {
-          _isChecking = true;
-          _statusMessage = "Securing Location...";
-        });
-      }
-
-      final hasLocation = await _checkLocation();
-      if (!hasLocation) {
-        if (mounted && !kIsWeb) setState(() => _isChecking = false);
-        return;
+        await _checkLocation().timeout(
+          const Duration(seconds: 8),
+          onTimeout: () => false,
+        );
       }
 
       if (!mounted) return;
 
-      if (!kIsWeb) {
-        setState(() => _statusMessage = "Verifying System State...");
-      }
-      final maintenance = await AuthService().checkMaintenanceStatus();
+      final maintenance = await AuthService().checkMaintenanceStatus().timeout(
+        const Duration(seconds: 8),
+        onTimeout: () => <String, dynamic>{'isMaintenance': false},
+      );
 
       if (!mounted) return;
 
@@ -98,7 +92,10 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
 
       LocationPermission perm = await Geolocator.checkPermission();
       if (perm == LocationPermission.denied) {
-        perm = await Geolocator.requestPermission();
+        perm = await Geolocator.requestPermission().timeout(
+          const Duration(seconds: 8),
+          onTimeout: () => LocationPermission.denied,
+        );
         if (perm == LocationPermission.denied) {
           if (mounted) {
             _showLocError('Permission Denied', 'We need location access to find car wash shops near you.');
@@ -314,6 +311,18 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                       navigateAfterAuth(context, '/user-dashboard');
                     },
                     onTestConnection: () => Navigator.pushNamed(context, '/test-connection'),
+                    onDownloadApp: () async {
+                      final ok = await openAndroidApkDownload();
+                      if (!context.mounted) return;
+                      if (!ok) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Could not start the download. Try again.'),
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
+                      }
+                    },
                   ),
                 ),
               ],
@@ -330,96 +339,96 @@ class _WelcomeBody extends StatelessWidget {
   final VoidCallback onGetStarted;
   final VoidCallback onGuest;
   final VoidCallback onTestConnection;
+  final VoidCallback? onDownloadApp;
 
   const _WelcomeBody({
     required this.onGetStarted,
     required this.onGuest,
     required this.onTestConnection,
+    this.onDownloadApp,
   });
 
   @override
   Widget build(BuildContext context) {
     final compact = Responsive.isCompact(context);
-    final logo = Responsive.value(context, phone: 72.0, tablet: 96.0, desktop: 110.0);
-    final titleSize = Responsive.value(context, phone: 26.0, tablet: 34.0, desktop: 40.0);
-    final hPad = Responsive.value(context, phone: 16.0, tablet: 24.0, desktop: 32.0);
-
-    final logoBlock = _LogoBlock(logoSize: logo, titleSize: titleSize);
-    final actions = _ActionButtons(
-      onGetStarted: onGetStarted,
-      onGuest: onGuest,
-      onTestConnection: onTestConnection,
-      compact: compact,
+    final narrow = Responsive.isNarrow(context);
+    final logo = Responsive.value(
+      context,
+      phone: narrow ? 132.0 : 148.0,
+      tablet: 168.0,
+      desktop: 180.0,
     );
-    final features = _FeaturesBlock(compact: compact);
-
-    final actionsFirst = compact || kIsWeb;
+    final hPad = Responsive.value(context, phone: 28.0, tablet: 36.0, desktop: 40.0);
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        return SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(hPad, 12, hPad, 24),
-          physics: const AlwaysScrollableScrollPhysics(),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: constraints.maxHeight),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                logoBlock,
-                SizedBox(height: compact ? 16 : 28),
-                if (actionsFirst) ...[
-                  actions,
-                  const SizedBox(height: 20),
-                  features,
-                ] else ...[
-                  features,
-                  const SizedBox(height: 28),
-                  actions,
-                ],
-                if (kIsWeb && compact)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 16),
-                    child: Text(
-                      'Swipe up if buttons are below the screen',
-                      textAlign: TextAlign.center,
-                      style: WebTypography.roboto(
-                        color: Colors.white54,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
+        return Padding(
+          padding: EdgeInsets.fromLTRB(hPad, 12, hPad, compact ? 20 : 28),
+          child: Column(
+            children: [
+              // Hero: logo + actions vertically centered as one composition
+              Expanded(
+                child: Center(
+                  child: SingleChildScrollView(
+                    physics: const BouncingScrollPhysics(),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: 400,
+                        minHeight: constraints.maxHeight * 0.55,
+                      ),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          WashQueueLogoMark(size: logo, showShadow: false),
+                          SizedBox(height: compact ? 20 : 28),
+                          Text(
+                            'WASHQUEUE',
+                            textAlign: TextAlign.center,
+                            style: WebTypography.roboto(
+                              color: Colors.white,
+                              fontSize: compact ? 22 : 26,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: 3.5,
+                            ),
+                          ),
+                          SizedBox(height: compact ? 10 : 12),
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 300),
+                            child: Text(
+                              'Find a car wash nearby. Join the queue. Arrive when it\'s your turn.',
+                              textAlign: TextAlign.center,
+                              style: WebTypography.roboto(
+                                color: const Color(0xE6FFFFFF),
+                                fontSize: compact ? 14 : 15.5,
+                                fontWeight: FontWeight.w500,
+                                height: 1.45,
+                              ),
+                            ),
+                          ),
+                          SizedBox(height: compact ? 28 : 36),
+                          _ActionButtons(
+                            onGetStarted: onGetStarted,
+                            onGuest: onGuest,
+                            onTestConnection: onTestConnection,
+                            onDownloadApp: onDownloadApp,
+                            compact: compact,
+                          ),
+                        ],
                       ),
                     ),
                   ),
-              ],
-            ),
+                ),
+              ),
+              // Feature row anchored to the bottom, evenly spaced
+              Padding(
+                padding: EdgeInsets.only(top: compact ? 8 : 12),
+                child: _FeaturesBlock(compact: true),
+              ),
+            ],
           ),
         );
       },
-    );
-  }
-}
-
-class _LogoBlock extends StatelessWidget {
-  final double logoSize;
-  final double titleSize;
-
-  const _LogoBlock({required this.logoSize, required this.titleSize});
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
-        WashQueueLogoMark(size: logoSize, iconScale: 0.5),
-        SizedBox(height: logoSize * 0.28),
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          child: WashQueueWordmark(
-            titleSize: titleSize,
-            titleColor: Colors.white,
-            showTagline: true,
-            taglineColor: const Color(0xFF5EEAD4),
-          ),
-        ),
-      ],
     );
   }
 }
@@ -428,12 +437,14 @@ class _ActionButtons extends StatelessWidget {
   final VoidCallback onGetStarted;
   final VoidCallback onGuest;
   final VoidCallback onTestConnection;
+  final VoidCallback? onDownloadApp;
   final bool compact;
 
   const _ActionButtons({
     required this.onGetStarted,
     required this.onGuest,
     required this.onTestConnection,
+    this.onDownloadApp,
     required this.compact,
   });
 
@@ -465,19 +476,33 @@ class _ActionButtons extends StatelessWidget {
             height: btnH - 8,
             fontSize: guestSize,
           ),
-          const SizedBox(height: 8),
-          TextButton(
-            onPressed: onTestConnection,
-            child: Text(
-              'TEST BACKEND CONNECTION',
-              style: WebTypography.roboto(
-                color: const Color(0xB3FFFFFF),
-                fontSize: 10,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 1,
+          if (onDownloadApp != null) ...[
+            const SizedBox(height: 10),
+            WebCtaButton(
+              label: 'DOWNLOAD ANDROID APP',
+              onPressed: onDownloadApp!,
+              backgroundColor: const Color(0xFF0F766E),
+              textColor: Colors.white,
+              borderColor: Colors.white54,
+              height: btnH - 8,
+              fontSize: guestSize,
+            ),
+          ],
+          if (kDebugMode) ...[
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: onTestConnection,
+              child: Text(
+                'TEST BACKEND CONNECTION',
+                style: WebTypography.roboto(
+                  color: const Color(0xB3FFFFFF),
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 1,
+                ),
               ),
             ),
-          ),
+          ],
         ],
       );
     }
@@ -523,19 +548,21 @@ class _ActionButtons extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(height: 8),
-        TextButton(
-          onPressed: onTestConnection,
-          child: const Text(
-            'TEST BACKEND CONNECTION',
-            style: TextStyle(
-              color: Color(0xB3FFFFFF),
-              fontSize: 10,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 1,
+        if (kDebugMode) ...[
+          const SizedBox(height: 8),
+          TextButton(
+            onPressed: onTestConnection,
+            child: const Text(
+              'TEST BACKEND CONNECTION',
+              style: TextStyle(
+                color: Color(0xB3FFFFFF),
+                fontSize: 10,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 1,
+              ),
             ),
           ),
-        ),
+        ],
       ],
     );
   }
@@ -548,36 +575,15 @@ class _FeaturesBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (compact) {
-      return Row(
-        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: Row(
         children: const [
-          _FeatureChip(icon: LucideIcons.users, label: 'Queue'),
-          _FeatureChip(icon: LucideIcons.trendingUp, label: 'Stats'),
-          _FeatureChip(icon: LucideIcons.sparkles, label: 'Rewards'),
+          Expanded(child: _FeatureChip(icon: LucideIcons.users, label: 'Queue')),
+          Expanded(child: _FeatureChip(icon: LucideIcons.trendingUp, label: 'Stats')),
+          Expanded(child: _FeatureChip(icon: LucideIcons.sparkles, label: 'Rewards')),
         ],
-      );
-    }
-    return const Column(
-      children: [
-        _FeatureItem(
-          icon: LucideIcons.users,
-          title: 'Queue Management',
-          subtitle: 'Real-time status tracking',
-        ),
-        SizedBox(height: 16),
-        _FeatureItem(
-          icon: LucideIcons.trendingUp,
-          title: 'Performance Stats',
-          subtitle: 'Detailed business insights',
-        ),
-        SizedBox(height: 16),
-        _FeatureItem(
-          icon: LucideIcons.sparkles,
-          title: 'Loyalty Rewards',
-          subtitle: 'Earn points every service',
-        ),
-      ],
+      ),
     );
   }
 }
@@ -594,75 +600,25 @@ class _FeatureChip extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
-          padding: const EdgeInsets.all(12),
+          width: 52,
+          height: 52,
+          alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: const Color(0x14FFFFFF),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: const Color(0x1FFFFFFF)),
-          ),
-          child: Icon(icon, color: Colors.white, size: 20),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          label,
-          style: WebTypography.roboto(
-            color: Colors.white,
-            fontSize: 10,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _FeatureItem extends StatelessWidget {
-  final IconData icon;
-  final String title;
-  final String subtitle;
-
-  const _FeatureItem({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: const Color(0x14FFFFFF),
+            color: const Color(0x1AFFFFFF),
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: const Color(0x1FFFFFFF)),
+            border: Border.all(color: const Color(0x33FFFFFF)),
           ),
           child: Icon(icon, color: Colors.white, size: 22),
         ),
-        const SizedBox(width: 16),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                style: WebTypography.roboto(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 15,
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                subtitle,
-                style: WebTypography.roboto(
-                  color: const Color(0x99FFFFFF),
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
+        const SizedBox(height: 8),
+        Text(
+          label,
+          textAlign: TextAlign.center,
+          style: WebTypography.roboto(
+            color: Colors.white,
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0.3,
           ),
         ),
       ],

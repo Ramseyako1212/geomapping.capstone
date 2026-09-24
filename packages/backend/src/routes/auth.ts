@@ -1,7 +1,12 @@
 import express, { Router, Request, Response } from 'express';
 import { randomUUID } from 'crypto';
 import supabase from '../config/supabase';
-import { MAX_PHOTO_UPLOAD_BYTES } from '../config/env';
+import {
+  MAX_PHOTO_UPLOAD_BYTES,
+  getGoogleOAuthRedirectUriForHost,
+  getGoogleWebClientId,
+  isAllowedGoogleRedirectUri,
+} from '../config/env';
 import {
   hashPassword,
   verifyPassword,
@@ -11,6 +16,7 @@ import {
   generateResetToken,
   verifyVerificationToken,
   verifyResetToken,
+  passwordHashFingerprint,
   validateEmail,
   validatePassword,
   verifyRefreshToken,
@@ -27,13 +33,18 @@ import {
 } from '../middleware/rateLimit';
 import { SystemSettingsService } from '../services/system-settings';
 import { OAuth2Client } from 'google-auth-library';
-import { sendEmail, emailTemplates, emailConfig } from '../config/email';
+import { sendEmail, emailTemplates, emailConfig, isEmailConfigured } from '../config/email';
+import {
+  buildPasswordResetLink,
+  isMissingRelationError,
+} from '../utils/password-reset';
 import { validateRequest } from '../middleware/validation';
 import { RegisterEmailSchema, LoginEmailSchema, ProfilePhotoUploadSchema } from '../validators/schemas';
-import { AuditService } from '../services/audit';
+import { AuditService, toActorRole } from '../services/audit';
 import { normalizePhilippinePhone } from '../utils/phone';
 import {
   extensionForMime,
+  latestProfilePhotoUrl,
   parseBase64Image,
   uploadToDocumentsBucket,
 } from '../utils/image-storage';
@@ -47,9 +58,7 @@ const clientIp = (req: Request) =>
 // Initialize Google OAuth Client (Android / server default)
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID?.trim() || '';
 /** Web OAuth client — must match Flutter PWA `index.html` + redirect flow */
-const GOOGLE_WEB_CLIENT_ID =
-  process.env.GOOGLE_WEB_CLIENT_ID?.trim() ||
-  '795576483722-kune07tc23bnps6p61d6rivcq1a8fime.apps.googleusercontent.com';
+const GOOGLE_WEB_CLIENT_ID = getGoogleWebClientId();
 const oauthClient = new OAuth2Client(GOOGLE_CLIENT_ID);
 
 /** Maps Supabase user insert failures to client-friendly API errors. */
@@ -184,7 +193,7 @@ async function ensureRoleProfile(
   return { needsProfileSetup };
 }
 
-async function setActiveRole(userId: string, role: 'customer' | 'owner'): Promise<void> {
+async function setActiveRole(userId: string, role: 'customer' | 'owner' | 'admin'): Promise<void> {
   await supabase.from('users').update({ role }).eq('user_id', userId);
 }
 
@@ -299,6 +308,19 @@ router.get('/check-email', rateLimitEmailCheck, async (req: Request, res: Respon
 });
 
 /**
+ * GET /api/auth/google-web-config
+ * Public PWA helper: GIS client_id and same-origin redirect fallback.
+ */
+router.get('/google-web-config', (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  return res.json({
+    client_id: GOOGLE_WEB_CLIENT_ID,
+    redirect_uri: getGoogleOAuthRedirectUriForHost(String(req.hostname || '')),
+    mode: 'gis',
+  });
+});
+
+/**
  * POST /api/auth/google-oauth-exchange
  * PWA redirect flow: exchange authorization code for id_token (requires GOOGLE_CLIENT_SECRET).
  * Body: { code, redirect_uri }
@@ -311,6 +333,9 @@ router.post('/google-oauth-exchange', rateLimitGoogleLogin, async (req: Request,
     }
     if (!redirect_uri || typeof redirect_uri !== 'string') {
       return res.status(400).json({ error: 'redirect_uri required' });
+    }
+    if (!isAllowedGoogleRedirectUri(redirect_uri)) {
+      return res.status(400).json({ error: 'redirect_uri is not allowed' });
     }
 
     const secret = process.env.GOOGLE_CLIENT_SECRET?.trim();
@@ -365,9 +390,9 @@ router.post('/google-login', rateLimitGoogleLogin, async (req: Request, res: Res
         idToken: id_token,
         audience: [
           GOOGLE_CLIENT_ID,
-          '795576483722-kune07tc23bnps6p61d6rivcq1a8fime.apps.googleusercontent.com', // Web Client ID
-          '795576483722-g733gnnvaoi0lad56u2bb4vgco7ag4n4.apps.googleusercontent.com', // Android Client ID
-        ],
+          GOOGLE_WEB_CLIENT_ID,
+          '795576483722-g733gnnvaoi0lad56u2bb4vgco7ag4n4.apps.googleusercontent.com',
+        ].filter(Boolean),
       });
       payload = ticket.getPayload();
     } catch (verifyError: any) {
@@ -431,15 +456,30 @@ router.post('/google-login', rateLimitGoogleLogin, async (req: Request, res: Res
         return res.status(400).json({ error: 'Email already registered with different account' });
       }
 
-      // Existing Google account should log in, not re-register with a new role.
-      // Only backfill missing google_id for accounts that previously used email/password.
-      // This follows International OAuth2 standards for "Seamless Account Linking."
-      if (!existingUser.google_id && existingUser.email === email) {
+      // Same email = same account. Link Google onto an existing password account
+      // so the user can sign in with either method (never create a second row).
+      if (!existingUser.google_id && existingUser.email?.toLowerCase() === String(email).toLowerCase()) {
         console.log('Linking existing email account to Google ID');
-        await supabase
+        const { error: linkErr } = await supabase
           .from('users')
-          .update({ google_id: google_id })
+          .update({
+            google_id,
+            is_email_verified: true,
+            updated_at: new Date().toISOString(),
+          })
           .eq('user_id', existingUser.user_id);
+        if (linkErr) {
+          console.error('Google account link failed:', linkErr);
+          // Still allow login by email match; google_id may already be unique-conflicted.
+          if (linkErr.code === '23505') {
+            return res.status(409).json({
+              error: 'This Google account is already linked to another WashQueue user.',
+            });
+          }
+        } else {
+          existingUser.google_id = google_id;
+          existingUser.is_email_verified = true;
+        }
       }
 
       // Allow switching roles on login if requested
@@ -1348,20 +1388,87 @@ router.post('/resend-verification', async (req: Request, res: Response) => {
   }
 });
 
+async function persistPasswordResetToken(userId: string, token: string, expiresAt: Date): Promise<void> {
+  try {
+    await supabase.from('password_reset_tokens').delete().eq('user_id', userId).is('used_at', null);
+    const { error } = await supabase.from('password_reset_tokens').insert([
+      {
+        user_id: userId,
+        token,
+        expires_at: expiresAt.toISOString(),
+      },
+    ]);
+    if (!error) return;
+    if (isMissingRelationError(error)) {
+      console.warn('[forgot-password] password_reset_tokens table missing; using signed email token only');
+      return;
+    }
+    console.warn('[forgot-password] Could not persist reset token:', error.message);
+  } catch (error: any) {
+    if (isMissingRelationError(error)) {
+      console.warn('[forgot-password] password_reset_tokens table missing; using signed email token only');
+      return;
+    }
+    console.warn('[forgot-password] Could not persist reset token:', error?.message || error);
+  }
+}
+
+async function lookupStoredPasswordResetToken(token: string): Promise<{
+  user_id: string;
+  expires_at: string;
+  used_at: string | null;
+  reset_token_id?: string;
+} | null> {
+  try {
+    const { data, error } = await supabase
+      .from('password_reset_tokens')
+      .select('*')
+      .eq('token', token)
+      .maybeSingle();
+    if (error && error.code !== 'PGRST116') {
+      if (isMissingRelationError(error)) return null;
+      throw error;
+    }
+    return data || null;
+  } catch (error: any) {
+    if (isMissingRelationError(error)) return null;
+    throw error;
+  }
+}
+
+async function markStoredPasswordResetTokenUsed(resetTokenId?: string): Promise<void> {
+  if (!resetTokenId) return;
+  try {
+    const { error } = await supabase
+      .from('password_reset_tokens')
+      .update({ used_at: new Date().toISOString() })
+      .eq('reset_token_id', resetTokenId);
+    if (error && !isMissingRelationError(error)) {
+      console.warn('Failed to mark reset token as used:', error);
+    }
+  } catch (error: any) {
+    if (!isMissingRelationError(error)) {
+      console.warn('Failed to mark reset token as used:', error?.message || error);
+    }
+  }
+}
+
 /**
  * POST /api/auth/forgot-password
  * Request password reset email
- * Body: { email }
+ * Body: { email, app, redirect_base }
  */
 router.post('/forgot-password', rateLimitPasswordReset, async (req: Request, res: Response) => {
   try {
-    const { email } = req.body;
+    const { email, app, redirect_base: redirectBaseRaw } = req.body;
 
     if (!email) {
       return res.status(400).json({ error: 'Email required' });
     }
 
     const emailLower = email.toLowerCase().trim();
+    const appTarget =
+      typeof app === 'string' ? app.toLowerCase().trim() : '';
 
     // Find user
     const { data: user, error: userError } = await supabase
@@ -1382,48 +1489,57 @@ router.post('/forgot-password', rateLimitPasswordReset, async (req: Request, res
       });
     }
 
-    // Generate reset token  (1 hour expiry)
-    const resetToken = generateResetToken(emailLower);
+    // Signed JWT is the source of truth so missing DB tables cannot 400 this flow.
+    const resetToken = generateResetToken(emailLower, {
+      userId: user.user_id,
+      pwdFp: passwordHashFingerprint(user.password_hash),
+    });
     const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
+    await persistPasswordResetToken(user.user_id, resetToken, expiresAt);
 
-    // Delete old reset tokens
-    await supabase
-      .from('password_reset_tokens')
-      .delete()
-      .eq('user_id', user.user_id)
-      .eq('used_at', null);
-
-    // Store reset token
-    const { error: tokenError } = await supabase
-      .from('password_reset_tokens')
-      .insert([
-        {
-          user_id: user.user_id,
-          token: resetToken,
-          expires_at: expiresAt.toISOString(),
-        },
-      ]);
-
-    if (tokenError) throw tokenError;
-
-    // Send email with reset link
-    const resetLink = `${emailConfig.frontendUrl}/reset-password?token=${resetToken}`;
+    const resetLink = buildPasswordResetLink({
+      token: resetToken,
+      app: appTarget,
+      redirectBase: typeof redirectBaseRaw === 'string' ? redirectBaseRaw : null,
+      frontendUrl: emailConfig.frontendUrl,
+      adminUrl: process.env.ADMIN_URL || 'https://washqueue-admin.fly.dev',
+    });
     const emailTemplate = emailTemplates.resetPasswordEmail(resetLink);
-    await sendEmail(emailLower, emailTemplate.subject, emailTemplate.html, emailTemplate.text);
+    const emailSent = await sendEmail(
+      emailLower,
+      emailTemplate.subject,
+      emailTemplate.html,
+      emailTemplate.text,
+    );
+
+    if (!emailSent) {
+      console.error(
+        '[forgot-password] Email send failed.',
+        isEmailConfigured() ? 'SMTP rejected the message.' : 'SMTP is not configured.',
+      );
+    }
 
     void AuditService.log({
       action_type: 'PASSWORD_RESET_REQUESTED',
       actor_id: user.user_id,
-      actor_role: user.role,
-      details: { email: emailLower },
+      actor_role: toActorRole(user.role),
+      details: { email: emailLower, app: appTarget || null, email_sent: emailSent },
       severity: 'warning',
       ip_address: clientIp(req),
     });
 
-    res.json({
+    const payload: Record<string, unknown> = {
       success: true,
       message: 'If account exists, password reset email sent',
-    });
+    };
+
+    // Local/dev only: surface the link when SMTP is not configured yet
+    if (!emailSent && process.env.NODE_ENV !== 'production') {
+      payload.dev_reset_link = resetLink;
+      payload.warning = 'Email was not sent (check SMTP settings). Use the link below in development.';
+    }
+
+    res.json(payload);
   } catch (error: any) {
     console.error('Forgot password error:', error);
     res.status(400).json({ error: error.message || 'Password reset request failed' });
@@ -1447,67 +1563,64 @@ router.post('/reset-password', async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Passwords do not match' });
     }
 
-    // Validate password strength
     const passwordValidation = validatePassword(newPassword);
     if (!passwordValidation.valid) {
       return res.status(400).json({ error: passwordValidation.error });
     }
 
-    // Verify reset token
-    const { data: tokenRecord, error: tokenError } = await supabase
-      .from('password_reset_tokens')
-      .select('*')
-      .eq('token', token)
-      .maybeSingle();
+    const claims = verifyResetToken(String(token));
+    const stored = claims ? null : await lookupStoredPasswordResetToken(String(token));
 
-    if (tokenError && tokenError.code !== 'PGRST116') {
-      throw tokenError;
-    }
+    let userId: string | null = null;
 
-    if (!tokenRecord) {
+    if (claims) {
+      const { data: user, error: userError } = await supabase
+        .from('users')
+        .select('user_id, email, password_hash')
+        .eq('email', claims.email.toLowerCase())
+        .maybeSingle();
+      if (userError && userError.code !== 'PGRST116') throw userError;
+      if (!user) {
+        return res.status(400).json({ error: 'Invalid reset token' });
+      }
+      if (claims.pwdFp && passwordHashFingerprint(user.password_hash) !== claims.pwdFp) {
+        return res.status(400).json({ error: 'Reset token already used' });
+      }
+      userId = user.user_id;
+    } else if (stored) {
+      if (new Date(stored.expires_at) < new Date()) {
+        return res.status(400).json({ error: 'Reset token has expired' });
+      }
+      if (stored.used_at) {
+        return res.status(400).json({ error: 'Reset token already used' });
+      }
+      userId = stored.user_id;
+    } else {
       return res.status(400).json({ error: 'Invalid reset token' });
     }
 
-    // Check if expired
-    if (new Date(tokenRecord.expires_at) < new Date()) {
-      return res.status(400).json({ error: 'Reset token has expired' });
+    if (!userId) {
+      return res.status(400).json({ error: 'Invalid reset token' });
     }
 
-    // Check if already used
-    if (tokenRecord.used_at) {
-      return res.status(400).json({ error: 'Reset token already used' });
-    }
-
-    // Hash new password
     const password_hash = await hashPassword(newPassword);
-
-    // Update user password
     const { error: updateError } = await supabase
       .from('users')
       .update({ password_hash })
-      .eq('user_id', tokenRecord.user_id);
+      .eq('user_id', userId);
 
     if (updateError) throw updateError;
 
-    // Mark token as used
-    const { error: tokenUpdateError } = await supabase
-      .from('password_reset_tokens')
-      .update({ used_at: new Date().toISOString() })
-      .eq('reset_token_id', tokenRecord.reset_token_id);
+    await markStoredPasswordResetTokenUsed(stored?.reset_token_id);
 
-    if (tokenUpdateError) {
-      console.warn('Failed to mark reset token as used:', tokenUpdateError);
-    }
-
-    // Invalidate all refresh tokens (logout all sessions)
     await supabase
       .from('refresh_tokens')
       .update({ revoked_at: new Date().toISOString() })
-      .eq('user_id', tokenRecord.user_id);
+      .eq('user_id', userId);
 
     void AuditService.log({
       action_type: 'PASSWORD_RESET_COMPLETED',
-      actor_id: tokenRecord.user_id,
+      actor_id: userId,
       actor_role: 'system',
       details: { reason: 'reset_via_token' },
       severity: 'critical',
@@ -1520,7 +1633,10 @@ router.post('/reset-password', async (req: Request, res: Response) => {
     });
   } catch (error: any) {
     console.error('Reset password error:', error);
-    res.status(400).json({ error: error.message || 'Password reset failed' });
+    const message = isMissingRelationError(error)
+      ? 'Password reset failed'
+      : error.message || 'Password reset failed';
+    res.status(400).json({ error: message });
   }
 });
 
@@ -1537,25 +1653,29 @@ router.get('/reset-password/:token', async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Token required' });
     }
 
-    // Check token validity
-    const { data: tokenRecord, error: tokenError } = await supabase
-      .from('password_reset_tokens')
-      .select('*')
-      .eq('token', token)
-      .maybeSingle();
-
-    if (tokenError && tokenError.code !== 'PGRST116') {
-      throw tokenError;
+    const claims = verifyResetToken(String(token));
+    if (claims) {
+      if (claims.pwdFp) {
+        const { data: user, error: userError } = await supabase
+          .from('users')
+          .select('password_hash')
+          .eq('email', claims.email.toLowerCase())
+          .maybeSingle();
+        if (userError && userError.code !== 'PGRST116') throw userError;
+        if (!user || passwordHashFingerprint(user.password_hash) !== claims.pwdFp) {
+          return res.json({ valid: false, error: 'Token already used' });
+        }
+      }
+      return res.json({ valid: true });
     }
 
+    const tokenRecord = await lookupStoredPasswordResetToken(String(token));
     if (!tokenRecord) {
       return res.json({ valid: false, error: 'Invalid token' });
     }
-
     if (new Date(tokenRecord.expires_at) < new Date()) {
       return res.json({ valid: false, error: 'Token expired' });
     }
-
     if (tokenRecord.used_at) {
       return res.json({ valid: false, error: 'Token already used' });
     }
@@ -1563,6 +1683,9 @@ router.get('/reset-password/:token', async (req: Request, res: Response) => {
     res.json({ valid: true });
   } catch (error: any) {
     console.error('Validate reset token error:', error);
+    if (isMissingRelationError(error)) {
+      return res.json({ valid: false, error: 'Invalid token' });
+    }
     res.status(400).json({ error: error.message || 'Validation failed' });
   }
 });
@@ -1890,13 +2013,46 @@ router.put('/profile', authMiddleware, async (req: Request, res: Response) => {
     }
 
     let updatedProfile: any = null;
+    const requestedPhoto =
+      (typeof req.body.photo_url === 'string' && req.body.photo_url) ||
+      (typeof req.body.profile_picture === 'string' && req.body.profile_picture) ||
+      (typeof req.body.profile_image_url === 'string' && req.body.profile_image_url) ||
+      null;
+
+    const isMissingPhotoColumn = (error: { code?: string; message?: string } | null) =>
+      !!error &&
+      (error.code === '42703' ||
+        error.code === 'PGRST204' ||
+        /profile_picture|profile_image_url/i.test(error.message || ''));
+
     if (existingProfile) {
-      const { data, error: updateError } = await supabase
+      let { data, error: updateError } = await supabase
         .from(profile_table)
         .update(updateData)
         .eq('user_id', user_id)
         .select()
         .single();
+
+      // Live owner_profile rows were created before profile_picture existed.
+      // Keep the name/phone save, and keep the uploaded file URL for the client.
+      if (updateError && isMissingPhotoColumn(updateError)) {
+        const withoutPhoto = { ...updateData };
+        delete withoutPhoto.profile_picture;
+        delete withoutPhoto.profile_image_url;
+        if (Object.keys(withoutPhoto).length === 0) {
+          data = existingProfile;
+          updateError = null;
+        } else {
+          const retry = await supabase
+            .from(profile_table)
+            .update(withoutPhoto)
+            .eq('user_id', user_id)
+            .select()
+            .single();
+          data = retry.data;
+          updateError = retry.error;
+        }
+      }
 
       if (updateError) {
         console.error('Profile update error:', updateError);
@@ -1913,11 +2069,20 @@ router.put('/profile', authMiddleware, async (req: Request, res: Response) => {
         insertData.registration_status = insertData.registration_status ?? 'pending';
       }
 
-      const { data, error: insertError } = await supabase
+      let { data, error: insertError } = await supabase
         .from(profile_table)
         .insert([insertData])
         .select()
         .single();
+
+      if (insertError && isMissingPhotoColumn(insertError)) {
+        const withoutPhoto = { ...insertData };
+        delete withoutPhoto.profile_picture;
+        delete withoutPhoto.profile_image_url;
+        const retry = await supabase.from(profile_table).insert([withoutPhoto]).select().single();
+        data = retry.data;
+        insertError = retry.error;
+      }
 
       if (insertError) {
         console.error('Profile insert error:', insertError);
@@ -1927,7 +2092,11 @@ router.put('/profile', authMiddleware, async (req: Request, res: Response) => {
     }
 
     if (updatedProfile) {
-      updatedProfile.photo_url = updatedProfile.profile_image_url || updatedProfile.profile_picture;
+      const storedPhoto = updatedProfile.profile_image_url || updatedProfile.profile_picture || null;
+      updatedProfile.photo_url =
+        storedPhoto ||
+        requestedPhoto ||
+        (await latestProfilePhotoUrl(user_id));
     }
 
     res.json({
@@ -2140,8 +2309,12 @@ router.get('/profile', authMiddleware, async (req: Request, res: Response) => {
       profile = data;
 
       if (profile) {
-        // Alias database fields to photo_url for mobile compatibility
-        profile.photo_url = profile.profile_image_url || profile.profile_picture;
+        // Alias database fields to photo_url for mobile compatibility.
+        // If profile_picture was never added, use the newest file already uploaded.
+        profile.photo_url =
+          profile.profile_image_url ||
+          profile.profile_picture ||
+          (await latestProfilePhotoUrl(user_id));
       }
 
       if (!profile) {
@@ -2152,6 +2325,9 @@ router.get('/profile', authMiddleware, async (req: Request, res: Response) => {
           .single();
         if (insertError) throw insertError;
         profile = newProfile;
+        if (profile) {
+          profile.photo_url = await latestProfilePhotoUrl(user_id);
+        }
       }
     }
 

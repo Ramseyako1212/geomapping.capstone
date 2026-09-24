@@ -9,7 +9,7 @@ import {
   Server, RefreshCw, Activity, ChevronRight, Lock, Database
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, getApiBaseUrl } from "@/lib/api";
 
 type Overview = {
   profile: {
@@ -476,7 +476,7 @@ export default function SettingsPage() {
       <SectionHeader icon={Bell} title="About this build" subtitle="Reference info for support and audits" />
       <div className="glass-card dashboard-card grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-3 text-[11px]">
         <Field label="Application" value="WashQueue Admin Console" />
-        <Field label="API base" value={process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api"} mono />
+        <Field label="API base" value={getApiBaseUrl()} mono />
         <Field label="Admin user ID" value={overview?.profile.user_id || "—"} mono />
         <Field label="Admin profile ID" value={overview?.profile.admin_id || "—"} mono />
         <Field label="Browser" value={typeof navigator !== "undefined" ? navigator.userAgent : "—"} mono />

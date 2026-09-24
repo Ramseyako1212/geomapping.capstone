@@ -55,6 +55,24 @@ export function getShopWashingCapacity(shop: {
   return 1;
 }
 
+/** How many customers may wait in the queue. Stored 0/null is treated as unset. */
+export const DEFAULT_QUEUE_CAPACITY = 10;
+
+export function getShopQueueCapacity(shop: {
+  washing_bays?: number | null;
+  queue_capacity?: number | null;
+} | null | undefined): number {
+  const cap = shop?.queue_capacity;
+  if (typeof cap === 'number' && Number.isFinite(cap) && cap > 0) {
+    return Math.floor(cap);
+  }
+  const bays = shop?.washing_bays;
+  if (typeof bays === 'number' && Number.isFinite(bays) && bays > 0) {
+    return Math.max(Math.floor(bays) * 4, DEFAULT_QUEUE_CAPACITY);
+  }
+  return DEFAULT_QUEUE_CAPACITY;
+}
+
 export function getShopLocalDayAndTime(now = new Date()): { dayOfWeek: number; timeVal: number } {
   const weekdayShort = new Intl.DateTimeFormat('en-US', {
     timeZone: SHOP_TIMEZONE,

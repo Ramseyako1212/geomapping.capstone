@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<title>WashQueue White-Box Testing Summary</title>
+<style>
+body { font-family: Calibri, Segoe UI, sans-serif; max-width: 920px; margin: 36px auto; padding: 0 20px; color: #222; line-height: 1.45; }
+h1, h2 { color: #0F3D5C; }
+h1 { text-align: center; margin-bottom: 4px; }
+.sub { text-align: center; color: #444; margin-bottom: 28px; }
+table { border-collapse: collapse; width: 100%; margin: 12px 0 8px; font-size: 14px; }
+th, td { border: 1px solid #bbb; padding: 7px 8px; vertical-align: top; }
+th { background: #0F3D5C; color: #fff; text-align: left; }
+tr:nth-child(even) td { background: #F4F8FB; }
+.pass { color: #128a0d; font-weight: 700; }
+.caption { font-style: italic; text-align: center; margin: 0 0 24px; color: #333; }
+code { background: #eef2f6; padding: 1px 5px; border-radius: 3px; }
+</style>
+</head>
+<body>
+<h1>WASHQUEUE</h1>
+<h2 style="text-align:center;font-weight:600;margin-top:0">Summary of White-Box Testing</h2>
+<p class="sub">Hybrid Queuing and Scheduling System for Car Wash Businesses with Geo-Mapping<br/>
+Executed September 22, 2026 · Tool: Jest 29 (TypeScript unit testing)</p>
+
+<h2>1. What white-box testing means in this study</h2>
+<p>White-box testing examines the internal logic of the source code rather than the screens of the application. The tester knows the functions, conditions, and expected outputs, then writes automated assertions that call those functions with known inputs. In WashQueue, this was applied to the TypeScript backend, where authentication, queue rules, mapping, rewards, and approval logic are implemented.</p>
+
+<h2>2. Testing tool used</h2>
+<p>The tool used is <strong>Jest</strong>, installed as an npm package in <code>packages/backend</code> (<code>jest</code> and <code>ts-jest</code>). Jest is the unit-testing framework for JavaScript/TypeScript. It is the equivalent of JUnit for Java and pytest for Python. coverage.py was not used because it is Python-only; Jest’s built-in coverage reporter (<code>npm run test:coverage</code>) serves the same purpose. The Jest website was not used. Tests run locally in PowerShell.</p>
+<table>
+<tr><th>Item</th><th>Detail</th></tr>
+<tr><td>Tool</td><td>Jest 29 with ts-jest</td></tr>
+<tr><td>Language / platform</td><td>TypeScript / Node.js backend</td></tr>
+<tr><td>Equivalent tools</td><td>JUnit (Java), pytest (Python)</td></tr>
+<tr><td>Test location</td><td>packages/backend/tests/Whitebox/</td></tr>
+<tr><td>Command (all cases)</td><td><code>npm run test:whitebox</code></td></tr>
+<tr><td>Command (one case)</td><td><code>npm run test:wb01</code> … <code>npm run test:wb20</code></td></tr>
+<tr><td>Coverage command</td><td><code>npm run test:coverage</code></td></tr>
+<tr><td>How it was installed</td><td>npm install in packages/backend (node_modules/jest)</td></tr>
+</table>
+<p class="caption">Table 1. White-box testing tool and execution details.</p>
+
+<h2>3. How the tests were performed</h2>
+<p>1. A production function was selected (for example <code>hashPassword()</code> in <code>src/utils/auth.ts</code>).</p>
+<p>2. A Jest test file was written under <code>tests/Whitebox</code>. The test imports the real function, supplies a known input, and asserts the output.</p>
+<p>3. The case was executed with <code>npm run test:wb01</code> (or the matching WB number) from <code>packages/backend</code>.</p>
+<p>4. Jest printed PASS or FAIL. After individual cases, the full suite was run with <code>npm run test:whitebox</code>.</p>
+<p>This is white-box because the tests look inside the code: bcrypt hash format, JWT expiry, HTTP 403 from role middleware, bay overlap, five-minute grace, VADER score, reward cap, queue capacity, GPS distance, OSRM routes, audit rows, and related internal rules.</p>
+
+<h2>4. Overall results</h2>
+<p>All white-box test suites passed. There were 20 Jest files (WB01–WB20) and 42 automated tests in the live run. Failed tests: 0. Pass rate: 100%.</p>
+<table>
+<tr><th>Metric</th><th>Result</th></tr>
+<tr><td>Date of execution</td><td>September 22, 2026</td></tr>
+<tr><td>Test command</td><td><code>npm run test:whitebox</code></td></tr>
+<tr><td>White-box files (WB01–WB20)</td><td>20</td></tr>
+<tr><td>Jest tests executed</td><td>42</td></tr>
+<tr><td>Passed</td><td class="pass">42</td></tr>
+<tr><td>Failed</td><td>0</td></tr>
+<tr><td>Pass rate</td><td class="pass">100%</td></tr>
+<tr><td>Overall result</td><td class="pass">PASS — all white-box tests successful</td></tr>
+</table>
+<p class="caption">Table 2. Overall white-box testing results (Jest).</p>
+
+<h2>5. Test cases (WB01–WB20)</h2>
+<p>Detailed screenshots of the test script, source code, and terminal output are in <code>WASHQUEUE_JEST_WHITEBOX_FIGURES.docx</code>.</p>
+<table>
+<tr><th>ID</th><th>Test Case</th><th>Code segment tested</th><th>Actual behavior / outcome</th><th>Result</th></tr>
+<tr><td>WB01</td><td>TC-WAuth001</td><td>hashPassword() / verifyPassword()</td><td>Bcrypt hashing; valid password verifies, wrong password fails</td><td class='pass'>Pass</td></tr><tr><td>WB02</td><td>TC-WAuth002</td><td>verifyPassword() / generateToken() / verifyToken()</td><td>Credentials verify and a customer JWT is issued</td><td class='pass'>Pass</td></tr><tr><td>WB03</td><td>TC-WSec001</td><td>roleMiddleware()</td><td>Customer on admin route gets 403; admin is allowed</td><td class='pass'>Pass</td></tr><tr><td>WB04</td><td>TC-WAuth003</td><td>verifyToken()</td><td>Expired and malformed JWTs are rejected</td><td class='pass'>Pass</td></tr><tr><td>WB05</td><td>TC-WAuth004</td><td>POST /api/auth/google-login verifyIdToken()</td><td>Invalid Google ID token is rejected</td><td class='pass'>Pass</td></tr><tr><td>WB06</td><td>TC-WQueue001</td><td>countOverlappingBlocks()</td><td>Bay slot collision is detected with 5-minute buffer</td><td class='pass'>Pass</td></tr><tr><td>WB07</td><td>TC-WQueue002</td><td>QueueWorker GRACE_PERIOD / checkLateAppointments()</td><td>Appointment past 5-minute grace is eligible for no-show</td><td class='pass'>Pass</td></tr><tr><td>WB08</td><td>TC-WQueue003</td><td>AnalysisService.analyzeFeedback()</td><td>Positive review scored; empty-topic praise maps to Customer Experience</td><td class='pass'>Pass</td></tr><tr><td>WB09</td><td>TC-WQueue004</td><td>computeRedeemDiscount() / capRedeemAmount()</td><td>PHP 350 service + 100 points yields PHP 35 discount (10% cap)</td><td class='pass'>Pass</td></tr><tr><td>WB10</td><td>TC-WQueue005</td><td>walk-in capacity / getShopQueueCapacity()</td><td>Position 11 is blocked when capacity is 10</td><td class='pass'>Pass</td></tr><tr><td>WB11</td><td>TC-WData001</td><td>withShopBayLock()</td><td>Concurrent bay assigners are serialized (no double-book race)</td><td class='pass'>Pass</td></tr><tr><td>WB12</td><td>TC-WData002</td><td>haversineMeters()</td><td>Bacolod–Talisay GPS distance is between 5 km and 12 km</td><td class='pass'>Pass</td></tr><tr><td>WB13</td><td>TC-WData003</td><td>fetchOsrmUrl() / fetchOsrmRoutes()</td><td>OSRM returns at least one live driving route</td><td class='pass'>Pass</td></tr><tr><td>WB14</td><td>TC-WData004</td><td>AuditService.log()</td><td>A real system_logs row is written and verified</td><td class='pass'>Pass</td></tr><tr><td>WB15</td><td>TC-WData005</td><td>POST /approvals/:pendingId/approve</td><td>Approved registration has a linked shop_profiles record</td><td class='pass'>Pass</td></tr><tr><td>WB16</td><td>TC-WWeb001</td><td>isAllowedCorsOrigin()</td><td>Trusted origins allowed; arbitrary websites rejected</td><td class='pass'>Pass</td></tr><tr><td>WB17</td><td>TC-WWeb002</td><td>getUnchangedReturnResubmitError()</td><td>Returned application cannot resubmit until flagged fields change</td><td class='pass'>Pass</td></tr><tr><td>WB18</td><td>TC-WWeb003</td><td>map-public helpers / getShopQueueCapacity()</td><td>Public map hides placeholders and defaults zero capacity</td><td class='pass'>Pass</td></tr><tr><td>WB19</td><td>TC-WWeb004</td><td>getGoogleOAuthRedirectUri()</td><td>Production Google redirect stays on washqueue.online (no ngrok)</td><td class='pass'>Pass</td></tr><tr><td>WB20</td><td>TC-WWeb005</td><td>buildPasswordResetLink() / generateResetToken()</td><td>Reset links use the PWA hash route; untrusted hosts ignored</td><td class='pass'>Pass</td></tr>
+</table>
+<p class="caption">Table 3. White-box test case summary, WB01 through WB20.</p>
+
+<h2>6. Grouping for the manuscript</h2>
+<p><strong>Authentication and security (Table 51 / Evidence 1):</strong> WB01–WB05 — password hashing, JWT issuance, role middleware, token expiry, and Google OAuth token validation.</p>
+<p><strong>Queue and business logic (Table 52 / Evidence 2):</strong> WB06–WB10 — bay collision, grace period, VADER sentiment, reward points, and walk-in capacity.</p>
+<p><strong>Data, spatial, and audit (Table 53 / Evidence 3):</strong> WB11–WB15 — bay lock, haversine distance, OSRM routing, audit logging, and shop approval.</p>
+<p><strong>Web, map, and account recovery (Evidence 4):</strong> WB16–WB20 — CORS allowlist, returned-application resubmit rules, public map helpers, Google production redirect, and password-reset links.</p>
+
+<h2>7. Conclusion</h2>
+<p>White-box testing of WashQueue was completed using Jest on the TypeScript backend. Twenty white-box suites (WB01–WB20) with 42 automated tests all passed (100%). The internal logic of authentication, authorization, queue scheduling, sentiment analysis, rewards, geolocation, routing, audit logging, shop approval, CORS, and password reset behaved as designed. Therefore, the core backend functions are verified at code level and are suitable as functional evidence for Objective 2 of the study.</p>
+
+<h2>8. What to say if the adviser asks how it was done</h2>
+<p><em>“I used Jest because WashQueue’s backend is TypeScript, not Java or Python. Jest is the same kind of tool as JUnit and pytest. I wrote tests that call real functions inside the code—for example hashPassword()—and I ran them with npm run test:whitebox from packages/backend. All 20 white-box files passed.”</em></p>
+</body>
+</html>

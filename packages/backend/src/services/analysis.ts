@@ -254,13 +254,14 @@ export class AnalysisService {
       detectedThemes['Payment'] = 1;
     }
 
-    // Written complaints with no lexicon hit still belong in Booking & Experience.
-    if (
-      tone === 'complaint' &&
-      Object.keys(complaintThemes).length === 0 &&
-      text.trim().length > 0
-    ) {
+    // Written reviews with no topic lexicon hit still belong on a category card.
+    // Complaints already fell through here; compliments used to vanish, so emoji-only
+    // or generic praise never appeared under Booking & Experience.
+    if (tone === 'complaint' && Object.keys(complaintThemes).length === 0 && text.trim().length > 0) {
       complaintThemes['Customer Experience'] = 1;
+    }
+    if (tone === 'compliment' && Object.keys(complimentThemes).length === 0) {
+      complimentThemes['Customer Experience'] = 1;
     }
 
     return {
@@ -314,6 +315,41 @@ export class AnalysisService {
     if (emoji === 'Very Poor' || emoji === 'Poor') return 'complaint';
     if (emoji === 'Excellent' || emoji === 'Good') return 'compliment';
     return 'neutral';
+  }
+
+  /** True when a review already has at least one category signal. */
+  static hasThemeHits(
+    complimentThemes?: Record<string, number> | null,
+    complaintThemes?: Record<string, number> | null
+  ): boolean {
+    const hit = (t?: Record<string, number> | null) =>
+      Object.values(t ?? {}).some((v) => (v as number) > 0);
+    return hit(complimentThemes) || hit(complaintThemes);
+  }
+
+  /**
+   * Stale or emoji-only rows can have sentiment but empty theme maps.
+   * Put those on Customer Experience so category cards match the review count.
+   */
+  static backfillExperienceThemes<T extends {
+    compliment_themes?: Record<string, number> | null;
+    complaint_themes?: Record<string, number> | null;
+    sentiment_category?: string | null;
+    emoji_rating?: string | null;
+  }>(row: T): T {
+    if (this.hasThemeHits(row.compliment_themes, row.complaint_themes)) {
+      return row;
+    }
+    const tone = this.themeToneFromSentiment(
+      (row.sentiment_category as AnalysisOutput['sentiment_category']) || 'neutral',
+      row.emoji_rating
+    );
+    if (tone === 'compliment') {
+      row.compliment_themes = { ...(row.compliment_themes ?? {}), 'Customer Experience': 1 };
+    } else if (tone === 'complaint') {
+      row.complaint_themes = { ...(row.complaint_themes ?? {}), 'Customer Experience': 1 };
+    }
+    return row;
   }
 
   private static classifySentiment(

@@ -355,6 +355,11 @@ router.post('/google-login', rateLimit_1.rateLimitGoogleLogin, async (req, res) 
         }
         if (existingUser) {
             if (!existingUser.is_active) {
+                void audit_1.AuditService.logActivity(existingUser.user_id, existingUser.role, 'LOGIN_FAILED', {
+                    details: { reason: 'account_deactivated', email, method: 'google' },
+                    ip: clientIp(req),
+                    severity: 'critical',
+                });
                 return res.status(403).json({
                     error: 'Account has been suspended',
                     accountSuspended: true,
@@ -396,6 +401,10 @@ router.post('/google-login', rateLimit_1.rateLimitGoogleLogin, async (req, res) 
             const linked_profiles = await getLinkedProfiles(existingUser.user_id);
             // Generate tokens for existing user
             const { token, refreshToken } = await issueAuthTokens({ user_id: existingUser.user_id, email: existingUser.email }, finalRole);
+            void audit_1.AuditService.logActivity(existingUser.user_id, finalRole, 'LOGIN_SUCCESS', {
+                details: { email: existingUser.email, method: 'google' },
+                ip: clientIp(req),
+            });
             return res.json({
                 success: true,
                 token,
@@ -459,6 +468,14 @@ router.post('/google-login', rateLimit_1.rateLimitGoogleLogin, async (req, res) 
         }
         const { token, refreshToken } = await issueAuthTokens({ user_id: newUser.user_id, email: newUser.email }, newUser.role);
         const linked_profiles = await getLinkedProfiles(newUser.user_id);
+        void audit_1.AuditService.logActivity(newUser.user_id, newUser.role, 'ACCOUNT_REGISTERED', {
+            details: { email: newUser.email, method: 'google', role: newUser.role },
+            ip: clientIp(req),
+        });
+        void audit_1.AuditService.logActivity(newUser.user_id, newUser.role, 'LOGIN_SUCCESS', {
+            details: { email: newUser.email, method: 'google', is_new_user: true },
+            ip: clientIp(req),
+        });
         res.status(201).json({
             success: true,
             token,
@@ -579,6 +596,10 @@ router.post('/email-register', rateLimit_1.rateLimitRegister, (0, validation_1.v
         if (!emailSent) {
             console.warn('Verification email failed to send, but registration continues');
         }
+        void audit_1.AuditService.logActivity(newUser.user_id, 'customer', 'ACCOUNT_REGISTERED', {
+            details: { email: emailLower, method: 'email', role: 'customer' },
+            ip: clientIp(req),
+        });
         res.status(201).json({
             success: true,
             message: 'Registration successful. Please check your email to verify your account.',
@@ -870,6 +891,10 @@ router.post('/register', rateLimit_1.rateLimitRegister, async (req, res) => {
         }
         const { token, refreshToken } = await issueAuthTokens({ user_id: newUser.user_id, email: newUser.email }, newUser.role);
         const linked_profiles = await getLinkedProfiles(newUser.user_id);
+        void audit_1.AuditService.logActivity(newUser.user_id, newUser.role, 'ACCOUNT_REGISTERED', {
+            details: { email: newUser.email, method: 'email', role: newUser.role },
+            ip: clientIp(req),
+        });
         res.status(201).json({
             success: true,
             user: {
@@ -917,10 +942,20 @@ router.post('/login', rateLimit_1.rateLimitLogin, async (req, res) => {
         }
         if (!user) {
             (0, rateLimit_1.recordLoginRateLimitFailure)(res);
+            void audit_1.AuditService.logActivity(emailLower, 'system', 'LOGIN_FAILED', {
+                details: { reason: 'unknown_email', email: emailLower, method: 'email' },
+                ip: clientIp(req),
+                severity: 'warning',
+            });
             return res.status(401).json({ message: 'Email or password incorrect' });
         }
         if (!user.password_hash) {
             (0, rateLimit_1.recordLoginRateLimitFailure)(res);
+            void audit_1.AuditService.logActivity(user.user_id, user.role, 'LOGIN_FAILED', {
+                details: { reason: 'wrong_provider', email: emailLower, method: 'email' },
+                ip: clientIp(req),
+                severity: 'warning',
+            });
             return res.status(401).json({
                 message: 'This account uses Google Sign-In. Tap "Sign in with Google" instead.',
             });
@@ -928,14 +963,28 @@ router.post('/login', rateLimit_1.rateLimitLogin, async (req, res) => {
         const passwordValid = await (0, auth_1.verifyPassword)(password, user.password_hash);
         if (!passwordValid) {
             (0, rateLimit_1.recordLoginRateLimitFailure)(res);
+            void audit_1.AuditService.logActivity(user.user_id, user.role, 'LOGIN_FAILED', {
+                details: { reason: 'bad_password', email: emailLower, method: 'email' },
+                ip: clientIp(req),
+                severity: 'warning',
+            });
             return res.status(401).json({ message: 'Email or password incorrect' });
         }
         if (!user.is_active) {
             (0, rateLimit_1.recordLoginRateLimitFailure)(res);
+            void audit_1.AuditService.logActivity(user.user_id, user.role, 'LOGIN_FAILED', {
+                details: { reason: 'account_deactivated', email: emailLower, method: 'email' },
+                ip: clientIp(req),
+                severity: 'critical',
+            });
             return res.status(401).json({ message: 'Account has been deactivated' });
         }
         const { finalRole, needsProfileSetup, linked_profiles } = await applyRequestedLoginRole(user.user_id, user.email, user.role, role);
         const { token, refreshToken } = await issueAuthTokens({ user_id: user.user_id, email: user.email }, finalRole);
+        void audit_1.AuditService.logActivity(user.user_id, finalRole, 'LOGIN_SUCCESS', {
+            details: { email: user.email, method: 'email' },
+            ip: clientIp(req),
+        });
         res.json({
             success: true,
             user: {
@@ -981,6 +1030,10 @@ router.post('/verify-email', async (req, res) => {
         if (result.alreadyVerified) {
             return res.json({ success: true, message: 'Email already verified', nextStep: 'select-role' });
         }
+        void audit_1.AuditService.logActivity(tokenRecord.user_id, 'customer', 'EMAIL_VERIFIED', {
+            details: { email: tokenRecord.email },
+            ip: clientIp(req),
+        });
         res.json({
             success: true,
             message: 'Email verified successfully',
@@ -1015,6 +1068,10 @@ router.get('/verify-email-link/:token', async (req, res) => {
         if (result.alreadyVerified) {
             return res.json({ success: true, message: 'Email already verified' });
         }
+        void audit_1.AuditService.logActivity(tokenRecord.user_id, 'customer', 'EMAIL_VERIFIED', {
+            details: { email: tokenRecord.email, method: 'link' },
+            ip: clientIp(req),
+        });
         res.json({
             success: true,
             message: 'Email verified successfully',
@@ -1363,6 +1420,10 @@ router.post('/select-role', auth_2.authMiddleware, async (req, res) => {
         const { needsProfileSetup } = await ensureRoleProfile(user_id, email, role);
         const linked_profiles = await getLinkedProfiles(user_id);
         const { token, refreshToken } = await issueAuthTokens({ user_id, email }, role);
+        void audit_1.AuditService.logActivity(user_id, role, 'ROLE_SELECTED', {
+            details: { email, role },
+            ip: clientIp(req),
+        });
         res.json({
             success: true,
             message: `Switched to ${role}`,
@@ -1673,6 +1734,10 @@ router.put('/change-password', auth_2.authMiddleware, async (req, res) => {
             .from('refresh_tokens')
             .delete()
             .eq('user_id', user_id);
+        void audit_1.AuditService.logActivity(user_id, req.user?.role, 'PASSWORD_CHANGED', {
+            details: { email: user.email },
+            ip: clientIp(req),
+        });
         res.json({
             success: true,
             message: 'Password changed successfully. Please log in again.',
@@ -1729,21 +1794,11 @@ router.post('/deactivate-account', auth_2.authMiddleware, async (req, res) => {
             .from('refresh_tokens')
             .delete()
             .eq('user_id', user_id);
-        // Log deactivation event
-        try {
-            await supabase_1.default.from('audit_logs').insert([
-                {
-                    user_id,
-                    event_type: 'account_deactivated',
-                    ip_address: req.ip,
-                    user_agent: req.headers['user-agent'],
-                    timestamp: new Date().toISOString(),
-                },
-            ]);
-        }
-        catch (auditError) {
-            console.warn('Failed to log account deactivation:', auditError);
-        }
+        void audit_1.AuditService.logActivity(user_id, req.user?.role, 'ACCOUNT_DEACTIVATED', {
+            details: { email: user.email },
+            ip: clientIp(req),
+            severity: 'warning',
+        });
         res.json({
             success: true,
             message: 'Account deactivated successfully. You have been logged out.',
@@ -1802,7 +1857,12 @@ router.get('/profile', auth_2.authMiddleware, async (req, res) => {
                 profile = newProfile;
             }
         }
-        res.json({ success: true, profile });
+        if (profile) {
+            profile.photo_url = profile.photo_url || profile.profile_image_url || profile.profile_picture || null;
+            profile.email = email;
+            profile.role = role;
+        }
+        res.json({ success: true, profile: profile ?? { email, role } });
     }
     catch (error) {
         console.error('Profile fetch error:', error);

@@ -20,6 +20,9 @@ import {
   getShopLocalDayAndTime,
   getShopWashingCapacity,
   parseShopLocalDateTime,
+  computeShopIsOpen,
+  shopAcceptsBookings,
+  normalizeManualStatus,
 } from '../utils/shop-hours';
 import {
   applySchedulingBuffer,
@@ -341,15 +344,32 @@ router.post(
         return res.status(404).json({ error: 'Shop not found' });
       }
 
-      const manualStatus = String((shop as any).manual_status || 'open').toLowerCase();
-      if (manualStatus === 'busy') {
+      const manualStatus = normalizeManualStatus((shop as any).manual_status);
+      if (!shopAcceptsBookings(manualStatus)) {
         return res.status(403).json({
-          error: 'This shop is currently Busy and is not accepting new bookings. Please try again later.',
+          error:
+            manualStatus === 'busy'
+              ? 'This shop is currently Busy and is not accepting new bookings. Please try again later.'
+              : 'This shop is currently Closed and is not accepting new bookings.',
+          accepting_bookings: false,
         });
       }
-      if (manualStatus === 'closed') {
+
+      // Same rule as map Book Now: if the shop is outside hours right now, block new bookings.
+      const { data: hoursForOpen } = await supabase
+        .from('operating_hours')
+        .select('day_of_week, is_closed, opening_time, closing_time, open_time, close_time')
+        .eq('shop_id', shop_id);
+      const hoursRows = (hoursForOpen ?? []).map((h: any) => ({
+        day_of_week: h.day_of_week,
+        is_closed: h.is_closed,
+        opening_time: h.opening_time || h.open_time,
+        closing_time: h.closing_time || h.close_time,
+      }));
+      if (hoursRows.length > 0 && !computeShopIsOpen(hoursRows)) {
         return res.status(403).json({
-          error: 'This shop is currently Closed and is not accepting new bookings.',
+          error: 'This shop is closed right now and is not accepting new bookings.',
+          accepting_bookings: false,
         });
       }
 
@@ -1364,6 +1384,46 @@ router.get(
         return res.status(400).json({ error: 'date query parameter and valid shop_id are required' });
       }
 
+      const { data: shopRow } = await supabase
+        .from('shop_profiles')
+        .select('shop_id, manual_status')
+        .eq('shop_id', shop_id)
+        .maybeSingle();
+      if (!shopRow) {
+        return res.status(404).json({ error: 'Shop not found' });
+      }
+
+      const manualStatus = normalizeManualStatus((shopRow as any).manual_status);
+      if (!shopAcceptsBookings(manualStatus)) {
+        return res.json({
+          shop_id,
+          date: dateStr,
+          slots: [],
+          accepting_bookings: false,
+          reason: manualStatus === 'busy' ? 'busy' : 'closed',
+        });
+      }
+
+      const { data: hoursForOpen } = await supabase
+        .from('operating_hours')
+        .select('day_of_week, is_closed, opening_time, closing_time, open_time, close_time')
+        .eq('shop_id', shop_id);
+      const hoursRows = (hoursForOpen ?? []).map((h: any) => ({
+        day_of_week: h.day_of_week,
+        is_closed: h.is_closed,
+        opening_time: h.opening_time || h.open_time,
+        closing_time: h.closing_time || h.close_time,
+      }));
+      if (hoursRows.length > 0 && !computeShopIsOpen(hoursRows)) {
+        return res.json({
+          shop_id,
+          date: dateStr,
+          slots: [],
+          accepting_bookings: false,
+          reason: 'outside_hours',
+        });
+      }
+
       // Fetch service duration if serviceId is provided
       let estimatedDuration = 60;
       if (serviceId) {
@@ -1387,7 +1447,8 @@ router.get(
           ? req.query.exclude_appointment_id
           : undefined
       );
-      res.json({ shop_id, date: dateStr, slots });
+      res.json({ shop_id, date: dateStr, slots, accepting_bookings: true });
+      return;
     } catch (error: any) {
       console.error('Fetch availability error:', error);
       res.status(500).json({ error: 'Failed to fetch availability' });

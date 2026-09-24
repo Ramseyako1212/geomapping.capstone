@@ -244,6 +244,12 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
           return;
         }
         _handlePickedImage(type, picked.toXFile(), bytes: picked.bytes);
+      }, onError: (Object e) {
+        if (!mounted) return;
+        setState(() {
+          _isPickerActive = false;
+          _errorMessage = e.toString().replaceFirst('Exception: ', '');
+        });
       });
       return;
     }

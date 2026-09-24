@@ -1,8 +1,8 @@
-﻿/**
+/**
  * WB12 — Real white-box test: haversine distance
  * Run: npm run test:wb12
  */
-import { test } from 'node:test';
+import { test } from '@jest/globals';
 import assert from 'node:assert/strict';
 
 function haversineMeters(a: [number, number], b: [number, number]): number {

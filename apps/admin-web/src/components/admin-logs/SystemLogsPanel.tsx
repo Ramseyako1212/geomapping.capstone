@@ -173,7 +173,7 @@ const summarizePayload = (
     }
     case 'USER_STATUS_TOGGLE': {
       if (typeof details.is_active === 'boolean') {
-        out.push({ label: 'New state', value: details.is_active ? 'Active' : 'Suspended' });
+        out.push({ label: 'New state', value: details.is_active ? 'Active' : 'Deactivated' });
       }
       if (details.role) out.push({ label: 'Role', value: String(details.role) });
       if (details.email) out.push({ label: 'Email', value: String(details.email) });

@@ -103,7 +103,49 @@ class _PendingApprovalScreenState extends State<PendingApprovalScreen> {
         ),
       ),
       body: SafeArea(
-        child: SingleChildScrollView(
+        child: (!_isRejected && !_needsOwnerAction)
+                ? LayoutBuilder(
+                    builder: (context, constraints) {
+                      return SingleChildScrollView(
+                        padding: const EdgeInsets.fromLTRB(20, 24, 20, 32),
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            minHeight: constraints.maxHeight - 56,
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              _buildStatusHeader(),
+                              if (_errorMessage != null) ...[
+                                const SizedBox(height: 16),
+                                _InfoCard(
+                                  title: 'Could not refresh status',
+                                  items: [_errorMessage!],
+                                  background: const Color(0xFFFEF2F2),
+                                  border: const Color(0xFFFECACA),
+                                  titleColor: const Color(0xFF991B1B),
+                                  textColor: const Color(0xFF7F1D1D),
+                                ),
+                              ],
+                              const SizedBox(height: 28),
+                              WebCtaButton(
+                                label: 'CHECK APPROVAL STATUS',
+                                onPressed: _isLoading ? null : _refreshStatus,
+                                backgroundColor: const Color(0xFF0D9488),
+                                textColor: Colors.white,
+                                icon: LucideIcons.refreshCw,
+                                isLoading: _isLoading,
+                                wrapLabel: true,
+                                fontSize: 13,
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  )
+                : SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 24, 20, 32),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -222,18 +264,6 @@ class _PendingApprovalScreenState extends State<PendingApprovalScreen> {
                   backgroundColor: Colors.white,
                   textColor: const Color(0xFF0D9488),
                   borderColor: const Color(0xFF0D9488),
-                  icon: LucideIcons.refreshCw,
-                  isLoading: _isLoading,
-                  wrapLabel: true,
-                  fontSize: 13,
-                ),
-              ] else ...[
-                const SizedBox(height: 20),
-                WebCtaButton(
-                  label: 'CHECK APPROVAL STATUS',
-                  onPressed: _isLoading ? null : _refreshStatus,
-                  backgroundColor: const Color(0xFF0D9488),
-                  textColor: Colors.white,
                   icon: LucideIcons.refreshCw,
                   isLoading: _isLoading,
                   wrapLabel: true,

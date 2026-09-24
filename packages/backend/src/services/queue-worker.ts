@@ -9,7 +9,7 @@ import { AuditService } from './audit';
 export class QueueWorker {
   private intervalId: NodeJS.Timeout | null = null;
   private isProcessing = false;
-  private readonly CHECK_INTERVAL = 60 * 1000; // Check every minute
+  private readonly CHECK_INTERVAL = 15 * 1000; // Check every 15s so no-show is near the 5:00 mark
   private readonly GRACE_PERIOD = 5 * 60 * 1000; // 5 minutes grace period
 
   /**
@@ -43,7 +43,7 @@ export class QueueWorker {
 
   /**
    * Auto-adds confirmed appointments to the queue when their scheduled time arrives.
-   * Window: from 15 minutes before to 30 minutes after scheduled time.
+   * Window: from 15 minutes before to 15 minutes after scheduled time.
    */
   private async checkUpcomingAppointments() {
     try {

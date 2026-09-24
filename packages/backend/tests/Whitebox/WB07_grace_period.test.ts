@@ -1,8 +1,8 @@
-﻿/**
+/**
  * WB07 — Real white-box test: grace period
  * Run: npm run test:wb07
  */
-import { test } from 'node:test';
+import { test } from '@jest/globals';
 import assert from 'node:assert/strict';
 
 test('WB07 appointment past 5-minute grace cutoff is eligible for no_show', () => {

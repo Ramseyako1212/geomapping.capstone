@@ -1,0 +1,17 @@
+
+> backend@1.0.0 test:wb17
+> jest tests/Whitebox/WB17_returned_resubmit_changes.test.ts --colors
+
+PASS tests/Whitebox/WB17_returned_resubmit_changes.test.ts
+  √ WB17 parses flagged fields from review_notes JSON (3 ms)
+  √ WB17 blocks resubmit when returned shop_name did not change (1 ms)
+  √ WB17 allows resubmit when flagged shop_name changed
+  √ WB17 blocks when map coords flagged but pin unchanged
+  √ WB17 allows when only document URL among flagged fields changed (1 ms)
+  √ WB17 other requires any detail change (1 ms)
+
+Test Suites: 1 passed, 1 total
+Tests:       6 passed, 6 total
+Snapshots:   0 total
+Time:        2.735 s, estimated 22 s
+Ran all test suites matching /tests\\Whitebox\\WB17_returned_resubmit_changes.test.ts/i.

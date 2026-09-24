@@ -9,6 +9,8 @@ packages/backend/.env
 
 # Compiled/built output — not needed in GitHub
 packages/backend/dist/
+packages/backend/pwa/
+packages/backend/coverage/
 apps/mobile-app/build/
 
 # Logs
@@ -30,3 +32,10 @@ apps/mobile-app/android/app/google-services.json
 # OS files
 .DS_Store
 Thumbs.db
+
+# Screenshot-session secrets (passwords/tokens)
+docs/user-guide/_guide_session.json
+docs/user-guide/_owner_creds.json
+docs/user-guide/_guide_creds.json
+docs/user-guide/_owner_pw_backup.json
+docs/user-guide/_hours_backup*.json

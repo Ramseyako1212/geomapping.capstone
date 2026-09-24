@@ -4,8 +4,8 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "dev:admin": "cd apps/admin-web && next dev -p 3000",
-    "dev:owner": "cd apps/owner-web && next dev -p 3002",
+    "dev:admin": "cd apps/admin-web && next dev -p 3000 --webpack",
+    "dev:owner": "cd apps/owner-web && next dev -p 3002 --webpack",
     "dev:backend": "cd packages/backend && npm run dev",
     "dev:ngrok": "ngrok http 3001 --domain=matcher-overbook-untwist.ngrok-free.dev",
     "dev:api": "concurrently -n backend,ngrok -c blue,magenta \"npm run dev:backend\" \"npm run dev:ngrok\"",
@@ -15,6 +15,7 @@
     "build:owner": "cd apps/owner-web && npm run build",
     "build:backend": "cd packages/backend && npm run build",
     "build": "npm run build:backend && npm run build:admin && npm run build:owner",
+    "domain:setup": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/setup-fly-domain.ps1",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],

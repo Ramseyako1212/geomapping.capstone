@@ -1,0 +1,12 @@
+
+> backend@1.0.0 test:wb04
+> jest tests/Whitebox/WB04_jwt_expiry.test.ts --colors
+
+PASS tests/Whitebox/WB04_jwt_expiry.test.ts
+  √ WB04 expired and malformed JWT tokens are rejected (6 ms)
+
+Test Suites: 1 passed, 1 total
+Tests:       1 passed, 1 total
+Snapshots:   0 total
+Time:        2.821 s, estimated 24 s
+Ran all test suites matching /tests\\Whitebox\\WB04_jwt_expiry.test.ts/i.

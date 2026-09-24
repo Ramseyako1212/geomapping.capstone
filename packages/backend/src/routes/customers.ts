@@ -91,19 +91,30 @@ router.get('/history', authMiddleware, async (req: Request, res: Response) => {
       return res.status(404).json({ error: 'Profile not found' });
     }
 
+    // Narrow columns + hard limit — Benefits tab was waiting on a full-table join.
     const { data: history, error } = await supabase
       .from('service_records')
       .select(`
-        *,
+        service_record_id,
+        shop_id,
+        service_id,
+        final_status,
+        final_amount_paid,
+        discount_amount,
+        points_redeemed,
+        points_granted,
+        original_price,
+        service_end_time,
         shop_profiles ( shop_name ),
         services ( service_name )
       `)
       .eq('customer_id', profile.customer_id)
-      .order('service_end_time', { ascending: false });
+      .order('service_end_time', { ascending: false })
+      .limit(20);
 
     if (error) throw error;
 
-    res.json({ history });
+    res.json({ history: history ?? [] });
   } catch (error: any) {
     console.error('Fetch history error:', error);
     res.status(500).json({ error: error.message || 'Failed to fetch history' });

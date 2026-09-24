@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>WashQueue User Guide</title>
+  <style>
+    :root {
+      --ink: #0f172a;
+      --muted: #475569;
+      --line: #e2e8f0;
+      --paper: #f8fafc;
+      --card: #ffffff;
+      --teal: #0d9488;
+      --teal-dark: #0f766e;
+      --teal-soft: #f0fdfa;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--paper);
+      font-family: "Segoe UI", system-ui, sans-serif;
+      line-height: 1.55;
+    }
+    a { color: var(--teal-dark); }
+    .wrap { width: min(1080px, calc(100% - 32px)); margin: 0 auto; }
+    header.hero {
+      background: linear-gradient(165deg, #0f766e 0%, #0e7490 55%, #1e3a5f 100%);
+      color: white;
+      padding: 56px 0 48px;
+    }
+    .eyebrow {
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      font-size: 12px;
+      font-weight: 700;
+      opacity: 0.85;
+      margin: 0 0 10px;
+    }
+    h1 {
+      margin: 0 0 12px;
+      font-size: clamp(36px, 5vw, 52px);
+      letter-spacing: -0.04em;
+      line-height: 1;
+    }
+    .lede {
+      max-width: 680px;
+      margin: 0;
+      font-size: 18px;
+      color: rgba(255, 255, 255, 0.92);
+    }
+    .links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
+    .links a {
+      color: white;
+      text-decoration: none;
+      border: 1px solid rgba(255, 255, 255, 0.35);
+      background: rgba(255, 255, 255, 0.1);
+      border-radius: 999px;
+      padding: 8px 14px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    nav.toc {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 18px 0;
+    }
+    nav.toc a {
+      text-decoration: none;
+      background: white;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 13px;
+      font-weight: 650;
+      color: var(--ink);
+    }
+    main { padding-bottom: 72px; }
+    section {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 20px;
+      padding: 28px;
+      margin: 0 0 18px;
+    }
+    .part {
+      background: linear-gradient(135deg, #0f766e, #0e7490);
+      color: white;
+      border: 0;
+      padding: 22px 28px;
+    }
+    .part h2 { color: white; margin: 0 0 6px; }
+    .part p { color: rgba(255,255,255,.9); margin: 0; }
+    h2 { margin: 0 0 8px; font-size: 26px; letter-spacing: -0.03em; }
+    h3 { margin: 22px 0 8px; font-size: 18px; }
+    p { margin: 0 0 12px; color: var(--muted); }
+    .kicker {
+      color: var(--teal-dark);
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      margin: 0 0 6px;
+    }
+    .split {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(240px, 320px);
+      gap: 28px;
+      align-items: start;
+    }
+    .split.wide { grid-template-columns: minmax(0, 1fr); }
+    ol.steps { margin: 0; padding-left: 20px; color: var(--ink); }
+    ol.steps li { margin: 0 0 10px; }
+    ol.steps li strong { color: var(--ink); }
+    figure { margin: 0; }
+    figure img.phone {
+      width: min(100%, 280px);
+      display: block;
+      margin-left: auto;
+      border-radius: 28px;
+      border: 8px solid #0f172a;
+      background: #0f172a;
+    }
+    figure img.shot, figure img.desk {
+      width: 100%;
+      display: block;
+      border-radius: 16px;
+      border: 1px solid var(--line);
+      background: white;
+    }
+    figcaption {
+      margin-top: 8px;
+      font-size: 12px;
+      color: #64748b;
+      text-align: center;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td {
+      text-align: left;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--line);
+      vertical-align: top;
+    }
+    th {
+      font-size: 12px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: #64748b;
+    }
+    td:first-child { font-weight: 700; color: var(--ink); white-space: nowrap; }
+    .note {
+      background: var(--teal-soft);
+      border: 1px solid #99f6e4;
+      border-radius: 14px;
+      padding: 12px 14px;
+      color: #115e59;
+      font-size: 14px;
+      margin-top: 14px;
+    }
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+      margin-top: 14px;
+    }
+    .gallery {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+      margin-top: 18px;
+    }
+    .gallery.three { grid-template-columns: repeat(3, 1fr); }
+    .cards article {
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 14px;
+      background: #fff;
+    }
+    .cards h3 { margin: 0 0 6px; font-size: 16px; }
+    .cards p { margin: 0; font-size: 14px; }
+    footer { color: #64748b; font-size: 13px; padding: 8px 0 28px; }
+    @media (max-width: 800px) {
+      .split, .cards, .gallery, .gallery.three { grid-template-columns: 1fr; }
+      section { padding: 20px; }
+      figure img.phone { max-width: 320px; margin: 0 auto; }
+    }
+  </style>
+</head>
+<body>
+  <header class="hero">
+    <div class="wrap">
+      <p class="eyebrow">WashQueue · Negros Occidental</p>
+      <h1>User Guide</h1>
+      <p class="lede">Complete paper with three labeled guides — User (customer), Owner, and Admin — each with step-by-step instructions and real screenshots.</p>
+      <div class="links">
+        <a href="https://washqueue.online">Customers and owners · washqueue.online</a>
+        <a href="https://washqueue-admin.online">Administrators · washqueue-admin.online</a>
+        <a href="WashQueue-User-Guide.docx">Download Word guide</a>
+      </div>
+    </div>
+  </header>
+
+  <div class="wrap">
+    <nav class="toc" aria-label="Contents">
+      <a href="#start">Open the app</a>
+      <a href="#customer">Customer guide</a>
+      <a href="#book">How to book</a>
+      <a href="#after">After you book</a>
+      <a href="#owner">Owner guide</a>
+      <a href="#admin">Admin guide</a>
+      <a href="#quick">Quick reference</a>
+    </nav>
+
+    <main>
+      <section>
+        <p class="kicker">Who uses what</p>
+        <h2>Three separate guides in one paper</h2>
+        <p>The same system serves three roles. This document keeps their screenshots and steps apart so each person only follows the part that belongs to them.</p>
+        <div class="cards">
+          <article>
+            <h3>Part A · Customer</h3>
+            <p>Map, Book Now, booking form, confirm, bookings, points, profile.</p>
+          </article>
+          <article>
+            <h3>Part B · Shop owner</h3>
+            <p>Register shop, pending approval, dashboard, live queue, booking requests.</p>
+          </article>
+          <article>
+            <h3>Part C · Administrator</h3>
+            <p>Approve shops, facilities map, announcements, users, maintenance, logs.</p>
+          </article>
+        </div>
+      </section>
+
+      <section id="start">
+        <div class="split">
+          <div>
+            <p class="kicker">Shared start</p>
+            <h2>Open WashQueue</h2>
+            <p>On a phone or computer, go to <a href="https://washqueue.online">washqueue.online</a>. On Android, you can also install the app.</p>
+            <ol class="steps">
+              <li><strong>Get started</strong> creates an account or signs you in.</li>
+              <li><strong>Continue as guest</strong> opens the map. Booking, points, and profile ask you to sign in.</li>
+              <li><strong>Download Android app</strong> saves the app on your phone.</li>
+            </ol>
+            <div class="note">Allow location when the phone asks. WashQueue uses it to show shops near you and to draw directions.</div>
+          </div>
+          <figure>
+            <img class="phone" src="images/01-welcome.png" alt="WashQueue welcome screen" />
+            <figcaption>Figure 1. Welcome screen</figcaption>
+          </figure>
+        </div>
+        <div class="gallery" style="margin-top:22px;">
+          <figure>
+            <img class="phone" src="images/02-choose-role.png" alt="Choose role" />
+            <figcaption>Figure 2. Choose a role</figcaption>
+          </figure>
+          <figure>
+            <img class="phone" src="images/04-create-account.png" alt="Create account" />
+            <figcaption>Figure 3. Create an account</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section class="part" id="customer">
+        <h2>Part A — Customer guide</h2>
+        <p>Find a shop on the map, book a bay step by step, then track bookings, points, and profile.</p>
+      </section>
+
+      <section id="map">
+        <div class="split">
+          <div>
+            <p class="kicker">Customers · Map</p>
+            <h2>Find a shop on the map</h2>
+            <ol class="steps">
+              <li>Open the bell for announcements.</li>
+              <li>Search by shop name or service.</li>
+              <li>Filter with <strong>All</strong>, <strong>Open now</strong>, <strong>New</strong>, <strong>Saved</strong>, or a service chip.</li>
+              <li>Use map layers for car washes, restrooms, and peso vendo.</li>
+              <li>Tap a shop pin to open its card.</li>
+              <li>Bottom bar: Explore, Bookings, Points, Profile.</li>
+            </ol>
+          </div>
+          <figure>
+            <img class="shot" src="images/10-map-labeled.png" alt="Explore map labeled" />
+            <figcaption>Figure 6. Explore map</figcaption>
+          </figure>
+        </div>
+        <div class="gallery">
+          <figure>
+            <img class="shot" src="images/12-filters-labeled.png" alt="Filters" />
+            <figcaption>Figure 7. Filters</figcaption>
+          </figure>
+          <figure>
+            <img class="shot" src="images/13-layers-labeled.png" alt="Layers" />
+            <figcaption>Figure 8. Layers</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section id="book">
+        <p class="kicker">Customers · How to book</p>
+        <h2>How to book a wash (step by step)</h2>
+        <p>Screenshots below are from the live app at washqueue.online. You must be signed in as a Customer.</p>
+
+        <h3>Step 1 — Open a shop that is accepting bookings</h3>
+        <div class="split">
+          <div>
+            <ol class="steps">
+              <li>Check <strong>Open now</strong> (or Closed / Busy).</li>
+              <li>Read the <strong>Queue</strong> count.</li>
+              <li>Read <strong>Available Services</strong> and prices.</li>
+              <li>Tap <strong>Navigate</strong> for directions, or <strong>Book Now</strong> to start.</li>
+            </ol>
+          </div>
+          <figure>
+            <img class="phone" src="images/40-customer-shop-book-now.png" alt="Real shop card with Book Now" />
+            <figcaption>Figure 9. Real shop card with Book Now</figcaption>
+          </figure>
+        </div>
+
+        <h3>Step 2 — Choose service, date, and time slot</h3>
+        <div class="split">
+          <div>
+            <ol class="steps">
+              <li><strong>Select Service</strong> — price and reward points show on each option.</li>
+              <li><strong>Select Date</strong> — tap the calendar card.</li>
+              <li><strong>Available Slots</strong> — each hour shows how many bays are free. Tap one; it turns teal.</li>
+            </ol>
+          </div>
+          <figure>
+            <img class="phone" src="images/41-customer-book-service-slots.png" alt="Real booking form service date slots" />
+            <figcaption>Figure 11. Real booking form</figcaption>
+          </figure>
+        </div>
+
+        <h3>Step 3 — Choose bay and enter vehicle info</h3>
+        <div class="gallery">
+          <figure>
+            <img class="phone" src="images/41b-customer-book-slot-bay.png" alt="Slot bay vehicle" />
+            <figcaption>Figure 12. Slot, bay, vehicle fields</figcaption>
+          </figure>
+          <figure>
+            <img class="phone" src="images/42-customer-book-vehicle.png" alt="Vehicle info required" />
+            <figcaption>Figure 13. Vehicle Info (REQUIRED)</figcaption>
+          </figure>
+        </div>
+
+        <h3>Step 4 — Confirm Appointment</h3>
+        <div class="split">
+          <div>
+            <ol class="steps">
+              <li>Fill Model, Color, Type, and Plate No.</li>
+              <li>The button changes to <strong>Confirm Appointment</strong>.</li>
+              <li>Tap it to send the request. Status stays pending until the shop accepts.</li>
+            </ol>
+            <div class="note">Arrive about 5 minutes early. Cancel or reschedule from Bookings while booked or confirmed.</div>
+          </div>
+          <figure>
+            <img class="phone" src="images/43-customer-book-confirm.png" alt="Confirm Appointment" />
+            <figcaption>Figure 14. Confirm Appointment</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section id="after">
+        <p class="kicker">Customers · After booking</p>
+        <h2>Bookings, points, and profile</h2>
+        <div class="gallery three">
+          <figure>
+            <img class="phone" src="images/45-customer-bookings.png" alt="My Bookings" />
+            <figcaption>Figure 15. My Bookings</figcaption>
+          </figure>
+          <figure>
+            <img class="phone" src="images/46-customer-points.png" alt="Loyalty points" />
+            <figcaption>Figure 16. Points</figcaption>
+          </figure>
+          <figure>
+            <img class="phone" src="images/47-customer-profile.png" alt="Profile" />
+            <figcaption>Figure 17. Profile</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section class="part" id="owner">
+        <h2>Part B — Shop owner guide</h2>
+        <p>Register the shop, wait for approval, then run the dashboard, live queue, and booking requests.</p>
+      </section>
+
+      <section>
+        <p class="kicker">Owners</p>
+        <h2>Register, dashboard, queue, and bookings</h2>
+        <h3>Register the shop</h3>
+        <ol class="steps">
+          <li>Sign up as <strong>Business owner</strong> and finish your profile.</li>
+          <li>Enter shop name, address, and contact number.</li>
+          <li>Pin the location inside the WashQueue service area.</li>
+          <li>Upload business permit, ID front, and ID back.</li>
+          <li>Submit and wait for administrator approval.</li>
+        </ol>
+        <div class="gallery">
+          <figure>
+            <img class="phone" src="images/50-owner-register.png" alt="Shop registration" />
+            <figcaption>Figure 19. Shop registration</figcaption>
+          </figure>
+          <figure>
+            <img class="phone" src="images/51-owner-pending.png" alt="Pending approval" />
+            <figcaption>Figure 20. Waiting for approval</figcaption>
+          </figure>
+        </div>
+
+        <h3>After approval</h3>
+        <ol class="steps">
+          <li>Set shop to <strong>Open</strong>, <strong>Busy</strong>, or <strong>Closed</strong>.</li>
+          <li>Use Queue to move cars: On Site → In Service → Drying &amp; Detailing → Service Complete.</li>
+          <li>Use Bookings to Accept or Decline customer requests.</li>
+          <li>Add walk-ins from the Queue tab.</li>
+        </ol>
+        <div class="gallery three">
+          <figure>
+            <img class="phone" src="images/52-owner-dashboard.png" alt="Owner dashboard" />
+            <figcaption>Figure 21. Dashboard</figcaption>
+          </figure>
+          <figure>
+            <img class="phone" src="images/53-owner-queue.png" alt="Live queue" />
+            <figcaption>Figure 22. Live Queue</figcaption>
+          </figure>
+          <figure>
+            <img class="phone" src="images/54-owner-bookings.png" alt="Owner bookings" />
+            <figcaption>Figure 23. Booking requests</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section class="part" id="admin">
+        <h2>Part C — Administrator guide</h2>
+        <p>Separate website for approvals, network map, announcements, users, add-on layers, maintenance, and logs.</p>
+      </section>
+
+      <section>
+        <div class="split wide">
+          <div>
+            <p class="kicker">Administrators</p>
+            <h2>Approve shops and watch the network</h2>
+            <p>Open <a href="https://washqueue-admin.online">washqueue-admin.online</a>. Customers and owners stay on washqueue.online.</p>
+            <ol class="steps">
+              <li>Enter the admin email and password, then tap <strong>Sign in</strong>.</li>
+              <li>Use <strong>Forgot password?</strong> if you need a reset link.</li>
+              <li>Check <strong>API online</strong> at the bottom of the sign-in page.</li>
+            </ol>
+          </div>
+          <figure>
+            <img class="desk" src="images/07-admin-sign-in.png" alt="Admin sign-in" />
+            <figcaption>Figure 24. Admin sign-in</figcaption>
+          </figure>
+        </div>
+
+        <h3>Overview</h3>
+        <figure>
+          <img class="desk" src="images/20-admin-overview.png" alt="Admin overview" />
+          <figcaption>Figure 26. Overview</figcaption>
+        </figure>
+
+        <h3>Facilities map</h3>
+        <figure>
+          <img class="desk" src="images/21-admin-facilities.png" alt="Facilities map" />
+          <figcaption>Figure 27. Facilities</figcaption>
+        </figure>
+
+        <h3>Announcements</h3>
+        <figure>
+          <img class="desk" src="images/22-admin-announcements.png" alt="Announcements" />
+          <figcaption>Figure 28. Announcements</figcaption>
+        </figure>
+
+        <h3>Car wash shop approvals</h3>
+        <figure>
+          <img class="desk" src="images/23-admin-approvals.png" alt="Pending queue" />
+          <figcaption>Figure 29. Pending queue</figcaption>
+        </figure>
+        <figure>
+          <img class="desk" src="images/24-admin-approval-history.png" alt="Decision history" />
+          <figcaption>Figure 30. Decision history</figcaption>
+        </figure>
+
+        <h3>Platform users</h3>
+        <figure>
+          <img class="desk" src="images/25-admin-users.png" alt="Platform users" />
+          <figcaption>Figure 31. Platform users</figcaption>
+        </figure>
+
+        <h3>Add-on map layers</h3>
+        <div class="gallery">
+          <figure>
+            <img class="desk" src="images/26-admin-restrooms.png" alt="Restrooms" />
+            <figcaption>Figure 32. Public restrooms</figcaption>
+          </figure>
+          <figure>
+            <img class="desk" src="images/27-admin-vendo.png" alt="Vendo" />
+            <figcaption>Figure 33. Peso vendo</figcaption>
+          </figure>
+        </div>
+
+        <h3>Settings, maintenance, and logs</h3>
+        <figure>
+          <img class="desk" src="images/28-admin-settings.png" alt="Settings" />
+          <figcaption>Figure 34. Settings</figcaption>
+        </figure>
+        <figure>
+          <img class="desk" src="images/29-admin-maintenance.png" alt="Maintenance" />
+          <figcaption>Figure 35. Maintenance</figcaption>
+        </figure>
+        <div class="gallery">
+          <figure>
+            <img class="desk" src="images/30-admin-booking-logs.png" alt="Booking logs" />
+            <figcaption>Figure 36. Booking logs</figcaption>
+          </figure>
+          <figure>
+            <img class="desk" src="images/31-admin-system-logs.png" alt="System logs" />
+            <figcaption>Figure 37. System logs</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section id="quick">
+        <p class="kicker">Quick reference</p>
+        <h2>Everyday tasks</h2>
+        <table>
+          <thead>
+            <tr><th>I want to…</th><th>Do this</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Book a wash</td><td>Sign in as Customer → shop pin → Book Now → service → slot → bay → vehicle → Confirm.</td></tr>
+            <tr><td>Change a booking</td><td>Bookings → Cancel, or Reschedule while booked/confirmed.</td></tr>
+            <tr><td>Put my shop on the map</td><td>Sign up as Business owner → submit documents → wait for approval.</td></tr>
+            <tr><td>Serve the next car</td><td>Owner Queue → On Site → In Service → Drying → Service Complete.</td></tr>
+            <tr><td>Answer a booking</td><td>Owner Bookings → Accept or Decline.</td></tr>
+            <tr><td>Approve a shop</td><td>Admin → Carwash Shops → Pending Queue.</td></tr>
+            <tr><td>Pause the app</td><td>Admin → Maintenance → turn on, then off when done.</td></tr>
+          </tbody>
+        </table>
+      </section>
+    </main>
+
+    <footer>
+      WashQueue user guide. Word file: <a href="WashQueue-User-Guide.docx">WashQueue-User-Guide.docx</a>.
+      Screenshots from washqueue.online and washqueue-admin.online.
+    </footer>
+  </div>
+</body>
+</html>

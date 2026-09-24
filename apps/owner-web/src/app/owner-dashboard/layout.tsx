@@ -11,10 +11,11 @@ import {
   Settings,
   Bell,
   AlertCircle,
-  Zap,
 } from 'lucide-react';
 import { useNotifications } from '@/app/contexts/NotificationContext';
 import { useAuth } from '@/app/contexts/AuthContext';
+import { API_URL } from '@/lib/api-base';
+import WashQueueLogo from '@/components/WashQueueLogo';
 
 export default function DashboardLayout({
   children,
@@ -27,7 +28,6 @@ export default function DashboardLayout({
   const { user, token, isLoading: authLoading, logout } = useAuth();
   const [isCheckingOwnerFlow, setIsCheckingOwnerFlow] = useState(false);
   const [requiresShopSetup, setRequiresShopSetup] = useState(false);
-  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
 
   useEffect(() => {
     if (authLoading || !user || !token) return;
@@ -125,9 +125,7 @@ export default function DashboardLayout({
       <header className="bg-slate-900/50 backdrop-blur-md border-b border-white/5 flex-shrink-0 z-50">
         <div className="flex items-center justify-between px-4 py-3">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-gradient-to-tr from-teal-500 to-emerald-400 rounded-xl flex items-center justify-center shadow-lg shadow-teal-500/20">
-              <Zap size={20} className="text-white fill-white" />
-            </div>
+            <WashQueueLogo size={40} />
             <div>
               <div className="text-sm font-black tracking-widest text-transparent bg-clip-text bg-gradient-to-r from-teal-400 to-emerald-300">NEXUS</div>
               <div className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Owner Hub</div>

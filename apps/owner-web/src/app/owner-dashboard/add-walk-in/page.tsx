@@ -8,6 +8,7 @@ import { User, Car, Wrench, ArrowLeft, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { PhoneInput } from '@/app/components/ui/phone-input';
 import { isValidPhilippinePhone, normalizePhilippinePhone } from '@/lib/phone';
+import { API_URL } from '@/lib/api-base';
 
 type ShopService = {
   service_id: string;
@@ -22,8 +23,6 @@ type BayOption = {
   label: string;
   is_available: boolean;
 };
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
 
 export default function AddWalkInPage() {
   const router = useRouter();

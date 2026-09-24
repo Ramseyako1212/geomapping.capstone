@@ -1,8 +1,8 @@
-﻿/**
+/**
  * WB04 — Real white-box test: JWT expiry
  * Run: npm run test:wb04
  */
-import { test } from 'node:test';
+import { test } from '@jest/globals';
 import assert from 'node:assert/strict';
 import jwt from 'jsonwebtoken';
 import dotenv from 'dotenv';

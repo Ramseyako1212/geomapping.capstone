@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useState, ReactNode, useEffect } from 'react';
 import { syncSessionCookies, clearSessionCookies } from '@/lib/session-cookies';
+import { API_URL } from '@/lib/api-base';
 
 interface User {
   // Users table fields (unified authentication)
@@ -75,8 +76,6 @@ interface AuthContextType {
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'https://matcher-overbook-untwist.ngrok-free.dev/api';
 
 export class AuthApiError extends Error {
   needsVerification?: boolean;
@@ -402,6 +401,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const response = await apiCall('/auth/forgot-password', 'POST', {
         email,
+        app: 'owner',
+        redirect_base: typeof window !== 'undefined' ? window.location.origin : undefined,
       });
       return response;
     } catch (error) {

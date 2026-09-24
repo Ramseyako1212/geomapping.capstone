@@ -1,8 +1,8 @@
-﻿/**
+/**
  * WB05 — Real white-box test: Google OAuth
  * Run: npm run test:wb05
  */
-import { test } from 'node:test';
+import { test } from '@jest/globals';
 import assert from 'node:assert/strict';
 import { OAuth2Client } from 'google-auth-library';
 import dotenv from 'dotenv';

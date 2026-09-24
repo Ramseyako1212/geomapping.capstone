@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <title>Sign in with Google — WashQueue</title>
+  <link rel="icon" href="/branding/washqueue-logo.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      min-height: 100%;
+      height: 100%;
+    }
+    body {
+      font-family: Inter, "Segoe UI", system-ui, sans-serif;
+      color: #fff;
+      background: linear-gradient(180deg, #065f46 0%, #0d9488 48%, #1e3a8a 100%);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 32px 24px 40px;
+    }
+    .stage {
+      width: min(100%, 400px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+    }
+    .logo {
+      width: 132px;
+      height: 132px;
+      border-radius: 50%;
+      object-fit: cover;
+      display: block;
+      background: #fff;
+      box-shadow: 0 16px 36px rgba(6, 40, 36, 0.28);
+    }
+    h1 {
+      margin: 22px 0 0;
+      font-size: 22px;
+      font-weight: 800;
+      letter-spacing: 0.2px;
+      line-height: 1.2;
+    }
+    #status {
+      margin: 8px 0 0;
+      max-width: 280px;
+      min-height: 1.4em;
+      font-size: 15px;
+      font-weight: 500;
+      line-height: 1.45;
+      color: rgba(255, 255, 255, 0.88);
+    }
+    #googleBtn {
+      width: 100%;
+      min-height: 44px;
+      margin-top: 28px;
+      display: flex;
+      justify-content: center;
+    }
+    #googleBtn > div { margin: 0 auto; }
+    #errorBox {
+      display: none;
+      width: 100%;
+      margin: 16px 0 0;
+      padding: 12px 14px;
+      border-radius: 14px;
+      background: rgba(127, 29, 29, 0.45);
+      border: 1px solid rgba(254, 202, 202, 0.35);
+      color: #fecaca;
+      font-size: 13px;
+      line-height: 1.45;
+      text-align: left;
+      white-space: pre-wrap;
+    }
+    #errorBox:not([hidden]) { display: block; }
+    #continueLink {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      max-width: 320px;
+      min-height: 52px;
+      margin-top: 16px;
+      padding: 0 18px;
+      border-radius: 999px;
+      background: #fff;
+      color: #0d9488;
+      font-size: 14px;
+      font-weight: 800;
+      letter-spacing: 0.4px;
+      text-decoration: none;
+    }
+    #continueLink[hidden] { display: none; }
+    .back {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 44px;
+      margin-top: 14px;
+      padding: 0 18px;
+      border-radius: 999px;
+      border: 1.5px solid rgba(255, 255, 255, 0.55);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.3px;
+      text-decoration: none;
+    }
+    .back:hover { background: rgba(255, 255, 255, 0.12); }
+  </style>
+</head>
+<body>
+  <main class="stage">
+    <img class="logo" src="/branding/washqueue-logo.png" alt="WashQueue">
+    <h1>Sign in with Google</h1>
+    <p id="status">Choose a Google account</p>
+    <div id="googleBtn"></div>
+    <p id="errorBox" hidden></p>
+    <a id="continueLink" href="#" hidden>Continue with Google</a>
+    <a class="back" href="/#/login">Back to email login</a>
+  </main>
+  <script src="/google-sign-in.js"></script>
+</body>
+</html>

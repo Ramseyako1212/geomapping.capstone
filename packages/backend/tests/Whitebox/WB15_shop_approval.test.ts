@@ -1,8 +1,8 @@
-﻿/**
+/**
  * WB15 — Real white-box test: shop approval (live database)
  * Run: npm run test:wb15
  */
-import { test } from 'node:test';
+import { test } from '@jest/globals';
 import assert from 'node:assert/strict';
 import dotenv from 'dotenv';
 import path from 'path';

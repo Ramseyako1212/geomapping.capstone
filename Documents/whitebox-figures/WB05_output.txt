@@ -1,0 +1,12 @@
+
+> backend@1.0.0 test:wb05
+> jest tests/Whitebox/WB05_google_oauth.test.ts --colors
+
+PASS tests/Whitebox/WB05_google_oauth.test.ts
+  √ WB05 invalid Google OAuth ID token is rejected (195 ms)
+
+Test Suites: 1 passed, 1 total
+Tests:       1 passed, 1 total
+Snapshots:   0 total
+Time:        2.939 s, estimated 25 s
+Ran all test suites matching /tests\\Whitebox\\WB05_google_oauth.test.ts/i.

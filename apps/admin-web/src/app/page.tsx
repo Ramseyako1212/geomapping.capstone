@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
-import { Zap, ShieldCheck, Loader2, AlertCircle, Lock } from "lucide-react";
+import Link from "next/link";
+import { ShieldCheck, Loader2, AlertCircle, Lock } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { getApiBaseUrl } from "@/lib/api";
+import WashQueueLogo from "@/components/WashQueueLogo";
 
 type ApiLinkStatus = "checking" | "online" | "offline";
 
@@ -15,7 +16,6 @@ export default function AdminLoginPage() {
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   
   const { login, isLoading: authBootstrapping } = useAuth();
-  const router = useRouter();
   const [apiStatus, setApiStatus] = useState<ApiLinkStatus>("checking");
 
   useEffect(() => {
@@ -24,6 +24,9 @@ export default function AdminLoginPage() {
       try {
         const base = getApiBaseUrl().replace(/\/api\/?$/, "");
         const res = await fetch(`${base}/health`, {
+          headers: base.includes("ngrok")
+            ? { "ngrok-skip-browser-warning": "true" }
+            : undefined,
           signal: AbortSignal.timeout(5000),
         });
         if (!cancelled) setApiStatus(res.ok ? "online" : "offline");
@@ -45,11 +48,12 @@ export default function AdminLoginPage() {
     setIsLoggingIn(true);
 
     try {
-      await login(email, password);
-      router.push("/dashboard");
+      await login(email.trim(), password);
+      // Hard navigation avoids a race where dashboard mounts before auth state commits
+      // and immediately bounces back to the login screen.
+      window.location.assign(`${window.location.origin}/dashboard`);
     } catch (err: any) {
       setError(err.message || "Sign-in failed. Check email and password.");
-    } finally {
       setIsLoggingIn(false);
     }
   };
@@ -65,9 +69,7 @@ export default function AdminLoginPage() {
       <div className="w-full max-w-md z-10 animate-in">
         {/* Logo Cluster */}
         <div className="flex flex-col items-center mb-12">
-          <div className="w-20 h-20 bg-white rounded-[32px] flex items-center justify-center shadow-2xl shadow-teal-500/30 mb-6 group hover:rotate-12 transition-transform duration-500">
-            <Zap className="w-10 h-10 text-[#0D9488] fill-[#0D9488]" />
-          </div>
+          <WashQueueLogo size={96} className="mb-6" />
           <h1 className="text-4xl font-black italic tracking-tighter uppercase mb-2">WASHQUEUE</h1>
           <p className="text-teal-400 font-black tracking-[0.4em] uppercase text-[10px] opacity-80">Admin sign-in</p>
         </div>
@@ -98,7 +100,15 @@ export default function AdminLoginPage() {
               </div>
 
               <div className="space-y-2">
-                <label className="text-[10px] font-black text-white/30 uppercase tracking-widest ml-1">Password</label>
+                <div className="flex items-center justify-between ml-1">
+                  <label className="text-[10px] font-black text-white/30 uppercase tracking-widest">Password</label>
+                  <Link
+                    href="/forgot-password"
+                    className="text-[9px] font-black uppercase tracking-widest text-teal-400/80 hover:text-teal-300 transition-colors"
+                  >
+                    Forgot password?
+                  </Link>
+                </div>
                 <div className="relative group">
                   <Lock className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-white/20 group-focus-within:text-teal-400 transition-colors" />
                   <input

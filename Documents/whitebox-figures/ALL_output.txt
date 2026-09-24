@@ -1,0 +1,111 @@
+
+> backend@1.0.0 test:whitebox
+> jest --colors
+
+  console.log
+    [csv-loader] ✅ Sentiment lexicon loaded — 1041 entries
+
+      at getSentimentLexicon (src/utils/csv-loader.ts:60:11)
+
+  console.log
+    [csv-loader] ✅ Descriptive lexicon loaded — 512 entries
+
+      at getDescriptiveLexicon (src/utils/csv-loader.ts:81:11)
+
+  console.log
+    [analysis] text="Fast wash, great service!…" | VADER=0.659 scrubbed=0.625 | CSV=0.500 (2 matches) | emoji=— | FINAL=0.553 | category=very_positive
+
+      at AnalysisService.analyzeFeedback (src/services/analysis.ts:215:13)
+
+  console.log
+    [analysis] text="asdf qwer…" | VADER=0.000 scrubbed=0.000 | CSV=0.000 (0 matches) | emoji=Excellent | FINAL=0.468 | category=very_positive
+
+      at AnalysisService.analyzeFeedback (src/services/analysis.ts:215:13)
+
+PASS tests/Whitebox/WB17_returned_resubmit_changes.test.ts (14.702 s)
+  √ WB17 parses flagged fields from review_notes JSON (115 ms)
+  √ WB17 blocks resubmit when returned shop_name did not change (125 ms)
+  √ WB17 allows resubmit when flagged shop_name changed (1 ms)
+  √ WB17 blocks when map coords flagged but pin unchanged (2 ms)
+  √ WB17 allows when only document URL among flagged fields changed (2 ms)
+  √ WB17 other requires any detail change (1 ms)
+
+PASS tests/Whitebox/WB20_password_reset.test.ts (15.461 s)
+  √ WB20 production reset links use the PWA hash route on washqueue.online (41 ms)
+  √ WB20 production ignores localhost, ngrok, and empty redirect_base (2 ms)
+  √ WB20 admin dashboard keeps a path route; PWA owner uses the hash route (1 ms)
+  √ WB20 path URLs redirect to Flutter hash routes (1 ms)
+  √ WB20 missing-table errors are detected without leaking schema details (1 ms)
+  √ WB20 signed reset tokens verify email and hash fingerprint (14 ms)
+
+PASS tests/Whitebox/WB02_credential_jwt.test.ts (15.637 s)
+  √ WB02 valid credentials verify password and issue decodable JWT (484 ms)
+
+PASS tests/Whitebox/WB18_map_public.test.ts
+  √ WB18 service names collapse case variants (2 ms)
+  √ WB18 placeholder and replacement addresses are stripped (1 ms)
+  √ WB18 test shops are hidden from the public map (2 ms)
+  √ WB18 nearby duplicate shops keep the fuller listing (2 ms)
+  √ WB18 zero stored queue capacity still has a positive default
+
+PASS tests/Whitebox/WB14_audit_log.test.ts (16.042 s)
+  √ WB14 AuditService writes real row to system_logs table (2196 ms)
+
+PASS tests/Whitebox/WB12_haversine.test.ts
+  √ WB12 haversine calculates real GPS distance Bacolod to Talisay (1 ms)
+
+PASS tests/Whitebox/WB06_bay_collision.test.ts
+  √ WB06 bay slot collision detected with 5-minute buffer (2 ms)
+
+PASS tests/Whitebox/WB19_google_web_redirect.test.ts
+  √ WB19 production redirect ignores the ngrok bridge (3 ms)
+  √ WB19 host-specific redirect stays on washqueue.online (1 ms)
+  √ WB19 google-sign-in.js uses GIS id_token, not ngrok warmup (2 ms)
+
+PASS tests/Whitebox/WB16_cors_origins.test.ts (15.927 s)
+  √ WB16 allows Fly.io and local Flutter web origins (42 ms)
+  √ WB16 still rejects arbitrary public websites (1 ms)
+
+PASS tests/Whitebox/WB01_password_hash.test.ts (16.314 s)
+  √ WB01 password hashing generates bcrypt hash and verifies credentials (545 ms)
+
+PASS tests/Whitebox/WB09_reward_points.test.ts (16.149 s)
+  √ WB09 reward points compute correct discount for PHP 350 service (28 ms)
+
+PASS tests/Whitebox/WB07_grace_period.test.ts
+  √ WB07 appointment past 5-minute grace cutoff is eligible for no_show (1 ms)
+
+PASS tests/Whitebox/WB10_walkin_capacity.test.ts (17.965 s)
+  √ WB10 walk-in blocked when queue position exceeds capacity (21 ms)
+  √ WB10 stored capacity of 0 still enforces the default limit
+
+PASS tests/Whitebox/WB11_bay_lock.test.ts (18.131 s)
+  √ WB11 withShopBayLock serializes concurrent bay assignments (125 ms)
+
+PASS tests/Whitebox/WB08_vader_sentiment.test.ts (18.185 s)
+  √ WB08 VADER sentiment classifies positive review text (155 ms)
+  √ WB08 generic praise without topic words lands on Customer Experience (3 ms)
+  √ WB08 emoji-only Excellent is tagged Customer Experience (1 ms)
+  √ WB08 backfill restores Excellent reviews that stored empty themes (1 ms)
+  √ WB08 backfill does not override an existing topic (1 ms)
+
+PASS tests/Whitebox/WB05_google_oauth.test.ts (18.492 s)
+  √ WB05 invalid Google OAuth ID token is rejected (2005 ms)
+
+PASS tests/Whitebox/WB04_jwt_expiry.test.ts (18.624 s)
+  √ WB04 expired and malformed JWT tokens are rejected (18 ms)
+
+PASS tests/Whitebox/WB03_role_middleware.test.ts (18.94 s)
+  √ WB03 roleMiddleware blocks customer on admin route with 403 (49 ms)
+
+PASS tests/Whitebox/WB15_shop_approval.test.ts (18.936 s)
+  √ WB15 approved shop registration has linked shop_profiles record (740 ms)
+
+PASS tests/Whitebox/WB13_osrm_routes.test.ts (19.127 s)
+  √ WB13 OSRM returns live driving route between coordinates (1082 ms)
+
+Test Suites: 20 passed, 20 total
+Tests:       42 passed, 42 total
+Snapshots:   0 total
+Time:        21.819 s
+Ran all test suites.

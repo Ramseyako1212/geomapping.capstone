@@ -4,8 +4,9 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useAuth, AuthApiError } from '@/app/contexts/AuthContext';
-import { Mail, Loader2, ArrowLeft, AlertCircle, Eye, EyeOff, Zap, ShieldCheck, Lock, User } from 'lucide-react';
+import { Mail, Loader2, ArrowLeft, AlertCircle, Eye, EyeOff, ShieldCheck, Lock, User } from 'lucide-react';
 import { toast } from 'sonner';
+import WashQueueLogo from '@/components/WashQueueLogo';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -111,9 +112,7 @@ export default function LoginPage() {
         <div className="w-full max-w-lg animate-in">
           {/* Brand Identity */}
           <div className="text-center mb-12">
-            <div className="w-20 h-20 bg-white rounded-[32px] flex items-center justify-center mx-auto mb-6 shadow-2xl shadow-teal-500/30 group hover:rotate-12 transition-transform duration-500">
-              <Zap className="w-10 h-10 text-[#0D9488] fill-[#0D9488]" />
-            </div>
+            <WashQueueLogo size={96} className="mx-auto mb-6" />
             <h1 className="text-4xl font-black italic tracking-tighter uppercase mb-2">
               {mode === 'login' ? 'OWNER LOGIN' : 'NODE REGISTRATION'}
             </h1>

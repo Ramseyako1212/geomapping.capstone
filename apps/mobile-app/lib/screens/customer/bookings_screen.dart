@@ -27,14 +27,25 @@ class _BookingsScreenState extends State<BookingsScreen> {
   // Tracks appointments reviewed this session so reload doesn't revert the button
   final Set<String> _reviewedThisSession = {};
   Timer? _countdownTimer;
+  DateTime? _lastGracePoll;
+  bool _gracePollInFlight = false;
 
   @override
   void initState() {
     super.initState();
     _loadIfAllowed();
     _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted || !_hasGraceCountdowns) return;
-      setState(() {});
+      if (!mounted) return;
+      final watching = _active.any(_isWatchingGrace);
+      if (watching) setState(() {});
+      if (_active.any(_isWatchingGrace)) {
+        final now = DateTime.now();
+        if (_lastGracePoll == null ||
+            now.difference(_lastGracePoll!) >= const Duration(seconds: 10)) {
+          _lastGracePoll = now;
+          _pollBookingsQuietly();
+        }
+      }
     });
   }
 
@@ -44,8 +55,18 @@ class _BookingsScreenState extends State<BookingsScreen> {
     super.dispose();
   }
 
-  bool get _hasGraceCountdowns =>
-      _active.any((a) => _shouldShowArriveUI(a) && _graceRemaining(a) != null);
+  bool _isWatchingGrace(dynamic appt) =>
+      _shouldShowArriveUI(appt) && _graceRemaining(appt) != null;
+
+  Future<void> _pollBookingsQuietly() async {
+    if (_gracePollInFlight) return;
+    _gracePollInFlight = true;
+    try {
+      await _loadBookings(quiet: true);
+    } finally {
+      _gracePollInFlight = false;
+    }
+  }
 
   @override
   void didUpdateWidget(BookingsScreen oldWidget) {
@@ -68,8 +89,8 @@ class _BookingsScreenState extends State<BookingsScreen> {
     await _loadBookings();
   }
 
-  Future<void> _loadBookings() async {
-    final firstLoad = _active.isEmpty && _history.isEmpty;
+  Future<void> _loadBookings({bool quiet = false}) async {
+    final firstLoad = !quiet && _active.isEmpty && _history.isEmpty;
     if (firstLoad) setState(() { _isLoading = true; _error = null; });
     final res = await _bookingService.getMyBookings();
     if (!mounted) return;
@@ -238,7 +259,21 @@ class _BookingsScreenState extends State<BookingsScreen> {
     return null;
   }
 
+  DateTime? _scheduledTime(dynamic appt) {
+    final raw = appt['scheduled_datetime']?.toString();
+    return DateTime.tryParse(raw ?? '')?.toLocal();
+  }
+
+  bool _graceHasStarted(dynamic appt) {
+    final scheduled = _scheduledTime(appt);
+    if (scheduled == null) return false;
+    return !DateTime.now().isBefore(scheduled);
+  }
+
   DateTime? _graceEndTime(dynamic appt) {
+    final scheduled = _scheduledTime(appt);
+    final fallbackEnd = scheduled?.add(const Duration(minutes: 5));
+
     final queueData = appt['queue'];
     Map<String, dynamic>? queueMap;
     if (queueData is List && queueData.isNotEmpty) {
@@ -250,16 +285,16 @@ class _BookingsScreenState extends State<BookingsScreen> {
     final graceRaw = queueMap?['grace_period_ends_at']?.toString()
         ?? appt['grace_period_ends_at']?.toString();
     if (graceRaw != null && graceRaw.isNotEmpty) {
-      return DateTime.tryParse(graceRaw)?.toLocal();
+      final parsed = DateTime.tryParse(graceRaw)?.toLocal();
+      if (parsed != null) return parsed;
     }
 
-    final scheduledRaw = appt['scheduled_datetime']?.toString();
-    final scheduled = DateTime.tryParse(scheduledRaw ?? '');
-    if (scheduled == null) return null;
-    return scheduled.toLocal().add(const Duration(minutes: 5));
+    return fallbackEnd;
   }
 
   Duration? _graceRemaining(dynamic appt) {
+    // TC-044: countdown starts only when the appointment time arrives.
+    if (!_graceHasStarted(appt)) return null;
     final end = _graceEndTime(appt);
     if (end == null) return null;
     final remaining = end.difference(DateTime.now());
@@ -286,6 +321,8 @@ class _BookingsScreenState extends State<BookingsScreen> {
         queueStatus == 'served') {
       return false;
     }
+    // Hide the 5-minute UI until the slot time so testers see it start then.
+    if (!_graceHasStarted(appt)) return false;
     return true;
   }
 
@@ -396,7 +433,7 @@ class _BookingsScreenState extends State<BookingsScreen> {
       return {'label': 'DRYING & DETAILING', 'bg': const Color(0xFFE0F2FE), 'text': const Color(0xFF0284C7), 'icon': LucideIcons.wind};
     }
     if (queueStatus == 'called') {
-      return {'label': 'ON SITE', 'bg': const Color(0xFFF3E8FF), 'text': const Color(0xFF7C3AED), 'icon': LucideIcons.mapPin};
+      return {'label': 'ARRIVED', 'bg': const Color(0xFFF3E8FF), 'text': const Color(0xFF7C3AED), 'icon': LucideIcons.mapPin};
     }
     switch (status) {
       case 'booked':
@@ -410,7 +447,7 @@ class _BookingsScreenState extends State<BookingsScreen> {
       case 'cancelled':
         return {'label': 'CANCELLED', 'bg': const Color(0xFFFFEEEE), 'text': const Color(0xFFEF4444), 'icon': LucideIcons.xCircle};
       case 'no_show':
-        return {'label': 'NO SHOW', 'bg': const Color(0xFFFFF3CD), 'text': const Color(0xFFD97706), 'icon': LucideIcons.alertCircle};
+        return {'label': 'MISSED / NO-SHOW', 'bg': const Color(0xFFFFF3CD), 'text': const Color(0xFFD97706), 'icon': LucideIcons.alertCircle};
       default:
         return {'label': status.toUpperCase(), 'bg': const Color(0xFFF1F5F9), 'text': const Color(0xFF64748B), 'icon': LucideIcons.info};
     }
@@ -430,7 +467,7 @@ class _BookingsScreenState extends State<BookingsScreen> {
         actions: [
           IconButton(
             icon: const Icon(LucideIcons.refreshCw, color: Color(0xFF64748B)),
-            onPressed: _loadBookings,
+            onPressed: () => _loadBookings(),
           ),
           const SizedBox(width: 8),
         ],
@@ -441,7 +478,7 @@ class _BookingsScreenState extends State<BookingsScreen> {
               ? _buildError()
               : RefreshIndicator(
                   color: const Color(0xFF0D9488),
-                  onRefresh: _loadBookings,
+                  onRefresh: () => _loadBookings(),
                   child: SingleChildScrollView(
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.all(24.0),
@@ -642,7 +679,7 @@ class _BookingsScreenState extends State<BookingsScreen> {
                 Expanded(
                   child: Text(
                     graceRemaining == Duration.zero
-                        ? 'Grace period ended — tap I Have Arrived when you reach the shop'
+                        ? 'Grace period ended — marking as Missed / No-show'
                         : 'Grace period: ${_formatGraceCountdown(graceRemaining)} remaining',
                     style: TextStyle(
                       fontSize: 12,
@@ -656,22 +693,24 @@ class _BookingsScreenState extends State<BookingsScreen> {
               ],
             ),
           ),
-          const SizedBox(height: 12),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton.icon(
-              onPressed: () => _arriveAtShop(appt['appointment_id'].toString()),
-              icon: const Icon(LucideIcons.mapPin, size: 16),
-              label: const Text('I Have Arrived'),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF0D9488),
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                elevation: 0,
+          if (graceRemaining != Duration.zero) ...[
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                onPressed: () => _arriveAtShop(appt['appointment_id'].toString()),
+                icon: const Icon(LucideIcons.mapPin, size: 16),
+                label: const Text('I Have Arrived'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF0D9488),
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  elevation: 0,
+                ),
               ),
             ),
-          ),
+          ],
         ],
         if (currentQueue != null && currentQueue['queue_position'] != null) ...[
           const SizedBox(height: 16),

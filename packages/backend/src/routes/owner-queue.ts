@@ -14,7 +14,7 @@ import {
   isExclusionViolation,
   withShopBayLock,
 } from '../utils/bay-scheduling';
-import { parseShopLocalDateTime } from '../utils/shop-hours';
+import { parseShopLocalDateTime, getShopQueueCapacity } from '../utils/shop-hours';
 import { applyGlobalServiceRewards, capRedeemAmount } from '../utils/global-rewards';
 import {
   getShopWalletBalance,
@@ -145,25 +145,24 @@ async function cleanupExpiredQueueEntries(shop_id: string): Promise<void> {
     const now = new Date().toISOString();
 
     // AUTO-CANCEL GHOST APPOINTMENTS
-    // Find upcoming appointments that are past their start time + 15 mins grace and NEVER CHECKED IN
-    // Note: This logic assumes if they aren't in the 'queue' table, they haven't checked in.
-    const fifteenMinsAgo = new Date(Date.now() - 15 * 60 * 1000).toISOString();
-    
-    // Get appointments that should have started but haven't checked in
+    // Past scheduled time + 5-minute grace and never checked in (not in the live queue).
+    const fiveMinsAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+
     const { data: ghosts } = await supabase
       .from('appointments')
       .select('appointment_id')
       .eq('shop_id', shop_id)
-      .eq('status', 'booked') // 'confirmed' means they are coming but 'booked' is the default
-      .lt('scheduled_datetime', fifteenMinsAgo);
+      .in('status', ['booked', 'confirmed'])
+      .lt('scheduled_datetime', fiveMinsAgo);
 
     if (ghosts && ghosts.length > 0) {
       for (const ghost of ghosts) {
         // Check if they are in the queue. If not, they are ghosts.
         const { data: inQueue } = await supabase
           .from('queue')
-          .select('queue_id')
+          .select('queue_id, queue_status')
           .eq('appointment_id', ghost.appointment_id)
+          .in('queue_status', ['called', 'in_service', 'drying', 'served'])
           .maybeSingle();
 
         if (!inQueue) {
@@ -180,6 +179,16 @@ async function cleanupExpiredQueueEntries(shop_id: string): Promise<void> {
             .from('appointments')
             .update({ status: 'no_show', updated_at: now })
             .eq('appointment_id', ghost.appointment_id);
+
+          await supabase
+            .from('queue')
+            .update({
+              queue_status: 'abandoned',
+              left_queue_at: now,
+              grace_period_ends_at: null,
+            })
+            .eq('appointment_id', ghost.appointment_id)
+            .eq('queue_status', 'waiting');
           
           if (targetUserId) {
             await createNotification(
@@ -609,7 +618,7 @@ router.post(
 
       const nextPosition = (lastInQueue?.queue_position ?? 0) + 1;
 
-      if (shopProfile?.queue_capacity && nextPosition > shopProfile.queue_capacity) {
+      if (nextPosition > getShopQueueCapacity(shopProfile)) {
         return res.status(409).json({ error: 'Queue is full' });
       }
 

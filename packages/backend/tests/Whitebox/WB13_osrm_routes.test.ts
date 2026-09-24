@@ -1,8 +1,8 @@
-﻿/**
+/**
  * WB13 — Real white-box test: OSRM routes (live network)
  * Run: npm run test:wb13
  */
-import { test } from 'node:test';
+import { test } from '@jest/globals';
 import assert from 'node:assert/strict';
 
 test('WB13 OSRM returns live driving route between coordinates', async () => {

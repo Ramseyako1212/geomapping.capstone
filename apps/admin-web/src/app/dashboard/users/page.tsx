@@ -370,7 +370,7 @@ export default function PlatformUsersPage() {
         setFormError(data.error || "Failed to update account status");
         return;
       }
-      setSaveNotice(is_active ? "Account reactivated" : "Account suspended");
+      setSaveNotice(is_active ? "Account reactivated" : "Account deactivated");
       setConfirmAction(null);
       await fetchUsers();
       if (selectedUser?.user_id === user.user_id) {
@@ -581,7 +581,7 @@ export default function PlatformUsersPage() {
                       <span className={`text-[10px] font-black tracking-widest uppercase ${
                         user.is_active ? 'text-green-400' : 'text-red-400'
                       }`}>
-                        {user.is_active ? 'ACTIVE' : 'SUSPENDED'}
+                        {user.is_active ? 'ACTIVE' : 'DEACTIVATED'}
                       </span>
                     </td>
                     <td className="dashboard-table-cell">
@@ -600,7 +600,7 @@ export default function PlatformUsersPage() {
                               }}
                               className="px-3 py-2 bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded-xl text-[9px] font-black tracking-widest uppercase transition-all"
                             >
-                              Suspend
+                              Deactivate
                             </button>
                           ) : (
                             <button
@@ -850,7 +850,7 @@ export default function PlatformUsersPage() {
                           <div className={`text-sm font-black uppercase mt-1 ${
                             detail.user.is_active ? 'text-green-400' : 'text-red-400'
                           }`}>
-                            {detail.user.is_active ? 'Active' : 'Suspended'}
+                            {detail.user.is_active ? 'Active' : 'Deactivated'}
                           </div>
                         </div>
                         <span className={`shrink-0 px-3 py-1.5 rounded-lg text-[9px] font-black tracking-widest uppercase ${
@@ -873,7 +873,7 @@ export default function PlatformUsersPage() {
                                 }}
                                 className="w-full py-3 rounded-xl bg-red-500/15 hover:bg-red-500/25 text-red-400 border border-red-500/20 text-[9px] font-black tracking-widest uppercase transition-all"
                               >
-                                Suspend
+                                Deactivate
                               </button>
                             ) : (
                               <button
@@ -969,7 +969,7 @@ export default function PlatformUsersPage() {
                     ? "Remove Customer Profile"
                     : "Permanent Remove"
                   : confirmAction.type === "suspend"
-                    ? "Suspend Account"
+                    ? "Deactivate Account"
                     : "Reactivate Account"}
               </h2>
             </div>
@@ -992,7 +992,7 @@ export default function PlatformUsersPage() {
                 )
               ) : confirmAction.type === "suspend" ? (
                 <>
-                  Suspend <strong>{confirmAction.user.full_name}</strong>? They will not be able to sign in until reactivated.
+                  Deactivate <strong>{confirmAction.user.full_name}</strong>? They will not be able to sign in until reactivated.
                   {confirmAction.user.role === "admin" && " Extra caution: this is an admin account."}
                 </>
               ) : (
@@ -1046,7 +1046,7 @@ export default function PlatformUsersPage() {
                 ) : confirmAction.type === "reactivate" ? (
                   "Reactivate"
                 ) : confirmAction.type === "suspend" ? (
-                  "Suspend"
+                  "Deactivate"
                 ) : confirmAction.type === "delete" && confirmAction.customerOnly ? (
                   "Remove customer"
                 ) : (

@@ -1,50 +1,73 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
-import 'package:lucide_icons/lucide_icons.dart';
 
-/// Brand tokens aligned with admin-web (teal #0D9488 + Zap mark).
+/// Brand tokens aligned with admin-web (teal #0D9488).
 abstract final class WashQueueBrand {
   WashQueueBrand._();
 
   static const Color primary = Color(0xFF0D9488);
   static const Color primaryAccent = Color(0xFF2DD4BF);
   static const Color ink = Color(0xFF0F172A);
+  static const String logoAsset = 'assets/branding/app_icon.png';
 }
 
-/// White rounded tile with teal Zap — matches admin sidebar logo.
+/// WashQueue mark (car + spray + wordmark). No extra circular plate.
 class WashQueueLogoMark extends StatelessWidget {
   final double size;
   final double iconScale;
   final bool showShadow;
+  final BoxFit fit;
 
   const WashQueueLogoMark({
     super.key,
     this.size = 44,
-    this.iconScale = 0.55,
-    this.showShadow = true,
+    this.iconScale = 1,
+    this.showShadow = false,
+    this.fit = BoxFit.contain,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(size * 0.22),
-        boxShadow: showShadow
-            ? [
-                BoxShadow(
-                  color: WashQueueBrand.primary.withValues(alpha: 0.28),
-                  blurRadius: size * 0.35,
-                  offset: Offset(0, size * 0.12),
+    final image = Image(
+      image: kIsWeb
+          ? const NetworkImage('/branding/washqueue-logo.png?v=circle-1')
+          : const AssetImage(WashQueueBrand.logoAsset) as ImageProvider,
+      width: size * iconScale,
+      height: size * iconScale,
+      fit: fit,
+      alignment: Alignment.center,
+      filterQuality: FilterQuality.high,
+      gaplessPlayback: true,
+      errorBuilder: (context, error, stackTrace) {
+        return Image.asset(
+          WashQueueBrand.logoAsset,
+          width: size * iconScale,
+          height: size * iconScale,
+          fit: fit,
+          alignment: Alignment.center,
+          filterQuality: FilterQuality.high,
+        );
+      },
+    );
+
+    return ClipOval(
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: showShadow
+            ? DecoratedBox(
+                decoration: BoxDecoration(
+                  boxShadow: [
+                    BoxShadow(
+                      color: WashQueueBrand.primary.withValues(alpha: 0.28),
+                      blurRadius: size * 0.35,
+                      offset: Offset(0, size * 0.12),
+                    ),
+                  ],
                 ),
-              ]
-            : null,
-      ),
-      child: Icon(
-        LucideIcons.zap,
-        size: size * iconScale,
-        color: WashQueueBrand.primary,
+                child: Center(child: image),
+              )
+            : Center(child: image),
       ),
     );
   }
@@ -110,7 +133,7 @@ class WashQueueMapHeaderBrand extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        const WashQueueLogoMark(size: 36, iconScale: 0.52, showShadow: true),
+        const WashQueueLogoMark(size: 40),
         const SizedBox(width: 10),
         Text(
           'WASHQUEUE',

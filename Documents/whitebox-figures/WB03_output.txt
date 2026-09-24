@@ -1,0 +1,15 @@
+
+> backend@1.0.0 test:wb03
+> jest tests/Whitebox/WB03_role_middleware.test.ts --colors
+
+PASS tests/Whitebox/WB03_role_middleware.test.ts
+  √ WB03 roleMiddleware blocks customer on admin route with 403 (37 ms)
+
+Test Suites: 1 passed, 1 total
+Tests:       1 passed, 1 total
+Snapshots:   0 total
+Time:        3.075 s, estimated 25 s
+Ran all test suites matching /tests\\Whitebox\\WB03_role_middleware.test.ts/i.
+Jest did not exit one second after the test run has completed.
+
+'This usually means that there are asynchronous operations that weren't stopped in your tests. Consider running Jest with `--detectOpenHandles` to troubleshoot this issue.

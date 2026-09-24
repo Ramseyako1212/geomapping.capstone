@@ -1,0 +1,12 @@
+
+> backend@1.0.0 test:wb09
+> jest tests/Whitebox/WB09_reward_points.test.ts --colors
+
+PASS tests/Whitebox/WB09_reward_points.test.ts
+  √ WB09 reward points compute correct discount for PHP 350 service (2 ms)
+
+Test Suites: 1 passed, 1 total
+Tests:       1 passed, 1 total
+Snapshots:   0 total
+Time:        2.912 s, estimated 24 s
+Ran all test suites matching /tests\\Whitebox\\WB09_reward_points.test.ts/i.

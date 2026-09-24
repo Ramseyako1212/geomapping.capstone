@@ -1,0 +1,12 @@
+
+> backend@1.0.0 test:wb06
+> jest tests/Whitebox/WB06_bay_collision.test.ts --colors
+
+PASS tests/Whitebox/WB06_bay_collision.test.ts
+  √ WB06 bay slot collision detected with 5-minute buffer (2 ms)
+
+Test Suites: 1 passed, 1 total
+Tests:       1 passed, 1 total
+Snapshots:   0 total
+Time:        2.632 s, estimated 23 s
+Ran all test suites matching /tests\\Whitebox\\WB06_bay_collision.test.ts/i.

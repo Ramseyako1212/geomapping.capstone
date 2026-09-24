@@ -8,6 +8,7 @@ function isMaintenanceBypassAuthPath(path: string): boolean {
   if (path === '/api/auth/login') return true;
   if (path === '/api/auth/email-login') return true;
   if (path === '/api/auth/google-login') return true;
+  if (path === '/api/auth/google-web-config') return true;
   if (path === '/api/auth/google-oauth-exchange') return true;
   if (path === '/api/auth/email-register') return true;
   if (path === '/api/auth/register') return true;

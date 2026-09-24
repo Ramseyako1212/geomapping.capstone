@@ -1,0 +1,13 @@
+
+> backend@1.0.0 test:wb10
+> jest tests/Whitebox/WB10_walkin_capacity.test.ts --colors
+
+PASS tests/Whitebox/WB10_walkin_capacity.test.ts
+  √ WB10 walk-in blocked when queue position exceeds capacity (1 ms)
+  √ WB10 stored capacity of 0 still enforces the default limit
+
+Test Suites: 1 passed, 1 total
+Tests:       2 passed, 2 total
+Snapshots:   0 total
+Time:        2.791 s, estimated 3 s
+Ran all test suites matching /tests\\Whitebox\\WB10_walkin_capacity.test.ts/i.

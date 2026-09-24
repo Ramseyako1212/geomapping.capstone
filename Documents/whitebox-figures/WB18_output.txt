@@ -1,0 +1,16 @@
+
+> backend@1.0.0 test:wb18
+> jest tests/Whitebox/WB18_map_public.test.ts --colors
+
+PASS tests/Whitebox/WB18_map_public.test.ts
+  √ WB18 service names collapse case variants (4 ms)
+  √ WB18 placeholder and replacement addresses are stripped
+  √ WB18 test shops are hidden from the public map (1 ms)
+  √ WB18 nearby duplicate shops keep the fuller listing (1 ms)
+  √ WB18 zero stored queue capacity still has a positive default
+
+Test Suites: 1 passed, 1 total
+Tests:       5 passed, 5 total
+Snapshots:   0 total
+Time:        2.505 s, estimated 22 s
+Ran all test suites matching /tests\\Whitebox\\WB18_map_public.test.ts/i.

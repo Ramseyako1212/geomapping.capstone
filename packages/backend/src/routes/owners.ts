@@ -21,6 +21,7 @@ import {
   isOwnerShopLocationAllowed,
   OWNER_SHOP_GEOFENCE_ERROR,
 } from '../utils/shop-geofence';
+import { getUnchangedReturnResubmitError } from '../utils/returned-registration-changes';
 
 const router = Router();
 const documentUploadParser = express.json({ limit: '28mb' });
@@ -293,19 +294,38 @@ router.post('/shop-registration', validateRequest(ShopRegistrationSchema), async
 
     let pendingRegistration: any = null;
     if (existingPending) {
+      const nextSnapshot = {
+        shop_name: String(shop_name).trim(),
+        shop_address: String(shop_address).trim(),
+        latitude: Number(latitude),
+        longitude: Number(longitude),
+        contact_number: normalizedContact,
+        business_permit_url,
+        personal_id_type,
+        personal_id_front_url,
+        personal_id_back_url,
+        shop_photo_url: shop_photo_url || null,
+      };
+
+      // After admin "return", owner must change the flagged details before resubmit.
+      if (existingPending.status === 'under_review') {
+        const unchangedError = getUnchangedReturnResubmitError(
+          existingPending.review_notes,
+          existingPending,
+          nextSnapshot,
+        );
+        if (unchangedError) {
+          return res.status(400).json({
+            error: unchangedError,
+            code: 'unchanged_return_resubmit',
+          });
+        }
+      }
+
       const { data, error: updateError } = await supabase
         .from('pending_shop_registrations')
         .update({
-          shop_name: String(shop_name).trim(),
-          shop_address: String(shop_address).trim(),
-          latitude: Number(latitude),
-          longitude: Number(longitude),
-          contact_number: normalizedContact,
-          business_permit_url: business_permit_url,
-          personal_id_type: personal_id_type,
-          personal_id_front_url: personal_id_front_url,
-          personal_id_back_url: personal_id_back_url,
-          shop_photo_url: shop_photo_url || null,
+          ...nextSnapshot,
           status: 'pending',
           review_notes: null,
         })

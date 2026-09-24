@@ -4,6 +4,7 @@ import { useState, useEffect, Suspense } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/app/contexts/AuthContext';
+import { API_URL } from '@/lib/api-base';
 
 function ResetPasswordForm() {
   const router = useRouter();
@@ -30,7 +31,7 @@ function ResetPasswordForm() {
 
       try {
         // Call backend to validate token
-        const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/auth/reset-password/${token}`);
+        const response = await fetch(`${API_URL}/auth/reset-password/${token}`);
         const data = await response.json();
         setTokenValid(data.valid || false);
         if (!data.valid) {

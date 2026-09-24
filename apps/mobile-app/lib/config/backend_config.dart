@@ -4,10 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// Backend Configuration
 ///
-/// Dev default: **ngrok** (`useNgrok = true`) so phone + PWA work on any network
-/// without sharing the same Wi‑Fi / LAN IP as your PC.
-///
-/// Set `useNgrok = false` only when you intentionally want LAN + mDNS.
+/// Dev default: local / ngrok. Production default: Fly.io (`useNgrok = false`).
 class BackendConfig {
   // Supabase Configuration (anon key is safe for client apps; override via --dart-define if needed)
   static const String supabaseUrl = String.fromEnvironment(
@@ -23,7 +20,7 @@ class BackendConfig {
   /// Production / explicit API host. Override with --dart-define=API_BASE_URL=...
   static const String _envApiBaseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'https://geomapping-capstone.onrender.com/api',
+    defaultValue: 'https://washqueue-api.fly.dev/api',
   );
 
   /// Match `npm run dev:ngrok` in the repo root package.json (local tunnel only).
@@ -32,8 +29,7 @@ class BackendConfig {
     defaultValue: 'https://matcher-overbook-untwist.ngrok-free.dev',
   );
 
-  /// `true` = use [ngrokUrl]/api when no valid [API_BASE_URL] is set.
-  /// Production default is Render via [_envApiBaseUrl]; keep false for live deploys.
+  /// `true` = use [ngrokUrl]/api for a local tunnel. Production Fly deploys use false.
   static const bool useNgrok = false;
 
   static String get ngrokApiBaseUrl => '$ngrokUrl/api';
@@ -73,39 +69,104 @@ class BackendConfig {
   // Backend Server Configuration (native LAN mode only)
   static String _currentIp = '';
 
+  static bool _isLocalWebHost(String host) {
+    return host == 'localhost' ||
+        host == '127.0.0.1' ||
+        host == '::1' ||
+        host == '[::1]';
+  }
+
+  /// Hosts where the Flutter PWA is served by this same backend.
+  static bool isSameOriginPwaHost(String host) {
+    if (host.contains('fly.dev')) return true;
+    if (host.contains('ngrok-free.dev') || host.contains('ngrok.app')) {
+      return true;
+    }
+    if (host == 'washqueue.online' || host.endsWith('.washqueue.online')) {
+      return true;
+    }
+    return false;
+  }
+
+  /// Google OAuth `redirect_uri` origin for Flutter web (code-exchange fallback).
+  /// Production PWA Google sign-in uses GIS id_tokens on the page origin.
+  static String webGoogleRedirectOrigin({
+    required String pageOrigin,
+    required String apiOrigin,
+  }) {
+    bool isLocal(String origin) =>
+        origin.contains('localhost') || origin.contains('127.0.0.1');
+    if (isLocal(pageOrigin)) {
+      return isLocal(apiOrigin) && apiOrigin.isNotEmpty ? apiOrigin : pageOrigin;
+    }
+    if (pageOrigin.isNotEmpty) return pageOrigin;
+    return apiOrigin;
+  }
+
+  static String webGoogleRedirectUri({
+    required String pageOrigin,
+    required String apiOrigin,
+  }) =>
+      '${webGoogleRedirectOrigin(pageOrigin: pageOrigin, apiOrigin: apiOrigin)}/google-auth-callback.html';
+
+  /// Origin for forgot-password emails. Native / localhost / ngrok omit this
+  /// so production mail always deep-links to https://washqueue.online.
+  static String? passwordResetRedirectBase({
+    bool isWeb = kIsWeb,
+    String pageOrigin = '',
+  }) {
+    if (!isWeb) return null;
+    final origin = pageOrigin.isNotEmpty ? pageOrigin : Uri.base.origin;
+    final parsed = Uri.tryParse(origin);
+    if (parsed == null || parsed.host.isEmpty) return null;
+    if (parsed.scheme != 'http' && parsed.scheme != 'https') return null;
+    final host = parsed.host.toLowerCase();
+    if (_isLocalWebHost(host)) return null;
+    if (host.contains('ngrok')) return null;
+    return parsed.origin;
+  }
+
   static String get apiBaseUrl {
     if (kIsWeb) {
       final host = Uri.base.host;
       final origin = Uri.base.origin;
 
-      // PWA served from backend (Render/ngrok/local) — same-origin /api avoids CORS.
-      if (host.contains('onrender.com') ||
-          host.contains('ngrok-free.dev') ||
-          host.contains('ngrok.app')) {
+      // PWA is served by this same backend — same-origin /api avoids CORS
+      // and keeps Google OAuth redirect_uri on the host the user opened.
+      if (isSameOriginPwaHost(host)) {
         return '$origin/api';
       }
 
-      // Same backend as the Android app (Render by default).
-      if (_envApiBaseUrl.isNotEmpty && !_isPlaceholderApiBase(_envApiBaseUrl)) {
-        return _envApiBaseUrl;
+      // Local PWA / `flutter run -d chrome` must use the local API, not Fly.
+      // The production default in [_envApiBaseUrl] would otherwise win and
+      // Google sign-in would look like "backend is not running".
+      if (_isLocalWebHost(host)) {
+        final port = Uri.base.hasPort ? Uri.base.port : 80;
+        if (port == 3001) return '$origin/api';
+        return 'http://$host:3001/api';
       }
 
-      // Local API only when no production URL is configured.
-      if (host == 'localhost' || host == '127.0.0.1') {
-        return 'http://$host:3001/api';
+      if (useNgrok) {
+        return ngrokApiBaseUrl;
+      }
+
+      // Same backend as the Android app (Fly.io by default).
+      if (_envApiBaseUrl.isNotEmpty && !_isPlaceholderApiBase(_envApiBaseUrl)) {
+        return _envApiBaseUrl;
       }
 
       if (origin.isNotEmpty) return '$origin/api';
       return '/api';
     }
 
-    // Native mobile: explicit / production API URL (Render by default).
-    if (_envApiBaseUrl.isNotEmpty && !_isPlaceholderApiBase(_envApiBaseUrl)) {
-      return _envApiBaseUrl;
-    }
-
+    // Native mobile: ngrok demo mode wins so a shared APK/PWA hits the tunnel.
     if (useNgrok) {
       return ngrokApiBaseUrl;
+    }
+
+    // Explicit / production API URL (Fly.io by default).
+    if (_envApiBaseUrl.isNotEmpty && !_isPlaceholderApiBase(_envApiBaseUrl)) {
+      return _envApiBaseUrl;
     }
 
     return 'http://$lanHost:3001/api';
@@ -124,7 +185,8 @@ class BackendConfig {
   static String get apiOrigin {
     final base = apiBaseUrl;
     if (base.endsWith('/api')) {
-      return base.substring(0, base.length - 4);
+      final origin = base.substring(0, base.length - 4);
+      if (origin.isNotEmpty) return origin;
     }
     final parsed = Uri.tryParse(base);
     if (parsed != null && parsed.hasScheme && parsed.host.isNotEmpty) {
@@ -137,7 +199,9 @@ class BackendConfig {
   static String get healthCheckUrl {
     final base = apiBaseUrl;
     if (base.endsWith('/api')) {
-      return '${base.substring(0, base.length - 4)}/health';
+      final origin = base.substring(0, base.length - 4);
+      if (origin.isEmpty) return '/health';
+      return '$origin/health';
     }
     return '$base/health';
   }
@@ -157,7 +221,7 @@ class BackendConfig {
   static bool get _skipLanDiscovery {
     if (kIsWeb || useNgrok) return true;
     final base = apiBaseUrl.toLowerCase();
-    return base.startsWith('https://') || base.contains('onrender.com');
+    return base.startsWith('https://') || base.contains('fly.dev');
   }
 
   static Future<void> loadConfig() async {

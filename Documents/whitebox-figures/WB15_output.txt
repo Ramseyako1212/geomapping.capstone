@@ -1,0 +1,12 @@
+
+> backend@1.0.0 test:wb15
+> jest tests/Whitebox/WB15_shop_approval.test.ts --colors
+
+PASS tests/Whitebox/WB15_shop_approval.test.ts
+  √ WB15 approved shop registration has linked shop_profiles record (1425 ms)
+
+Test Suites: 1 passed, 1 total
+Tests:       1 passed, 1 total
+Snapshots:   0 total
+Time:        4.378 s, estimated 24 s
+Ran all test suites matching /tests\\Whitebox\\WB15_shop_approval.test.ts/i.

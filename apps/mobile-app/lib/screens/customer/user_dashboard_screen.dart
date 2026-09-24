@@ -10,6 +10,7 @@ import '../../services/booking_service.dart';
 import '../../services/document_upload_service.dart';
 import '../../utils/queue_helpers.dart';
 import '../../utils/web_image_picker.dart';
+import '../../utils/responsive.dart';
 
 class UserDashboardScreen extends StatefulWidget {
   const UserDashboardScreen({super.key});
@@ -94,6 +95,9 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final pad = Responsive.pagePadding(context, vertical: 20);
+    final bottomSafe = MediaQuery.paddingOf(context).bottom;
+
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
       body: RefreshIndicator(
@@ -102,24 +106,28 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
         },
         color: const Color(0xFF0D9488),
         child: CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
-            _buildSliverAppBar(),
+            _buildSliverAppBar(context),
             SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.all(24.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (_activeQueueEntry != null) ...[
-                      _buildLiveQueueCard(),
-                      const SizedBox(height: 32),
+              child: Responsive.constrainedContent(
+                context: context,
+                child: Padding(
+                  padding: pad.copyWith(bottom: pad.bottom + bottomSafe + 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (_activeQueueEntry != null) ...[
+                        _buildLiveQueueCard(),
+                        const SizedBox(height: 28),
+                      ],
+                      _buildStatsGrid(context),
+                      const SizedBox(height: 28),
+                      _buildPreferencesSection(),
+                      const SizedBox(height: 24),
+                      _buildLogoutButton(),
                     ],
-                    _buildStatsGrid(),
-                    const SizedBox(height: 32),
-                    _buildPreferencesSection(),
-                    const SizedBox(height: 32),
-                    _buildLogoutButton(),
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -183,7 +191,7 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
       return const Text('Drying & Detailing in progress', style: TextStyle(color: Color(0xFF0284C7), fontSize: 13, fontWeight: FontWeight.bold));
     }
     if (queue['queue_status'] == 'called') {
-      return const Text('You are On Site — service will begin shortly', style: TextStyle(color: Color(0xFF7C3AED), fontSize: 13, fontWeight: FontWeight.bold));
+      return const Text('You have arrived — service will begin shortly', style: TextStyle(color: Color(0xFF7C3AED), fontSize: 13, fontWeight: FontWeight.bold));
     }
 
     return Text(
@@ -192,98 +200,137 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
     );
   }
 
-  Widget _buildSliverAppBar() {
+  Widget _buildSliverAppBar(BuildContext context) {
+    final w = MediaQuery.sizeOf(context).width;
+    final compact = Responsive.isCompactHeight(context) || Responsive.isNarrow(context);
+    final expandedHeight = compact ? 220.0 : 260.0;
+    final avatarSize = Responsive.isNarrow(context) ? 84.0 : 100.0;
+    final titleSize = Responsive.displayTitleSize(context, base: 26);
+    final circleSize = (w * 0.55).clamp(160.0, 220.0);
+
     return SliverAppBar(
-      expandedHeight: 280,
+      expandedHeight: expandedHeight,
       floating: false,
       pinned: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(bottom: Radius.circular(56)),
+        borderRadius: BorderRadius.vertical(bottom: Radius.circular(40)),
       ),
       flexibleSpace: FlexibleSpaceBar(
-        background: Stack(
-          alignment: Alignment.center,
-          children: [
-            // Decorative Blur Background
-            Positioned(
-              top: 50,
-              child: Container(
-                width: 250,
-                height: 250,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFDCEBFF).withOpacity(0.3),
-                  shape: BoxShape.circle,
-                ),
-              ),
-            ),
-            Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const SizedBox(height: 40),
-                // Avatar
-                Container(
-                  padding: const EdgeInsets.all(6),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(32),
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
-                  ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(26),
-                    child: Container(
-                      width: 100,
-                      height: 100,
-                      color: const Color(0xFF0D9488),
-                      child: _photoUrl.isNotEmpty 
-                        ? Image.network(
-                            _photoUrl,
-                            key: ValueKey(_photoUrl), // Add key to force refresh when URL changes
-                            fit: BoxFit.cover,
-                            errorBuilder: (context, error, stackTrace) => Center(
-                              child: Text(
-                                _userName.isNotEmpty ? _userName[0].toUpperCase() : 'U',
-                                style: const TextStyle(color: Colors.white, fontSize: 40, fontWeight: FontWeight.bold),
-                              ),
-                            ),
-                          )
-                        : Center(
-                            child: Text(
-                              _userName.isNotEmpty ? _userName[0].toUpperCase() : 'U',
-                              style: const TextStyle(color: Colors.white, fontSize: 40, fontWeight: FontWeight.bold),
-                            ),
-                          ),
+        background: ClipRect(
+          child: Stack(
+            clipBehavior: Clip.hardEdge,
+            alignment: Alignment.center,
+            children: [
+              Positioned(
+                top: compact ? 24 : 40,
+                child: IgnorePointer(
+                  child: Container(
+                    width: circleSize,
+                    height: circleSize,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFDCEBFF).withValues(alpha: 0.35),
+                      shape: BoxShape.circle,
                     ),
                   ),
                 ),
-                const SizedBox(height: 20),
-                Text(
-                  _userName,
-                  style: const TextStyle(
-                    fontSize: 28,
-                    fontWeight: FontWeight.w900,
-                    color: Color(0xFF0F172A),
-                    letterSpacing: -0.5,
-                  ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    SizedBox(height: compact ? 28 : 36),
+                    Container(
+                      padding: const EdgeInsets.all(5),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(28),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(23),
+                        child: Container(
+                          width: avatarSize,
+                          height: avatarSize,
+                          color: const Color(0xFF0D9488),
+                          child: _photoUrl.isNotEmpty
+                              ? Image.network(
+                                  _photoUrl,
+                                  key: ValueKey(_photoUrl),
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (context, error, stackTrace) =>
+                                      Center(
+                                    child: Text(
+                                      _userName.isNotEmpty
+                                          ? _userName[0].toUpperCase()
+                                          : 'U',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: avatarSize * 0.36,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ),
+                                )
+                              : Center(
+                                  child: Text(
+                                    _userName.isNotEmpty
+                                        ? _userName[0].toUpperCase()
+                                        : 'U',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: avatarSize * 0.36,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      _userName,
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: titleSize,
+                        fontWeight: FontWeight.w900,
+                        color: const Color(0xFF0F172A),
+                        letterSpacing: -0.4,
+                        height: 1.15,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
                 ),
-                const SizedBox(height: 8),
-                const SizedBox(height: 8),
-              ],
-            ),
-          ],
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _buildStatsGrid() {
+  Widget _buildStatsGrid(BuildContext context) {
+    final gap = Responsive.isNarrow(context) ? 10.0 : 16.0;
     return Row(
       children: [
-        Expanded(child: _StatItem(title: 'WASHES', value: '$_washes', color: const Color(0xFFDDF4E6))),
-        const SizedBox(width: 16),
+        Expanded(
+          child: _StatItem(
+            title: 'WASHES',
+            value: '$_washes',
+            color: const Color(0xFFDDF4E6),
+          ),
+        ),
+        SizedBox(width: gap),
         Expanded(
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+            padding: EdgeInsets.symmetric(
+              horizontal: Responsive.isNarrow(context) ? 14 : 20,
+              vertical: Responsive.isNarrow(context) ? 18 : 24,
+            ),
             decoration: BoxDecoration(
               color: const Color(0xFFF1E4FF),
               borderRadius: BorderRadius.circular(24),
@@ -291,12 +338,16 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  '$_points',
-                  style: const TextStyle(
-                    fontSize: 24,
-                    fontWeight: FontWeight.w900,
-                    color: Color(0xFF7C3AED),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    '$_points',
+                    style: const TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w900,
+                      color: Color(0xFF7C3AED),
+                    ),
                   ),
                 ),
                 const SizedBox(height: 4),
@@ -402,7 +453,7 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
         ),
       ),
       child: const Text(
-        'END SESSION',
+        'LOG OUT',
         style: TextStyle(
           color: Color(0xFFEF4444),
           fontWeight: FontWeight.w900,
@@ -545,8 +596,22 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
     }
 
     if (kIsWeb) {
+      // click() must run before setState, or the PWA gallery never opens.
+      final pending = pickWebImageWithBytes();
       onPickingChanged(true);
-      pickWebImageWithBytes().then(handleWebResult);
+      pending.then<void>(
+        handleWebResult,
+        onError: (Object e) {
+          onPickingChanged(false);
+          if (!ctx.mounted) return;
+          ScaffoldMessenger.of(ctx).showSnackBar(
+            SnackBar(
+              content: Text(e.toString().replaceFirst('Exception: ', '')),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        },
+      );
       return;
     }
 
@@ -772,33 +837,24 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
       );
     }
 
-    if (kIsWeb) {
-      Navigator.of(context, rootNavigator: true).push(
-        MaterialPageRoute(
-          fullscreenDialog: true,
-          builder: (pageCtx) => Scaffold(
+    // Full screen on the app and the PWA. A bottom sheet is dismissed when the
+    // gallery opens, so the photo never comes back.
+    Navigator.of(context, rootNavigator: true).push(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (pageCtx) => Scaffold(
+          backgroundColor: Colors.white,
+          appBar: AppBar(
+            title: const Text('Edit Profile', style: TextStyle(fontWeight: FontWeight.w900)),
             backgroundColor: Colors.white,
-            appBar: AppBar(
-              title: const Text('Edit Profile', style: TextStyle(fontWeight: FontWeight.w900)),
-              backgroundColor: Colors.white,
-              foregroundColor: const Color(0xFF0F172A),
-              elevation: 0,
-            ),
-            body: SingleChildScrollView(
-              child: buildEditor(pageCtx, () => Navigator.pop(pageCtx)),
-            ),
+            foregroundColor: const Color(0xFF0F172A),
+            elevation: 0,
+          ),
+          body: SingleChildScrollView(
+            child: buildEditor(pageCtx, () => Navigator.pop(pageCtx)),
           ),
         ),
-      );
-      return;
-    }
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      useRootNavigator: true,
-      builder: (sheetCtx) => buildEditor(sheetCtx, () => Navigator.pop(sheetCtx)),
+      ),
     );
   }
 

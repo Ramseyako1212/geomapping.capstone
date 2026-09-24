@@ -16,7 +16,7 @@ import {
   getAvailableBaysForWindow,
   getShopBaySettings,
 } from '../utils/bay-scheduling';
-import { computeShopIsOpen, getShopLocalDayAndTime, parseShopLocalDateTime } from '../utils/shop-hours';
+import { computeShopIsOpen, getShopLocalDayAndTime, parseShopLocalDateTime, getShopQueueCapacity } from '../utils/shop-hours';
 import {
   isOwnerShopLocationAllowed,
   OWNER_SHOP_GEOFENCE_ERROR,
@@ -535,7 +535,7 @@ router.get(
       const settings = {
         shop_id: ctx.shop.shop_id,
         shop_name: ctx.shop.shop_name,
-        queue_capacity: ctx.shop.queue_capacity,
+        queue_capacity: getShopQueueCapacity(ctx.shop),
         washing_bays: ctx.shop.washing_bays ?? 1,
         bay_buffer_minutes: ctx.shop.bay_buffer_minutes ?? 5,
         rules_description: ctx.shop.rules_description,

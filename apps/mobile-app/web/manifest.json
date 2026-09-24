@@ -4,9 +4,9 @@
     "start_url": ".",
     "scope": ".",
     "display": "standalone",
-    "background_color": "#0F172A",
+    "background_color": "#D7F0EA",
     "theme_color": "#0D9488",
-    "description": "WashQueue — book a car wash, manage your queue, and run your shop from the web.",
+    "description": "Find a car wash nearby. Join the queue. Arrive when it's your turn.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

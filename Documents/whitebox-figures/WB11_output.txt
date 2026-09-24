@@ -1,0 +1,12 @@
+
+> backend@1.0.0 test:wb11
+> jest tests/Whitebox/WB11_bay_lock.test.ts --colors
+
+PASS tests/Whitebox/WB11_bay_lock.test.ts
+  √ WB11 withShopBayLock serializes concurrent bay assignments (90 ms)
+
+Test Suites: 1 passed, 1 total
+Tests:       1 passed, 1 total
+Snapshots:   0 total
+Time:        2.739 s
+Ran all test suites matching /tests\\Whitebox\\WB11_bay_lock.test.ts/i.

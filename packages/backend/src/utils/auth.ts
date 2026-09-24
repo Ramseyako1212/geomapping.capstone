@@ -114,24 +114,54 @@ export function verifyVerificationToken(token: string): { email: string } | null
   }
 }
 
+export type PasswordResetClaims = {
+  email: string;
+  userId?: string;
+  pwdFp?: string;
+};
+
+/** Short fingerprint so a used reset JWT dies after the password changes. */
+export function passwordHashFingerprint(hash: string | null | undefined): string {
+  const value = String(hash || '');
+  if (value.length <= 12) return value;
+  return value.slice(-12);
+}
+
 /**
  * Generate password reset token
  */
-export function generateResetToken(email: string): string {
-  return jwt.sign({ email, type: 'password_reset', timestamp: Date.now() }, JWT_SECRET, { expiresIn: '1h' });
+export function generateResetToken(
+  email: string,
+  extra: { userId?: string; pwdFp?: string } = {},
+): string {
+  return jwt.sign(
+    {
+      email,
+      type: 'password_reset',
+      timestamp: Date.now(),
+      ...(extra.userId ? { userId: extra.userId } : {}),
+      ...(extra.pwdFp ? { pwdFp: extra.pwdFp } : {}),
+    },
+    JWT_SECRET,
+    { expiresIn: '1h' },
+  );
 }
 
 /**
  * Verify password reset token
  */
-export function verifyResetToken(token: string): { email: string } | null {
+export function verifyResetToken(token: string): PasswordResetClaims | null {
   try {
     const decoded = jwt.verify(token, JWT_SECRET) as any;
-    if (decoded.type === 'password_reset') {
-      return { email: decoded.email };
+    if (decoded.type === 'password_reset' && typeof decoded.email === 'string') {
+      return {
+        email: decoded.email,
+        userId: typeof decoded.userId === 'string' ? decoded.userId : undefined,
+        pwdFp: typeof decoded.pwdFp === 'string' ? decoded.pwdFp : undefined,
+      };
     }
     return null;
-  } catch (error) {
+  } catch {
     return null;
   }
 }

@@ -181,8 +181,22 @@ class _OwnerProfileScreenState extends State<OwnerProfileScreen> {
     }
 
     if (kIsWeb) {
+      // click() must run before setState, or the PWA gallery never opens.
+      final pending = pickWebImageWithBytes();
       onPickingChanged(true);
-      pickWebImageWithBytes().then(handleWebResult);
+      pending.then<void>(
+        handleWebResult,
+        onError: (Object e) {
+          onPickingChanged(false);
+          if (!ctx.mounted) return;
+          ScaffoldMessenger.of(ctx).showSnackBar(
+            SnackBar(
+              content: Text(e.toString().replaceFirst('Exception: ', '')),
+              backgroundColor: const Color(0xFFEF4444),
+            ),
+          );
+        },
+      );
       return;
     }
 
@@ -198,41 +212,30 @@ class _OwnerProfileScreenState extends State<OwnerProfileScreen> {
     var isUploading = false;
     var isPickingPhoto = false;
 
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      useRootNavigator: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) => Container(
-          padding: EdgeInsets.only(
-            left: 24,
-            right: 24,
-            top: 24,
-            bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
+    // Full screen, not a bottom sheet: the Android gallery closes a sheet
+    // and the chosen photo is thrown away.
+    Navigator.of(context, rootNavigator: true).push(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (ctx) => Scaffold(
+          backgroundColor: Colors.white,
+          appBar: AppBar(
+            title: const Text('Edit Profile', style: TextStyle(fontWeight: FontWeight.bold)),
+            backgroundColor: Colors.white,
+            foregroundColor: const Color(0xFF0F172A),
+            elevation: 0,
           ),
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-          ),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Center(
-                  child: Container(
-                    width: 40,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFE2E8F0),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                const Text('Edit Profile', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 20),
+          body: StatefulBuilder(
+            builder: (ctx, setSheetState) => SingleChildScrollView(
+              padding: EdgeInsets.only(
+                left: 24,
+                right: 24,
+                top: 12,
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                 Center(
                   child: GestureDetector(
                     onTap: isPickingPhoto
@@ -399,10 +402,11 @@ class _OwnerProfileScreenState extends State<OwnerProfileScreen> {
                   ),
                 ),
               ],
+                ),
+              ),
             ),
           ),
         ),
-      ),
     );
   }
 

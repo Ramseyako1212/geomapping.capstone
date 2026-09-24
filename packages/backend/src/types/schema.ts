@@ -16,8 +16,8 @@ export type RegistrationStatus = 'pending' | 'approved' | 'rejected' | 'suspende
 
 /**
  * Users table - Unified authentication for all roles
- * Constraint: Admins use password_hash (no google_id)
- *             Customers/Owners use google_id (no password_hash)
+ * Constraint: Admins use password_hash only (no google_id)
+ *             Customers/Owners: password and/or Google on the same row (1 email = 1 account)
  */
 export interface Users {
   user_id: string;
@@ -46,6 +46,7 @@ export interface OwnerProfile {
   user_id: string;
   full_name: string;
   contact_number: string | null;
+  profile_picture: string | null;
   government_id_type: string | null;
   government_id_number: string | null;
   registration_status: RegistrationStatus;

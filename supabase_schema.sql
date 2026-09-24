@@ -21,10 +21,13 @@ CREATE TABLE users (
     is_email_verified BOOLEAN DEFAULT FALSE,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    -- One account per email: customer/owner may use password and/or Google.
     CONSTRAINT auth_check CHECK (
         (role = 'admin' AND password_hash IS NOT NULL AND google_id IS NULL)
-        OR (role IN ('customer', 'owner') AND google_id IS NOT NULL AND password_hash IS NULL)
-        OR (role IN ('customer', 'owner') AND password_hash IS NOT NULL AND google_id IS NULL)
+        OR (
+            role IN ('customer', 'owner')
+            AND (password_hash IS NOT NULL OR google_id IS NOT NULL)
+        )
     )
 );
 CREATE INDEX idx_users_email ON users(email);
@@ -52,6 +55,7 @@ CREATE TABLE owner_profile (
     user_id UUID UNIQUE NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
     full_name TEXT NOT NULL,
     contact_number TEXT,
+    profile_picture TEXT,
     government_id_type TEXT,
     government_id_number TEXT,
     registration_status TEXT NOT NULL DEFAULT 'pending' CHECK (registration_status IN ('pending', 'approved', 'rejected', 'suspended')),

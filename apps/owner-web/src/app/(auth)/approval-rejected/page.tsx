@@ -9,6 +9,7 @@ import {
   REJECTION_FIELD_LABELS,
   type ParsedReviewNotes,
 } from '@/lib/review-notes';
+import { API_URL } from '@/lib/api-base';
 
 export default function ApprovalRejectedPage() {
   const router = useRouter();
@@ -23,8 +24,6 @@ export default function ApprovalRejectedPage() {
   });
   const [error, setError] = useState<string | null>(null);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
-
-  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
 
   useEffect(() => {
     let cancelled = false;

@@ -38,3 +38,25 @@ export async function uploadToDocumentsBucket(
 
   return publicData.publicUrl;
 }
+
+/** Newest file under profiles/{userId}, used when owner_profile has no photo column yet. */
+export async function latestProfilePhotoUrl(userId: string): Promise<string | null> {
+  const folder = `profiles/${userId}`;
+  const { data, error } = await supabase.storage.from(DOCUMENT_BUCKET).list(folder, {
+    limit: 50,
+    sortBy: { column: 'created_at', order: 'desc' },
+  });
+
+  if (error || !data?.length) return null;
+
+  const file = data.find(
+    (item) => item.name && item.name !== '.emptyFolderPlaceholder' && item.id,
+  );
+  if (!file?.name) return null;
+
+  const { data: publicData } = supabase.storage
+    .from(DOCUMENT_BUCKET)
+    .getPublicUrl(`${folder}/${file.name}`);
+
+  return publicData.publicUrl || null;
+}

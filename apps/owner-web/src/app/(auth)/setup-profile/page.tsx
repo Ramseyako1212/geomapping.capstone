@@ -1,20 +1,51 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/app/contexts/AuthContext';
 import { User, Phone, Loader2, AlertCircle, ArrowLeft, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 import { PhoneInput } from '@/app/components/ui/phone-input';
+import { API_URL } from '@/lib/api-base';
 import {
   isPhotoWithinLimit,
   photoSizeErrorMessage,
   MAX_PHOTO_UPLOAD_LABEL,
 } from '@/lib/upload-limits';
 
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = reader.result;
+      if (typeof result !== 'string') {
+        reject(new Error('Failed to read file'));
+        return;
+      }
+      const comma = result.indexOf(',');
+      resolve(comma >= 0 ? result.slice(comma + 1) : result);
+    };
+    reader.onerror = () => reject(new Error('Failed to read file'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function photoContentType(file: File): string {
+  const mime = (file.type || '').toLowerCase();
+  if (mime === 'image/jpg') return 'image/jpeg';
+  if (['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(mime)) {
+    return mime;
+  }
+  const name = file.name.toLowerCase();
+  if (name.endsWith('.png')) return 'image/png';
+  if (name.endsWith('.webp')) return 'image/webp';
+  if (name.endsWith('.gif')) return 'image/gif';
+  return 'image/jpeg';
+}
+
 export default function SetupProfilePage() {
   const router = useRouter();
-  const { user, isLoading: authLoading } = useAuth();
+  const { user, token, updateProfile, isLoading: authLoading } = useAuth();
 
   const [fullName, setFullName] = useState(user?.full_name || '');
   const [contactNumber, setContactNumber] = useState(user?.contact_number || '');
@@ -22,6 +53,11 @@ export default function SetupProfilePage() {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (user?.full_name && !fullName) setFullName(user.full_name);
+    if (user?.contact_number && !contactNumber) setContactNumber(user.contact_number);
+  }, [user, fullName, contactNumber]);
 
   // Redirect if not authenticated or wrong role
   if (!authLoading && (!user || user.role !== 'customer')) {
@@ -63,10 +99,35 @@ export default function SetupProfilePage() {
     setIsLoading(true);
 
     try {
-      // TODO: Call API to update customer profile
-      // For now, just show success and redirect
-      await new Promise(resolve => setTimeout(resolve, 1500));
+      if (!token) {
+        throw new Error('You are not signed in');
+      }
 
+      let photoUrl: string | undefined;
+      if (profileImage) {
+        const imageData = await fileToBase64(profileImage);
+        const uploadRes = await fetch(`${API_URL}/auth/upload-profile-photo`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            image_data: imageData,
+            content_type: photoContentType(profileImage),
+          }),
+        });
+        const uploadData = (await uploadRes.json().catch(() => ({}))) as {
+          photo_url?: string;
+          error?: string;
+        };
+        if (!uploadRes.ok) {
+          throw new Error(uploadData.error || 'Photo upload failed');
+        }
+        photoUrl = uploadData.photo_url;
+      }
+
+      await updateProfile(fullName.trim(), contactNumber.trim(), photoUrl);
       toast.success('Profile updated successfully!');
       router.push('/customer-dashboard');
     } catch (err: any) {

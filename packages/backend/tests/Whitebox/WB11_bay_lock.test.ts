@@ -1,8 +1,8 @@
-﻿/**
+/**
  * WB11 — Real white-box test: bay lock
  * Run: npm run test:wb11
  */
-import { test } from 'node:test';
+import { test } from '@jest/globals';
 import assert from 'node:assert/strict';
 import { withShopBayLock } from '../../src/utils/bay-scheduling-core';
 

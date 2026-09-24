@@ -1,8 +1,8 @@
-﻿/**
+/**
  * WB09 — Real white-box test: reward points
  * Run: npm run test:wb09
  */
-import { test } from 'node:test';
+import { test } from '@jest/globals';
 import assert from 'node:assert/strict';
 import { computeRedeemDiscount, capRedeemAmount } from '../../src/utils/shop-rewards';
 

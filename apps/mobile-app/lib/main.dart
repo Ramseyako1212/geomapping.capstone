@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'screens/auth/welcome_screen.dart';
 import 'screens/auth/role_selection_screen.dart';
 import 'screens/auth/login_screen.dart';
 import 'screens/auth/register_screen.dart';
+import 'screens/auth/forgot_password_screen.dart';
+import 'screens/auth/reset_password_screen.dart';
 import 'screens/auth/profile_setup_screen.dart';
 import 'screens/auth/connection_test_screen.dart';
 import 'screens/customer/customer_main_navigator.dart';
@@ -17,6 +20,7 @@ import 'services/supabase_service.dart';
 import 'config/backend_config.dart';
 import 'utils/app_messenger.dart';
 import 'utils/web_typography.dart';
+import 'utils/app_routes.dart';
 import 'services/local_notification_service.dart';
 
 void main() async {
@@ -29,9 +33,8 @@ void main() async {
   }
 
   BackendConfig.discoverBackend();
-  await LocalNotificationService().init();
-
   runApp(const MyApp());
+  unawaited(LocalNotificationService().init());
 }
 
 class MyApp extends StatelessWidget {
@@ -101,22 +104,35 @@ class MyApp extends StatelessWidget {
           ),
         ),
       )),
-      initialRoute: '/',
-      routes: {
-        '/': (context) => const WelcomeScreen(),
-        '/role-selection': (context) => const RoleSelectionScreen(),
-        '/login': (context) => const LoginScreen(),
-        '/register': (context) => const RegisterScreen(),
-        '/profile-setup': (context) => const ProfileSetupScreen(),
-        '/test-connection': (context) => const ConnectionTestScreen(),
-        '/owner-dashboard': (context) => const OwnerDashboardScreen(),
-        '/owner-shop-registration': (context) => const ShopRegistrationScreen(),
-        '/owner-pending-approval': (context) => const PendingApprovalScreen(),
-        '/owner-bookings': (context) => const BookingsManagementScreen(),
-        '/user-dashboard': (context) => const CustomerMainNavigator(),
-        '/employee-management': (context) => const StaffManagementScreen(),
-        '/feedback': (context) => const CustomerFeedbackScreen(),
+      initialRoute: kIsWeb ? webInitialRouteFromFragment(Uri.base.fragment) : '/',
+      onGenerateRoute: (settings) {
+        final path = appRouteNameFromSettings(settings.name);
+        final builder = _appRoutes[path];
+        if (builder == null) return null;
+        return MaterialPageRoute<void>(
+          builder: builder,
+          settings: settings,
+        );
       },
+      routes: _appRoutes,
     );
   }
 }
+
+final Map<String, WidgetBuilder> _appRoutes = {
+  '/': (context) => const WelcomeScreen(),
+  '/role-selection': (context) => const RoleSelectionScreen(),
+  '/login': (context) => const LoginScreen(),
+  '/register': (context) => const RegisterScreen(),
+  '/forgot-password': (context) => const ForgotPasswordScreen(),
+  '/reset-password': (context) => const ResetPasswordScreen(),
+  '/profile-setup': (context) => const ProfileSetupScreen(),
+  '/test-connection': (context) => const ConnectionTestScreen(),
+  '/owner-dashboard': (context) => const OwnerDashboardScreen(),
+  '/owner-shop-registration': (context) => const ShopRegistrationScreen(),
+  '/owner-pending-approval': (context) => const PendingApprovalScreen(),
+  '/owner-bookings': (context) => const BookingsManagementScreen(),
+  '/user-dashboard': (context) => const CustomerMainNavigator(),
+  '/employee-management': (context) => const StaffManagementScreen(),
+  '/feedback': (context) => const CustomerFeedbackScreen(),
+};

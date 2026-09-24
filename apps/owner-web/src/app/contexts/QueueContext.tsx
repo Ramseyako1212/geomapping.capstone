@@ -3,8 +3,7 @@
 import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
 import { useAuth } from './AuthContext';
 import supabase from '@/lib/supabase';
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
+import { API_URL } from '@/lib/api-base';
 
 // ── The canonical QueueItem shape used by the UI ──────────────────────────
 export interface QueueItem {

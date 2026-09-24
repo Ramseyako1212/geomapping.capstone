@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Bell, Shield, Palette, Globe, Database, LogOut, ChevronRight, User, LayoutGrid, Loader2, Store } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/app/contexts/AuthContext";
+import { API_URL } from "@/lib/api-base";
 
 interface SettingItem {
   icon: React.ReactNode;
@@ -11,8 +12,6 @@ interface SettingItem {
   description: string;
   color: string;
 }
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api';
 
 type ManualStatus = 'open' | 'busy' | 'closed';
 

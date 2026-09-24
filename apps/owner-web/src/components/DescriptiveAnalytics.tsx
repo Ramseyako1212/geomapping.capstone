@@ -27,8 +27,7 @@ import {
 } from "recharts";
 import { useAuth } from "@/app/contexts/AuthContext";
 import { mapToChartData, themeLabel } from "@/lib/analytics-labels";
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api";
+import { API_URL } from "@/lib/api-base";
 
 const SENTIMENT_COLORS: Record<string, string> = {
   Positive: "#34d399",

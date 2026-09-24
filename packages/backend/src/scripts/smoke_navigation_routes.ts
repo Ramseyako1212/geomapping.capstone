@@ -72,10 +72,10 @@ async function main() {
       typeof routesBody.recommended_index === 'number' &&
       routes.every((r) => Array.isArray(r.coordinates) && r.coordinates.length >= 2);
     results.push({
-      check: 'GET /api/maps/routes (2–3 alternatives)',
+      check: 'GET /api/maps/routes (real alternatives only)',
       ok,
       detail: ok
-        ? `${routes!.length} route(s), recommended=#${routesBody.recommended_index}, ` +
+        ? `${routes!.length} real route(s), recommended=#${routesBody.recommended_index}, ` +
           routes!
             .map(
               (r, i) =>
@@ -100,7 +100,7 @@ async function main() {
       });
     }
   } catch (e: any) {
-    results.push({ check: 'GET /api/maps/routes (2–3 alternatives)', ok: false, detail: e.message });
+    results.push({ check: 'GET /api/maps/routes (real alternatives only)', ok: false, detail: e.message });
   }
 
   // Backward-compat single route

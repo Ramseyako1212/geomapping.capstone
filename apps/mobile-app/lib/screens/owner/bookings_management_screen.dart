@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../services/booking_service.dart';
@@ -22,22 +23,28 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
   List<dynamic> _upcoming = [];
   List<dynamic> _history = [];
   Map<String, dynamic> _counts = {};
+  Timer? _refreshTimer;
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
     _load();
+    _refreshTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (!mounted) return;
+      _load(quiet: true);
+    });
   }
 
   @override
   void dispose() {
+    _refreshTimer?.cancel();
     _tabController.dispose();
     super.dispose();
   }
 
-  Future<void> _load() async {
-    final firstLoad = _today.isEmpty && _upcoming.isEmpty && _history.isEmpty;
+  Future<void> _load({bool quiet = false}) async {
+    final firstLoad = !quiet && _today.isEmpty && _upcoming.isEmpty && _history.isEmpty;
     if (firstLoad) setState(() { _isLoading = true; _error = null; });
     final res = await _bookingService.getShopBookings();
     if (!mounted) return;
@@ -253,7 +260,8 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
     return '${mo[l.month]} ${l.day}, ${l.year}  •  $h:$min $ampm';
   }
 
-  Color _statusColor(String status) {
+  Color _statusColor(String status, {String? queueStatus}) {
+    if (queueStatus == 'called') return const Color(0xFF7C3AED);
     switch (status) {
       case 'booked': return const Color(0xFFF59E0B); // Amber for legacy pending
       case 'confirmed': return const Color(0xFF0D9488); // Teal for auto-accepted
@@ -265,14 +273,15 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
     }
   }
 
-  String _statusLabel(String status) {
+  String _statusLabel(String status, {String? queueStatus}) {
+    if (queueStatus == 'called') return 'Arrived';
     switch (status) {
       case 'booked': return 'New Request'; 
       case 'confirmed': return 'Confirmed';
       case 'in_progress': return 'In Progress';
       case 'completed': return 'Successful';
       case 'cancelled': return 'Cancelled';
-      case 'no_show': return 'No Show';
+      case 'no_show': return 'Missed / No-show';
       default: return status.toUpperCase();
     }
   }
@@ -302,7 +311,7 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
             actions: [
               IconButton(
                 icon: const Icon(LucideIcons.refreshCw, color: Color(0xFF64748B), size: 20),
-                onPressed: _load,
+                onPressed: () => _load(),
               ),
               const SizedBox(width: 8),
             ],
@@ -367,7 +376,7 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
             style: const TextStyle(color: Color(0xFF64748B), fontSize: 13)),
         const SizedBox(height: 24),
         ElevatedButton.icon(
-          onPressed: _load,
+          onPressed: () => _load(),
           icon: const Icon(LucideIcons.refreshCw, size: 16),
           label: const Text('Try Again'),
           style: ElevatedButton.styleFrom(
@@ -410,7 +419,7 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
 
     return RefreshIndicator(
       color: const Color(0xFF0D9488),
-      onRefresh: _load,
+      onRefresh: () => _load(),
       child: ListView.builder(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
         itemCount: items.length,
@@ -427,6 +436,7 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
   Widget _buildCard(dynamic appt,
       {bool showPendingActions = false, bool showConfirmedActions = false}) {
     final status = appt['status'] ?? '';
+    final queueStatus = appt['queue_status']?.toString();
     final id = appt['appointment_id'] as String;
     final plate = appt['plate_number'];
     final vehicle = appt['vehicle_type'];
@@ -434,7 +444,7 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
     final phone = _customerPhone(appt);
     final name = _customerName(appt);
     final initial = name.isNotEmpty ? name[0].toUpperCase() : 'C';
-    final statusColor = _statusColor(status);
+    final statusColor = _statusColor(status, queueStatus: queueStatus);
     final isWalkin = appt['is_walkin'] == true;
     final isHistoryRow = ['completed', 'done', 'cancelled', 'no_show'].contains(status);
     final isCompletedRow = ['completed', 'done'].contains(status);
@@ -537,7 +547,7 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
                 borderRadius: BorderRadius.circular(20),
               ),
               child: Text(
-                _statusLabel(status),
+                _statusLabel(status, queueStatus: queueStatus),
                 style: TextStyle(
                     color: statusColor,
                     fontSize: 11,
@@ -1183,8 +1193,7 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
     //   completed / cancelled / no_show → (terminal, no actions)
     //
     // NOTE: `no_show` is NOT a manual transition. It is set automatically by the
-    // backend QueueWorker 5 minutes after the scheduled time, or by the queue's
-    // grace-period expiry after a customer is "called". See queue-worker.ts.
+    // backend QueueWorker 5 minutes after the scheduled time. See queue-worker.ts.
 
     if (status == 'in_progress') {
       // Car is being serviced → Complete or Cancel only

@@ -12,7 +12,6 @@ import {
   LogOut, 
   Search, 
   User, 
-  Zap, 
   Layers,
   Megaphone,
   Loader2,
@@ -23,6 +22,7 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
+import WashQueueLogo from "@/components/WashQueueLogo";
 import AdminNotificationBell from "@/components/AdminNotificationBell";
 
 const NAV_ITEMS = [
@@ -49,8 +49,15 @@ export default function DashboardLayout({
   const { user, isAuthenticated, isLoading, logout } = useAuth();
 
   useEffect(() => {
-    if (!isLoading && !isAuthenticated) {
-      router.push("/");
+    if (isLoading) return;
+    if (isAuthenticated) return;
+    // Only bounce when there is truly no stored session (avoids post-login race)
+    const hasStoredSession =
+      typeof window !== "undefined" &&
+      !!localStorage.getItem("admin_token") &&
+      !!localStorage.getItem("admin_user");
+    if (!hasStoredSession) {
+      router.replace("/");
     }
   }, [isLoading, isAuthenticated, router]);
 
@@ -113,9 +120,7 @@ export default function DashboardLayout({
         {/* Brand Identity */}
         <div className="p-4 mb-1">
           <div className="flex items-center gap-4 group">
-            <div className="w-11 h-11 bg-white rounded-2xl flex items-center justify-center shadow-2xl shadow-teal-500/20 group-hover:scale-105 transition-transform">
-              <Zap className="w-7 h-7 text-[#0D9488] fill-[#0D9488]" />
-            </div>
+            <WashQueueLogo size={44} />
             <div>
               <div className="font-black text-2xl tracking-tighter italic">WASHQUEUE</div>
               <div className="text-[10px] text-teal-400 font-black tracking-[0.2em] uppercase opacity-80">Car wash queues</div>
@@ -199,9 +204,7 @@ export default function DashboardLayout({
           </div>
 
           <div className="md:hidden flex items-center gap-3">
-            <div className="w-10 h-10 bg-white rounded-xl flex items-center justify-center">
-              <Zap className="w-6 h-6 text-[#0D9488] fill-[#0D9488]" />
-            </div>
+            <WashQueueLogo size={40} />
             <div className="font-black text-lg italic tracking-tighter">WASHQUEUE</div>
           </div>
 

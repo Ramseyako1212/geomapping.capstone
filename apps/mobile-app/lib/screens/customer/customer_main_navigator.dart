@@ -44,12 +44,20 @@ class _CustomerMainNavigatorState extends State<CustomerMainNavigator> {
 
     setState(() {
       _selectedIndex = index;
+      // Mount once; bump nonce only on re-select so we soft-refresh
+      // without destroying state (ValueKey remount = full loading spinner).
       if (index == 1) {
-        _bookingsMounted = true;
-        _bookingsReload++;
+        if (_bookingsMounted) {
+          _bookingsReload++;
+        } else {
+          _bookingsMounted = true;
+        }
       } else if (index == 2) {
-        _loyaltyMounted = true;
-        _loyaltyReload++;
+        if (_loyaltyMounted) {
+          _loyaltyReload++;
+        } else {
+          _loyaltyMounted = true;
+        }
       }
     });
   }
@@ -57,10 +65,10 @@ class _CustomerMainNavigatorState extends State<CustomerMainNavigator> {
   List<Widget> get _screens => [
         const ExploreMapScreen(),
         _bookingsMounted
-            ? BookingsScreen(key: ValueKey('bookings-$_bookingsReload'), reloadNonce: _bookingsReload)
+            ? BookingsScreen(reloadNonce: _bookingsReload)
             : const SizedBox.shrink(),
         _loyaltyMounted
-            ? LoyaltyScreen(key: ValueKey('loyalty-$_loyaltyReload'), reloadNonce: _loyaltyReload)
+            ? LoyaltyScreen(reloadNonce: _loyaltyReload)
             : const SizedBox.shrink(),
         const UserDashboardScreen(),
       ];

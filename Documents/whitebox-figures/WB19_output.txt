@@ -1,0 +1,14 @@
+
+> backend@1.0.0 test:wb19
+> jest tests/Whitebox/WB19_google_web_redirect.test.ts --colors
+
+PASS tests/Whitebox/WB19_google_web_redirect.test.ts
+  √ WB19 production redirect ignores the ngrok bridge (2 ms)
+  √ WB19 host-specific redirect stays on washqueue.online
+  √ WB19 google-sign-in.js uses GIS id_token, not ngrok warmup (1 ms)
+
+Test Suites: 1 passed, 1 total
+Tests:       3 passed, 3 total
+Snapshots:   0 total
+Time:        2.583 s, estimated 22 s
+Ran all test suites matching /tests\\Whitebox\\WB19_google_web_redirect.test.ts/i.

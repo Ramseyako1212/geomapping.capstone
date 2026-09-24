@@ -1,20 +1,16 @@
-/// Street basemap for native map screens.
+/// Street basemap for native + PWA map screens.
 ///
-/// Default is OpenStreetMap (no API key). CARTO Voyager is kept as an optional
-/// style but now requires a Carto API key or it shows "API KEY REQUIRED".
+/// Esri World Street Map is used because CARTO Voyager now watermarks tiles
+/// with "API KEY REQUIRED" unless a CARTO basemap key is billed to the URL.
+/// Do not use `tile.openstreetmap.org` in production — OSMF volunteer servers
+/// block apps that treat those tiles as a product basemap.
 abstract final class MapTiles {
-  static const List<String> streetSubdomains = ['a', 'b', 'c'];
-
-  /// Default basemap — no API key required.
   static const String streetUrlTemplate =
-      'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}';
 
-  /// Optional CARTO style (needs apikey or shows watermark).
-  static const String cartoVoyagerUrlTemplate =
-      'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
+  static const List<String> subdomains = <String>[];
 
-  static const List<String> cartoSubdomains = ['a', 'b', 'c', 'd'];
+  static const String userAgentPackageName = 'com.washqueue.app';
 
-  /// Extra fallback alias (same as [streetUrlTemplate]).
-  static const String osmFallbackUrlTemplate = streetUrlTemplate;
+  static const String attribution = '© Esri © OpenStreetMap contributors';
 }

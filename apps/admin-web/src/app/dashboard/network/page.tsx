@@ -23,6 +23,7 @@ import MapPlaceDetailPanel, {
   type SelectedPlace,
 } from "@/components/MapPlaceDetailPanel";
 import { attachMapPopup, buildMapPopupHtmlFromPlace } from "@/lib/map-leaflet-popup";
+import { STREET_TILE_ATTRIBUTION, STREET_TILE_SUBDOMAINS, STREET_TILE_URL } from "@/lib/map-tiles";
 import { apiFetch } from "@/lib/api";
 import {
   ADMIN_BACKGROUND_POLL_MS,
@@ -487,8 +488,11 @@ export default function NetworkPage() {
       zoomControl: false,
     });
 
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: "&copy; OpenStreetMap",
+    L.tileLayer(STREET_TILE_URL, {
+      attribution: STREET_TILE_ATTRIBUTION,
+      maxZoom: 19,
+      subdomains: [...STREET_TILE_SUBDOMAINS],
+      referrerPolicy: "strict-origin-when-cross-origin",
     }).addTo(map);
 
     markerLayerRef.current = L.layerGroup().addTo(map);

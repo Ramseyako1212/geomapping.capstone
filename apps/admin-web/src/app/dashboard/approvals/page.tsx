@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ShieldCheck, CheckCircle2, XCircle, MapPin, Loader2, AlertCircle,
-  AlertTriangle, ChevronRight, Activity, Car, ExternalLink, FileText,
+  AlertTriangle, Activity, Car, ExternalLink, FileText,
   Image as ImageIcon, History as HistoryIcon, Search, Calendar,
-  ChevronDown, ChevronUp, RefreshCw, User as UserIcon, Undo2
+  ChevronDown, ChevronUp, RefreshCw, User as UserIcon, Eye, Undo2
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
@@ -112,8 +112,8 @@ export default function ApprovalsPage() {
   const [isMutating, setIsMutating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [payload, setPayload] = useState<ApprovalPayload | null>(null);
-  const [expandedDocs, setExpandedDocs] = useState<Record<string, boolean>>({});
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
+  const [detailsTarget, setDetailsTarget] = useState<ApprovalItem | null>(null);
   const [approveTarget, setApproveTarget] = useState<ApprovalItem | null>(null);
   const [rejectTarget, setRejectTarget] = useState<ApprovalItem | null>(null);
   const [reviewKind, setReviewKind] = useState<"return" | "reject">("reject");
@@ -197,6 +197,32 @@ export default function ApprovalsPage() {
     }
     setError(null);
     setApproveTarget(item);
+  };
+
+  const applyDecision = (item: ApprovalItem, decision: "accept" | "return" | "reject") => {
+    setDetailsTarget(null);
+    if (decision === "accept") {
+      openApproveConfirm(item);
+      return;
+    }
+    setReviewKind(decision);
+    setRejectTarget(item);
+    setRejectFields([]);
+    setRejectNote("");
+    setRejectFixes("");
+  };
+
+  const closeApproveModal = () => {
+    if (isMutating) return;
+    setApproveTarget(null);
+  };
+
+  const closeRejectModal = () => {
+    if (isMutating) return;
+    setRejectTarget(null);
+    setRejectFields([]);
+    setRejectNote("");
+    setRejectFixes("");
   };
 
   const submitApprove = async () => {
@@ -403,15 +429,22 @@ export default function ApprovalsPage() {
                       Number(req.shop.latitude),
                       Number(req.shop.longitude)
                     );
+                    const docCount = [
+                      req.shop.shop_photo_url,
+                      req.shop.business_permit_url,
+                      req.shop.personal_id_front_url,
+                      req.shop.personal_id_back_url,
+                    ].filter(Boolean).length;
+
                     return (
-                    <div key={req.pending_id} className="p-5 hover:bg-white/5 transition-all group">
-                      <div className="flex flex-col xl:flex-row xl:items-start justify-between gap-3">
-                        <div className="space-y-4 flex-1">
-                          <div>
-                            <h3 className="text-3xl font-black italic tracking-tighter uppercase mb-3 group-hover:text-teal-400 transition-colors">
+                    <div key={req.pending_id} className="p-4 sm:p-5 hover:bg-white/[0.03] transition-all group">
+                      <div className="space-y-3">
+                        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+                          <div className="min-w-0 flex-1">
+                            <h3 className="text-2xl sm:text-3xl font-black italic tracking-tighter uppercase group-hover:text-teal-400 transition-colors truncate">
                               {req.shop.shop_name}
                             </h3>
-                            <div className="flex flex-wrap gap-2">
+                            <div className="mt-2 flex flex-wrap gap-2">
                               <span className="px-3 py-1 bg-white/5 border border-white/5 rounded-lg text-[9px] font-black tracking-widest uppercase">
                                 ID: {req.pending_id.substring(0, 8)}
                               </span>
@@ -428,107 +461,76 @@ export default function ApprovalsPage() {
                                 </span>
                               )}
                             </div>
-                            {!insideZone && (
-                              <p className="mt-3 text-xs text-red-300/90 max-w-2xl leading-relaxed">
-                                Warning: coordinates are outside Bacolod City / Negros Occidental 3rd District.
-                                Approval is blocked until the owner updates the location.
-                              </p>
-                            )}
                           </div>
-
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                            <div className="space-y-2">
-                              <div className="text-[9px] font-black text-white/20 uppercase tracking-widest">Communication Channel</div>
-                              <div className="text-sm font-bold text-white/80">{req.owner.email}</div>
-                              <div className="text-[10px] font-black text-teal-500/60 uppercase">{req.owner.contact_number}</div>
-                            </div>
-                            <div className="space-y-2">
-                              <div className="text-[9px] font-black text-white/20 uppercase tracking-widest">Node Location</div>
-                              <div className="text-sm font-bold text-white/80 truncate">{req.shop.shop_address}</div>
-                              <a
-                                href={`https://www.google.com/maps?q=${req.shop.latitude},${req.shop.longitude}`}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-2 text-[10px] font-black text-teal-400 hover:text-teal-300 transition-colors uppercase tracking-widest mt-1"
-                              >
-                                <MapPin size={12} />
-                                Verify Map Coordinates
-                                <ExternalLink size={10} />
-                              </a>
-                            </div>
-                          </div>
-
-                          <div className="pt-4 border-t border-white/5">
-                            <button
-                              onClick={() => setExpandedDocs(prev => ({ ...prev, [req.pending_id]: !prev[req.pending_id] }))}
-                              className="w-full flex items-center justify-between py-2 group cursor-pointer"
-                            >
-                              <div className="flex items-center gap-2">
-                                <FileText size={14} className="text-white/30" />
-                                <span className="text-[10px] font-black text-white/30 uppercase tracking-widest group-hover:text-white/50 transition-colors">Verification Documents</span>
-                                <span className="text-[9px] text-teal-400/60 font-medium">
-                                  ({[req.shop.shop_photo_url, req.shop.business_permit_url, req.shop.personal_id_front_url, req.shop.personal_id_back_url].filter(Boolean).length}/4)
-                                </span>
-                              </div>
-                              <ChevronRight
-                                size={14}
-                                className={`text-white/20 transition-transform duration-300 ${expandedDocs[req.pending_id] ? "rotate-90" : ""}`}
-                              />
-                            </button>
-                            <div
-                              className={`grid transition-all duration-300 ease-in-out ${expandedDocs[req.pending_id] ? "grid-rows-[1fr] opacity-100 mt-3" : "grid-rows-[0fr] opacity-0"}`}
-                            >
-                              <div className="overflow-hidden">
-                                <div className="max-w-2xl mx-auto">
-                                  <DocsGrid req={req} setSelectedImage={setSelectedImage} />
-                                </div>
-                              </div>
+                          <div className="shrink-0 text-left sm:text-right">
+                            <div className="text-[9px] font-black text-white/25 uppercase tracking-widest">Submitted</div>
+                            <div className="text-[11px] font-bold text-white/55 font-mono mt-1">
+                              {formatDate(req.submitted_at)}
                             </div>
                           </div>
                         </div>
 
-                        <div className="flex flex-row xl:flex-col gap-3 justify-end mt-4 xl:mt-0 border-t xl:border-t-0 border-white/5 pt-6 xl:pt-0">
+                        {!insideZone && (
+                          <p className="text-xs text-red-300/90 leading-relaxed rounded-xl border border-red-400/20 bg-red-500/10 px-3 py-2">
+                            Warning: coordinates are outside Bacolod City / Negros Occidental 3rd District.
+                            Approval is blocked until the owner updates the location.
+                          </p>
+                        )}
+
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                          <div className="rounded-xl border border-white/10 bg-white/[0.04] p-3.5 space-y-1.5 min-w-0">
+                            <div className="text-[9px] font-black text-white/25 uppercase tracking-widest">Contact</div>
+                            <div className="text-sm font-bold text-white/85 break-all">{req.owner.email || "—"}</div>
+                            <div className="text-[10px] font-black text-teal-400/70 uppercase tracking-wide">
+                              {req.owner.contact_number || req.shop.contact_number || "—"}
+                            </div>
+                          </div>
+
+                          <div className="rounded-xl border border-white/10 bg-white/[0.04] p-3.5 space-y-1.5 min-w-0">
+                            <div className="text-[9px] font-black text-white/25 uppercase tracking-widest">Location</div>
+                            <div className="text-sm font-bold text-white/85 line-clamp-2">{req.shop.shop_address}</div>
+                            <a
+                              href={`https://www.google.com/maps?q=${req.shop.latitude},${req.shop.longitude}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1.5 text-[10px] font-black text-teal-400 hover:text-teal-300 transition-colors uppercase tracking-widest"
+                            >
+                              <MapPin size={12} />
+                              Open map
+                              <ExternalLink size={10} />
+                            </a>
+                          </div>
+
+                          <div className="rounded-xl border border-white/10 bg-white/[0.04] p-3.5 space-y-1.5 min-w-0">
+                            <div className="text-[9px] font-black text-white/25 uppercase tracking-widest">Documents</div>
+                            <div className="text-sm font-bold text-white/85">{docCount}/4 uploaded</div>
+                            <div className="text-[10px] text-white/40 font-medium">
+                              {req.shop.personal_id_type || "ID"} · permit · shop photo
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
                           <button
-                            disabled={isMutating || !insideZone}
-                            onClick={() => openApproveConfirm(req)}
-                            className="flex-1 xl:flex-none w-auto xl:w-20 h-16 xl:h-20 rounded-2xl xl:rounded-[32px] bg-white text-[#065F46] flex items-center justify-center hover:scale-105 xl:hover:scale-110 active:scale-95 transition-all shadow-xl shadow-teal-500/20 disabled:opacity-40 disabled:hover:scale-100 disabled:cursor-not-allowed"
-                            title={insideZone ? "Approve shop" : "Blocked — outside service area"}
+                            type="button"
+                            onClick={() => setDetailsTarget(req)}
+                            className="inline-flex h-7 items-center justify-center gap-1 rounded-md border border-teal-400/35 bg-teal-500/10 px-2.5 text-[8px] font-black uppercase tracking-[0.14em] text-teal-200 transition-all hover:bg-teal-500/20 hover:border-teal-300/50 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/40"
                           >
-                            {isMutating ? <Loader2 className="w-8 h-8 animate-spin" /> : <CheckCircle2 size={32} />}
-                            <span className="xl:hidden ml-2 font-bold uppercase tracking-wider">
-                              {insideZone ? "Approve" : "Blocked"}
+                            <Eye size={11} className="shrink-0 opacity-90" />
+                            <span>View</span>
+                            <span className="rounded bg-black/25 px-1 py-0.5 text-[7px] font-bold tracking-wider text-teal-300/90">
+                              {docCount}/4
                             </span>
                           </button>
-                          <button
+
+                          <DecisionActions
+                            className="w-auto"
                             disabled={isMutating}
-                            onClick={() => {
-                              setReviewKind("return");
-                              setRejectTarget(req);
-                              setRejectFields([]);
-                              setRejectNote("");
-                              setRejectFixes("");
-                            }}
-                            className="flex-1 xl:flex-none w-auto xl:w-20 h-16 xl:h-20 rounded-2xl xl:rounded-[32px] bg-amber-400 text-amber-950 flex items-center justify-center hover:scale-105 xl:hover:scale-110 active:scale-95 transition-all shadow-xl shadow-amber-500/20 disabled:opacity-50"
-                            title="Return for updates"
-                          >
-                            <Undo2 size={32} />
-                            <span className="xl:hidden ml-2 font-bold uppercase tracking-wider">Return</span>
-                          </button>
-                          <button
-                            disabled={isMutating}
-                            onClick={() => {
-                              setReviewKind("reject");
-                              setRejectTarget(req);
-                              setRejectFields([]);
-                              setRejectNote("");
-                              setRejectFixes("");
-                            }}
-                            className="flex-1 xl:flex-none w-auto xl:w-20 h-16 xl:h-20 rounded-2xl xl:rounded-[32px] bg-white/5 border border-white/10 text-white/40 flex items-center justify-center hover:bg-red-500/20 hover:text-red-400 transition-all active:scale-95 disabled:opacity-50"
-                            title="Reject Access"
-                          >
-                            <XCircle size={32} />
-                            <span className="xl:hidden ml-2 font-bold uppercase tracking-wider">Reject</span>
-                          </button>
+                            acceptDisabled={!insideZone}
+                            onAccept={() => applyDecision(req, "accept")}
+                            onReturn={() => applyDecision(req, "return")}
+                            onReject={() => applyDecision(req, "reject")}
+                          />
                         </div>
                       </div>
                     </div>
@@ -712,19 +714,150 @@ export default function ApprovalsPage() {
         </div>
       )}
 
+      {/* Review Details Modal — centered, viewport-safe */}
+      {detailsTarget && (
+        <div
+          className="fixed inset-0 z-[200] flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-6"
+          onClick={() => setDetailsTarget(null)}
+        >
+          <div
+            className="flex w-full max-w-3xl max-h-[min(84dvh,760px)] flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#0b1220] shadow-[0_24px_80px_rgba(0,0,0,0.65)] ring-1 ring-teal-400/10"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="review-details-title"
+          >
+            <div className="shrink-0 border-b border-white/10 px-4 py-3 flex items-start justify-between gap-3 bg-[#0d1524]">
+              <div className="min-w-0">
+                <p className="text-[8px] font-black uppercase tracking-[0.28em] text-teal-400/80 mb-0.5">
+                  Application review
+                </p>
+                <h3
+                  id="review-details-title"
+                  className="text-lg sm:text-xl font-black italic tracking-tighter uppercase text-white truncate"
+                >
+                  {detailsTarget.shop.shop_name}
+                </h3>
+                <p className="text-[10px] text-white/45 mt-0.5 truncate">
+                  {detailsTarget.owner.full_name}
+                  {detailsTarget.owner.email ? ` · ${detailsTarget.owner.email}` : ""}
+                </p>
+                <p className="text-[9px] text-white/30 mt-1">
+                  Submitted {formatDate(detailsTarget.submitted_at)}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="shrink-0 rounded-lg p-1.5 text-white/40 hover:text-white hover:bg-white/5 transition-colors"
+                onClick={() => setDetailsTarget(null)}
+                aria-label="Close details"
+              >
+                <XCircle size={18} />
+              </button>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-3 space-y-3">
+              <div className="grid sm:grid-cols-2 gap-2.5">
+                <div className="rounded-xl border border-white/10 bg-white/[0.04] p-3">
+                  <div className="text-[9px] font-black text-teal-400/70 uppercase tracking-widest mb-2.5 pb-2 border-b border-white/5">
+                    Owner
+                  </div>
+                  <div className="space-y-2.5">
+                    <DetailField label="Name" value={detailsTarget.owner.full_name} />
+                    <DetailField label="Email" value={detailsTarget.owner.email || "—"} />
+                    <DetailField label="Contact" value={detailsTarget.owner.contact_number || "—"} />
+                  </div>
+                </div>
+                <div className="rounded-xl border border-white/10 bg-white/[0.04] p-3">
+                  <div className="text-[9px] font-black text-teal-400/70 uppercase tracking-widest mb-2.5 pb-2 border-b border-white/5">
+                    Shop
+                  </div>
+                  <div className="space-y-2.5">
+                    <DetailField label="Shop name" value={detailsTarget.shop.shop_name} />
+                    <DetailField label="Address" value={detailsTarget.shop.shop_address} />
+                    <DetailField label="Shop contact" value={detailsTarget.shop.contact_number || "—"} />
+                    <DetailField label="ID type" value={detailsTarget.shop.personal_id_type || "—"} />
+                    <DetailField
+                      label="Map pin"
+                      value={`${Number(detailsTarget.shop.latitude).toFixed(5)}, ${Number(detailsTarget.shop.longitude).toFixed(5)}`}
+                      href={`https://www.google.com/maps?q=${detailsTarget.shop.latitude},${detailsTarget.shop.longitude}`}
+                    />
+                    <DetailField
+                      label="Service area"
+                      value={(() => {
+                        const lat = Number(detailsTarget.shop.latitude);
+                        const lng = Number(detailsTarget.shop.longitude);
+                        if (!isOwnerShopLocationAllowed(lat, lng)) return "Outside service area";
+                        const zone = getOwnerShopZoneName(lat, lng);
+                        return zone ? `Inside: ${zone}` : "Inside service area";
+                      })()}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-white/10 bg-white/[0.04] p-3">
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <div className="text-[9px] font-black text-white/30 uppercase tracking-widest">
+                    Verification documents
+                  </div>
+                  <span className="text-[8px] font-bold text-teal-400/80 tracking-wider">
+                    {[
+                      detailsTarget.shop.shop_photo_url,
+                      detailsTarget.shop.business_permit_url,
+                      detailsTarget.shop.personal_id_front_url,
+                      detailsTarget.shop.personal_id_back_url,
+                    ].filter(Boolean).length}
+                    /4 attached
+                  </span>
+                </div>
+                <DocsGrid req={detailsTarget} setSelectedImage={setSelectedImage} compact />
+              </div>
+            </div>
+
+            <div className="shrink-0 border-t border-white/10 px-3 sm:px-4 py-2.5 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2 bg-[#0d1524]">
+              <button
+                type="button"
+                onClick={() => setDetailsTarget(null)}
+                className="h-7 px-2.5 rounded-md bg-white/5 text-white/70 text-[8px] font-black tracking-widest uppercase hover:bg-white/10 transition-colors"
+              >
+                Close
+              </button>
+              <DecisionActions
+                className="w-auto self-end"
+                disabled={isMutating}
+                acceptDisabled={
+                  !isOwnerShopLocationAllowed(
+                    Number(detailsTarget.shop.latitude),
+                    Number(detailsTarget.shop.longitude),
+                  )
+                }
+                onAccept={() => applyDecision(detailsTarget, "accept")}
+                onReturn={() => applyDecision(detailsTarget, "return")}
+                onReject={() => applyDecision(detailsTarget, "reject")}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Image Lightbox Modal */}
       {selectedImage && (
         <div
-          className="fixed inset-0 z-[100] flex items-center justify-center p-5 bg-black/90 backdrop-blur-md animate-in fade-in duration-300"
+          className="fixed inset-0 z-[220] flex items-center justify-center p-4 sm:p-5 bg-black/92 backdrop-blur-md animate-in fade-in duration-300"
           onClick={() => setSelectedImage(null)}
         >
-          <div className="absolute top-5 right-5 text-white/40 hover:text-white cursor-pointer transition-colors">
-            <XCircle size={40} />
+          <div className="absolute top-4 right-4 text-white/40 hover:text-white cursor-pointer transition-colors z-10">
+            <XCircle size={36} />
           </div>
-          <div className="relative max-w-5xl max-h-full rounded-2xl overflow-hidden border border-white/10 shadow-2xl animate-in zoom-in-95 duration-300">
-            <img src={selectedImage} alt="Verification Document" className="w-full h-full object-contain" />
+          <div className="relative w-full max-w-5xl max-h-[85dvh] rounded-2xl overflow-hidden border border-white/10 shadow-2xl animate-in zoom-in-95 duration-300">
+            <img
+              src={selectedImage}
+              alt="Verification Document"
+              className="w-full max-h-[85dvh] object-contain bg-black/40"
+            />
           </div>
-          <div className="absolute bottom-8 left-1/2 -translate-x-1/2 text-[10px] font-black text-white/20 uppercase tracking-[0.4em]">
+          <div className="absolute bottom-6 left-1/2 -translate-x-1/2 text-[10px] font-black text-white/25 uppercase tracking-[0.4em]">
             Click anywhere to exit
           </div>
         </div>
@@ -733,7 +866,7 @@ export default function ApprovalsPage() {
       {approveTarget && (
         <div
           className="fixed inset-0 z-[120] flex items-center justify-center p-5 bg-black/80 backdrop-blur-sm"
-          onClick={() => !isMutating && setApproveTarget(null)}
+          onClick={closeApproveModal}
         >
           <div
             className="w-full max-w-md rounded-2xl border border-white/10 bg-[#0b1220] p-5"
@@ -757,7 +890,7 @@ export default function ApprovalsPage() {
               <button
                 type="button"
                 disabled={isMutating}
-                onClick={() => setApproveTarget(null)}
+                onClick={closeApproveModal}
                 className="px-4 py-2 rounded-lg bg-white/5 text-white/70 text-xs font-black tracking-widest uppercase"
               >
                 Cancel
@@ -779,7 +912,7 @@ export default function ApprovalsPage() {
       {rejectTarget && (
         <div
           className="fixed inset-0 z-[120] flex items-center justify-center p-5 bg-black/80 backdrop-blur-sm"
-          onClick={() => !isMutating && setRejectTarget(null)}
+          onClick={closeRejectModal}
         >
           <div
             className="w-full max-w-2xl rounded-2xl border border-white/10 bg-[#0b1220] p-5"
@@ -803,7 +936,7 @@ export default function ApprovalsPage() {
                 type="button"
                 disabled={isMutating}
                 className="text-white/40 hover:text-white"
-                onClick={() => setRejectTarget(null)}
+                onClick={closeRejectModal}
               >
                 <XCircle size={24} />
               </button>
@@ -843,7 +976,7 @@ export default function ApprovalsPage() {
               <button
                 type="button"
                 disabled={isMutating}
-                onClick={() => setRejectTarget(null)}
+                onClick={closeRejectModal}
                 className="px-4 py-2 rounded-lg bg-white/5 text-white/70 text-xs font-black tracking-widest uppercase"
               >
                 Cancel
@@ -873,6 +1006,61 @@ export default function ApprovalsPage() {
 }
 
 /* ───────────────────────────── Subcomponents ───────────────────────────── */
+
+function DecisionActions({
+  disabled,
+  acceptDisabled,
+  onAccept,
+  onReturn,
+  onReject,
+  className = "",
+}: {
+  disabled?: boolean;
+  acceptDisabled?: boolean;
+  onAccept: () => void;
+  onReturn: () => void;
+  onReject: () => void;
+  className?: string;
+}) {
+  return (
+    <div
+      className={`inline-flex w-auto rounded-md overflow-hidden border border-white/10 bg-black/25 p-0.5 gap-0.5 ${className}`}
+      role="group"
+      aria-label="Application decision"
+    >
+      <button
+        type="button"
+        disabled={disabled || acceptDisabled}
+        onClick={onAccept}
+        title={acceptDisabled ? "Blocked — outside service area" : "Accept application"}
+        className="inline-flex h-6 min-w-[72px] items-center justify-center gap-1 rounded px-2 text-[8px] font-black uppercase tracking-[0.08em] text-emerald-950 bg-emerald-400 hover:bg-emerald-300 disabled:opacity-35 disabled:hover:bg-emerald-400 disabled:cursor-not-allowed transition-colors"
+      >
+        <CheckCircle2 size={10} />
+        Accept
+      </button>
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={onReturn}
+        title="Return for owner fixes"
+        className="inline-flex h-6 min-w-[72px] items-center justify-center gap-1 rounded px-2 text-[8px] font-black uppercase tracking-[0.08em] text-amber-950 bg-amber-400 hover:bg-amber-300 disabled:opacity-40 transition-colors"
+      >
+        <Undo2 size={10} />
+        Return
+      </button>
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={onReject}
+        title="Reject application"
+        className="inline-flex h-6 min-w-[72px] items-center justify-center gap-1 rounded px-2 text-[8px] font-black uppercase tracking-[0.08em] text-white bg-red-500 hover:bg-red-400 disabled:opacity-40 transition-colors"
+      >
+        <XCircle size={10} />
+        Reject
+      </button>
+    </div>
+  );
+}
 
 function HistoryRow({
   item,
@@ -969,6 +1157,38 @@ function HistoryRow({
   );
 }
 
+function DetailField({
+  label,
+  value,
+  href,
+}: {
+  label: string;
+  value: string;
+  href?: string;
+}) {
+  return (
+    <div className="min-w-0">
+      <div className="text-[8px] font-black uppercase tracking-[0.18em] text-white/30 mb-0.5">
+        {label}
+      </div>
+      {href ? (
+        <a
+          href={href}
+          target="_blank"
+          rel="noreferrer"
+          className="block text-[12px] font-semibold text-teal-300 hover:text-teal-200 break-words leading-snug"
+        >
+          {value}
+        </a>
+      ) : (
+        <div className="text-[12px] font-semibold text-white/85 break-words leading-snug">
+          {value}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Kv({
   label, value, mono, multiline, href,
 }: { label: string; value: string; mono?: boolean; multiline?: boolean; href?: string }) {
@@ -1009,24 +1229,24 @@ function DocsGrid({
     { key: "id_back", label: `${req.shop.personal_id_type || "ID"} (B)`, icon: ImageIcon, url: req.shop.personal_id_back_url },
   ];
   return (
-    <div className={`grid ${compact ? "grid-cols-4 gap-3" : "grid-cols-2 gap-4"}`}>
+    <div className={`grid ${compact ? "grid-cols-2 sm:grid-cols-4 gap-2" : "grid-cols-2 gap-4"}`}>
       {tiles.map(t => (
-        <div key={t.key} className="p-3 bg-white/5 rounded-xl border border-white/5 group/doc">
-          <div className="flex items-center gap-1.5 text-white/40 mb-3">
-            <t.icon size={12} />
-            <span className="text-[9px] font-black uppercase tracking-widest truncate">{t.label}</span>
+        <div key={t.key} className={`bg-white/5 rounded-lg border border-white/5 group/doc ${compact ? "p-1.5" : "p-3"}`}>
+          <div className={`flex items-center gap-1 text-white/40 ${compact ? "mb-1.5" : "mb-3"}`}>
+            <t.icon size={compact ? 10 : 12} />
+            <span className="text-[8px] font-black uppercase tracking-widest truncate">{t.label}</span>
           </div>
           {t.url ? (
             <div
               onClick={() => setSelectedImage(t.url!)}
-              className="relative aspect-square w-full rounded-lg overflow-hidden bg-black/20 border border-white/5 cursor-zoom-in group-hover/doc:border-teal-500/30 transition-all"
+              className={`relative w-full rounded-md overflow-hidden bg-black/30 border border-white/5 cursor-zoom-in group-hover/doc:border-teal-500/30 transition-all ${compact ? "aspect-[5/4] max-h-24" : "aspect-square"}`}
             >
-              <img src={t.url} alt={t.label} className="w-full h-full object-cover opacity-80 group-hover/doc:opacity-100 transition-opacity" />
+              <img src={t.url} alt={t.label} className="w-full h-full object-cover opacity-85 group-hover/doc:opacity-100 transition-opacity" />
               <div className="absolute inset-0 bg-teal-500/5 opacity-0 group-hover/doc:opacity-100 transition-opacity" />
             </div>
           ) : (
-            <div className="aspect-square w-full rounded-lg bg-black/20 border border-white/5 flex items-center justify-center">
-              <span className={`text-[10px] italic ${t.key === "photo" ? "text-white/20" : "text-red-400 font-bold"}`}>
+            <div className={`w-full rounded-md bg-black/20 border border-white/5 flex items-center justify-center ${compact ? "aspect-[5/4] max-h-24" : "aspect-square"}`}>
+              <span className={`text-[9px] italic ${t.key === "photo" ? "text-white/20" : "text-red-400 font-bold"}`}>
                 {t.key === "photo" ? "No photo" : "Missing"}
               </span>
             </div>

@@ -1,8 +1,8 @@
-﻿/**
+/**
  * WB03 — Real white-box test: role middleware
  * Run: npm run test:wb03
  */
-import { test } from 'node:test';
+import { test } from '@jest/globals';
 import assert from 'node:assert/strict';
 import dotenv from 'dotenv';
 import path from 'path';

@@ -667,14 +667,15 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
                         ),
                         children: [
                           TileLayer(
-                            key: const ValueKey('osm'),
+                            key: const ValueKey('esri-street-basemap-v1'),
                             urlTemplate: MapTiles.streetUrlTemplate,
-                            subdomains: MapTiles.streetSubdomains,
-                            userAgentPackageName: 'com.washqueue.app',
+                            subdomains: MapTiles.subdomains,
+                            userAgentPackageName: MapTiles.userAgentPackageName,
                             tileDisplay: const TileDisplay.instantaneous(),
                             keepBuffer: 2,
                             panBuffer: 1,
                             retinaMode: false,
+                            maxNativeZoom: 19,
                             tileProvider: NetworkTileProvider(
                               cachingProvider: kIsWeb
                                   ? const DisabledMapCachingProvider()
@@ -711,6 +712,25 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
                                 child: RepaintBoundary(child: _buildCustomerMarker()),
                               ),
                           ],
+                        ),
+                        const Align(
+                          alignment: Alignment.bottomLeft,
+                          child: IgnorePointer(
+                            child: Padding(
+                              padding: EdgeInsets.fromLTRB(8, 0, 8, 8),
+                              child: Text(
+                                MapTiles.attribution,
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  color: Color(0xFF334155),
+                                  height: 1.2,
+                                  shadows: [
+                                    Shadow(color: Color(0xFFFFFFFF), blurRadius: 6),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
                         ),
                       ],
                       ),
@@ -790,7 +810,7 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Icon(
-                      isFastest ? LucideIcons.zap : LucideIcons.navigation,
+                      isFastest ? LucideIcons.map : LucideIcons.navigation,
                       size: 14,
                       color: isFastest ? Colors.white : const Color(0xFF64748B),
                     ),
@@ -831,7 +851,7 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
                           ],
                         ),
                         Text(
-                          '${route.durationLabel} • ${route.distanceLabel}',
+                          '${route.distanceLabel} • ${route.durationLabel}',
                           style: const TextStyle(
                             fontSize: 10.5,
                             color: Color(0xFF64748B),
@@ -1073,7 +1093,7 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
                 ] else if (_routeAlternatives.isNotEmpty) ...[
                   const SizedBox(height: 2),
                   Text(
-                    'Customer is choosing — ${_routeAlternatives.length} routes shown (fastest highlighted)',
+                    'Customer is choosing — ${_routeAlternatives.length} available route${_routeAlternatives.length == 1 ? '' : 's'} (fastest highlighted)',
                     style: const TextStyle(
                       fontSize: 10,
                       color: Color(0xFF0D9488),
