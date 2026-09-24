@@ -48,7 +48,7 @@ export const RegisterEmailSchema = z.object({
 export const LoginEmailSchema = z.object({
   email: z.string().email('Invalid email address').trim().toLowerCase(),
   password: z.string().min(1, 'Password is required'),
-  /** Optional: customer | owner | admin. Customer and owner can switch on the same email. */}
+  /** Optional: customer, owner, or admin. Customer and owner can switch on the same email. */
   role: z.enum(['customer', 'owner', 'admin']).optional(),
 });
 
