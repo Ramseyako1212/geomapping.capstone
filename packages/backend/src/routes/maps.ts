@@ -366,34 +366,6 @@ function haversineMeters(a: [number, number], b: [number, number]): number {
   return 2 * earth * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
-function pointAt(lng: number, lat: number, bearingDeg: number, meters: number): [number, number] {
-  const earth = 6378137;
-  const ang = meters / earth;
-  const theta = (bearingDeg * Math.PI) / 180;
-  const lat1 = (lat * Math.PI) / 180;
-  const lng1 = (lng * Math.PI) / 180;
-  const lat2 = Math.asin(
-    Math.sin(lat1) * Math.cos(ang) + Math.cos(lat1) * Math.sin(ang) * Math.cos(theta),
-  );
-  const lng2 =
-    lng1 +
-    Math.atan2(
-      Math.sin(theta) * Math.sin(ang) * Math.cos(lat1),
-      Math.cos(ang) - Math.sin(lat1) * Math.sin(lat2),
-    );
-  return [(lng2 * 180) / Math.PI, (lat2 * 180) / Math.PI];
-}
-
-function segmentBearing(from: [number, number], to: [number, number]): number {
-  const lat1 = (from[1] * Math.PI) / 180;
-  const lat2 = (to[1] * Math.PI) / 180;
-  const dLng = ((to[0] - from[0]) * Math.PI) / 180;
-  const y = Math.sin(dLng) * Math.cos(lat2);
-  const x =
-    Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
-  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
-}
-
 function osrmDrivingUrl(points: Array<[number, number]>, alternatives: number): string {
   const path = points.map((point) => `${point[0]},${point[1]}`).join(';');
   const alt = alternatives > 0 ? `&alternatives=${alternatives}` : '';
@@ -429,22 +401,7 @@ function isDistinctRoute(candidate: OsrmRouteRow, existing: OsrmRouteRow[]): boo
   return farSamples / samples >= 0.3;
 }
 
-function viaCandidates(primary: OsrmRouteRow): Array<[number, number]> {
-  const coords = primary.geometry?.coordinates ?? [];
-  if (coords.length < 4) return [];
-  const vias: Array<[number, number]> = [];
-  for (const fraction of [0.35, 0.65]) {
-    const index = Math.min(coords.length - 2, Math.max(1, Math.floor(fraction * (coords.length - 1))));
-    const here = coords[index];
-    const next = coords[Math.min(coords.length - 1, index + 1)];
-    const ahead = segmentBearing(here, next);
-    for (const side of [ahead + 90, ahead - 90]) {
-      vias.push(pointAt(here[0], here[1], side, 650));
-    }
-  }
-  return vias;
-}
-
+/** Keep only natural OSRM alternatives that are geographically distinct. Never invent detours. */
 async function fetchOsrmRoutes(
   from: [number, number],
   to: [number, number],
@@ -452,31 +409,11 @@ async function fetchOsrmRoutes(
 ): Promise<OsrmRouteRow[]> {
   const maxRoutes = Math.min(Math.max(alternatives, 1), 3);
   const collected: OsrmRouteRow[] = [];
-  const addRoutes = (routes: OsrmRouteRow[]) => {
-    for (const route of routes) {
-      if (collected.length >= maxRoutes) return;
-      if (!isDistinctRoute(route, collected)) continue;
-      collected.push(route);
-    }
-  };
 
-  addRoutes(await fetchOsrmUrl(osrmDrivingUrl([from, to], maxRoutes)));
-
-  if (collected.length < maxRoutes && collected[0]) {
-    const fastestDistance = Math.min(...collected.map((route) => route.distance ?? Number.POSITIVE_INFINITY));
-    const fastestTime = Math.min(...collected.map((route) => route.duration ?? Number.POSITIVE_INFINITY));
-    const extras = await Promise.all(
-      viaCandidates(collected[0]).map(async (via) => {
-        const rows = await fetchOsrmUrl(osrmDrivingUrl([from, via, to], 0));
-        return rows[0] ?? null;
-      }),
-    );
-    for (const extra of extras) {
-      if (!extra || collected.length >= maxRoutes) continue;
-      if ((extra.distance ?? Number.POSITIVE_INFINITY) > fastestDistance * 1.75) continue;
-      if ((extra.duration ?? Number.POSITIVE_INFINITY) > fastestTime * 2) continue;
-      addRoutes([extra]);
-    }
+  for (const route of await fetchOsrmUrl(osrmDrivingUrl([from, to], maxRoutes))) {
+    if (collected.length >= maxRoutes) break;
+    if (!isDistinctRoute(route, collected)) continue;
+    collected.push(route);
   }
 
   if (!collected.length) {
@@ -567,8 +504,8 @@ router.get('/shops/:shop_id/photos', async (req: Request, res: Response) => {
 
 /**
  * GET /api/maps/routes?from=lng,lat&to=lng,lat&alternatives=3
- * Returns up to 3 driving routes. Extras must leave the fastest road.
- * recommended_index is the fastest route.
+ * Returns up to 3 natural OSRM alternatives that are geographically distinct.
+ * Does not invent detours. recommended_index is the fastest route.
  */
 router.get('/routes', async (req: Request, res: Response) => {
   try {
