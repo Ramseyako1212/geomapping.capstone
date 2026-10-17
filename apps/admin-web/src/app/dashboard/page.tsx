@@ -66,7 +66,8 @@ export default function DashboardOverview() {
       value: stats?.pending_approvals || "0",
       title: "QUEUE REQUESTS",
       subtitle: "Waiting for approval",
-      color: "text-teal-500"
+      color: "text-teal-500",
+      href: "/dashboard/approvals?tab=pending&focus=queue",
     },
     {
       icon: ScrollText,
@@ -163,7 +164,7 @@ export default function DashboardOverview() {
           <h2 className="text-[10px] font-black text-white/30 tracking-[0.4em] uppercase pl-2">Quick links</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {[
-              { href: "/dashboard/approvals", icon: ShieldCheck, label: "Carwash Shops", desc: "Approve registrations", color: "bg-teal-500" },
+              { href: "/dashboard/approvals?tab=pending&focus=queue", icon: ShieldCheck, label: "Carwash Shops", desc: "Review pending queue", color: "bg-teal-500" },
               { href: "/dashboard/infrastructure", icon: Layers, label: "Add-on Map Layers", desc: "Restrooms & vendo on the map", color: "bg-cyan-600" },
               { href: "/dashboard/network", icon: MapPin, label: "Facilities", desc: "Shops, restrooms & vendo", color: "bg-blue-600" },
               { href: "/dashboard/announcements", icon: Megaphone, label: "Announcements", desc: "App-wide notices", color: "bg-slate-700" },

@@ -220,7 +220,7 @@ export default function AdminNotificationBell() {
                             type="button"
                             onClick={() => {
                               setOpen(false);
-                              router.push("/dashboard/approvals");
+                              router.push("/dashboard/approvals?tab=pending&focus=queue");
                             }}
                             className="w-full text-left px-4 py-3 hover:bg-white/5 transition-colors bg-amber-500/5"
                           >
@@ -395,7 +395,7 @@ export default function AdminNotificationBell() {
 
           <div className="px-4 py-2.5 border-t border-white/10 bg-black/20 flex items-center justify-between gap-3">
             <Link
-              href="/dashboard/approvals"
+              href="/dashboard/approvals?tab=pending&focus=queue"
               onClick={() => setOpen(false)}
               className="text-[11px] font-bold text-amber-400/80 hover:text-amber-300 transition-colors"
             >

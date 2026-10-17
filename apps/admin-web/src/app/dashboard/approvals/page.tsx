@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, Suspense } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   ShieldCheck, CheckCircle2, XCircle, MapPin, Loader2, AlertCircle,
   AlertTriangle, Activity, Car, ExternalLink, FileText,
@@ -104,8 +105,36 @@ const getErrorMessage = (err: unknown, fallback: string): string =>
   err instanceof Error && err.message ? err.message : fallback;
 
 export default function ApprovalsPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex h-full items-center justify-center">
+          <Loader2 className="w-12 h-12 animate-spin text-teal-500/50" />
+        </div>
+      }
+    >
+      <ApprovalsPageInner />
+    </Suspense>
+  );
+}
+
+function ApprovalsPageInner() {
   const { token } = useAuth();
-  const [activeTab, setActiveTab] = useState<"pending" | "history">("pending");
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const tabParam = searchParams.get("tab");
+  const activeTab: "pending" | "history" = tabParam === "history" ? "history" : "pending";
+
+  const setActiveTab = useCallback(
+    (next: "pending" | "history") => {
+      const params = new URLSearchParams(searchParams.toString());
+      params.set("tab", next);
+      router.replace(`/dashboard/approvals?${params.toString()}`, { scroll: false });
+    },
+    [router, searchParams]
+  );
+
+  const pendingQueueRef = useRef<HTMLDivElement | null>(null);
 
   // Pending tab
   const [isLoading, setIsLoading] = useState(true);
@@ -120,6 +149,7 @@ export default function ApprovalsPage() {
   const [rejectFields, setRejectFields] = useState<string[]>([]);
   const [rejectNote, setRejectNote] = useState("");
   const [rejectFixes, setRejectFixes] = useState("");
+  const [highlightPending, setHighlightPending] = useState(false);
 
   // History tab
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -132,6 +162,32 @@ export default function ApprovalsPage() {
   const [historyPage, setHistoryPage] = useState(0);
   const [historyPageSize, setHistoryPageSize] = useState(25);
   const [expandedRow, setExpandedRow] = useState<string | null>(null);
+
+  const focusPendingQueue = useCallback(() => {
+    setActiveTab("pending");
+    setHighlightPending(true);
+    window.setTimeout(() => {
+      pendingQueueRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 80);
+    window.setTimeout(() => setHighlightPending(false), 1600);
+  }, [setActiveTab]);
+
+  useEffect(() => {
+    if (searchParams.get("focus") !== "queue") return;
+    setHighlightPending(true);
+    const scrollTimer = window.setTimeout(() => {
+      pendingQueueRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 120);
+    const clearHighlight = window.setTimeout(() => setHighlightPending(false), 1600);
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete("focus");
+    if (!params.get("tab")) params.set("tab", "pending");
+    router.replace(`/dashboard/approvals?${params.toString()}`, { scroll: false });
+    return () => {
+      window.clearTimeout(scrollTimer);
+      window.clearTimeout(clearHighlight);
+    };
+  }, [searchParams, router]);
 
   const fetchApprovals = useCallback(async () => {
     if (!token) return;
@@ -186,7 +242,10 @@ export default function ApprovalsPage() {
   useEffect(() => { if (activeTab === "history") fetchHistory(); }, [activeTab, fetchHistory]);
 
   const pendingApprovals = useMemo(
-    () => (payload?.approvals || []).filter(item => item.status === "pending"),
+    () =>
+      (payload?.approvals || []).filter(
+        (item) => item.status === "pending" || item.status === "under_review"
+      ),
     [payload]
   );
 
@@ -302,15 +361,41 @@ export default function ApprovalsPage() {
   };
 
   const statsMatrix = [
-    { label: "PENDING SHOPS", value: payload?.stats.total_pending ?? 0, icon: Activity, color: "text-teal-400", badge: "LIVE" },
-    { label: "APPROVED TODAY", value: payload?.stats.approved_today ?? 0, icon: ShieldCheck, color: "text-white", badge: "TODAY" },
-    { label: "REJECTED TOTAL", value: payload?.stats.rejected_total ?? 0, icon: XCircle, color: "text-red-400", badge: "ALL TIME" },
+    {
+      label: "PENDING SHOPS",
+      value: payload?.stats.total_pending ?? 0,
+      icon: Activity,
+      color: "text-teal-400",
+      badge: "LIVE",
+      action: "pending" as const,
+      hint: "Open pending queue",
+    },
+    {
+      label: "APPROVED TODAY",
+      value: payload?.stats.approved_today ?? 0,
+      icon: ShieldCheck,
+      color: "text-white",
+      badge: "TODAY",
+      action: "history" as const,
+      hint: "Open decision history",
+    },
+    {
+      label: "REJECTED TOTAL",
+      value: payload?.stats.rejected_total ?? 0,
+      icon: XCircle,
+      color: "text-red-400",
+      badge: "ALL TIME",
+      action: "history" as const,
+      hint: "Open decision history",
+    },
     {
       label: "LIVE ON MAP",
       value: payload?.stats.live_shops ?? 0,
       icon: Car,
       color: "text-green-400",
       badge: "ACTIVE",
+      action: null,
+      hint: null,
     },
   ];
 
@@ -387,25 +472,83 @@ export default function ApprovalsPage() {
 
           {/* Stats Cluster */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2 dashboard-grid">
-            {statsMatrix.map((stat, i) => (
-              <div key={i} className="glass-card dashboard-card group hover:bg-white/5 transition-all">
-                <div className="flex items-center justify-between mb-4">
-                  <div className="w-12 h-12 rounded-xl bg-white/5 flex items-center justify-center">
-                    <stat.icon className={`w-6 h-6 ${stat.color}`} />
+            {statsMatrix.map((stat, i) => {
+              const cardClass =
+                "glass-card dashboard-card group hover:bg-white/5 transition-all text-left w-full" +
+                (stat.action === "pending" ? " ring-1 ring-teal-500/30 hover:ring-teal-400/60" : "");
+              const body = (
+                <>
+                  <div className="flex items-center justify-between mb-4">
+                    <div className="w-12 h-12 rounded-xl bg-white/5 flex items-center justify-center">
+                      <stat.icon className={`w-6 h-6 ${stat.color}`} />
+                    </div>
+                    <span className="text-[9px] font-black text-white/20 tracking-widest uppercase">{stat.badge}</span>
                   </div>
-                  <span className="text-[9px] font-black text-white/20 tracking-widest uppercase">{stat.badge}</span>
+                  <div className="dashboard-stat-value mb-1 leading-none">{stat.value}</div>
+                  <div className="text-[10px] font-black text-white/30 tracking-[0.2em] uppercase">{stat.label}</div>
+                  {stat.hint && (
+                    <div className="mt-3 flex items-center gap-1 text-[9px] font-black tracking-widest uppercase text-teal-400/70 group-hover:text-teal-300 transition-colors">
+                      {stat.hint}
+                      <ChevronRight size={12} className="group-hover:translate-x-0.5 transition-transform" />
+                    </div>
+                  )}
+                </>
+              );
+              if (stat.action === "pending") {
+                return (
+                  <button
+                    key={i}
+                    type="button"
+                    onClick={focusPendingQueue}
+                    className={cardClass}
+                    title="Review pending shops"
+                  >
+                    {body}
+                  </button>
+                );
+              }
+              if (stat.action === "history") {
+                return (
+                  <button
+                    key={i}
+                    type="button"
+                    onClick={() => setActiveTab("history")}
+                    className={cardClass}
+                    title={stat.hint ?? undefined}
+                  >
+                    {body}
+                  </button>
+                );
+              }
+              return (
+                <div key={i} className={cardClass}>
+                  {body}
                 </div>
-                <div className="dashboard-stat-value mb-1 leading-none">{stat.value}</div>
-                <div className="text-[10px] font-black text-white/30 tracking-[0.2em] uppercase">{stat.label}</div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           {/* Main Approval Queue */}
-          <div className="space-y-4">
-            <h2 className="text-[10px] font-black text-white/30 tracking-[0.4em] uppercase pl-2">
-              Shops waiting for approval
-            </h2>
+          <div
+            ref={pendingQueueRef}
+            id="pending-queue"
+            className={`space-y-4 scroll-mt-6 transition-shadow duration-500 rounded-2xl ${
+              highlightPending ? "ring-2 ring-teal-400/50 shadow-lg shadow-teal-500/20" : ""
+            }`}
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pl-2">
+              <h2 className="text-[10px] font-black text-white/30 tracking-[0.4em] uppercase">
+                Shops waiting for approval
+              </h2>
+              <button
+                type="button"
+                onClick={focusPendingQueue}
+                className="inline-flex items-center gap-2 self-start sm:self-auto px-4 py-2 rounded-xl bg-teal-500/15 border border-teal-400/30 text-teal-300 text-[10px] font-black tracking-widest uppercase hover:bg-teal-500/25 transition-all"
+              >
+                <Activity size={12} />
+                Review pending ({pendingApprovals.length})
+              </button>
+            </div>
 
             <div className="glass-card overflow-hidden">
               {isLoading ? (
@@ -447,6 +590,15 @@ export default function ApprovalsPage() {
                             <div className="mt-2 flex flex-wrap gap-2">
                               <span className="px-3 py-1 bg-white/5 border border-white/5 rounded-lg text-[9px] font-black tracking-widest uppercase">
                                 ID: {req.pending_id.substring(0, 8)}
+                              </span>
+                              <span
+                                className={`px-3 py-1 rounded-lg text-[9px] font-black tracking-widest uppercase ${
+                                  req.status === "under_review"
+                                    ? "bg-amber-500/20 border border-amber-400/40 text-amber-300"
+                                    : "bg-teal-500/20 border border-teal-400/40 text-teal-300"
+                                }`}
+                              >
+                                {req.status === "under_review" ? "Returned / under review" : "Pending"}
                               </span>
                               <span className="px-3 py-1 bg-teal-500 text-white rounded-lg text-[9px] font-black tracking-widest uppercase">
                                 {req.owner.full_name}

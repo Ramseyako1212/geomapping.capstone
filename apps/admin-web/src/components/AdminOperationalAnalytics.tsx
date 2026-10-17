@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
+import Link from "next/link";
 import {
   BarChart3,
   Users,
@@ -155,29 +156,47 @@ export default function AdminOperationalAnalytics({ analytics }: Props) {
             label: "Shop queue",
             value: analytics.shop_queue.pending + analytics.shop_queue.under_review,
             sub: `${analytics.shop_queue.approved} approved · ${analytics.shop_queue.rejected} rejected`,
+            href: "/dashboard/approvals?tab=pending&focus=queue",
           },
           {
             icon: Layers,
             label: "Add-on map layers",
             value: analytics.map_layers_total,
             sub: "Restrooms, vendo & add-ons",
+            href: "/dashboard/infrastructure",
           },
           {
             icon: ScrollText,
             label: "Audit (24h)",
             value: analytics.logs_24h.total,
             sub: `${analytics.logs_24h.critical} critical events`,
+            href: "/dashboard/logs?tab=system",
           },
-        ].map((kpi, i) => (
-          <div key={i} className="glass-card dashboard-card p-4">
-            <kpi.icon className="w-4 h-4 text-teal-400/80 mb-2" />
-            <div className="text-2xl font-black text-white tracking-tight">{kpi.value}</div>
-            <div className="text-[10px] font-black text-white/50 uppercase tracking-widest mt-1">
-              {kpi.label}
+        ].map((kpi, i) => {
+          const className = "glass-card dashboard-card p-4 block hover:bg-white/5 transition-all";
+          const body = (
+            <>
+              <kpi.icon className="w-4 h-4 text-teal-400/80 mb-2" />
+              <div className="text-2xl font-black text-white tracking-tight">{kpi.value}</div>
+              <div className="text-[10px] font-black text-white/50 uppercase tracking-widest mt-1">
+                {kpi.label}
+              </div>
+              <div className="text-[9px] text-white/25 font-bold mt-1">{kpi.sub}</div>
+            </>
+          );
+          if ("href" in kpi && kpi.href) {
+            return (
+              <Link key={i} href={kpi.href} className={className}>
+                {body}
+              </Link>
+            );
+          }
+          return (
+            <div key={i} className={className}>
+              {body}
             </div>
-            <div className="text-[9px] text-white/25 font-bold mt-1">{kpi.sub}</div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">

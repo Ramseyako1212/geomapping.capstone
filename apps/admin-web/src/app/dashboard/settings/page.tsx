@@ -433,7 +433,7 @@ export default function SettingsPage() {
           description="Booking logs and the full system audit trail in one place."
         />
         <OpsCard
-          href="/dashboard/approvals"
+          href="/dashboard/approvals?tab=pending&focus=queue"
           icon={ShieldCheck}
           title="Approvals"
           description="Review pending shop registrations and decision history."
