@@ -2098,7 +2098,26 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     const Text('Services for this Car:', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: Color(0xFF0F172A))),
-                    Text('${vehicle.selectedServiceIds.length} selected', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0D9488))),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('${vehicle.selectedServiceIds.length} selected', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0D9488))),
+                        if (vehicle.selectedServiceIds.isNotEmpty) ...[
+                          const SizedBox(width: 8),
+                          InkWell(
+                            onTap: () {
+                              setState(() {
+                                vehicle.selectedServiceIds.clear();
+                                vehicle.selectedServiceNames.clear();
+                              });
+                              _fetchSmartRecommendations();
+                              _fetchSlots();
+                            },
+                            child: const Text('Clear', style: TextStyle(fontSize: 11, color: Color(0xFFEF4444), fontWeight: FontWeight.bold, decoration: TextDecoration.underline)),
+                          ),
+                        ],
+                      ],
+                    ),
                   ],
                 ),
                 const SizedBox(height: 10),
@@ -2119,10 +2138,25 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                     ),
                   )
                 else ...[
-                  // Recommendation #14: 1-Tap Quick Select Suggested Service button
+                  // Recommendation #14: 1-Tap Quick Select Suggested Service button (Vehicle-Adaptive)
                   Builder(
                     builder: (ctx) {
-                      final topSvc = _localServices.first;
+                      final vTypeLower = vehicle.typeCtrl.text.toLowerCase().trim();
+                      Map<String, dynamic> topSvc = _localServices.first;
+                      if (vTypeLower.isNotEmpty) {
+                        final vehicleMatch = _localServices.firstWhere(
+                          (s) {
+                            final n = (s['service_name'] ?? '').toString().toLowerCase();
+                            final d = (s['service_description'] ?? '').toString().toLowerCase();
+                            return n.contains(vTypeLower) || d.contains(vTypeLower);
+                          },
+                          orElse: () => _localServices.first,
+                        );
+                        if (vehicleMatch.isNotEmpty) {
+                          topSvc = vehicleMatch;
+                        }
+                      }
+
                       final topId = topSvc['service_id']?.toString() ?? topSvc['id']?.toString() ?? '';
                       final isSuggestedAdded = vehicle.selectedServiceIds.contains(topId);
                       final topName = topSvc['service_name']?.toString() ?? 'Service';
@@ -2132,7 +2166,10 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                         child: InkWell(
                           onTap: () {
                             setState(() {
-                              if (!isSuggestedAdded && topId.isNotEmpty) {
+                              if (isSuggestedAdded) {
+                                vehicle.selectedServiceIds.remove(topId);
+                                vehicle.selectedServiceNames.remove(topName);
+                              } else if (topId.isNotEmpty) {
                                 vehicle.selectedServiceIds.add(topId);
                                 vehicle.selectedServiceNames.add(topName);
                               }
@@ -2160,9 +2197,11 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      const Text(
-                                        'SUGGESTED SERVICE (MOST POPULAR)',
-                                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFF0D9488), letterSpacing: 0.5),
+                                      Text(
+                                        vTypeLower.isNotEmpty
+                                            ? 'SUGGESTED FOR ${vehicle.typeCtrl.text.toUpperCase()}'
+                                            : 'SUGGESTED SERVICE (MOST POPULAR)',
+                                        style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFF0D9488), letterSpacing: 0.5),
                                       ),
                                       Text(
                                         topName,
@@ -2203,12 +2242,33 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                           .replaceAll(' services', '')
                           .trim();
 
-                      final displayedServices = _localServices.where((svc) {
+                      final matchedServices = _localServices.where((svc) {
                         if (filter == 'All') return true;
                         final name = (svc['service_name'] ?? '').toString().toLowerCase();
                         final desc = (svc['service_description'] ?? '').toString().toLowerCase();
+                        if (filterLower == 'van') {
+                          return name.contains('van') || desc.contains('van') || name.contains('mpv') || desc.contains('mpv') || desc.contains('all vehicles');
+                        }
+                        if (filterLower == 'suv') {
+                          return name.contains('suv') || desc.contains('suv') || desc.contains('all vehicles');
+                        }
+                        if (filterLower == 'sedan') {
+                          return name.contains('sedan') || desc.contains('sedan') || desc.contains('all vehicles');
+                        }
+                        if (filterLower == 'pickup') {
+                          return name.contains('pickup') || desc.contains('pickup') || desc.contains('truck') || desc.contains('all vehicles');
+                        }
+                        if (filterLower == 'motorcycle') {
+                          return name.contains('motorcycle') || desc.contains('motorcycle') || name.contains('scooter') || desc.contains('scooter');
+                        }
+                        if (filterLower == 'hatchback') {
+                          return name.contains('hatchback') || desc.contains('hatchback') || desc.contains('all vehicles');
+                        }
                         return name.contains(filterLower) || desc.contains(filterLower);
                       }).toList();
+
+                      final bool hasDirectMatches = matchedServices.isNotEmpty;
+                      final displayedServices = hasDirectMatches ? matchedServices : _localServices;
 
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -2244,7 +2304,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                               ],
                             ),
                           ),
-                          if (displayedServices.isEmpty)
+                          if (!hasDirectMatches && filter != 'All')
                             Container(
                               padding: const EdgeInsets.all(12),
                               margin: const EdgeInsets.only(bottom: 8),
@@ -2255,23 +2315,22 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                               ),
                               child: Row(
                                 children: [
-                                  const Icon(LucideIcons.filterX, size: 16, color: Color(0xFF94A3B8)),
+                                  const Icon(LucideIcons.info, size: 16, color: Color(0xFF0D9488)),
                                   const SizedBox(width: 8),
                                   Expanded(
                                     child: Text(
-                                      'No services found matching "$filter".',
-                                      style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                                      'Showing all ${_localServices.length} available services for this shop (general compatible):',
+                                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF334155)),
                                     ),
                                   ),
                                   TextButton(
                                     onPressed: () => setState(() => vehicle.serviceFilter = 'All'),
-                                    child: const Text('View All', style: TextStyle(fontSize: 12, color: Color(0xFF0D9488))),
+                                    child: const Text('Reset', style: TextStyle(fontSize: 12, color: Color(0xFF0D9488))),
                                   ),
                                 ],
                               ),
-                            )
-                          else
-                            ...displayedServices.map((svc) {
+                            ),
+                          ...displayedServices.map((svc) {
                               final sId = svc['service_id']?.toString() ?? '';
                               final sName = svc['service_name']?.toString() ?? 'Service';
                               final isChecked = vehicle.selectedServiceIds.contains(sId);
