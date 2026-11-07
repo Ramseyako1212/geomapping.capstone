@@ -27,7 +27,7 @@ export default function AdminLoginPage() {
           headers: base.includes("ngrok")
             ? { "ngrok-skip-browser-warning": "true" }
             : undefined,
-          signal: AbortSignal.timeout(5000),
+          signal: AbortSignal.timeout(15000),
         });
         if (!cancelled) setApiStatus(res.ok ? "online" : "offline");
       } catch {
@@ -51,7 +51,12 @@ export default function AdminLoginPage() {
       await login(email.trim(), password);
       window.location.assign(`${window.location.origin}/dashboard`);
     } catch (err: any) {
-      setError(err.message || "Sign-in failed. Check email and password.");
+      const msg = String(err?.message || "");
+      if (msg.toLowerCase().includes("timed out") || msg.toLowerCase().includes("timeout") || err?.name === "TimeoutError") {
+        setError("Server was waking up from sleep. It is now online! Please tap Sign in again.");
+      } else {
+        setError(msg || "Sign-in failed. Check email and password.");
+      }
       setIsLoggingIn(false);
     }
   };

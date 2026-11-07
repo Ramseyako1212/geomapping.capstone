@@ -124,7 +124,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         password,
         role: 'admin',
       }),
-      signal: AbortSignal.timeout(20000),
+      signal: AbortSignal.timeout(45000),
     });
 
     const data = await readApiJson(response);
