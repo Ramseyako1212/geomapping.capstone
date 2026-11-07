@@ -721,15 +721,27 @@ export default function PlatformUsersPage() {
                       <div className="flex items-center justify-end gap-2">
                         {!isSelf(user.user_id) && (
                           user.is_active ? (
-                            <button
-                              onClick={() => {
-                                setFormError(null);
-                                setConfirmAction({ type: "suspend", user });
-                              }}
-                              className="px-2.5 py-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all"
-                            >
-                              Deactivate
-                            </button>
+                            <>
+                              <button
+                                onClick={() => {
+                                  setFormError(null);
+                                  setConfirmAction({ type: "suspend", user });
+                                }}
+                                className="px-2.5 py-1.5 bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border border-amber-500/20 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all"
+                              >
+                                Deactivate
+                              </button>
+                              <button
+                                onClick={() => {
+                                  setFormError(null);
+                                  setDeleteConfirmText("");
+                                  setConfirmAction({ type: "delete", user, customerOnly: false });
+                                }}
+                                className="px-2.5 py-1.5 bg-red-500/15 hover:bg-red-500/25 text-red-400 border border-red-500/30 rounded-lg text-xs font-bold uppercase tracking-wider transition-all"
+                              >
+                                Delete
+                              </button>
+                            </>
                           ) : (
                             <>
                               <button
