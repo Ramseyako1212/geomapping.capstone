@@ -2357,20 +2357,52 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
       // First-time app launch checklist check
       final shouldShow = await FirstLaunchChecklistDialog.shouldShowChecklist();
       if (shouldShow && mounted) {
-        await showDialog(
-          context: context,
-          barrierDismissible: true,
-          builder: (ctx) => FirstLaunchChecklistDialog(
-            currentLocationGranted: _currentLocation != null,
-            onLocationTap: () => _getCurrentLocation(),
-            onExploreTap: () => Navigator.pop(ctx),
-          ),
-        );
+        await _openNearestMatcherDialog();
       }
       await CarWashFilterPreferences.markSeen();
     } catch (e) {
       debugPrint('[Map] Initial checklist filter error: $e');
     }
+  }
+
+  Future<void> _openNearestMatcherDialog() async {
+    if (!mounted) return;
+    final matcherShops = _shopMarkers.map((s) => MatcherShopItem(
+      shopId: s.shopId,
+      shopName: s.shopName,
+      shopAddress: s.shopAddress,
+      latitude: s.latitude,
+      longitude: s.longitude,
+      queueCount: s.queueCount,
+      queueCapacity: s.queueCapacity,
+      washingBays: s.washingBays,
+      avgRating: s.avgRating,
+      isOpen: s.isOpen,
+      acceptingBookings: s.acceptingBookings,
+      serviceNames: s.serviceNames,
+      cateredVehicles: s.cateredVehicles,
+      shopPhotoUrl: s.shopPhotoUrl,
+    )).toList();
+
+    await showDialog(
+      context: context,
+      barrierDismissible: true,
+      builder: (ctx) => FirstLaunchChecklistDialog(
+        shops: matcherShops,
+        currentLocation: _currentLocation,
+        currentLocationGranted: _currentLocation != null,
+        onShopSelected: (matched) {
+          final target = _shopMarkers.firstWhere(
+            (s) => s.shopId == matched.shopId,
+            orElse: () => _shopMarkers.first,
+          );
+          _safeMapMove(LatLng(target.latitude, target.longitude), 16.5);
+          _showShopPreview(context, target);
+        },
+        onLocationRequested: () => _getCurrentLocation(),
+        onExploreTap: () {},
+      ),
+    );
   }
 
   Future<void> _openFilterChecklistPreferences() async {
@@ -4837,6 +4869,18 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                                 elevation: 2,
                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
                                 onPressed: _openFilterChecklistPreferences,
+                              ),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.only(right: 8),
+                              child: ActionChip(
+                                avatar: const Icon(LucideIcons.sparkles, size: 13, color: Colors.amber),
+                                label: const Text('Top 5 Matches', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Colors.white)),
+                                backgroundColor: const Color(0xFF0F766E),
+                                side: const BorderSide(color: Color(0xFF0D9488), width: 1.2),
+                                elevation: 2,
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+                                onPressed: _openNearestMatcherDialog,
                               ),
                             ),
                             ..._staticMapFilters.map(_buildMapFilterChip),

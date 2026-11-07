@@ -1,41 +1,68 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../services/auth_service.dart';
-import '../services/booking_service.dart';
+/// Representation of a shop item for the nearest matcher checklist
+class MatcherShopItem {
+  final String shopId;
+  final String shopName;
+  final String shopAddress;
+  final double latitude;
+  final double longitude;
+  final int queueCount;
+  final int queueCapacity;
+  final int washingBays;
+  final String avgRating;
+  final bool isOpen;
+  final bool acceptingBookings;
+  final List<String> serviceNames;
+  final List<String> cateredVehicles;
+  final String? shopPhotoUrl;
 
-/// First-launch checklist dialog guiding new users through app onboarding.
+  const MatcherShopItem({
+    required this.shopId,
+    required this.shopName,
+    required this.shopAddress,
+    required this.latitude,
+    required this.longitude,
+    this.queueCount = 0,
+    this.queueCapacity = 0,
+    this.washingBays = 1,
+    this.avgRating = '4.8',
+    this.isOpen = true,
+    this.acceptingBookings = true,
+    this.serviceNames = const [],
+    this.cateredVehicles = const ['Sedan', 'SUV', 'Motorcycle'],
+    this.shopPhotoUrl,
+  });
+}
+
+/// Simple, straight-to-the-point 3-question filter checklist
+/// showing the top 5 nearest car washes matching user choices.
 class FirstLaunchChecklistDialog extends StatefulWidget {
+  final List<MatcherShopItem> shops;
+  final LatLng? currentLocation;
   final bool currentLocationGranted;
-  final VoidCallback? onAccountTap;
-  final VoidCallback? onLocationTap;
-  final VoidCallback? onVehicleTap;
-  final VoidCallback? onPrefVehicleTap;
+  final ValueChanged<MatcherShopItem>? onShopSelected;
+  final VoidCallback? onLocationRequested;
   final VoidCallback? onExploreTap;
-  final VoidCallback? onServicesTap;
-  final VoidCallback? onBookingTap;
 
   const FirstLaunchChecklistDialog({
     super.key,
+    this.shops = const [],
+    this.currentLocation,
     this.currentLocationGranted = false,
-    this.onAccountTap,
-    this.onLocationTap,
-    this.onVehicleTap,
-    this.onPrefVehicleTap,
+    this.onShopSelected,
+    this.onLocationRequested,
     this.onExploreTap,
-    this.onServicesTap,
-    this.onBookingTap,
   });
 
-  static const String keyDismissed = 'pref_first_launch_checklist_dismissed_v1';
-  static const String keyItemAccount = 'pref_checklist_account_done';
-  static const String keyItemLocation = 'pref_checklist_location_done';
-  static const String keyItemVehicle = 'pref_checklist_vehicle_done';
-  static const String keyItemPrefVehicle = 'pref_checklist_pref_vehicle_done';
-  static const String keyItemExplore = 'pref_checklist_explore_done';
-  static const String keyItemServices = 'pref_checklist_services_done';
-  static const String keyItemBooking = 'pref_checklist_booking_done';
+  static const String keyDismissed = 'pref_carwash_matcher_dismissed_v2';
+  static const String keyVehicle = 'pref_matcher_vehicle';
+  static const String keyService = 'pref_matcher_service';
+  static const String keyTiming = 'pref_matcher_timing';
 
   static Future<bool> shouldShowChecklist() async {
     final prefs = await SharedPreferences.getInstance();
@@ -52,93 +79,106 @@ class FirstLaunchChecklistDialog extends StatefulWidget {
 }
 
 class _FirstLaunchChecklistDialogState extends State<FirstLaunchChecklistDialog> {
-  final AuthService _auth = AuthService();
-  final BookingService _booking = BookingService();
+  // 3 Simple choices
+  String _selectedVehicle = 'Car'; // 'Car', 'SUV', 'Motorcycle'
+  String _selectedWash = 'Quick Wash'; // 'Quick Wash', 'Full Wash', 'Deep Clean'
+  String _selectedTiming = 'Now'; // 'Now', 'Later Today'
 
-  bool _isLoggedIn = false;
-  bool _isLocationGranted = false;
-  bool _hasVehicle = false;
-  bool _hasPrefVehicle = false;
-  bool _hasExplored = false;
-  bool _hasCheckedServices = false;
-  bool _hasMadeBooking = false;
   bool _loading = true;
 
   @override
   void initState() {
     super.initState();
-    _loadProgress();
+    _loadPreferences();
   }
 
-  Future<void> _loadProgress() async {
+  Future<void> _loadPreferences() async {
     final prefs = await SharedPreferences.getInstance();
-    final authOk = await _auth.isAuthenticated();
-    final isGuest = await _auth.isGuestMode();
+    setState(() {
+      _selectedVehicle = prefs.getString(FirstLaunchChecklistDialog.keyVehicle) ?? 'Car';
+      _selectedWash = prefs.getString(FirstLaunchChecklistDialog.keyService) ?? 'Quick Wash';
+      _selectedTiming = prefs.getString(FirstLaunchChecklistDialog.keyTiming) ?? 'Now';
+      _loading = false;
+    });
+  }
 
-    bool hasSavedVehicles = false;
-    bool hasBookings = false;
-    if (authOk && !isGuest) {
-      try {
-        final vList = await _booking.getSavedVehicles();
-        hasSavedVehicles = vList.isNotEmpty;
-        final bRes = await _booking.getMyBookings();
-        final bList = (bRes['bookings'] ?? bRes['appointments'] ?? []) as List;
-        hasBookings = bList.isNotEmpty;
-      } catch (_) {}
+  Future<void> _savePreference(String key, String val) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(key, val);
+  }
+
+  double _computeDistanceKm(double lat1, double lon1, double lat2, double lon2) {
+    const p = 0.017453292519943295; // Math.PI / 180
+    final a = 0.5 -
+        math.cos((lat2 - lat1) * p) / 2 +
+        math.cos(lat1 * p) * math.cos(lat2 * p) * (1 - math.cos((lon2 - lon1) * p)) / 2;
+    return 12742 * math.asin(math.sqrt(a)); // 2 * R * asin...
+  }
+
+  List<({MatcherShopItem shop, double distanceKm, int score})> _getTop5NearestShops() {
+    final userLoc = widget.currentLocation ?? const LatLng(10.6765, 122.9510); // Fallback to Bacolod
+    final all = widget.shops;
+
+    final scored = <({MatcherShopItem shop, double distanceKm, int score})>[];
+
+    for (final s in all) {
+      final km = _computeDistanceKm(userLoc.latitude, userLoc.longitude, s.latitude, s.longitude);
+
+      int matchScore = 100;
+
+      // 1. Vehicle match
+      final caters = s.cateredVehicles.map((e) => e.toLowerCase()).toList();
+      if (_selectedVehicle == 'Car' && (caters.contains('sedan') || caters.contains('hatchback') || caters.contains('car'))) {
+        matchScore += 30;
+      } else if (_selectedVehicle == 'SUV' && (caters.contains('suv') || caters.contains('pickup') || caters.contains('van'))) {
+        matchScore += 30;
+      } else if (_selectedVehicle == 'Motorcycle' && (caters.contains('motorcycle') || caters.contains('bike') || caters.contains('2 wheeler'))) {
+        matchScore += 30;
+      }
+
+      // 2. Wash match
+      final servicesStr = s.serviceNames.join(' ').toLowerCase();
+      if (_selectedWash == 'Quick Wash' && (servicesStr.contains('body') || servicesStr.contains('foam') || servicesStr.contains('wash'))) {
+        matchScore += 25;
+      } else if (_selectedWash == 'Full Wash' && (servicesStr.contains('interior') || servicesStr.contains('vacuum') || servicesStr.contains('detail'))) {
+        matchScore += 25;
+      } else if (_selectedWash == 'Deep Clean' && (servicesStr.contains('under') || servicesStr.contains('engine') || servicesStr.contains('wax') || servicesStr.contains('ceramic'))) {
+        matchScore += 25;
+      }
+
+      // 3. Timing match
+      if (_selectedTiming == 'Now') {
+        if (s.isOpen) matchScore += 20;
+        if (s.queueCount == 0) matchScore += 15;
+        if (s.queueCount > 3) matchScore -= 10;
+      }
+
+      scored.add((shop: s, distanceKm: km, score: matchScore));
     }
 
-    final locOk = widget.currentLocationGranted || (prefs.getBool(FirstLaunchChecklistDialog.keyItemLocation) ?? false);
-    final vehicleOk = hasSavedVehicles || (prefs.getBool(FirstLaunchChecklistDialog.keyItemVehicle) ?? false);
-    final prefVehOk = (prefs.getString('pref_filter_vehicle_type') != null && prefs.getString('pref_filter_vehicle_type') != 'All') ||
-        (prefs.getBool(FirstLaunchChecklistDialog.keyItemPrefVehicle) ?? false);
-    final exploreOk = prefs.getBool(FirstLaunchChecklistDialog.keyItemExplore) ?? false;
-    final servicesOk = prefs.getBool(FirstLaunchChecklistDialog.keyItemServices) ?? false;
-    final bookingOk = hasBookings || (prefs.getBool(FirstLaunchChecklistDialog.keyItemBooking) ?? false);
+    // Sort primarily by distance, prioritizing match score
+    scored.sort((a, b) {
+      // Prioritize proximity while keeping matching relevant
+      final distDiff = a.distanceKm.compareTo(b.distanceKm);
+      if ((a.distanceKm - b.distanceKm).abs() < 1.0) {
+        return b.score.compareTo(a.score);
+      }
+      return distDiff;
+    });
 
-    if (mounted) {
-      setState(() {
-        _isLoggedIn = authOk && !isGuest;
-        _isLocationGranted = locOk;
-        _hasVehicle = vehicleOk;
-        _hasPrefVehicle = prefVehOk;
-        _hasExplored = exploreOk;
-        _hasCheckedServices = servicesOk;
-        _hasMadeBooking = bookingOk;
-        _loading = false;
-      });
-    }
-  }
-
-  int get _completedCount {
-    int c = 0;
-    if (_isLoggedIn) c++;
-    if (_isLocationGranted) c++;
-    if (_hasVehicle) c++;
-    if (_hasPrefVehicle) c++;
-    if (_hasExplored) c++;
-    if (_hasCheckedServices) c++;
-    if (_hasMadeBooking) c++;
-    return c;
-  }
-
-  Future<void> _setItemDone(String key, bool val) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(key, val);
+    return scored.take(5).toList();
   }
 
   @override
   Widget build(BuildContext context) {
-    final completed = _completedCount;
-    final total = 7;
-    final progressFraction = completed / total;
+    final top5 = _getTop5NearestShops();
 
     return Dialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-      elevation: 16,
       backgroundColor: Colors.white,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 24),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 440, maxHeight: 680),
+        constraints: const BoxConstraints(maxWidth: 480, maxHeight: 680),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
           child: Column(
@@ -149,13 +189,13 @@ class _FirstLaunchChecklistDialogState extends State<FirstLaunchChecklistDialog>
               Row(
                 children: [
                   Container(
-                    width: 42,
-                    height: 42,
+                    width: 40,
+                    height: 40,
                     decoration: BoxDecoration(
                       color: const Color(0xFFCCFBF1),
-                      borderRadius: BorderRadius.circular(14),
+                      borderRadius: BorderRadius.circular(12),
                     ),
-                    child: const Icon(LucideIcons.checkSquare, color: Color(0xFF0D9488), size: 22),
+                    child: const Icon(LucideIcons.sparkles, color: Color(0xFF0D9488), size: 20),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
@@ -163,18 +203,19 @@ class _FirstLaunchChecklistDialogState extends State<FirstLaunchChecklistDialog>
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: const [
                         Text(
-                          "Welcome!",
+                          'Find Your Best Wash',
                           style: TextStyle(
                             fontSize: 18,
                             fontWeight: FontWeight.w900,
                             color: Color(0xFF0F172A),
+                            letterSpacing: -0.3,
                           ),
                         ),
                         SizedBox(height: 2),
                         Text(
-                          "Let's get your app ready for bookings.",
+                          '3 quick questions to match 5 nearest car washes',
                           style: TextStyle(
-                            fontSize: 12,
+                            fontSize: 11.5,
                             fontWeight: FontWeight.w500,
                             color: Color(0xFF64748B),
                           ),
@@ -184,6 +225,7 @@ class _FirstLaunchChecklistDialogState extends State<FirstLaunchChecklistDialog>
                   ),
                   IconButton(
                     icon: const Icon(LucideIcons.x, size: 20, color: Color(0xFF94A3B8)),
+                    splashRadius: 20,
                     onPressed: () async {
                       await FirstLaunchChecklistDialog.markDismissed();
                       if (context.mounted) Navigator.pop(context);
@@ -191,184 +233,241 @@ class _FirstLaunchChecklistDialogState extends State<FirstLaunchChecklistDialog>
                   ),
                 ],
               ),
-              const SizedBox(height: 14),
-
-              // Progress Card
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF8FAFC),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: const Color(0xFFE2E8F0)),
-                ),
-                child: Column(
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text(
-                          'Onboarding Progress',
-                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155)),
-                        ),
-                        Text(
-                          '$completed of $total completed',
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF0D9488)),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(6),
-                      child: LinearProgressIndicator(
-                        value: progressFraction,
-                        minHeight: 8,
-                        backgroundColor: const Color(0xFFE2E8F0),
-                        valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF0D9488)),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
               const SizedBox(height: 12),
               const Divider(height: 1, color: Color(0xFFE2E8F0)),
-              const SizedBox(height: 8),
+              const SizedBox(height: 12),
 
-              // Checklist Items
+              // Scrollable 3 Questions + Top 5 Results
               Flexible(
-                child: _loading
-                    ? const Center(child: CircularProgressIndicator(color: Color(0xFF0D9488)))
-                    : ListView(
-                        shrinkWrap: true,
-                        physics: const BouncingScrollPhysics(),
+                child: SingleChildScrollView(
+                  physics: const BouncingScrollPhysics(),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Question 1: What are you driving?
+                      _buildQuestionHeader(
+                        number: '1',
+                        icon: LucideIcons.car,
+                        title: 'What are you driving?',
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
                         children: [
-                          _buildItem(
-                            title: 'Create or log in to your account',
-                            subtitle: _isLoggedIn ? 'Signed in & ready' : 'Tap to sign in or register',
-                            isDone: _isLoggedIn,
-                            icon: LucideIcons.user,
-                            onTap: () {
-                              widget.onAccountTap?.call();
-                              Navigator.pop(context);
-                            },
-                          ),
-                          _buildItem(
-                            title: 'Allow location access',
-                            subtitle: _isLocationGranted ? 'GPS active for nearest shops' : 'Tap to enable GPS tracking',
-                            isDone: _isLocationGranted,
-                            icon: LucideIcons.mapPin,
-                            onTap: () async {
-                              await _setItemDone(FirstLaunchChecklistDialog.keyItemLocation, true);
-                              setState(() => _isLocationGranted = true);
-                              widget.onLocationTap?.call();
-                            },
-                          ),
-                          _buildItem(
-                            title: 'Set your vehicle information',
-                            subtitle: _hasVehicle ? 'Vehicle saved to profile' : 'Add your car plate & model',
-                            isDone: _hasVehicle,
+                          _buildChoiceChip(
+                            label: 'Car',
+                            sublabel: 'Sedan/Hatch',
                             icon: LucideIcons.car,
-                            onTap: () async {
-                              await _setItemDone(FirstLaunchChecklistDialog.keyItemVehicle, true);
-                              setState(() => _hasVehicle = true);
-                              Navigator.pop(context);
-                              widget.onVehicleTap?.call();
+                            isSelected: _selectedVehicle == 'Car',
+                            onTap: () {
+                              setState(() => _selectedVehicle = 'Car');
+                              _savePreference(FirstLaunchChecklistDialog.keyVehicle, 'Car');
                             },
                           ),
-                          _buildItem(
-                            title: 'Choose your preferred vehicle type',
-                            subtitle: _hasPrefVehicle ? 'Vehicle type filter set' : 'Select Sedan, SUV, etc.',
-                            isDone: _hasPrefVehicle,
-                            icon: LucideIcons.tags,
-                            onTap: () async {
-                              await _setItemDone(FirstLaunchChecklistDialog.keyItemPrefVehicle, true);
-                              setState(() => _hasPrefVehicle = true);
-                              Navigator.pop(context);
-                              widget.onPrefVehicleTap?.call();
+                          const SizedBox(width: 8),
+                          _buildChoiceChip(
+                            label: 'SUV',
+                            sublabel: 'Pickup / Van',
+                            icon: LucideIcons.truck,
+                            isSelected: _selectedVehicle == 'SUV',
+                            onTap: () {
+                              setState(() => _selectedVehicle = 'SUV');
+                              _savePreference(FirstLaunchChecklistDialog.keyVehicle, 'SUV');
                             },
                           ),
-                          _buildItem(
-                            title: 'Explore nearby car washes',
-                            subtitle: _hasExplored ? 'Browsed map facilities' : 'Discover shops around your area',
-                            isDone: _hasExplored,
-                            icon: LucideIcons.compass,
-                            onTap: () async {
-                              await _setItemDone(FirstLaunchChecklistDialog.keyItemExplore, true);
-                              setState(() => _hasExplored = true);
-                              Navigator.pop(context);
-                              widget.onExploreTap?.call();
-                            },
-                          ),
-                          _buildItem(
-                            title: 'Check available services',
-                            subtitle: _hasCheckedServices ? 'Inspected shop wash menus' : 'Review foam, wax, and detailing',
-                            isDone: _hasCheckedServices,
-                            icon: LucideIcons.sparkles,
-                            onTap: () async {
-                              await _setItemDone(FirstLaunchChecklistDialog.keyItemServices, true);
-                              setState(() => _hasCheckedServices = true);
-                              Navigator.pop(context);
-                              widget.onServicesTap?.call();
-                            },
-                          ),
-                          _buildItem(
-                            title: 'Make your first booking',
-                            subtitle: _hasMadeBooking ? 'First booking completed!' : 'Schedule your car wash appointment',
-                            isDone: _hasMadeBooking,
-                            icon: LucideIcons.calendarCheck,
-                            onTap: () async {
-                              await _setItemDone(FirstLaunchChecklistDialog.keyItemBooking, true);
-                              setState(() => _hasMadeBooking = true);
-                              Navigator.pop(context);
-                              widget.onBookingTap?.call();
+                          const SizedBox(width: 8),
+                          _buildChoiceChip(
+                            label: 'Motorcycle',
+                            sublabel: '2-Wheeler',
+                            icon: LucideIcons.bike,
+                            isSelected: _selectedVehicle == 'Motorcycle',
+                            onTap: () {
+                              setState(() => _selectedVehicle = 'Motorcycle');
+                              _savePreference(FirstLaunchChecklistDialog.keyVehicle, 'Motorcycle');
                             },
                           ),
                         ],
                       ),
+                      const SizedBox(height: 16),
+
+                      // Question 2: What wash do you need?
+                      _buildQuestionHeader(
+                        number: '2',
+                        icon: LucideIcons.sprayCan,
+                        title: 'What wash do you need?',
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          _buildChoiceChip(
+                            label: 'Quick Wash',
+                            sublabel: 'Body & Foam',
+                            icon: LucideIcons.droplet,
+                            isSelected: _selectedWash == 'Quick Wash',
+                            onTap: () {
+                              setState(() => _selectedWash = 'Quick Wash');
+                              _savePreference(FirstLaunchChecklistDialog.keyService, 'Quick Wash');
+                            },
+                          ),
+                          const SizedBox(width: 8),
+                          _buildChoiceChip(
+                            label: 'Full Wash',
+                            sublabel: 'Body + Vacuum',
+                            icon: LucideIcons.sparkles,
+                            isSelected: _selectedWash == 'Full Wash',
+                            onTap: () {
+                              setState(() => _selectedWash = 'Full Wash');
+                              _savePreference(FirstLaunchChecklistDialog.keyService, 'Full Wash');
+                            },
+                          ),
+                          const SizedBox(width: 8),
+                          _buildChoiceChip(
+                            label: 'Deep Clean',
+                            sublabel: 'Under / Engine',
+                            icon: LucideIcons.shieldCheck,
+                            isSelected: _selectedWash == 'Deep Clean',
+                            onTap: () {
+                              setState(() => _selectedWash = 'Deep Clean');
+                              _savePreference(FirstLaunchChecklistDialog.keyService, 'Deep Clean');
+                            },
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+
+                      // Question 3: When do you want it?
+                      _buildQuestionHeader(
+                        number: '3',
+                        icon: LucideIcons.clock,
+                        title: 'When do you want it?',
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          _buildChoiceChip(
+                            label: 'Now',
+                            sublabel: 'Shortest Queue',
+                            icon: LucideIcons.zap,
+                            isSelected: _selectedTiming == 'Now',
+                            onTap: () {
+                              setState(() => _selectedTiming = 'Now');
+                              _savePreference(FirstLaunchChecklistDialog.keyTiming, 'Now');
+                            },
+                          ),
+                          const SizedBox(width: 8),
+                          _buildChoiceChip(
+                            label: 'Later Today',
+                            sublabel: 'Schedule Slot',
+                            icon: LucideIcons.calendar,
+                            isSelected: _selectedTiming == 'Later Today',
+                            onTap: () {
+                              setState(() => _selectedTiming = 'Later Today');
+                              _savePreference(FirstLaunchChecklistDialog.keyTiming, 'Later Today');
+                            },
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 18),
+
+                      // Live Dynamic Section: Top 5 Nearest
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF0FDFA),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFF99F6E4)),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(LucideIcons.navigation, size: 16, color: Color(0xFF0D9488)),
+                            const SizedBox(width: 8),
+                            const Expanded(
+                              child: Text(
+                                'TOP 5 NEAREST CAR WASHES',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w900,
+                                  color: Color(0xFF0F766E),
+                                  letterSpacing: 0.5,
+                                ),
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF0D9488),
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: Text(
+                                '${top5.length} Matches',
+                                style: const TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+
+                      // Shop Cards List
+                      if (top5.isEmpty)
+                        Container(
+                          padding: const EdgeInsets.all(20),
+                          child: const Center(
+                            child: Text(
+                              'Finding nearby car washes...',
+                              style: TextStyle(color: Color(0xFF64748B), fontSize: 13),
+                            ),
+                          ),
+                        )
+                      else
+                        ...List.generate(top5.length, (idx) {
+                          final item = top5[idx];
+                          final s = item.shop;
+                          final distStr = '${item.distanceKm.toStringAsFixed(1)} km away';
+                          return _buildShopMatchCard(
+                            rank: idx + 1,
+                            shop: s,
+                            distStr: distStr,
+                            onTap: () async {
+                              await FirstLaunchChecklistDialog.markDismissed();
+                              if (context.mounted) Navigator.pop(context);
+                              widget.onShopSelected?.call(s);
+                            },
+                          );
+                        }),
+                    ],
+                  ),
+                ),
               ),
 
               const SizedBox(height: 12),
               const Divider(height: 1, color: Color(0xFFE2E8F0)),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
 
-              // Bottom Actions
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () async {
-                        await FirstLaunchChecklistDialog.markDismissed();
-                        if (context.mounted) Navigator.pop(context);
-                      },
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xFF64748B),
-                        side: const BorderSide(color: Color(0xFFCBD5E1)),
-                        padding: const EdgeInsets.symmetric(vertical: 13),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      ),
-                      child: const Text('Skip for now', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
-                    ),
+              // Bottom Button: Explore Map
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: () async {
+                    await FirstLaunchChecklistDialog.markDismissed();
+                    if (context.mounted) Navigator.pop(context);
+                    widget.onExploreTap?.call();
+                  },
+                  icon: const Icon(LucideIcons.map, size: 16, color: Colors.white),
+                  label: const Text(
+                    'Explore Map & All Shops',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.white),
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    flex: 2,
-                    child: ElevatedButton.icon(
-                      onPressed: () async {
-                        await FirstLaunchChecklistDialog.markDismissed();
-                        await _setItemDone(FirstLaunchChecklistDialog.keyItemExplore, true);
-                        if (context.mounted) Navigator.pop(context);
-                        widget.onExploreTap?.call();
-                      },
-                      icon: const Icon(LucideIcons.arrowRight, size: 16, color: Colors.white),
-                      label: const Text('Continue to Map', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.bold, color: Colors.white)),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF0D9488),
-                        padding: const EdgeInsets.symmetric(vertical: 13),
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      ),
-                    ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF0D9488),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    elevation: 0,
                   ),
-                ],
+                ),
               ),
             ],
           ),
@@ -377,63 +476,201 @@ class _FirstLaunchChecklistDialogState extends State<FirstLaunchChecklistDialog>
     );
   }
 
-  Widget _buildItem({
-    required String title,
-    required String subtitle,
-    required bool isDone,
+  Widget _buildQuestionHeader({required String number, required IconData icon, required String title}) {
+    return Row(
+      children: [
+        Container(
+          width: 20,
+          height: 20,
+          decoration: const BoxDecoration(
+            color: Color(0xFF0D9488),
+            shape: BoxShape.circle,
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            number,
+            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Icon(icon, size: 15, color: const Color(0xFF0D9488)),
+        const SizedBox(width: 6),
+        Text(
+          title,
+          style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildChoiceChip({
+    required String label,
+    required String sublabel,
     required IconData icon,
+    required bool isSelected,
     required VoidCallback onTap,
   }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-        child: Row(
-          children: [
-            Container(
-              width: 26,
-              height: 26,
-              decoration: BoxDecoration(
-                color: isDone ? const Color(0xFF0D9488) : const Color(0xFFF1F5F9),
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: isDone ? const Color(0xFF0D9488) : const Color(0xFFCBD5E1),
-                  width: 1.5,
+    return Expanded(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
+          decoration: BoxDecoration(
+            color: isSelected ? const Color(0xFF0D9488) : const Color(0xFFF8FAFC),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: isSelected ? const Color(0xFF0F766E) : const Color(0xFFCBD5E1),
+              width: isSelected ? 1.5 : 1.0,
+            ),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 16, color: isSelected ? Colors.white : const Color(0xFF64748B)),
+              const SizedBox(height: 3),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w800,
+                  color: isSelected ? Colors.white : const Color(0xFF1E293B),
                 ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
-              child: isDone
-                  ? const Icon(LucideIcons.check, size: 15, color: Colors.white)
-                  : null,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: isDone ? const Color(0xFF0F172A) : const Color(0xFF334155),
-                      decoration: isDone ? TextDecoration.lineThrough : null,
-                      decorationColor: const Color(0xFF0D9488),
-                    ),
-                  ),
-                  Text(
-                    subtitle,
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: isDone ? const Color(0xFF0D9488) : const Color(0xFF64748B),
-                    ),
-                  ),
-                ],
+              Text(
+                sublabel,
+                style: TextStyle(
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w500,
+                  color: isSelected ? Colors.white70 : const Color(0xFF64748B),
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
-            ),
-            const Icon(LucideIcons.chevronRight, size: 16, color: Color(0xFF94A3B8)),
-          ],
+            ],
+          ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildShopMatchCard({
+    required int rank,
+    required MatcherShopItem shop,
+    required String distStr,
+    required VoidCallback onTap,
+  }) {
+    final hasNoQueue = shop.queueCount == 0;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.02),
+            blurRadius: 4,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          // Rank Badge
+          Container(
+            width: 26,
+            height: 26,
+            decoration: BoxDecoration(
+              color: rank == 1 ? const Color(0xFFFEF3C7) : const Color(0xFFF1F5F9),
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: rank == 1 ? const Color(0xFFFDE68A) : const Color(0xFFE2E8F0),
+              ),
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              '$rank',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w900,
+                color: rank == 1 ? const Color(0xFFB45309) : const Color(0xFF64748B),
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+
+          // Shop Info
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  shop.shopName,
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF0F172A),
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 3),
+                Row(
+                  children: [
+                    Text(
+                      distStr,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF0D9488),
+                      ),
+                    ),
+                    const Text(' · ', style: TextStyle(color: Color(0xFF94A3B8))),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                      decoration: BoxDecoration(
+                        color: hasNoQueue ? const Color(0xFFDCFCE7) : const Color(0xFFE0F2FE),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        hasNoQueue ? 'No Queue' : '${shop.queueCount} in queue',
+                        style: TextStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.bold,
+                          color: hasNoQueue ? const Color(0xFF15803D) : const Color(0xFF0369A1),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+
+          // Book / Select Button
+          ElevatedButton(
+            onPressed: onTap,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF0D9488),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              elevation: 0,
+            ),
+            child: const Text(
+              'Book',
+              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Colors.white),
+            ),
+          ),
+        ],
       ),
     );
   }
