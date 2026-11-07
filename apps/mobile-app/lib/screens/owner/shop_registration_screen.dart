@@ -200,6 +200,11 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
 
     // For rejected applications, allow applicant to resume account creation/edit and resubmit
     _rejectionCount = (data['rejection_count'] as num?)?.toInt() ?? 0;
+    if (_rejectionCount >= 3) {
+      _errorMessage = 'Application Permanently Rejected: Maximum 3 of 3 rejections reached. This registration cannot be edited or resubmitted.';
+    } else {
+      _errorMessage = null;
+    }
 
     // Only redirect to pending screen if a shop registration was actually submitted and is pending.
     if (latest != null && latestStatus == 'pending') {
@@ -824,8 +829,8 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
                         Expanded(
                           child: Text(
                             _rejectionCount >= 3
-                                ? 'Application Rejected: Maximum of 3 rejections reached ($_rejectionCount/3). This registration cannot be edited or resubmitted.'
-                                : 'Resuming Application: Your application has been rejected $_rejectionCount time(s) (Maximum 3). You have ${3 - _rejectionCount} attempt(s) remaining. Please update the required details and resubmit.',
+                                ? 'Application Permanently Rejected: Maximum 3 of 3 rejections reached. This registration cannot be edited or resubmitted.'
+                                : 'Application Needs Revision (Attempt $_rejectionCount of 3): You have ${3 - _rejectionCount} resubmission attempt(s) remaining. Please update your details and resubmit.',
                             style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Color(0xFF991B1B)),
                           ),
                         ),
@@ -1139,7 +1144,7 @@ class _ShopRegistrationScreenState extends State<ShopRegistrationScreen> {
                           : (_rejectionCount >= 3
                               ? 'MAX REJECTIONS REACHED (3/3)'
                               : (_rejectionCount > 0
-                                  ? 'RESUBMIT FOR ADMIN APPROVAL'
+                                  ? 'RESUBMIT FOR ADMIN APPROVAL (Attempt ${_rejectionCount + 1} of 3)'
                                   : 'SUBMIT FOR ADMIN APPROVAL'))),
                   onPressed: _canSubmit ? _submit : null,
                   backgroundColor: _locationAllowed == false

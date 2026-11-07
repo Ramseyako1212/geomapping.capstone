@@ -604,7 +604,9 @@ export default function ApprovalsPage() {
                                       ? "bg-red-500/20 border-red-400/40 text-red-300"
                                       : "bg-white/5 border-white/10 text-white/40"
                                   }`}>
-                                    Total Rejections: {rejCount}
+                                    {rejCount > 0
+                                      ? `Prior Rejections: ${rejCount} / 3 (Attempt ${rejCount + 1} of 3)`
+                                      : "First-Time Application (Attempt 1 of 3)"}
                                   </span>
                                 );
                               })()}
@@ -906,9 +908,31 @@ export default function ApprovalsPage() {
                             <h4 className="text-xl font-black italic uppercase tracking-tight text-white">
                               {item.shop.shop_name}
                             </h4>
-                            <span className="px-2.5 py-0.5 rounded-md bg-red-500/20 border border-red-500/40 text-red-300 text-[10px] font-black uppercase tracking-wider">
-                              Rejected · Permanent Record
-                            </span>
+                            {(() => {
+                              const rejCount = item.rejection_count ?? item.owner.rejection_count ?? 1;
+                              const isLocked = rejCount >= 3;
+                              const remaining = Math.max(0, 3 - rejCount);
+                              return (
+                                <>
+                                  <span className={`px-2.5 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider border ${
+                                    isLocked
+                                      ? "bg-red-500/25 border-red-500/50 text-red-200"
+                                      : "bg-amber-500/20 border-amber-500/40 text-amber-300"
+                                  }`}>
+                                    {isLocked ? "Rejected · Permanent Record (3/3 Reached)" : `Rejected (Attempt ${rejCount} of 3)`}
+                                  </span>
+                                  {!isLocked ? (
+                                    <span className="px-2.5 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[10px] font-black uppercase tracking-wider">
+                                      Can Resubmit ({remaining} left)
+                                    </span>
+                                  ) : (
+                                    <span className="px-2.5 py-0.5 rounded-md bg-rose-500/20 border border-rose-500/40 text-rose-300 text-[10px] font-black uppercase tracking-wider">
+                                      Resubmission Locked (0 left)
+                                    </span>
+                                  )}
+                                </>
+                              );
+                            })()}
                             <span className="px-2.5 py-0.5 rounded-md bg-slate-800 text-slate-200 text-[10px] font-bold uppercase tracking-wider border border-slate-700">
                               {item.owner.full_name}
                             </span>
@@ -920,6 +944,10 @@ export default function ApprovalsPage() {
                             <span>Email: <strong className="text-slate-200">{item.owner.email || "—"}</strong></span>
                             <span>·</span>
                             <span>Phone: <strong className="text-slate-200">{item.owner.contact_number || item.shop.contact_number || "—"}</strong></span>
+                            <span>·</span>
+                            <span>Total Rejections: <strong className="text-red-400 font-mono font-bold">{(item.rejection_count ?? item.owner.rejection_count ?? 1)} / 3</strong></span>
+                            <span>·</span>
+                            <span>Remaining: <strong className="text-emerald-400 font-mono font-bold">{Math.max(0, 3 - (item.rejection_count ?? item.owner.rejection_count ?? 1))} of 3</strong></span>
                             <span>·</span>
                             <span>Decision: <strong className="text-slate-300 font-mono">{formatDate(decidedAt)}</strong></span>
                             <span>·</span>
@@ -1518,20 +1546,27 @@ export default function ApprovalsPage() {
                 <p className="text-xs text-slate-400 mt-2">
                   {reviewKind === "return"
                     ? "The shop owner will be notified to correct the flagged items and resubmit. This is not a final rejection."
-                    : "This rejection is final. The shop owner cannot edit or resubmit this specific application."}
+                    : (() => {
+                        const currentRej = rejectTarget.rejection_count ?? rejectTarget.owner.rejection_count ?? 0;
+                        const nextRej = currentRej + 1;
+                        if (nextRej >= 3) {
+                          return `This will record rejection #3 of 3 (FINAL LOCKOUT). The shop owner cannot edit or resubmit anymore.`;
+                        }
+                        return `This will record rejection #${nextRej} of 3. The owner will have ${3 - nextRej} resubmission attempt(s) remaining before permanent lockout.`;
+                      })()}
                 </p>
                 <div className="mt-2.5 flex items-center gap-2">
-                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">Total Rejections:</span>
+                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">Rejections Recorded:</span>
                   <span className={`px-2.5 py-0.5 rounded text-[11px] font-bold ${
                     (rejectTarget.rejection_count ?? rejectTarget.owner.rejection_count ?? 0) > 0
                       ? "bg-red-500/20 text-red-300 border border-red-500/30"
                       : "bg-slate-800 text-slate-300"
                   }`}>
-                    {rejectTarget.rejection_count ?? rejectTarget.owner.rejection_count ?? 0}
+                    {rejectTarget.rejection_count ?? rejectTarget.owner.rejection_count ?? 0} of 3
                   </span>
                   {(rejectTarget.rejection_count ?? rejectTarget.owner.rejection_count ?? 0) > 0 && (
-                    <span className="text-[11px] text-red-400 font-medium">
-                      (Owner has prior rejections)
+                    <span className="text-[11px] text-amber-400 font-medium">
+                      ({3 - (rejectTarget.rejection_count ?? rejectTarget.owner.rejection_count ?? 0)} attempt(s) remaining before lockout)
                     </span>
                   )}
                 </div>

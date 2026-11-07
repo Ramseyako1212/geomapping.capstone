@@ -883,8 +883,8 @@ router.post('/approvals/:pendingId/reject', authMiddleware, roleMiddleware(['adm
     });
 
     const shopLabel = pendingRegistration.shop_name || 'your shop';
-    const priorRejections = await getOwnerRejectionHistory(pendingRegistration.owner_id);
-    const totalRejectionCount = (priorRejections?.rejection_count ?? 0) + 1;
+    const historySummary = await getOwnerRejectionHistory(pendingRegistration.owner_id);
+    const totalRejectionCount = historySummary?.rejection_count ?? 1;
     const MAX_REJECTIONS = 3;
     const isFinal = totalRejectionCount >= MAX_REJECTIONS;
     const noteSummary = summarizeReviewNotes(normalizedReviewNotes);
@@ -954,8 +954,8 @@ router.post('/approvals/:pendingId/return', authMiddleware, roleMiddleware(['adm
     });
 
     const shopLabel = pendingRegistration.shop_name || 'your shop';
-    const priorRejections = await getOwnerRejectionHistory(pendingRegistration.owner_id);
-    const totalRejectionCount = (priorRejections?.rejection_count ?? 0) + 1;
+    const historySummary = await getOwnerRejectionHistory(pendingRegistration.owner_id);
+    const totalRejectionCount = historySummary?.rejection_count ?? 1;
     const MAX_REJECTIONS = 3;
     const isFinal = totalRejectionCount >= MAX_REJECTIONS;
     const noteSummary = summarizeReviewNotes(normalizedReviewNotes);

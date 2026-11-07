@@ -222,7 +222,7 @@ class _PendingApprovalScreenState extends State<PendingApprovalScreen> {
                 const SizedBox(height: 20),
                 if (_rejectionCount < 3) ...[
                   WebCtaButton(
-                    label: 'RESUME APPLICATION / EDIT DETAILS',
+                    label: 'RESUME APPLICATION / EDIT DETAILS (Attempt ${_rejectionCount + 1} of 3)',
                     onPressed: () =>
                         Navigator.pushReplacementNamed(context, '/owner-shop-registration'),
                     backgroundColor: const Color(0xFF0D9488),
