@@ -3545,12 +3545,20 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                                 const displayOrder = [1, 2, 3, 4, 5, 6, 0];
                                 final sorted = List<Map<String, dynamic>>.from(hours);
                                 sorted.sort((a, b) {
-                                  final da = a['day_of_week'] as int? ?? 0;
-                                  final db = b['day_of_week'] as int? ?? 0;
+                                  final da = (a['day_of_week'] is num) ? (a['day_of_week'] as num).toInt() : 0;
+                                  final db = (b['day_of_week'] is num) ? (b['day_of_week'] as num).toInt() : 0;
                                   return displayOrder.indexOf(da).compareTo(displayOrder.indexOf(db));
                                 });
                                 final wk = DateTime.now().weekday;
                                 final today = wk == 7 ? 0 : wk;
+
+                                String formatTime(dynamic raw) {
+                                  if (raw == null) return '--:--';
+                                  final s = raw.toString().trim();
+                                  if (s.isEmpty) return '--:--';
+                                  if (s.length >= 5) return s.substring(0, 5);
+                                  return s;
+                                }
 
                                 return Container(
                                   padding: const EdgeInsets.all(12),
@@ -3560,13 +3568,13 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                                   ),
                                   child: Column(
                                     children: sorted.map((h) {
-                                      final dayIdx = h['day_of_week'] as int? ?? 0;
+                                      final dayIdx = (h['day_of_week'] is num) ? (h['day_of_week'] as num).toInt() : 0;
                                       final dayName = dayIdx >= 0 && dayIdx < dayLabels.length
                                           ? dayLabels[dayIdx]
                                           : 'Day';
                                       final isClosed = h['is_closed'] == true;
-                                      final openTime = h['opening_time']?.toString().substring(0, 5) ?? '--:--';
-                                      final closeTime = h['closing_time']?.toString().substring(0, 5) ?? '--:--';
+                                      final openTime = formatTime(h['opening_time']);
+                                      final closeTime = formatTime(h['closing_time']);
                                       final isToday = dayIdx == today;
 
                                       return Padding(
@@ -4238,9 +4246,10 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
     );
   }
 
-  Widget _buildReviewItem(Map<String, dynamic> review) {
+  Widget _buildReviewItem(dynamic rawReview) {
+    final review = (rawReview is Map) ? Map<String, dynamic>.from(rawReview) : <String, dynamic>{};
     final stars = _ratingToStars(review);
-    final date = DateTime.tryParse(review['submitted_at'] ?? '') ?? DateTime.now();
+    final date = DateTime.tryParse(review['submitted_at']?.toString() ?? '') ?? DateTime.now();
     final dateStr = '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
     final text = review['review_text']?.toString().trim() ?? '';
 

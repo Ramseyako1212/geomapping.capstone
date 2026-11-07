@@ -470,7 +470,10 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
               Center(child: Container(width: 40, height: 4, decoration: BoxDecoration(color: const Color(0xFFE2E8F0), borderRadius: BorderRadius.circular(2)))),
               const SizedBox(height: 16),
               Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                const Text('Edit Service Catalog', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                const Expanded(
+                  child: Text('Edit Service Catalog', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold), overflow: TextOverflow.ellipsis),
+                ),
+                const SizedBox(width: 8),
                 TextButton.icon(
                   onPressed: () async {
                     final confirm = await showDialog<bool>(

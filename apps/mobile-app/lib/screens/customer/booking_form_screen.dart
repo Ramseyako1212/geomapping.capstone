@@ -1228,11 +1228,76 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
               width: double.infinity,
               constraints: const BoxConstraints(minHeight: 56),
               child: ElevatedButton(
-                onPressed: (!_currentShopAcceptingBookings || _isLoading || !_allVehiclesValid || _currentShopId == null || !_policyAccepted)
+                onPressed: (!_currentShopAcceptingBookings || _isLoading || _currentShopId == null)
                     ? null
-                    : _confirm,
+                    : () {
+                        if (!_policyAccepted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('⚠️ Please accept the Appointment Lateness Policy checkbox above to continue.'),
+                              backgroundColor: Color(0xFF0F766E),
+                            ),
+                          );
+                          return;
+                        }
+                        if (!_allVehiclesValid) {
+                          for (int i = 0; i < _vehicles.length; i++) {
+                            final v = _vehicles[i];
+                            final plate = v.plateCtrl.text.trim();
+                            if (plate.length < 3 || !isValidPhilippinePlate(plate)) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('⚠️ Please enter a valid Philippine plate number for Car ${i + 1} (e.g. ABC 1234 or ABC 123).'),
+                                  backgroundColor: const Color(0xFFDC2626),
+                                ),
+                              );
+                              return;
+                            }
+                            if (v.typeCtrl.text.trim().length < 2) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('⚠️ Please choose vehicle type for Car ${i + 1}.'),
+                                  backgroundColor: const Color(0xFFDC2626),
+                                ),
+                              );
+                              return;
+                            }
+                            if (v.modelCtrl.text.trim().length < 2) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('⚠️ Please enter vehicle model (e.g. Vios) for Car ${i + 1}.'),
+                                  backgroundColor: const Color(0xFFDC2626),
+                                ),
+                              );
+                              return;
+                            }
+                            if (v.colorCtrl.text.trim().length < 2) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('⚠️ Please enter color for Car ${i + 1}.'),
+                                  backgroundColor: const Color(0xFFDC2626),
+                                ),
+                              );
+                              return;
+                            }
+                            if (v.selectedServiceIds.isEmpty) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('⚠️ Please select at least one wash service for Car ${i + 1}.'),
+                                  backgroundColor: const Color(0xFFDC2626),
+                                ),
+                              );
+                              return;
+                            }
+                          }
+                          return;
+                        }
+                        _confirm();
+                      },
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF0D9488),
+                  backgroundColor: _allVehiclesValid && _policyAccepted
+                      ? const Color(0xFF0D9488)
+                      : const Color(0xFF0F766E),
                   disabledBackgroundColor: const Color(0xFFCBD5E1),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
@@ -1257,7 +1322,16 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                       ),
               ),
             ),
-            SizedBox(height: 50 + MediaQuery.of(context).padding.bottom),
+            if (!_allVehiclesValid) ...[
+              const SizedBox(height: 8),
+              Center(
+                child: Text(
+                  '💡 Tap button to see missing details (Plate #, Model, Color, or Services)',
+                  style: TextStyle(fontSize: 11.5, color: Colors.amber.shade800, fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+            SizedBox(height: 70 + MediaQuery.of(context).padding.bottom),
           ],
         ),
         ),
