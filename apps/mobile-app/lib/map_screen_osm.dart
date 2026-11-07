@@ -1513,6 +1513,75 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
   /// Compact dropdown that appears under the search field while the user
   /// is typing. Shows a preview of matches; tap "See all" or press Search
   /// to open the full results sheet.
+
+  Widget _buildNearbyProximityBanner() {
+    if (_currentLocation == null || _shopMarkers.isEmpty || _isNavigating) {
+      return const SizedBox.shrink();
+    }
+    _BackendShopMarker? nearest;
+    double minKm = 2.0;
+    for (final shop in _shopMarkers) {
+      if (!shop.acceptingBookings) continue;
+      if (!MapGeo.isValidCoord(shop.latitude, shop.longitude)) continue;
+      final km = const Distance().as(
+        LengthUnit.Kilometer,
+        _currentLocation!,
+        LatLng(shop.latitude, shop.longitude),
+      );
+      if (km < minKm) {
+        minKm = km;
+        nearest = shop;
+      }
+    }
+    if (nearest == null) return const SizedBox.shrink();
+
+    final distStr = minKm < 1.0 ? '${(minKm * 1000).round()}m' : '${minKm.toStringAsFixed(1)}km';
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: () => _showShopPreview(context, nearest!),
+          borderRadius: BorderRadius.circular(16),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                colors: [Color(0xFF0F766E), Color(0xFF0D9488)],
+              ),
+              borderRadius: BorderRadius.circular(16),
+              boxShadow: [
+                BoxShadow(color: const Color(0xFF0D9488).withValues(alpha: 0.35), blurRadius: 8, offset: const Offset(0, 3)),
+              ],
+            ),
+            child: Row(
+              children: [
+                const Icon(LucideIcons.sparkles, size: 16, color: Colors.amber),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: RichText(
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    text: TextSpan(
+                      style: const TextStyle(fontSize: 12, color: Colors.white),
+                      children: [
+                        const TextSpan(text: 'Nearby: ', style: TextStyle(fontWeight: FontWeight.w900, color: Color(0xFF99F6E4))),
+                        TextSpan(text: '${nearest.shopName} ($distStr) — ', style: const TextStyle(fontWeight: FontWeight.bold)),
+                        const TextSpan(text: 'Book Suggested Service ⭐', style: TextStyle(fontWeight: FontWeight.w600, decoration: TextDecoration.underline)),
+                      ],
+                    ),
+                  ),
+                ),
+                const Icon(LucideIcons.chevronRight, size: 14, color: Colors.white70),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildSearchSuggestions() {
     final results = _searchAllResults();
     const previewCount = 5;
@@ -4541,6 +4610,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                           ],
                         ),
                       ),
+                      _buildNearbyProximityBanner(),
                       if (_searchQuery.trim().isNotEmpty && _visibleMarkers.isEmpty)
                         Padding(
                           padding: const EdgeInsets.only(top: 8),

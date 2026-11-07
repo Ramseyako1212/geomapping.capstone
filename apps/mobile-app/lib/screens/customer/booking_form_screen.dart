@@ -1929,45 +1929,79 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                   )
                 else ...[
                   // Recommendation #14: 1-Tap Quick Select Suggested Service button
-                  Container(
-                    margin: const EdgeInsets.only(bottom: 10),
-                    child: InkWell(
-                      onTap: () {
-                        setState(() {
-                          final topId = _localServices.first['service_id']?.toString() ?? _localServices.first['id']?.toString();
-                          if (topId != null && !vehicle.selectedServiceIds.contains(topId)) {
-                            vehicle.selectedServiceIds.add(topId);
-                            final topName = _localServices.first['service_name']?.toString() ?? '';
-                            if (topName.isNotEmpty) vehicle.selectedServiceNames.add(topName);
-                          }
-                        });
-                        _fetchSmartRecommendations();
-                        _fetchSlots();
-                      },
-                      borderRadius: BorderRadius.circular(10),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF0FDFA),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: const Color(0xFF99F6E4)),
-                        ),
-                        child: Row(
-                          children: [
-                            const Icon(LucideIcons.sparkles, size: 14, color: Color(0xFF0D9488)),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                'Suggested Service: ${_localServices.first['service_name']} (1-Tap Select)',
-                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF0F766E)),
-                                overflow: TextOverflow.ellipsis,
+                  Builder(
+                    builder: (ctx) {
+                      final topSvc = _localServices.first;
+                      final topId = topSvc['service_id']?.toString() ?? topSvc['id']?.toString() ?? '';
+                      final isSuggestedAdded = vehicle.selectedServiceIds.contains(topId);
+                      final topName = topSvc['service_name']?.toString() ?? 'Service';
+
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        child: InkWell(
+                          onTap: () {
+                            setState(() {
+                              if (!isSuggestedAdded && topId.isNotEmpty) {
+                                vehicle.selectedServiceIds.add(topId);
+                                vehicle.selectedServiceNames.add(topName);
+                              }
+                            });
+                            _fetchSmartRecommendations();
+                            _fetchSlots();
+                          },
+                          borderRadius: BorderRadius.circular(12),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                            decoration: BoxDecoration(
+                              color: isSuggestedAdded ? const Color(0xFFF0FDFA) : const Color(0xFFF8FAFC),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: isSuggestedAdded ? const Color(0xFF0D9488) : const Color(0xFF99F6E4),
+                                width: 1.5,
                               ),
                             ),
-                            const Text('Add +', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF0D9488))),
-                          ],
+                            child: Row(
+                              children: [
+                                const Text('⭐', style: TextStyle(fontSize: 14)),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Text(
+                                        'SUGGESTED SERVICE (MOST POPULAR)',
+                                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFF0D9488), letterSpacing: 0.5),
+                                      ),
+                                      Text(
+                                        topName,
+                                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: isSuggestedAdded ? const Color(0xFF0D9488) : const Color(0xFFCCFBF1),
+                                    borderRadius: BorderRadius.circular(20),
+                                  ),
+                                  child: Text(
+                                    isSuggestedAdded ? '✓ Applied' : 'Apply ⭐',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w900,
+                                      color: isSuggestedAdded ? Colors.white : const Color(0xFF0F766E),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
+                      );
+                    },
                   ),
                   ..._localServices.map((svc) {
                     final sId = svc['service_id']?.toString() ?? '';
