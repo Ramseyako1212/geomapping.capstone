@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ShieldCheck, Loader2, AlertCircle, Lock, Smartphone, Download } from "lucide-react";
+import { ShieldCheck, Loader2, AlertCircle, Lock } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { getApiBaseUrl } from "@/lib/api";
 import WashQueueLogo from "@/components/WashQueueLogo";
@@ -147,25 +147,6 @@ export default function AdminLoginPage() {
               )}
             </button>
           </form>
-
-          {/* Download Mobile App (APK) */}
-          <div className="pt-5 border-t border-slate-200 text-center space-y-2.5">
-            <p className="text-xs font-semibold text-slate-500">
-              Looking for the WashQueue Mobile App?
-            </p>
-            <a
-              href="/WashQueue.apk"
-              download="WashQueue.apk"
-              className="inline-flex items-center justify-center gap-2.5 w-full py-3 px-4 rounded-xl bg-teal-50 hover:bg-teal-100 active:scale-98 text-teal-800 border border-teal-200 font-bold text-xs uppercase tracking-wider transition-all"
-            >
-              <Smartphone className="w-4 h-4 text-teal-700" />
-              Download Android APK
-              <Download className="w-3.5 h-3.5 ml-auto text-teal-700" />
-            </a>
-            <p className="text-[11px] text-slate-400 font-medium">
-              Direct install for Android devices • Updated Build
-            </p>
-          </div>
           </div>
         </div>
 
