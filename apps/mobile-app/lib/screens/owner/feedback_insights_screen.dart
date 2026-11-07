@@ -70,8 +70,6 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
                       const SizedBox(height: 24),
                       _buildRecommendationCard(),
                       const SizedBox(height: 24),
-                      _buildSentimentCard(),
-                      const SizedBox(height: 24),
                       _buildLatestReviewsSection(),
                     ],
                   ),
@@ -213,13 +211,23 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
     final summary = _insights['emoji_summary'] ?? {};
     final total = _insights['total_feedbacks'] ?? 0;
 
-    final List<Map<String, dynamic>> emojiConfig = [
-      {'emoji': '😡', 'label': 'Very Poor', 'color': Colors.red},
-      {'emoji': '🙁', 'label': 'Poor', 'color': Colors.orange},
-      {'emoji': '😐', 'label': 'Neutral', 'color': Colors.amber},
-      {'emoji': '🙂', 'label': 'Good', 'color': Colors.lightGreen},
-      {'emoji': '🤩', 'label': 'Excellent', 'color': const Color(0xFF0D9488)},
+    final List<Map<String, dynamic>> starConfig = [
+      {'stars': 5, 'label': '5 Stars (Excellent)', 'count': (summary['5'] ?? summary['Excellent'] ?? 0)},
+      {'stars': 4, 'label': '4 Stars (Very Good)', 'count': (summary['4'] ?? summary['Good'] ?? 0)},
+      {'stars': 3, 'label': '3 Stars (Good/Neutral)', 'count': (summary['3'] ?? summary['Neutral'] ?? summary['Fair'] ?? 0)},
+      {'stars': 2, 'label': '2 Stars (Fair)', 'count': (summary['2'] ?? summary['Poor'] ?? 0)},
+      {'stars': 1, 'label': '1 Star (Poor)', 'count': (summary['1'] ?? summary['Very Poor'] ?? 0)},
     ];
+
+    double sum = 0;
+    int reviewCount = 0;
+    for (final cfg in starConfig) {
+      final c = (cfg['count'] as num).toInt();
+      final s = (cfg['stars'] as num).toInt();
+      sum += (s * c);
+      reviewCount += c;
+    }
+    final avgRating = reviewCount > 0 ? (sum / reviewCount).toStringAsFixed(1) : 'New';
 
     return Container(
       padding: const EdgeInsets.all(20),
@@ -240,21 +248,21 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
         children: [
           Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      'Service Experience',
+                    const Text(
+                      'Rating Breakdown',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: Color(0xFF0F172A)),
                     ),
                     Text(
-                      'Customer emoji distribution',
+                      avgRating == 'New' ? 'No customer reviews yet' : 'Overall Average: $avgRating ★',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: Color(0xFF64748B), fontSize: 12),
+                      style: const TextStyle(color: Color(0xFFB45309), fontSize: 13, fontWeight: FontWeight.bold),
                     ),
                   ],
                 ),
@@ -263,29 +271,37 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFF1F5F9),
+                  color: const Color(0xFFFEF3C7),
                   borderRadius: BorderRadius.circular(100),
                 ),
                 child: Text(
                   '$total Reviews',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF475569)),
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF92400E)),
                 ),
               ),
             ],
           ),
           const SizedBox(height: 24),
-          ...emojiConfig.reversed.map((cfg) {
-            final count = summary[cfg['label']] ?? 0;
+          ...starConfig.map((cfg) {
+            final count = (cfg['count'] as num).toInt();
             final percent = total > 0 ? count / total : 0.0;
-            
+            final stars = cfg['stars'] as int;
+
             return Padding(
-              padding: const EdgeInsets.only(bottom: 16),
+              padding: const EdgeInsets.only(bottom: 14),
               child: Row(
                 children: [
-                  Text(cfg['emoji'], style: const TextStyle(fontSize: 24)),
-                  const SizedBox(width: 16),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('$stars', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF334155))),
+                      const SizedBox(width: 2),
+                      const Icon(Icons.star_rounded, size: 16, color: Colors.amber),
+                    ],
+                  ),
+                  const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -293,13 +309,13 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(cfg['label'], 
-                              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF334155))),
-                            Text('$count', 
+                            Text(cfg['label'],
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF475569))),
+                            Text('$count',
                               style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF64748B))),
                           ],
                         ),
-                        const SizedBox(height: 6),
+                        const SizedBox(height: 5),
                         Stack(
                           children: [
                             Container(
@@ -313,17 +329,10 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
                             AnimatedContainer(
                               duration: const Duration(milliseconds: 500),
                               height: 8,
-                              width: MediaQuery.of(context).size.width * 0.5 * percent,
+                              width: MediaQuery.of(context).size.width * 0.45 * percent,
                               decoration: BoxDecoration(
-                                color: cfg['color'],
+                                color: Colors.amber.shade600,
                                 borderRadius: BorderRadius.circular(4),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: (cfg['color'] as Color).withOpacity(0.3),
-                                    blurRadius: 4,
-                                    offset: const Offset(0, 2),
-                                  ),
-                                ],
                               ),
                             ),
                           ],
@@ -334,7 +343,7 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
                   const SizedBox(width: 12),
                   SizedBox(
                     width: 35,
-                    child: Text('${(percent * 100).toStringAsFixed(0)}%', 
+                    child: Text('${(percent * 100).toStringAsFixed(0)}%',
                       style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
                       textAlign: TextAlign.end,
                     ),
@@ -1087,19 +1096,28 @@ class _FeedbackInsightsScreenState extends State<FeedbackInsightsScreen> {
                                 ],
                               ),
                               const SizedBox(height: 4),
-                              Text(
-                                _reviewSentimentLine(
-                                  emojiRating: rating,
-                                  aiCategory: r['sentiment_category']?.toString(),
-                                ),
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: _sentimentLineColor(
-                                    emojiRating: rating,
-                                    aiCategory: r['sentiment_category']?.toString(),
+                              Row(
+                                children: [
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: List.generate(5, (i) {
+                                      final rawVal = rating.trim();
+                                      double s = 4.0;
+                                      final p = double.tryParse(rawVal);
+                                      if (p != null) s = p;
+                                      else if (rawVal == 'Excellent') s = 5.0;
+                                      else if (rawVal == 'Good') s = 4.0;
+                                      else if (rawVal == 'Neutral' || rawVal == 'Fair') s = 3.0;
+                                      else if (rawVal == 'Poor') s = 2.0;
+                                      else if (rawVal == 'Very Poor') s = 1.0;
+                                      return Icon(
+                                        i < s.round() ? Icons.star_rounded : Icons.star_outline_rounded,
+                                        size: 15,
+                                        color: i < s.round() ? Colors.amber : const Color(0xFFCBD5E1),
+                                      );
+                                    }),
                                   ),
-                                ),
+                                ],
                               ),
                             ],
                           ),

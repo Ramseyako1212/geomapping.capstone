@@ -146,18 +146,32 @@ router.get('/shops', async (req: Request, res: Response) => {
     const businessById = new Map(visibleApproved.map((row: any) => [row.business_id, row]));
     const ownerById = new Map((ownerRows || []).map((row: any) => [row.owner_id, row]));
 
-    // Process Step 5: Rating map
-    const ratingMap = new Map<string, string>();
+    // Process Step 5: Rating map (Standard numeric star average: e.g. 4.8, 4.5)
+    const ratingMap = new Map<string, { avg: string; count: number }>();
     if (ratingsData && ratingsData.length > 0) {
-      const counts: Record<string, Record<string, number>> = {};
+      const shopScores: Record<string, { sum: number; count: number }> = {};
       ratingsData.forEach((r: any) => {
-        if (!r.emoji_rating) return;
-        if (!counts[r.shop_id]) counts[r.shop_id] = {};
-        counts[r.shop_id][r.emoji_rating] = (counts[r.shop_id][r.emoji_rating] || 0) + 1;
+        const val = (r.emoji_rating || '').toString().trim();
+        if (!val) return;
+        let score = 0;
+        const num = parseFloat(val);
+        if (!isNaN(num) && num >= 1 && num <= 5) {
+          score = num;
+        } else if (val === 'Excellent') score = 5;
+        else if (val === 'Good') score = 4;
+        else if (val === 'Neutral' || val === 'Fair') score = 3;
+        else if (val === 'Poor') score = 2;
+        else if (val === 'Very Poor') score = 1;
+
+        if (score > 0) {
+          if (!shopScores[r.shop_id]) shopScores[r.shop_id] = { sum: 0, count: 0 };
+          shopScores[r.shop_id].sum += score;
+          shopScores[r.shop_id].count += 1;
+        }
       });
-      Object.entries(counts).forEach(([shopId, emojiCounts]) => {
-        const sorted = Object.entries(emojiCounts).sort((a, b) => b[1] - a[1]);
-        if (sorted.length > 0) ratingMap.set(shopId, sorted[0][0]);
+      Object.entries(shopScores).forEach(([shopId, stats]) => {
+        const avg = (stats.sum / stats.count).toFixed(1);
+        ratingMap.set(shopId, { avg, count: stats.count });
       });
     }
 
@@ -209,7 +223,8 @@ router.get('/shops', async (req: Request, res: Response) => {
         washing_bays: Math.max(1, Number(shop.washing_bays || 1)),
         shop_photo_url: shop.shop_photo_url || null,
         photo_urls: shopPhotoUrlsById.get(shop.shop_id) ?? [],
-        avg_rating: ratingMap.get(shop.shop_id) || 'Good',
+        avg_rating: ratingMap.get(shop.shop_id)?.avg || 'New',
+        review_count: ratingMap.get(shop.shop_id)?.count || 0,
         updated_at: shop.updated_at,
         created_at: shop.created_at || shop.updated_at,
         is_open: isOpen,

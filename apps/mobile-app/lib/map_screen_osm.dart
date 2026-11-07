@@ -3159,21 +3159,17 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                                     ],
                                   ),
                                   const SizedBox(height: 16),
-                                  const Text('RATING DISTRIBUTION', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF94A3B8), letterSpacing: 1.2)),
+                                  const Text('STAR RATING BREAKDOWN', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF94A3B8), letterSpacing: 1.2)),
                                   const SizedBox(height: 12),
-                                  _buildRatingBar('🤩', 'Excellent', reviews.where((r) => _effectiveRating(r) == 'Excellent').length, reviews.length, const Color(0xFF0D9488)),
-                                  _buildRatingBar('😊', 'Good', reviews.where((r) => _effectiveRating(r) == 'Good').length, reviews.length, const Color(0xFF10B981)),
-                                  _buildRatingBar('😐', 'Fair', reviews.where((r) => _effectiveRating(r) == 'Fair').length, reviews.length, const Color(0xFFF59E0B)),
-                                  _buildRatingBar('☹️', 'Poor', reviews.where((r) => _effectiveRating(r) == 'Poor').length, reviews.length, const Color(0xFFF97316)),
-                                  _buildRatingBar('😡', 'Very Poor', reviews.where((r) => _effectiveRating(r) == 'Very Poor').length, reviews.length, const Color(0xFFEF4444)),
+                                  _buildStarRatingBar(5, reviews.where((r) => _ratingToStars(r) >= 4.5).length, reviews.length),
+                                  _buildStarRatingBar(4, reviews.where((r) => _ratingToStars(r) >= 3.5 && _ratingToStars(r) < 4.5).length, reviews.length),
+                                  _buildStarRatingBar(3, reviews.where((r) => _ratingToStars(r) >= 2.5 && _ratingToStars(r) < 3.5).length, reviews.length),
+                                  _buildStarRatingBar(2, reviews.where((r) => _ratingToStars(r) >= 1.5 && _ratingToStars(r) < 2.5).length, reviews.length),
+                                  _buildStarRatingBar(1, reviews.where((r) => _ratingToStars(r) < 1.5).length, reviews.length),
 
                                   if (reviews.isNotEmpty) ...[
                                     const SizedBox(height: 20),
-                                    const Text('SENTIMENT ANALYSIS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF94A3B8), letterSpacing: 1.2)),
-                                    const SizedBox(height: 12),
-                                    _buildSentimentSummary(reviews),
-                                    const SizedBox(height: 20),
-                                    const Text('RECENT REVIEWS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF94A3B8), letterSpacing: 1.2)),
+                                    const Text('CUSTOMER REVIEWS & COMMENTS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF94A3B8), letterSpacing: 1.2)),
                                     const SizedBox(height: 12),
                                     ...reviews.take(5).map((r) => _buildReviewItem(r)),
                                     if (reviews.length > 5) ...[
@@ -3932,117 +3928,96 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
     }
   }
 
-  String _effectiveRating(dynamic review) {
-    if (review is! Map) return 'Fair';
-    final raw = review['emoji_rating']?.toString() ?? 'Fair';
-    final cat = review['sentiment_category']?.toString();
-    if (cat == null) return raw;
-    if ((cat == 'positive' || cat == 'very_positive') && (raw == 'Poor' || raw == 'Very Poor')) {
-      return cat == 'very_positive' ? 'Excellent' : 'Good';
+  double _ratingToStars(dynamic review) {
+    if (review is! Map) return 4.0;
+    final raw = (review['emoji_rating'] ?? review['rating'] ?? '').toString().trim();
+    final numVal = double.tryParse(raw);
+    if (numVal != null && numVal >= 1.0 && numVal <= 5.0) return numVal;
+    switch (raw) {
+      case 'Excellent': return 5.0;
+      case 'Good': return 4.0;
+      case 'Fair':
+      case 'Neutral': return 3.0;
+      case 'Poor': return 2.0;
+      case 'Very Poor': return 1.0;
+      default: return 4.0;
     }
-    if ((cat == 'negative' || cat == 'very_negative') && (raw == 'Good' || raw == 'Excellent')) {
-      return cat == 'very_negative' ? 'Very Poor' : 'Poor';
-    }
-    return raw;
   }
 
   Map<String, String> _calculateAverageRating(List reviews) {
-    if (reviews.isEmpty) return {'emoji': '✨', 'label': 'New Shop'};
-    final ratings = reviews.map((r) => _effectiveRating(r)).toList();
-    final counts = <String, int>{};
-    for (var r in ratings) {
-      counts[r] = (counts[r] ?? 0) + 1;
-    }
-    final mostFrequent = counts.entries.toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
-    String rating = mostFrequent.first.key;
-    switch (rating) {
-      case 'Excellent': return {'emoji': '🤩', 'label': 'Excellent'};
-      case 'Good': return {'emoji': '😊', 'label': 'Good'};
-      case 'Fair': return {'emoji': '😐', 'label': 'Fair'};
-      case 'Poor': return {'emoji': '☹️', 'label': 'Poor'};
-      case 'Very Poor': return {'emoji': '😡', 'label': 'Very Poor'};
-      default: return {'emoji': '✨', 'label': rating};
-    }
-
-  }
-
-  Widget _buildSentimentSummary(List reviews) {
-    // Use backend sentiment_category when available; fall back to emoji_rating mapping
-    int positive = 0, neutral = 0, negative = 0;
+    if (reviews.isEmpty) return {'stars': '0.0', 'label': 'New Shop', 'display': 'New', 'emoji': '⭐'};
+    double sum = 0.0;
+    int count = 0;
     for (final r in reviews) {
-      final cat = r['sentiment_category']?.toString();
-      if (cat != null) {
-        if (cat == 'positive' || cat == 'very_positive') positive++;
-        else if (cat == 'neutral') neutral++;
-        else negative++;
-      } else {
-        // fallback from emoji_rating
-        final emoji = r['emoji_rating']?.toString() ?? '';
-        if (emoji == 'Excellent' || emoji == 'Good') positive++;
-        else if (emoji == 'Fair') neutral++;
-        else negative++;
+      final s = _ratingToStars(r);
+      if (s > 0) {
+        sum += s;
+        count++;
       }
     }
-    final total = reviews.length;
-
-    return Row(
-      children: [
-        Expanded(child: _sentimentPill(LucideIcons.thumbsUp, 'Positive', positive, total, const Color(0xFF16A34A), const Color(0xFFDDF4E6), iconOnFill: true)),
-        const SizedBox(width: 8),
-        Expanded(child: _sentimentPill(LucideIcons.minus, 'Neutral', neutral, total, const Color(0xFF64748B), const Color(0xFFF1F5F9), iconOnFill: false)),
-        const SizedBox(width: 8),
-        Expanded(child: _sentimentPill(LucideIcons.thumbsDown, 'Negative', negative, total, const Color(0xFFEF4444), const Color(0xFFFFEEEE), iconOnFill: true)),
-      ],
-    );
+    if (count == 0) return {'stars': '0.0', 'label': 'New Shop', 'display': 'New', 'emoji': '⭐'};
+    final avg = (sum / count).toStringAsFixed(1);
+    return {'stars': avg, 'label': '$avg ★', 'display': avg, 'emoji': '⭐'};
   }
 
-  Widget _sentimentPill(
-    IconData icon,
-    String label,
-    int count,
-    int total,
-    Color color,
-    Color bg, {
-    required bool iconOnFill,
-  }) {
-    final pct = total > 0 ? (count / total * 100).round() : 0;
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
-      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(16)),
-      child: Column(children: [
-        Container(
-          width: 36,
-          height: 36,
-          decoration: BoxDecoration(
-            color: iconOnFill ? color : const Color(0xFFE2E8F0),
-            shape: BoxShape.circle,
+  Widget _buildStarRatingBar(int stars, int count, int total) {
+    double progress = total > 0 ? count / total : 0.0;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('$stars', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF475569))),
+              const SizedBox(width: 2),
+              const Icon(LucideIcons.star, size: 12, color: Colors.amber),
+            ],
           ),
-          child: Icon(icon, size: 18, color: iconOnFill ? Colors.white : const Color(0xFF334155)),
-        ),
-        const SizedBox(height: 8),
-        Text('$count', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: Color(0xFF0F172A))),
-        const SizedBox(height: 2),
-        Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: color)),
-        Text('$pct%', style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8))),
-      ]),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Container(
+              height: 8,
+              decoration: BoxDecoration(
+                color: const Color(0xFFF1F5F9),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: FractionallySizedBox(
+                alignment: Alignment.centerLeft,
+                widthFactor: progress.clamp(0.0, 1.0),
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: Colors.amber.shade600,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          SizedBox(
+            width: 28,
+            child: Text(
+              '$count',
+              textAlign: TextAlign.right,
+              style: const TextStyle(
+                fontSize: 11,
+                color: Color(0xFF94A3B8),
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
   Widget _buildReviewItem(Map<String, dynamic> review) {
-    final effective = _effectiveRating(review);
-    final rawRating = review['emoji_rating']?.toString() ?? '';
-    final isOverridden = effective != rawRating && rawRating.isNotEmpty;
-    String emoji = '⭐';
-    switch (effective) {
-      case 'Excellent': emoji = '🤩'; break;
-      case 'Good': emoji = '😊'; break;
-      case 'Fair': emoji = '😐'; break;
-      case 'Poor': emoji = '☹️'; break;
-      case 'Very Poor': emoji = '😡'; break;
-    }
+    final stars = _ratingToStars(review);
     final date = DateTime.tryParse(review['submitted_at'] ?? '') ?? DateTime.now();
-    final dateStr = '${date.day}/${date.month}/${date.year}';
+    final dateStr = '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
+    final text = review['review_text']?.toString().trim() ?? '';
+
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Column(
@@ -4050,27 +4025,43 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
         children: [
           Row(
             children: [
-              Text(emoji, style: const TextStyle(fontSize: 14)),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: List.generate(5, (i) {
+                  return Icon(
+                    i < stars.round() ? Icons.star_rounded : Icons.star_outline_rounded,
+                    size: 16,
+                    color: i < stars.round() ? Colors.amber : const Color(0xFFCBD5E1),
+                  );
+                }),
+              ),
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                decoration: BoxDecoration(
+                  color: Colors.amber.shade50,
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(color: Colors.amber.shade200),
+                ),
+                child: Text(
+                  '${stars.toStringAsFixed(1)} ★',
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.amber.shade800,
+                  ),
+                ),
+              ),
               const SizedBox(width: 8),
               const Text('Customer', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF334155))),
-              if (isOverridden) ...[
-                const SizedBox(width: 6),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFE0F2FE),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: const Text('Text Verified', style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Color(0xFF0369A1))),
-                ),
-              ],
               const Spacer(),
               Text(dateStr, style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8))),
             ],
           ),
-          const SizedBox(height: 4),
-          if (review['review_text']?.toString().isNotEmpty ?? false)
-            Text(review['review_text'], style: const TextStyle(fontSize: 13, color: Color(0xFF94A3B8), height: 1.4)),
+          if (text.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(text, style: const TextStyle(fontSize: 13, color: Color(0xFF334155), height: 1.4)),
+          ],
           const SizedBox(height: 8),
           const Divider(height: 1),
         ],
@@ -5592,41 +5583,62 @@ class _AllReviewsSheet extends StatefulWidget {
 class _AllReviewsSheetState extends State<_AllReviewsSheet> {
   String _selectedRating = 'All';
 
-  String _effectiveRating(Map<String, dynamic> r) {
-    final raw = r['emoji_rating']?.toString() ?? 'Fair';
-    final cat = r['sentiment_category']?.toString();
-    if (cat == null) return raw;
-    if ((cat == 'positive' || cat == 'very_positive') && (raw == 'Poor' || raw == 'Very Poor')) {
-      return cat == 'very_positive' ? 'Excellent' : 'Good';
+  double _ratingToStars(dynamic r) {
+    if (r is! Map) return 4.0;
+    final raw = (r['emoji_rating'] ?? r['rating'] ?? '').toString().trim();
+    final numVal = double.tryParse(raw);
+    if (numVal != null && numVal >= 1.0 && numVal <= 5.0) return numVal;
+    switch (raw) {
+      case 'Excellent': return 5.0;
+      case 'Good': return 4.0;
+      case 'Fair':
+      case 'Neutral': return 3.0;
+      case 'Poor': return 2.0;
+      case 'Very Poor': return 1.0;
+      default: return 4.0;
     }
-    if ((cat == 'negative' || cat == 'very_negative') && (raw == 'Good' || raw == 'Excellent')) {
-      return cat == 'very_negative' ? 'Very Poor' : 'Poor';
-    }
-    return raw;
   }
 
   List<Map<String, dynamic>> get _filteredReviews {
     if (_selectedRating == 'All') return widget.reviews;
     return widget.reviews.where((r) {
-      final rating = _effectiveRating(r);
-      if (_selectedRating == 'Excellent') return rating == 'Excellent';
-      if (_selectedRating == 'Good') return rating == 'Good';
-      if (_selectedRating == 'Fair') return rating == 'Fair';
-      if (_selectedRating == 'Poor') return rating == 'Poor';
-      if (_selectedRating == 'Very Poor') return rating == 'Very Poor';
-      return true;
+      final stars = _ratingToStars(r);
+      switch (_selectedRating) {
+        case '5 ★': return stars >= 4.5;
+        case '4 ★': return stars >= 3.5 && stars < 4.5;
+        case '3 ★': return stars >= 2.5 && stars < 3.5;
+        case '2 ★': return stars >= 1.5 && stars < 2.5;
+        case '1 ★': return stars < 1.5;
+        default: return true;
+      }
     }).toList();
   }
 
   @override
   Widget build(BuildContext context) {
+    double ratingToStars(dynamic r) {
+      if (r is! Map) return 4.0;
+      final raw = (r['emoji_rating'] ?? r['rating'] ?? '').toString().trim();
+      final numVal = double.tryParse(raw);
+      if (numVal != null && numVal >= 1.0 && numVal <= 5.0) return numVal;
+      switch (raw) {
+        case 'Excellent': return 5.0;
+        case 'Good': return 4.0;
+        case 'Fair':
+        case 'Neutral': return 3.0;
+        case 'Poor': return 2.0;
+        case 'Very Poor': return 1.0;
+        default: return 4.0;
+      }
+    }
+
     final filters = [
       {'label': 'All', 'badge': '${widget.reviews.length}'},
-      {'label': 'Excellent', 'emoji': '🤩', 'badge': '${widget.reviews.where((r) => _effectiveRating(r) == 'Excellent').length}'},
-      {'label': 'Good', 'emoji': '😊', 'badge': '${widget.reviews.where((r) => _effectiveRating(r) == 'Good').length}'},
-      {'label': 'Fair', 'emoji': '😐', 'badge': '${widget.reviews.where((r) => _effectiveRating(r) == 'Fair').length}'},
-      {'label': 'Poor', 'emoji': '☹️', 'badge': '${widget.reviews.where((r) => _effectiveRating(r) == 'Poor').length}'},
-      {'label': 'Very Poor', 'emoji': '😡', 'badge': '${widget.reviews.where((r) => _effectiveRating(r) == 'Very Poor').length}'},
+      {'label': '5 ★', 'badge': '${widget.reviews.where((r) => ratingToStars(r) >= 4.5).length}'},
+      {'label': '4 ★', 'badge': '${widget.reviews.where((r) => ratingToStars(r) >= 3.5 && ratingToStars(r) < 4.5).length}'},
+      {'label': '3 ★', 'badge': '${widget.reviews.where((r) => ratingToStars(r) >= 2.5 && ratingToStars(r) < 3.5).length}'},
+      {'label': '2 ★', 'badge': '${widget.reviews.where((r) => ratingToStars(r) >= 1.5 && ratingToStars(r) < 2.5).length}'},
+      {'label': '1 ★', 'badge': '${widget.reviews.where((r) => ratingToStars(r) < 1.5).length}'},
     ];
 
     return DraggableScrollableSheet(
@@ -5806,137 +5818,64 @@ class _AllReviewsSheetState extends State<_AllReviewsSheet> {
   }
 
   Widget _buildFullReviewCard(Map<String, dynamic> review) {
-    String emoji = '⭐';
-    Color ratingColor = const Color(0xFF0D9488);
-    final rawRating = review['emoji_rating']?.toString() ?? '';
-    final effective = _effectiveRating(review);
-    final isOverridden = effective != rawRating && rawRating.isNotEmpty;
-    switch (effective) {
-      case 'Excellent':
-        emoji = '🤩';
-        ratingColor = const Color(0xFF0D9488);
-        break;
-      case 'Good':
-        emoji = '😊';
-        ratingColor = const Color(0xFF10B981);
-        break;
-      case 'Fair':
-        emoji = '😐';
-        ratingColor = const Color(0xFFF59E0B);
-        break;
-      case 'Poor':
-        emoji = '☹️';
-        ratingColor = const Color(0xFFF97316);
-        break;
-      case 'Very Poor':
-        emoji = '😡';
-        ratingColor = const Color(0xFFEF4444);
-        break;
-    }
-
+    final stars = _ratingToStars(review);
     final date = DateTime.tryParse(review['submitted_at']?.toString() ?? '') ?? DateTime.now();
     final dateStr = '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
     final text = review['review_text']?.toString().trim() ?? '';
-    final sentiment = review['sentiment_category']?.toString();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
-            CircleAvatar(
-              radius: 16,
-              backgroundColor: ratingColor.withOpacity(0.12),
-              child: Text(emoji, style: const TextStyle(fontSize: 16)),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: List.generate(5, (i) {
+                return Icon(
+                  i < stars.round() ? Icons.star_rounded : Icons.star_outline_rounded,
+                  size: 18,
+                  color: i < stars.round() ? Colors.amber : const Color(0xFFCBD5E1),
+                );
+              }),
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const Text(
-                        'Customer',
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1E293B)),
-                      ),
-                      const SizedBox(width: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                        decoration: BoxDecoration(
-                          color: ratingColor.withOpacity(0.1),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Text(
-                          effective.isNotEmpty ? effective : 'Rating',
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
-                            color: ratingColor,
-                          ),
-                        ),
-                      ),
-                      if (isOverridden) ...[
-                        const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFE0F2FE),
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                          child: const Text('Text Verified', style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Color(0xFF0369A1))),
-                        ),
-                      ],
-                    ],
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    dateStr,
-                    style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
-                  ),
-                ],
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                color: Colors.amber.shade50,
+                borderRadius: BorderRadius.circular(4),
+                border: Border.all(color: Colors.amber.shade200),
               ),
-            ),
-            if (sentiment != null && sentiment.isNotEmpty)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: (sentiment.contains('positive'))
-                      ? const Color(0xFFDCFCE7)
-                      : (sentiment.contains('negative'))
-                          ? const Color(0xFFFEE2E2)
-                          : const Color(0xFFF1F5F9),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Text(
-                  sentiment.replaceAll('_', ' '),
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.bold,
-                    color: (sentiment.contains('positive'))
-                        ? const Color(0xFF15803D)
-                        : (sentiment.contains('negative'))
-                            ? const Color(0xFFDC2626)
-                            : const Color(0xFF64748B),
-                  ),
+              child: Text(
+                '${stars.toStringAsFixed(1)} ★',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.amber.shade800,
                 ),
               ),
+            ),
+            const SizedBox(width: 8),
+            const Text(
+              'Customer',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1E293B)),
+            ),
+            const Spacer(),
+            Text(
+              dateStr,
+              style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+            ),
           ],
         ),
         if (text.isNotEmpty) ...[
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           Text(
             text,
-            style: const TextStyle(
-              fontSize: 13,
-              color: Color(0xFF334155),
-              height: 1.45,
-            ),
+            style: const TextStyle(fontSize: 13, color: Color(0xFF334155), height: 1.4),
           ),
         ],
       ],
     );
-  }
-}
+  }}
 
 

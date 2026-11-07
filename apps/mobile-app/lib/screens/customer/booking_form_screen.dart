@@ -2410,7 +2410,49 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
             child: CircularProgressIndicator(color: Color(0xFF0D9488)),
           ))
         else if (_availableSlots.isEmpty)
-          _card(child: const Center(child: Text('No slots available for this day. Try another date.', style: TextStyle(color: Color(0xFF94A3B8)))))
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF8FAFC),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: Column(
+              children: [
+                const Icon(LucideIcons.calendarX2, size: 36, color: Color(0xFF94A3B8)),
+                const SizedBox(height: 10),
+                const Text(
+                  'No time slots available for this date',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF334155)),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'The shop may be closed on this day or all bays are fully booked.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                ),
+                const SizedBox(height: 14),
+                ElevatedButton.icon(
+                  onPressed: () {
+                    setState(() {
+                      _selectedDate = _selectedDate.add(const Duration(days: 1));
+                    });
+                    _fetchSlots();
+                    _fetchSmartRecommendations();
+                  },
+                  icon: const Icon(LucideIcons.calendarDays, size: 16, color: Colors.white),
+                  label: Text('Check ${_fmtDate(_selectedDate.add(const Duration(days: 1)))}'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF0D9488),
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  ),
+                ),
+              ],
+            ),
+          )
         else
           _buildSlotGrid(),
 
