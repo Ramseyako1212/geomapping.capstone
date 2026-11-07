@@ -4683,61 +4683,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
               ),
             ),
 
-          // Smart Match & Book Floating Action Button
-          Positioned(
-            top: MediaQuery.of(context).padding.top + 70,
-            right: 16,
-            child: Material(
-              color: Colors.transparent,
-              elevation: 4,
-              borderRadius: BorderRadius.circular(24),
-              child: InkWell(
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => BookingFormScreen(
-                        initialLat: _lastSyncedLocation?.latitude,
-                        initialLng: _lastSyncedLocation?.longitude,
-                        initialMode: 'vehicleFirst',
-                      ),
-                    ),
-                  );
-                },
-                borderRadius: BorderRadius.circular(24),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF0D9488),
-                    borderRadius: BorderRadius.circular(24),
-                    boxShadow: [
-                      BoxShadow(
-                        color: const Color(0xFF0D9488).withOpacity(0.35),
-                        blurRadius: 8,
-                        offset: const Offset(0, 3),
-                      ),
-                    ],
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: const [
-                      Icon(LucideIcons.sparkles, size: 15, color: Colors.white),
-                      SizedBox(width: 6),
-                      Text(
-                        'Smart Match & Book',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w900,
-                          fontSize: 12,
-                          letterSpacing: 0.3,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
+
         ],
       ),
     );

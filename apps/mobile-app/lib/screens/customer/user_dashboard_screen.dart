@@ -1383,39 +1383,6 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                       }
                     },
                   ),
-                  const SizedBox(height: 16),
-                  const Text(
-                    'Vehicle Size Tier (determines pricing):',
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: Color(0xFF334155)),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      for (final sz in ['Small', 'Medium', 'Big'])
-                        Expanded(
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 4),
-                            child: ChoiceChip(
-                              label: Center(
-                                child: Text(
-                                  sz,
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    color: selectedSize == sz ? Colors.white : const Color(0xFF334155),
-                                  ),
-                                ),
-                              ),
-                              selected: selectedSize == sz,
-                              selectedColor: const Color(0xFF0D9488),
-                              backgroundColor: const Color(0xFFF1F5F9),
-                              onSelected: (_) {
-                                setModalState(() => selectedSize = sz);
-                              },
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
                   const SizedBox(height: 14),
                   // Model and Color
                   Row(
