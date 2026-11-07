@@ -1214,9 +1214,9 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
             const SizedBox(height: 24),
 
             // Confirm Button
-            SizedBox(
+            Container(
               width: double.infinity,
-              height: 56,
+              constraints: const BoxConstraints(minHeight: 56),
               child: ElevatedButton(
                 onPressed: (!_currentShopAcceptingBookings || _isLoading || !_allVehiclesValid || _currentShopId == null || !_policyAccepted)
                     ? null
@@ -1225,21 +1225,25 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                   backgroundColor: const Color(0xFF0D9488),
                   disabledBackgroundColor: const Color(0xFFCBD5E1),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                   elevation: 0,
                 ),
                 child: _isLoading
                     ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5))
-                    : Text(
-                        _currentShopId == null
-                            ? 'Please Select a Matching Car Wash'
-                            : (!_currentShopAcceptingBookings
-                                ? 'Shop Busy — Booking Unavailable'
-                                : (!_policyAccepted
-                                    ? 'Accept Lateness Policy to Continue'
-                                    : (_allVehiclesValid
-                                        ? 'Confirm Booking (${_vehicles.length} Car${_vehicles.length > 1 ? 's' : ''} · ₱${_grandTotalPrice.toStringAsFixed(0)})'
-                                        : 'Complete Car Details & Services'))),
-                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.white),
+                    : FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          _currentShopId == null
+                              ? 'Please Select a Matching Car Wash'
+                              : (!_currentShopAcceptingBookings
+                                  ? 'Shop Busy — Booking Unavailable'
+                                  : (!_policyAccepted
+                                      ? 'Accept Lateness Policy to Continue'
+                                      : (_allVehiclesValid
+                                          ? 'Confirm Booking (${_vehicles.length} Car${_vehicles.length > 1 ? 's' : ''} · ₱${_grandTotalPrice.toStringAsFixed(0)})'
+                                          : 'Complete Car Details & Services'))),
+                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.white),
+                        ),
                       ),
               ),
             ),
@@ -2754,24 +2758,44 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text('Selected Shop:', style: TextStyle(fontSize: 13, color: Color(0xFF64748B))),
-              Text(_currentShopName ?? 'None selected', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+              const Text('Selected Shop:', style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B))),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  _currentShopName ?? 'None selected',
+                  textAlign: TextAlign.right,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 6),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text('Total Services Selected:', style: TextStyle(fontSize: 13, color: Color(0xFF64748B))),
-              Text('$_totalSelectedServicesCount service${_totalSelectedServicesCount == 1 ? '' : 's'}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+              const Expanded(
+                child: Text('Total Services Selected:', style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B))),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                '$_totalSelectedServicesCount service${_totalSelectedServicesCount == 1 ? '' : 's'}',
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+              ),
             ],
           ),
           const SizedBox(height: 6),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text('Estimated Wash Workload:', style: TextStyle(fontSize: 13, color: Color(0xFF64748B))),
-              Text('~$_compositeDuration mins (${_currentShopBays} bay${_currentShopBays == 1 ? '' : 's'})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+              const Expanded(
+                child: Text('Estimated Wash Workload:', style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B))),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                '~$_compositeDuration mins (${_currentShopBays} bay${_currentShopBays == 1 ? '' : 's'})',
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+              ),
             ],
           ),
           const Divider(height: 20),
@@ -3232,28 +3256,31 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
               Icon(
                 LucideIcons.alertCircle,
                 color: _policyAccepted ? const Color(0xFF16A34A) : const Color(0xFFD97706),
-                size: 20,
+                size: 18,
               ),
               const SizedBox(width: 8),
-              Text(
-                'Appointment Lateness Policy',
-                style: TextStyle(
-                  fontWeight: FontWeight.w800,
-                  fontSize: 15,
-                  color: _policyAccepted ? const Color(0xFF166534) : const Color(0xFF92400E),
+              Expanded(
+                child: Text(
+                  'Appointment Lateness Policy',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 13.5,
+                    color: _policyAccepted ? const Color(0xFF166534) : const Color(0xFF92400E),
+                  ),
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
-              const Spacer(),
+              const SizedBox(width: 6),
               TextButton(
                 onPressed: _showPolicyDetailsDialog,
                 style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                   minimumSize: Size.zero,
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
                 child: const Text(
                   'View Policy',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0D9488)),
+                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF0D9488)),
                 ),
               ),
             ],
