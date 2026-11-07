@@ -3399,7 +3399,75 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                   // ── Pinned Action Buttons ──────────────────
                   Padding(
                     padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
-                    child: Row(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        // Recommendation #14: Easy Quick Book Suggested Service button
+                        FutureBuilder<List<Map<String, dynamic>>>(
+                          future: _fetchShopServices(marker.shopId),
+                          builder: (ctx, snap) {
+                            final svcList = snap.data ?? [];
+                            if (svcList.isEmpty) return const SizedBox.shrink();
+                            final suggested = svcList.first;
+                            final name = suggested['service_name'] ?? 'Car Wash';
+                            final price = suggested['price'] ?? '';
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: SizedBox(
+                                width: double.infinity,
+                                height: 44,
+                                child: ElevatedButton.icon(
+                                  onPressed: !marker.acceptingBookings
+                                      ? null
+                                      : () async {
+                                          final auth = AuthService();
+                                          if (await auth.isGuestMode() || !await auth.isAuthenticated()) {
+                                            Navigator.pop(sheetContext);
+                                            if (!mapContext.mounted) return;
+                                            await AuthRequiredSheet.show(
+                                              mapContext,
+                                              title: 'Sign in to book',
+                                              message: 'Create an account or sign in to schedule a car wash at this shop.',
+                                            );
+                                            return;
+                                          }
+                                          Navigator.pop(sheetContext);
+                                          Navigator.push(
+                                            mapContext,
+                                            MaterialPageRoute(
+                                              builder: (_) => BookingFormScreen(
+                                                shopId: marker.shopId,
+                                                shopName: marker.shopName,
+                                                shopAddress: marker.shopAddress,
+                                                washingBays: marker.washingBays,
+                                                services: svcList,
+                                                acceptingBookings: marker.acceptingBookings,
+                                                cateredVehicles: marker.cateredVehicles,
+                                                initialLat: _lastSyncedLocation?.latitude,
+                                                initialLng: _lastSyncedLocation?.longitude,
+                                                preselectedServiceId: suggested['service_id']?.toString() ?? suggested['id']?.toString(),
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                  icon: const Icon(LucideIcons.sparkles, size: 16, color: Colors.amber),
+                                  label: Text(
+                                    '⚡ Quick Book Suggested Service: ' + name + ' (₱' + price + ')',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.white),
+                                  ),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFF0F766E),
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                    elevation: 0,
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                        Row(
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
                         Expanded(
@@ -3510,7 +3578,9 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                         ),
                       ],
                     ),
-                  ),
+                  ],
+                ),
+              ),
                 ],
               ),
             ),

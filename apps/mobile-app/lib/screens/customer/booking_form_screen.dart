@@ -57,6 +57,7 @@ class BookingFormScreen extends StatefulWidget {
   final String initialMode; // 'vehicleFirst' | 'serviceFirst'
   final double? initialLat;
   final double? initialLng;
+  final String? preselectedServiceId;
 
   const BookingFormScreen({
     super.key,
@@ -70,6 +71,7 @@ class BookingFormScreen extends StatefulWidget {
     this.initialMode = 'vehicleFirst',
     this.initialLat,
     this.initialLng,
+    this.preselectedServiceId,
   });
 
   @override
@@ -209,11 +211,20 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
               vehicleSize: _normalizeSize(firstSaved['vehicle_size']?.toString()),
               model: firstSaved['vehicle_model']?.toString() ?? '',
               color: firstSaved['vehicle_color']?.toString() ?? '',
-              initialServiceIds: _localServices.isNotEmpty
-                  ? {_localServices.first['service_id'].toString()}
-                  : {},
+              initialServiceIds: widget.preselectedServiceId != null && widget.preselectedServiceId!.isNotEmpty
+                  ? {widget.preselectedServiceId!}
+                  : (_localServices.isNotEmpty
+                      ? {_localServices.first['service_id'].toString()}
+                      : {}),
               initialServiceNames: _localServices.isNotEmpty
-                  ? {_localServices.first['service_name'].toString()}
+                  ? {
+                      widget.preselectedServiceId != null
+                          ? (_localServices.firstWhere(
+                              (s) => s['service_id']?.toString() == widget.preselectedServiceId || s['id']?.toString() == widget.preselectedServiceId,
+                              orElse: () => _localServices.first,
+                            )['service_name']?.toString() ?? _localServices.first['service_name'].toString())
+                          : _localServices.first['service_name'].toString()
+                    }
                   : {},
             );
             _attachListeners(item);
@@ -243,6 +254,15 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
         if (found.isNotEmpty) {
           initialSvcIds.add(found['service_id'].toString());
         }
+      }
+    } else if (widget.preselectedServiceId != null && widget.preselectedServiceId!.isNotEmpty && _vehicles.isEmpty) {
+      initialSvcIds.add(widget.preselectedServiceId!);
+      final found = _localServices.firstWhere(
+        (s) => s['service_id']?.toString() == widget.preselectedServiceId || s['id']?.toString() == widget.preselectedServiceId,
+        orElse: () => {},
+      );
+      if (found.isNotEmpty && found['service_name'] != null) {
+        initialSvcNames.add(found['service_name'].toString());
       }
     } else if (_localServices.isNotEmpty) {
       initialSvcIds.add(_localServices.first['service_id'].toString());
@@ -1907,7 +1927,48 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                       ],
                     ),
                   )
-                else
+                else ...[
+                  // Recommendation #14: 1-Tap Quick Select Suggested Service button
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 10),
+                    child: InkWell(
+                      onTap: () {
+                        setState(() {
+                          final topId = _localServices.first['service_id']?.toString() ?? _localServices.first['id']?.toString();
+                          if (topId != null && !vehicle.selectedServiceIds.contains(topId)) {
+                            vehicle.selectedServiceIds.add(topId);
+                            final topName = _localServices.first['service_name']?.toString() ?? '';
+                            if (topName.isNotEmpty) vehicle.selectedServiceNames.add(topName);
+                          }
+                        });
+                        _fetchSmartRecommendations();
+                        _fetchSlots();
+                      },
+                      borderRadius: BorderRadius.circular(10),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF0FDFA),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: const Color(0xFF99F6E4)),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(LucideIcons.sparkles, size: 14, color: Color(0xFF0D9488)),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                'Suggested Service: ${_localServices.first['service_name']} (1-Tap Select)',
+                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF0F766E)),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            const Text('Add +', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF0D9488))),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
                   ..._localServices.map((svc) {
                     final sId = svc['service_id']?.toString() ?? '';
                     final sName = svc['service_name']?.toString() ?? 'Service';
@@ -1980,6 +2041,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                       ),
                     );
                   }),
+                ],
 
                 const SizedBox(height: 10),
                 // Vehicle Subtotal Strip
