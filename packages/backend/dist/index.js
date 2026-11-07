@@ -44,6 +44,7 @@ const PORT = process.env.PORT || 3001;
 const corsOrigins = (0, env_1.getCorsOrigins)();
 const PWA_DIR = process.env.PWA_DIR ||
     [
+        path_1.default.resolve(__dirname, '../public'),
         path_1.default.resolve(__dirname, '../pwa'),
         path_1.default.resolve(__dirname, '../../../apps/mobile-app/build/web'),
     ].find((dir) => fs_1.default.existsSync(path_1.default.join(dir, 'index.html'))) ||

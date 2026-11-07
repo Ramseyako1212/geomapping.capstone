@@ -52,6 +52,7 @@ const corsOrigins = getCorsOrigins();
 const PWA_DIR =
   process.env.PWA_DIR ||
   [
+    path.resolve(__dirname, '../public'),
     path.resolve(__dirname, '../pwa'),
     path.resolve(__dirname, '../../../apps/mobile-app/build/web'),
   ].find((dir) => fs.existsSync(path.join(dir, 'index.html'))) ||
