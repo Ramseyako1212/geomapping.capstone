@@ -2351,33 +2351,17 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
 
   Future<void> _checkAndShowInitialFilterChecklist() async {
     try {
-      final seen = await CarWashFilterPreferences.hasSeenChecklist();
-      if (!seen && mounted) {
-        await Future.delayed(const Duration(milliseconds: 350));
-        if (!mounted) return;
-        final applied = await showDialog<CarWashFilterPreferences?>(
-          context: context,
-          barrierDismissible: false,
-          builder: (ctx) => const ChecklistFilterDialog(isFirstTime: true),
-        );
-        if (applied != null && mounted) {
-          _applyChecklistPreferences(applied);
-        }
-      }
+      // Mark as seen so user is not interrupted by a popup on startup;
+      // filters are cleanly available via the top Filters chip.
+      await CarWashFilterPreferences.markSeen();
     } catch (e) {
       debugPrint('[Map] Initial checklist filter error: $e');
     }
   }
 
   Future<void> _openFilterChecklistPreferences() async {
-    final current = CarWashFilterPreferences(
-      useCurrentLocation: _prefUseCurrentLocation,
-      limit5Nearest: _prefLimit5Nearest,
-      sortNearestToFarthest: _prefSortNearestToFarthest,
-      showDistance: _prefShowDistance,
-      displayOnMap: _prefDisplayOnMap,
-      showOnlyOpen: _prefShowOnlyOpen,
-    );
+    final current = await CarWashFilterPreferences.load();
+    if (!mounted) return;
     final updated = await showDialog<CarWashFilterPreferences?>(
       context: context,
       barrierDismissible: true,
@@ -2400,7 +2384,14 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
       _prefDisplayOnMap = true;
       _prefShowOnlyOpen = prefs.showOnlyOpen;
       _showCarWash = true;
-      if (!prefs.showOnlyOpen && _activeFilter == 'Open now') {
+
+      if (prefs.vehicleType != 'All') {
+        _activeFilter = prefs.vehicleType == 'SUV' ? 'SUV Services' : prefs.vehicleType;
+      } else if (prefs.serviceType != 'All') {
+        _activeFilter = prefs.serviceType;
+      } else if (prefs.showOnlyOpen) {
+        _activeFilter = 'Open now';
+      } else if (!prefs.showOnlyOpen && _activeFilter == 'Open now') {
         _activeFilter = 'All';
       }
     });
@@ -3134,45 +3125,59 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                                 children: [
                                   Row(
                                     children: [
-                                      Text(avgRating['emoji'] ?? '⭐', style: const TextStyle(fontSize: 18)),
-                                      const SizedBox(width: 6),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFFEF3C7),
+                                          borderRadius: BorderRadius.circular(8),
+                                          border: Border.all(color: const Color(0xFFFDE68A)),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            const Icon(LucideIcons.star, size: 14, color: Color(0xFFD97706)),
+                                            const SizedBox(width: 4),
+                                            Text(
+                                              avgRating['display'] == 'New' ? 'New' : '${avgRating['stars']} / 5.0',
+                                              style: const TextStyle(
+                                                color: Color(0xFF92400E),
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w800,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
                                       Expanded(
                                         child: Text(
-                                          '${avgRating['label']} (${reviews.length} reviews)',
+                                          reviews.isEmpty ? 'No ratings yet' : 'Average (${reviews.length} ${reviews.length == 1 ? "review" : "reviews"})',
                                           overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13, fontWeight: FontWeight.bold),
+                                          style: const TextStyle(color: Color(0xFF64748B), fontSize: 13, fontWeight: FontWeight.w600),
                                         ),
                                       ),
                                       const SizedBox(width: 8),
                                       Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                                         decoration: BoxDecoration(
-                                          color: marker.loadColor.withOpacity(0.1),
+                                          color: marker.loadColor.withValues(alpha: 0.1),
                                           borderRadius: BorderRadius.circular(20),
                                         ),
                                         child: Text(
                                           marker.queueCount == 0
-                                              ? 'No one in queue'
+                                              ? 'No queue'
                                               : marker.queueCount == 1
-                                                  ? '1 person in queue'
-                                                  : '${marker.queueCount} people in queue',
+                                                  ? '1 in queue'
+                                                  : '${marker.queueCount} in queue',
                                           style: TextStyle(
                                             color: marker.loadColor,
                                             fontSize: 12,
-                                            fontWeight: FontWeight.w600,
+                                            fontWeight: FontWeight.w700,
                                           ),
                                         ),
                                       ),
                                     ],
                                   ),
-                                  const SizedBox(height: 16),
-                                  const Text('STAR RATING BREAKDOWN', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF94A3B8), letterSpacing: 1.2)),
-                                  const SizedBox(height: 12),
-                                  _buildStarRatingBar(5, reviews.where((r) => _ratingToStars(r) >= 4.5).length, reviews.length),
-                                  _buildStarRatingBar(4, reviews.where((r) => _ratingToStars(r) >= 3.5 && _ratingToStars(r) < 4.5).length, reviews.length),
-                                  _buildStarRatingBar(3, reviews.where((r) => _ratingToStars(r) >= 2.5 && _ratingToStars(r) < 3.5).length, reviews.length),
-                                  _buildStarRatingBar(2, reviews.where((r) => _ratingToStars(r) >= 1.5 && _ratingToStars(r) < 2.5).length, reviews.length),
-                                  _buildStarRatingBar(1, reviews.where((r) => _ratingToStars(r) < 1.5).length, reviews.length),
 
                                   if (reviews.isNotEmpty) ...[
                                     const SizedBox(height: 20),
@@ -4596,7 +4601,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                               padding: const EdgeInsets.only(right: 8),
                               child: ActionChip(
                                 avatar: const Icon(LucideIcons.slidersHorizontal, size: 13, color: Color(0xFF0D9488)),
-                                label: const Text('Preferences', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF0F172A))),
+                                label: const Text('Filters', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF0F172A))),
                                 backgroundColor: Colors.white,
                                 side: BorderSide(color: (_prefLimit5Nearest || _prefSortNearestToFarthest || _prefShowOnlyOpen) ? const Color(0xFF0D9488) : const Color(0xFFCBD5E1)),
                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),

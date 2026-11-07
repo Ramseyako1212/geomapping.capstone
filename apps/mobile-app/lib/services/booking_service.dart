@@ -97,6 +97,32 @@ class BookingService {
   }
 
   Future<Map<String, dynamic>> saveVehicle(Map<String, dynamic> vehicle) async {
+    // 1. Optimistically persist locally so the user is never blocked
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final cached = prefs.getString('customer_saved_vehicles');
+      List<Map<String, dynamic>> currentList = [];
+      if (cached != null) {
+        final decoded = jsonDecode(cached);
+        if (decoded is List) currentList = List<Map<String, dynamic>>.from(decoded);
+      }
+      final cleanPlate = vehicle['plate_number']?.toString().trim().toUpperCase() ?? '';
+      final existingIdx = currentList.indexWhere(
+        (v) =>
+            (vehicle['id'] != null && v['id'] == vehicle['id']) ||
+            (cleanPlate.isNotEmpty && v['plate_number']?.toString().toUpperCase() == cleanPlate),
+      );
+      final record = Map<String, dynamic>.from(vehicle);
+      record['id'] ??= 'veh_\${DateTime.now().millisecondsSinceEpoch}';
+      if (existingIdx >= 0) {
+        currentList[existingIdx] = record;
+      } else {
+        currentList.add(record);
+      }
+      await prefs.setString('customer_saved_vehicles', jsonEncode(currentList));
+    } catch (_) {}
+
+    // 2. Synchronize to backend
     try {
       final response = await ApiClient.post('/customers/vehicles', body: vehicle);
       if (response.isSuccess && response.body != null) {
@@ -111,8 +137,35 @@ class BookingService {
           'vehicles': updatedList,
         };
       }
+      // If server responded with error, the local vehicle is already saved
+      final prefs = await SharedPreferences.getInstance();
+      final cached = prefs.getString('customer_saved_vehicles');
+      if (cached != null) {
+        final localList = jsonDecode(cached);
+        if (localList is List) {
+          return {
+            'status': 'success',
+            'vehicle': vehicle,
+            'vehicles': List<Map<String, dynamic>>.from(localList),
+            'note': 'saved_locally',
+          };
+        }
+      }
       return ApiClient.toErrorMap(response, fallback: 'Failed to save vehicle');
     } catch (e) {
+      final prefs = await SharedPreferences.getInstance();
+      final cached = prefs.getString('customer_saved_vehicles');
+      if (cached != null) {
+        final localList = jsonDecode(cached);
+        if (localList is List) {
+          return {
+            'status': 'success',
+            'vehicle': vehicle,
+            'vehicles': List<Map<String, dynamic>>.from(localList),
+            'note': 'saved_locally',
+          };
+        }
+      }
       return {'status': 'error', 'message': e.toString()};
     }
   }

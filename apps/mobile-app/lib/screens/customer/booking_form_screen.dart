@@ -91,6 +91,16 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
   int _currentShopBays = 1;
   bool _currentShopAcceptingBookings = true;
   List<String> _currentCateredVehicles = const ['Sedan', 'SUV', 'Motorcycle', 'Van', 'Pickup'];
+  static const List<String> _vehicleTypeOptions = [
+    'Sedan',
+    'SUV',
+    'Pickup',
+    'Van',
+    'Hatchback',
+    'Motorcycle',
+    'Crossover',
+  ];
+
 
   // Scheduling State
   DateTime _selectedDate = DateTime.now().add(const Duration(days: 1));
@@ -742,7 +752,43 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                       ],
                     ),
                     const SizedBox(height: 12),
-                    _field(ctrl: typeCtrl, hint: 'e.g. Sedan, SUV, Motorcycle', label: 'Vehicle Type', icon: LucideIcons.tags),
+                    DropdownButtonFormField<String>(
+                      value: _vehicleTypeOptions.contains(typeCtrl.text.trim())
+                          ? typeCtrl.text.trim()
+                          : (_vehicleTypeOptions.any((t) => t.toLowerCase() == typeCtrl.text.toLowerCase().trim())
+                              ? _vehicleTypeOptions.firstWhere((t) => t.toLowerCase() == typeCtrl.text.toLowerCase().trim())
+                              : 'Sedan'),
+                      isExpanded: true,
+                      icon: const Icon(LucideIcons.chevronDown, size: 16, color: Color(0xFF64748B)),
+                      dropdownColor: Colors.white,
+                      style: const TextStyle(color: Color(0xFF0F172A), fontSize: 13.5, fontWeight: FontWeight.w700),
+                      decoration: InputDecoration(
+                        labelText: 'Vehicle Type',
+                        labelStyle: const TextStyle(color: Color(0xFF64748B), fontSize: 13, fontWeight: FontWeight.w600),
+                        prefixIcon: const Icon(LucideIcons.tags, size: 18, color: Color(0xFF94A3B8)),
+                        filled: true,
+                        fillColor: Colors.white,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
+                        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
+                        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: Color(0xFF0D9488), width: 2)),
+                      ),
+                      items: _vehicleTypeOptions.map((vt) => DropdownMenuItem(value: vt, child: Text(vt))).toList(),
+                      onChanged: (val) {
+                        if (val != null) {
+                          setModalState(() {
+                            typeCtrl.text = val;
+                            if (val == 'Motorcycle' || val == 'Hatchback') {
+                              chosenSize = 'Small';
+                            } else if (val == 'Sedan') {
+                              chosenSize = 'Medium';
+                            } else if (val == 'SUV' || val == 'Pickup' || val == 'Van' || val == 'Crossover') {
+                              chosenSize = 'Big';
+                            }
+                          });
+                        }
+                      },
+                    ),
                     const SizedBox(height: 16),
                     const Text('Vehicle Size Category', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: Color(0xFF0F172A))),
                     const SizedBox(height: 8),
@@ -1125,8 +1171,9 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
           child: Divider(height: 1, color: Color(0xFFE2E8F0)),
         ),
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 36),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1198,6 +1245,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
             ),
             const SizedBox(height: 30),
           ],
+        ),
         ),
       ),
     );
@@ -1870,7 +1918,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                     const SizedBox(width: 10),
                     Expanded(
                       flex: 6,
-                      child: _field(ctrl: vehicle.typeCtrl, hint: 'e.g. Sedan, SUV', label: 'Type', icon: LucideIcons.tags),
+                      child: _vehicleTypeDropdown(vehicle: vehicle),
                     ),
                   ],
                 ),
@@ -2170,6 +2218,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                                           ),
                                         ),
                                       ),
+                                      const SizedBox(width: 12),
                                       Text(
                                         '₱${sPrice.toStringAsFixed(0)}',
                                         style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: Color(0xFF0D9488)),
@@ -2212,13 +2261,24 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Row(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
                           const Icon(LucideIcons.clock, size: 14, color: Color(0xFF16A34A)),
                           const SizedBox(width: 6),
-                          Text('Est. Wash: ~$vDuration mins', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF166534))),
+                          Text(
+                            'Est. Wash: ~$vDuration mins',
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF166534)),
+                          ),
                         ],
                       ),
-                      Text('Car Subtotal: ₱${vSubtotal.toStringAsFixed(0)}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: Color(0xFF166534))),
+                      const SizedBox(width: 16),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text('Subtotal: ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF166534))),
+                          Text('₱${vSubtotal.toStringAsFixed(0)}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: Color(0xFF15803D))),
+                        ],
+                      ),
                     ],
                   ),
                 ),
@@ -2499,6 +2559,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                               const Icon(LucideIcons.clock, size: 13, color: Color(0xFF64748B)),
                               const SizedBox(width: 5),
                               Text('Est. ~$sDuration mins (for ${_vehicles.length} car${_vehicles.length > 1 ? 's' : ''})', style: const TextStyle(fontSize: 11, color: Color(0xFF475569), fontWeight: FontWeight.w600)),
+                                      const SizedBox(width: 12),
                             ],
                           ),
                           Text('₱${sPrice.toStringAsFixed(0)}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: Color(0xFF0D9488))),
@@ -2912,6 +2973,77 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
           ),
         ),
       );
+
+  Widget _vehicleTypeDropdown({required BookingVehicleItem vehicle}) {
+    final currentText = vehicle.typeCtrl.text.trim();
+    String selectedValue = 'Sedan';
+    if (_vehicleTypeOptions.contains(currentText)) {
+      selectedValue = currentText;
+    } else {
+      final match = _vehicleTypeOptions.firstWhere(
+        (t) => t.toLowerCase() == currentText.toLowerCase(),
+        orElse: () => '',
+      );
+      if (match.isNotEmpty) {
+        selectedValue = match;
+      } else if (currentText.isNotEmpty) {
+        selectedValue = _vehicleTypeOptions.first;
+      }
+    }
+
+    return DropdownButtonFormField<String>(
+      value: selectedValue,
+      isExpanded: true,
+      icon: const Icon(LucideIcons.chevronDown, size: 16, color: Color(0xFF64748B)),
+      dropdownColor: Colors.white,
+      style: const TextStyle(
+        color: Color(0xFF0F172A),
+        fontSize: 13.5,
+        fontWeight: FontWeight.w700,
+      ),
+      decoration: InputDecoration(
+        labelText: 'Type',
+        labelStyle: const TextStyle(color: Color(0xFF64748B), fontSize: 13, fontWeight: FontWeight.w600),
+        prefixIcon: const Icon(LucideIcons.tags, size: 18, color: Color(0xFF94A3B8)),
+        filled: true,
+        fillColor: Colors.white,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
+        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
+        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: Color(0xFF0D9488), width: 2)),
+      ),
+      items: _vehicleTypeOptions.map((vt) {
+        return DropdownMenuItem<String>(
+          value: vt,
+          child: Text(
+            vt,
+            style: const TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
+              color: Color(0xFF0F172A),
+            ),
+          ),
+        );
+      }).toList(),
+      onChanged: (val) {
+        if (val != null) {
+          setState(() {
+            vehicle.typeCtrl.text = val;
+            if (val == 'Motorcycle' || val == 'Hatchback') {
+              vehicle.vehicleSize = 'Small';
+            } else if (val == 'Sedan') {
+              vehicle.vehicleSize = 'Medium';
+            } else if (val == 'SUV' || val == 'Pickup' || val == 'Van' || val == 'Crossover') {
+              vehicle.vehicleSize = 'Big';
+            }
+            vehicle.serviceFilter = val == 'SUV' ? 'SUV Only' : val;
+          });
+          _fetchSmartRecommendations();
+          _fetchSlots();
+        }
+      },
+    );
+  }
 
   Widget _field({required TextEditingController ctrl, required String hint, required String label, required IconData icon}) =>
       TextField(
