@@ -510,7 +510,7 @@ export default function PlatformUsersPage() {
     setFormError(null);
     try {
       const endpoint = customerOnly
-        ? `/admin/users/${target.user_id}?scope=customer_only`
+        ? `/admin/users/${target.user_id}?scope=customer_only&permanent=true`
         : `/admin/users/${target.user_id}?permanent=true`;
       const response = await apiFetch(endpoint, {
         method: "DELETE",
@@ -532,6 +532,34 @@ export default function PlatformUsersPage() {
       await fetchUsers();
     } catch {
       setFormError("Network error while removing user");
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleBypassPurge = async (target: PlatformUser) => {
+    if (!token) return;
+    if (!window.confirm(`⚡ TESTING BYPASS: Permanently purge ${target.full_name} (${target.email}) and ALL related records immediately? This cannot be undone.`)) {
+      return;
+    }
+    setActionLoading(true);
+    setFormError(null);
+    try {
+      const response = await apiFetch(`/admin/users/${target.user_id}?permanent=true`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok || !data.success) {
+        setFormError(data.error || "Failed to purge user");
+        return;
+      }
+      setSaveNotice(`⚡ User ${target.email} permanently purged from database.`);
+      setConfirmAction(null);
+      closeDetails();
+      await fetchUsers();
+    } catch {
+      setFormError("Network error while purging user");
     } finally {
       setActionLoading(false);
     }
@@ -741,6 +769,13 @@ export default function PlatformUsersPage() {
                               >
                                 Delete
                               </button>
+                              <button
+                                onClick={() => handleBypassPurge(user)}
+                                title="Testing Mode: Instant Bypass Purge (Deletes immediately without confirmation)"
+                                className="px-2 py-1.5 bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/40 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all"
+                              >
+                                ⚡ BYPASS
+                              </button>
                             </>
                           ) : (
                             <>
@@ -762,6 +797,13 @@ export default function PlatformUsersPage() {
                                 className="px-2.5 py-1.5 bg-red-500/15 hover:bg-red-500/25 text-red-400 border border-red-500/30 rounded-lg text-xs font-bold uppercase tracking-wider transition-all"
                               >
                                 Delete
+                              </button>
+                              <button
+                                onClick={() => handleBypassPurge(user)}
+                                title="Testing Mode: Instant Bypass Purge (Deletes immediately without confirmation)"
+                                className="px-2 py-1.5 bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/40 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all"
+                              >
+                                ⚡ BYPASS
                               </button>
                             </>
                           )
@@ -1201,6 +1243,13 @@ export default function PlatformUsersPage() {
                               Delete owner & shop
                             </button>
                           )}
+                          <button
+                            type="button"
+                            onClick={() => handleBypassPurge(selectedUser!)}
+                            className="w-full py-2.5 rounded-xl bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/40 text-[9px] font-black tracking-widest uppercase transition-all flex items-center justify-center gap-1.5"
+                          >
+                            ⚡ TESTING BYPASS: FORCE PURGE ACCOUNT
+                          </button>
                         </div>
                       )}
                       {isSelf(detail.user.user_id) && (

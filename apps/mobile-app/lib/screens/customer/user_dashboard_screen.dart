@@ -976,13 +976,17 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
       builder: (sheetCtx) {
         return StatefulBuilder(
           builder: (ctx, setSheetState) {
-            return Container(
-              padding: EdgeInsets.only(
-                top: 20,
-                left: 20,
-                right: 20,
-                bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
-              ),
+            final bInset = MediaQuery.of(ctx).viewInsets.bottom;
+            final bPad = MediaQuery.of(ctx).viewPadding.bottom;
+            return SafeArea(
+              top: false,
+              child: Container(
+                padding: EdgeInsets.only(
+                  top: 20,
+                  left: 20,
+                  right: 20,
+                  bottom: bInset > 0 ? bInset + 16 : bPad + 24,
+                ),
               constraints: BoxConstraints(
                 maxHeight: MediaQuery.of(context).size.height * 0.82,
               ),
@@ -1003,29 +1007,35 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                   const SizedBox(height: 18),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'My Vehicles',
-                            style: TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.w900,
-                              color: Color(0xFF0F172A),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Text(
+                              'My Vehicles',
+                              style: TextStyle(
+                                fontSize: 19,
+                                fontWeight: FontWeight.w900,
+                                color: Color(0xFF0F172A),
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            'Auto-syncs to your car wash bookings',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: Colors.grey.shade600,
-                              fontWeight: FontWeight.w500,
+                            const SizedBox(height: 2),
+                            Text(
+                              'Auto-syncs to your bookings',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: Colors.grey.shade600,
+                                fontWeight: FontWeight.w500,
+                              ),
+                              overflow: TextOverflow.ellipsis,
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
+                      const SizedBox(width: 8),
                       ElevatedButton.icon(
                         onPressed: () {
                           _showAddOrEditVehicleModal(
@@ -1034,13 +1044,15 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                             },
                           );
                         },
-                        icon: const Icon(LucideIcons.plus, size: 16, color: Colors.white),
-                        label: const Text('Add Car', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
+                        icon: const Icon(LucideIcons.plus, size: 14, color: Colors.white),
+                        label: const Text('Add Car', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12)),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: const Color(0xFF0D9488),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                           elevation: 0,
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         ),
                       ),
                     ],
@@ -1257,7 +1269,8 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                     ),
                 ],
               ),
-            );
+            ),
+          );
           },
         );
       },
@@ -1284,13 +1297,17 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
       builder: (ctx) {
         return StatefulBuilder(
           builder: (modalCtx, setModalState) {
-            return SingleChildScrollView(
-              padding: EdgeInsets.only(
-                left: 20,
-                right: 20,
-                top: 24,
-                bottom: MediaQuery.of(modalCtx).viewInsets.bottom + 24,
-              ),
+            final bInset = MediaQuery.of(modalCtx).viewInsets.bottom;
+            final bPad = MediaQuery.of(modalCtx).viewPadding.bottom;
+            return SafeArea(
+              top: false,
+              child: SingleChildScrollView(
+                padding: EdgeInsets.only(
+                  left: 20,
+                  right: 20,
+                  top: 24,
+                  bottom: bInset > 0 ? bInset + 16 : bPad + 24,
+                ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1391,7 +1408,8 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                         child: TextField(
                           controller: modelCtrl,
                           decoration: InputDecoration(
-                            labelText: 'Model (e.g. Vios)',
+                            labelText: 'Model',
+                            hintText: 'e.g. Vios',
                             border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
                           ),
                         ),
@@ -1401,7 +1419,8 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                         child: TextField(
                           controller: colorCtrl,
                           decoration: InputDecoration(
-                            labelText: 'Color (e.g. Black)',
+                            labelText: 'Color',
+                            hintText: 'e.g. Black',
                             border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
                           ),
                         ),
@@ -1464,7 +1483,8 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                   ),
                 ],
               ),
-            );
+            ),
+          );
           },
         );
       },

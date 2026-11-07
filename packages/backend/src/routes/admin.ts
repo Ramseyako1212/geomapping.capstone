@@ -2012,15 +2012,54 @@ router.delete('/users/:id', authMiddleware, roleMiddleware(['admin']), async (re
       }
     }
 
-    const isPermanent = req.query.permanent === 'true' || req.query.hard === 'true';
+    const isSoft = req.query.soft === 'true' && req.query.permanent !== 'true';
 
-    if (isPermanent) {
-      // Hard delete: cascade all associated records so the email can be re-registered or wiped completely
+    if (!isSoft) {
+      // Hard delete by default: cascade all associated records so the email can be re-registered or wiped completely
       await supabase.from('refresh_tokens').delete().eq('user_id', id);
       await supabase.from('notifications').delete().eq('user_id', id);
 
       if (ownerProfile?.owner_id) {
-        // Find and purge all rejection history & pending registrations
+        // 1. Find all approved business records for this owner
+        const { data: approvedBiz } = await supabase
+          .from('approved_business_records')
+          .select('business_id, pending_id')
+          .eq('owner_id', ownerProfile.owner_id);
+        const bizIds = (approvedBiz || []).map((b: any) => b.business_id);
+
+        // 2. Find all shop profiles linked through approved businesses
+        let shopIds: string[] = [];
+        if (bizIds.length > 0) {
+          const { data: shops } = await supabase
+            .from('shop_profiles')
+            .select('shop_id')
+            .in('business_id', bizIds);
+          shopIds = (shops || []).map((s: any) => s.shop_id);
+        }
+
+        // 3. Clean up child records of all shops belonging to this owner
+        if (shopIds.length > 0) {
+          await supabase.from('analysis_results').delete().in('shop_id', shopIds);
+          await supabase.from('feedbacks').delete().in('shop_id', shopIds);
+          await supabase.from('point_transactions').delete().in('shop_id', shopIds);
+          await supabase.from('customer_shop_rewards').delete().in('shop_id', shopIds);
+          await supabase.from('service_records').delete().in('shop_id', shopIds);
+          await supabase.from('queue').delete().in('shop_id', shopIds);
+          await supabase.from('walk_ins').delete().in('shop_id', shopIds);
+          await supabase.from('appointments').delete().in('shop_id', shopIds);
+          await supabase.from('employees').delete().in('shop_id', shopIds);
+          await supabase.from('operating_hours').delete().in('shop_id', shopIds);
+          await supabase.from('services').delete().in('shop_id', shopIds);
+          await supabase.from('shop_gallery_photos').delete().in('shop_id', shopIds);
+          await supabase.from('announcements').delete().in('shop_id', shopIds);
+          await supabase.from('shop_profiles').delete().in('shop_id', shopIds);
+        }
+
+        if (bizIds.length > 0) {
+          await supabase.from('approved_business_records').delete().in('business_id', bizIds);
+        }
+
+        // 4. Find and purge all rejection history & pending registrations
         const { data: pendings } = await supabase
           .from('pending_shop_registrations')
           .select('pending_id')
@@ -2029,33 +2068,25 @@ router.delete('/users/:id', authMiddleware, roleMiddleware(['admin']), async (re
         if (pendingIds.length > 0) {
           await supabase.from('system_logs').delete().in('target_id', pendingIds);
           await supabase.from('audit_logs').delete().in('target_id', pendingIds);
+          await supabase.from('pending_shop_registrations').delete().in('pending_id', pendingIds);
         }
         await supabase.from('pending_shop_registrations').delete().eq('owner_id', ownerProfile.owner_id);
-        const { data: shops } = await supabase.from('shop_profiles').select('shop_id, business_id').eq('owner_id', ownerProfile.owner_id);
-        if (shops && shops.length > 0) {
-          const shopIds = shops.map((s: any) => s.shop_id);
-          const bizIds = shops.map((s: any) => s.business_id).filter(Boolean);
-          await supabase.from('shop_gallery_photos').delete().in('shop_id', shopIds);
-          await supabase.from('operating_hours').delete().in('shop_id', shopIds);
-          await supabase.from('services').delete().in('shop_id', shopIds);
-          await supabase.from('employees').delete().in('shop_id', shopIds);
-          await supabase.from('queue').delete().in('shop_id', shopIds);
-          await supabase.from('walk_ins').delete().in('shop_id', shopIds);
-          await supabase.from('appointments').delete().in('shop_id', shopIds);
-          await supabase.from('shop_profiles').delete().in('shop_id', shopIds);
-          if (bizIds.length > 0) {
-            await supabase.from('approved_business_records').delete().in('business_id', bizIds);
-          }
-        }
+
         await supabase.from('system_logs').delete().eq('target_id', ownerProfile.owner_id);
+        await supabase.from('audit_logs').delete().eq('target_id', ownerProfile.owner_id);
         await supabase.from('owner_profile').delete().eq('owner_id', ownerProfile.owner_id);
       }
 
       if (customerProfile?.customer_id) {
+        await supabase.from('analysis_results').delete().in('feedback_id', (
+          (await supabase.from('feedbacks').select('feedback_id').eq('customer_id', customerProfile.customer_id)).data || []
+        ).map((f: any) => f.feedback_id));
         await supabase.from('feedbacks').delete().eq('customer_id', customerProfile.customer_id);
-        await supabase.from('customer_shop_rewards').delete().eq('customer_id', customerProfile.customer_id);
         await supabase.from('point_transactions').delete().eq('customer_id', customerProfile.customer_id);
+        await supabase.from('customer_shop_rewards').delete().eq('customer_id', customerProfile.customer_id);
+        await supabase.from('rewards').delete().eq('customer_id', customerProfile.customer_id);
         await supabase.from('appointments').delete().eq('customer_id', customerProfile.customer_id);
+        await supabase.from('service_records').delete().eq('customer_id', customerProfile.customer_id);
         await supabase.from('customer_profile').delete().eq('customer_id', customerProfile.customer_id);
       }
 

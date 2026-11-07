@@ -41,7 +41,8 @@ class _MapPhotoCarouselState extends State<MapPhotoCarousel> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.photoUrls != widget.photoUrls ||
         oldWidget.initialPage != widget.initialPage) {
-      _currentIndex = widget.initialPage.clamp(0, widget.photoUrls.length - 1);
+      final validPhotos = widget.photoUrls.where((u) => u.isNotEmpty).toList();
+      _currentIndex = validPhotos.isEmpty ? 0 : widget.initialPage.clamp(0, validPhotos.length - 1);
       if (_pageController.hasClients) {
         _pageController.jumpToPage(_currentIndex);
       }
@@ -55,7 +56,8 @@ class _MapPhotoCarouselState extends State<MapPhotoCarousel> {
   }
 
   void _goTo(int index) {
-    if (index < 0 || index >= widget.photoUrls.length) return;
+    final validPhotos = widget.photoUrls.where((u) => u.isNotEmpty).toList();
+    if (validPhotos.isEmpty || index < 0 || index >= validPhotos.length) return;
     _pageController.animateToPage(
       index,
       duration: const Duration(milliseconds: 280),

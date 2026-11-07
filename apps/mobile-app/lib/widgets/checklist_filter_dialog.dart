@@ -5,10 +5,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// Data class holding standard car wash filter preferences.
 class CarWashFilterPreferences {
   final bool showOnlyOpen;
-  final String vehicleType;
+  final List<String> vehicleTypes;
   final String serviceType;
   final double? maxDistanceKm;
-  final String sortBy; // 'nearest', 'rating', 'name'
+  final String sortBy; // 'nearest', 'rating', 'price', 'popular'
 
   // Compatibility flags
   final bool useCurrentLocation;
@@ -19,7 +19,7 @@ class CarWashFilterPreferences {
 
   const CarWashFilterPreferences({
     this.showOnlyOpen = false,
-    this.vehicleType = 'All',
+    this.vehicleTypes = const ['All'],
     this.serviceType = 'All',
     this.maxDistanceKm,
     this.sortBy = 'nearest',
@@ -30,8 +30,20 @@ class CarWashFilterPreferences {
     this.displayOnMap = true,
   });
 
+  /// Backwards compatibility getter for single vehicle type
+  String get vehicleType =>
+      vehicleTypes.isEmpty || vehicleTypes.contains('All') ? 'All' : vehicleTypes.first;
+
+  bool get isCustomFiltered =>
+      showOnlyOpen ||
+      (!vehicleTypes.contains('All') && vehicleTypes.isNotEmpty) ||
+      (serviceType != 'All' && serviceType.isNotEmpty) ||
+      maxDistanceKm != null ||
+      sortBy != 'nearest';
+
   CarWashFilterPreferences copyWith({
     bool? showOnlyOpen,
+    List<String>? vehicleTypes,
     String? vehicleType,
     String? serviceType,
     double? maxDistanceKm,
@@ -44,7 +56,8 @@ class CarWashFilterPreferences {
   }) {
     return CarWashFilterPreferences(
       showOnlyOpen: showOnlyOpen ?? this.showOnlyOpen,
-      vehicleType: vehicleType ?? this.vehicleType,
+      vehicleTypes: vehicleTypes ??
+          (vehicleType != null ? [vehicleType] : this.vehicleTypes),
       serviceType: serviceType ?? this.serviceType,
       maxDistanceKm: maxDistanceKm ?? this.maxDistanceKm,
       sortBy: sortBy ?? this.sortBy,
@@ -56,9 +69,10 @@ class CarWashFilterPreferences {
     );
   }
 
-  static const String keyShown = 'pref_initial_filter_checklist_shown_v2';
+  static const String keyShown = 'pref_initial_filter_checklist_shown_v3';
   static const String keyShowOnlyOpen = 'pref_filter_show_only_open';
-  static const String keyVehicleType = 'pref_filter_vehicle_type';
+  static const String keyVehicleTypes = 'pref_filter_vehicle_types_list';
+  static const String keyVehicleTypeLegacy = 'pref_filter_vehicle_type';
   static const String keyServiceType = 'pref_filter_service_type';
   static const String keyMaxDistance = 'pref_filter_max_distance_km';
   static const String keySortBy = 'pref_filter_sort_by';
@@ -76,9 +90,21 @@ class CarWashFilterPreferences {
   static Future<CarWashFilterPreferences> load() async {
     final prefs = await SharedPreferences.getInstance();
     final distVal = prefs.getDouble(keyMaxDistance);
+    final savedList = prefs.getStringList(keyVehicleTypes);
+    final legacyVal = prefs.getString(keyVehicleTypeLegacy);
+
+    List<String> resolvedVehicles;
+    if (savedList != null && savedList.isNotEmpty) {
+      resolvedVehicles = savedList;
+    } else if (legacyVal != null && legacyVal.isNotEmpty) {
+      resolvedVehicles = [legacyVal];
+    } else {
+      resolvedVehicles = ['All'];
+    }
+
     return CarWashFilterPreferences(
       showOnlyOpen: prefs.getBool(keyShowOnlyOpen) ?? false,
-      vehicleType: prefs.getString(keyVehicleType) ?? 'All',
+      vehicleTypes: resolvedVehicles,
       serviceType: prefs.getString(keyServiceType) ?? 'All',
       maxDistanceKm: distVal,
       sortBy: prefs.getString(keySortBy) ?? 'nearest',
@@ -94,7 +120,8 @@ class CarWashFilterPreferences {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(keyShown, true);
     await prefs.setBool(keyShowOnlyOpen, showOnlyOpen);
-    await prefs.setString(keyVehicleType, vehicleType);
+    await prefs.setStringList(keyVehicleTypes, vehicleTypes);
+    await prefs.setString(keyVehicleTypeLegacy, vehicleType);
     await prefs.setString(keyServiceType, serviceType);
     if (maxDistanceKm != null) {
       await prefs.setDouble(keyMaxDistance, maxDistanceKm!);
@@ -105,7 +132,7 @@ class CarWashFilterPreferences {
   }
 }
 
-/// Professional standard map filter dialog for car washes.
+/// Professional standard map filter dialog for car washes with multi-selection and sorting.
 class ChecklistFilterDialog extends StatefulWidget {
   final CarWashFilterPreferences? initialPreferences;
   final bool isFirstTime;
@@ -122,7 +149,7 @@ class ChecklistFilterDialog extends StatefulWidget {
 
 class _ChecklistFilterDialogState extends State<ChecklistFilterDialog> {
   late bool _showOnlyOpen;
-  late String _selectedVehicle;
+  late Set<String> _selectedVehicles;
   late String _selectedService;
   late double? _selectedDistance;
   late String _selectedSort;
@@ -155,9 +182,10 @@ class _ChecklistFilterDialogState extends State<ChecklistFilterDialog> {
   ];
 
   static const List<Map<String, String>> _sortOptions = [
-    {'label': 'Nearest Distance', 'val': 'nearest'},
+    {'label': 'Nearest', 'val': 'nearest'},
     {'label': 'Highest Rated', 'val': 'rating'},
-    {'label': 'Alphabetical', 'val': 'name'},
+    {'label': 'Lowest Price', 'val': 'price'},
+    {'label': 'Most Popular', 'val': 'popular'},
   ];
 
   @override
@@ -165,16 +193,35 @@ class _ChecklistFilterDialogState extends State<ChecklistFilterDialog> {
     super.initState();
     final p = widget.initialPreferences ?? const CarWashFilterPreferences();
     _showOnlyOpen = p.showOnlyOpen;
-    _selectedVehicle = p.vehicleType;
+    _selectedVehicles = Set<String>.from(p.vehicleTypes);
+    if (_selectedVehicles.isEmpty) _selectedVehicles = {'All'};
     _selectedService = p.serviceType;
     _selectedDistance = p.maxDistanceKm;
     _selectedSort = p.sortBy;
   }
 
+  void _toggleVehicle(String vt) {
+    setState(() {
+      if (vt == 'All') {
+        _selectedVehicles = {'All'};
+        return;
+      }
+      _selectedVehicles.remove('All');
+      if (_selectedVehicles.contains(vt)) {
+        _selectedVehicles.remove(vt);
+        if (_selectedVehicles.isEmpty) {
+          _selectedVehicles = {'All'};
+        }
+      } else {
+        _selectedVehicles.add(vt);
+      }
+    });
+  }
+
   void _resetFilters() {
     setState(() {
       _showOnlyOpen = false;
-      _selectedVehicle = 'All';
+      _selectedVehicles = {'All'};
       _selectedService = 'All';
       _selectedDistance = null;
       _selectedSort = 'nearest';
@@ -210,23 +257,42 @@ class _ChecklistFilterDialogState extends State<ChecklistFilterDialog> {
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(16),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         decoration: BoxDecoration(
-          color: isSelected ? const Color(0xFF0D9488) : const Color(0xFFF1F5F9),
+          color: isSelected ? const Color(0xFF0D9488) : const Color(0xFFF8FAFC),
           borderRadius: BorderRadius.circular(16),
           border: Border.all(
             color: isSelected ? const Color(0xFF0D9488) : const Color(0xFFCBD5E1),
             width: isSelected ? 1.5 : 1.0,
           ),
+          boxShadow: isSelected
+              ? [
+                  BoxShadow(
+                    color: const Color(0xFF0D9488).withOpacity(0.25),
+                    blurRadius: 6,
+                    offset: const Offset(0, 2),
+                  ),
+                ]
+              : null,
         ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
-            color: isSelected ? Colors.white : const Color(0xFF334155),
-          ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (isSelected) ...[
+              const Icon(LucideIcons.check, size: 13, color: Colors.white),
+              const SizedBox(width: 5),
+            ],
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                color: isSelected ? Colors.white : const Color(0xFF334155),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -240,7 +306,7 @@ class _ChecklistFilterDialogState extends State<ChecklistFilterDialog> {
       backgroundColor: Colors.white,
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 420, maxHeight: 620),
+        constraints: const BoxConstraints(maxWidth: 440, maxHeight: 660),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
           child: Column(
@@ -352,17 +418,17 @@ class _ChecklistFilterDialogState extends State<ChecklistFilterDialog> {
                       ),
                       const SizedBox(height: 14),
 
-                      // 2. Vehicle Compatibility
+                      // 2. Vehicle Compatibility (Multi-selection enabled)
                       _buildSectionLabel(icon: LucideIcons.car, title: 'Vehicle Type'),
                       Wrap(
                         spacing: 6,
                         runSpacing: 6,
                         children: _vehicleTypes.map((vt) {
-                          final isSel = _selectedVehicle.toLowerCase() == vt.toLowerCase();
+                          final isSel = _selectedVehicles.contains(vt);
                           return _buildFilterChip(
                             label: vt == 'All' ? 'All Types' : vt,
                             isSelected: isSel,
-                            onTap: () => setState(() => _selectedVehicle = vt),
+                            onTap: () => _toggleVehicle(vt),
                           );
                         }).toList(),
                       ),
@@ -442,40 +508,26 @@ class _ChecklistFilterDialogState extends State<ChecklistFilterDialog> {
                   const SizedBox(width: 10),
                   Expanded(
                     flex: 2,
-                    child: ElevatedButton(
+                    child: ElevatedButton.icon(
                       onPressed: () async {
                         final prefs = CarWashFilterPreferences(
                           showOnlyOpen: _showOnlyOpen,
-                          vehicleType: _selectedVehicle,
+                          vehicleTypes: _selectedVehicles.toList(),
                           serviceType: _selectedService,
                           maxDistanceKm: _selectedDistance,
                           sortBy: _selectedSort,
-                          useCurrentLocation: true,
-                          limit5Nearest: false,
-                          sortNearestToFarthest: _selectedSort == 'nearest',
-                          showDistance: true,
-                          displayOnMap: true,
                         );
                         await prefs.save();
-                        if (context.mounted) Navigator.of(context).pop(prefs);
+                        if (!mounted) return;
+                        Navigator.of(context).pop(prefs);
                       },
+                      icon: const Icon(LucideIcons.check, size: 16, color: Colors.white),
+                      label: const Text('Apply Filters', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.bold, color: Colors.white)),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF0D9488),
-                        foregroundColor: Colors.white,
-                        elevation: 0,
                         padding: const EdgeInsets.symmetric(vertical: 13),
+                        elevation: 0,
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      ),
-                      child: const Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(LucideIcons.check, size: 16),
-                          SizedBox(width: 6),
-                          Text(
-                            'Apply Filters',
-                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, letterSpacing: 0.3),
-                          ),
-                        ],
                       ),
                     ),
                   ),

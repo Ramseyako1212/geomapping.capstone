@@ -710,13 +710,17 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
       builder: (ctx) {
         return StatefulBuilder(
           builder: (context, setModalState) {
-            return Container(
-              padding: EdgeInsets.only(
-                left: 20,
-                right: 20,
-                top: 20,
-                bottom: MediaQuery.of(context).viewInsets.bottom + 24,
-              ),
+            final bInset = MediaQuery.of(context).viewInsets.bottom;
+            final bPad = MediaQuery.of(context).viewPadding.bottom;
+            return SafeArea(
+              top: false,
+              child: Container(
+                padding: EdgeInsets.only(
+                  left: 20,
+                  right: 20,
+                  top: 20,
+                  bottom: bInset > 0 ? bInset + 16 : bPad + 24,
+                ),
               decoration: const BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
@@ -868,7 +872,8 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                   ],
                 ),
               ),
-            );
+            ),
+          );
           },
         );
       },
@@ -996,7 +1001,10 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text('Car ${idx + 1}: ${v.plateCtrl.text}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                          Expanded(
+                            child: Text('Car ${idx + 1}: ${v.plateCtrl.text}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13), overflow: TextOverflow.ellipsis),
+                          ),
+                          const SizedBox(width: 8),
                           Text('₱${vSub.toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.w900, color: Color(0xFF0D9488))),
                         ],
                       ),
@@ -1012,7 +1020,8 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text('Subtotal:', style: TextStyle(fontSize: 13, color: Color(0xFF64748B))),
+                  const Expanded(child: Text('Subtotal:', style: TextStyle(fontSize: 13, color: Color(0xFF64748B)), overflow: TextOverflow.ellipsis)),
+                  const SizedBox(width: 8),
                   Text('₱${_grandTotalPrice.toStringAsFixed(2)}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
                 ],
               ),
@@ -1030,7 +1039,8 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text('Grand Total:', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: Color(0xFF0F172A))),
+                  const Expanded(child: Text('Grand Total:', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: Color(0xFF0F172A)), overflow: TextOverflow.ellipsis)),
+                  const SizedBox(width: 8),
                   Text('₱${finalPrice.toStringAsFixed(2)}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: Color(0xFF0D9488))),
                 ],
               ),
@@ -1247,7 +1257,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                       ),
               ),
             ),
-            const SizedBox(height: 30),
+            SizedBox(height: 50 + MediaQuery.of(context).padding.bottom),
           ],
         ),
         ),
@@ -2836,10 +2846,13 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text('Grand Total Price:', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: Color(0xFF0F172A))),
+              const Expanded(
+                child: Text('Grand Total Price:', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: Color(0xFF0F172A))),
+              ),
+              const SizedBox(width: 8),
               Text(
                 '₱${finalPrice.toStringAsFixed(2)}',
-                style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: Color(0xFF0D9488)),
+                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: Color(0xFF0D9488)),
               ),
             ],
           ),

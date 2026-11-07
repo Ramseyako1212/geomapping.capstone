@@ -37,6 +37,7 @@ import 'widgets/shop_gallery_carousel.dart';
 import 'widgets/infra_photo_carousel.dart';
 import 'widgets/map/map_pin_marker.dart';
 import 'widgets/checklist_filter_dialog.dart';
+import 'widgets/first_launch_checklist_dialog.dart';
 import 'utils/map_search_filter_engine.dart';
 import 'screens/customer/user_dashboard_screen.dart';
 class _BackendShopMarker {
@@ -2312,6 +2313,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
   String _activeFilter = 'All';
 
   // One-time / saved checklist filter preferences
+  CarWashFilterPreferences _activeFilterPrefs = const CarWashFilterPreferences();
   bool _prefUseCurrentLocation = true;
   bool _prefLimit5Nearest = false;
   bool _prefSortNearestToFarthest = false;
@@ -2336,6 +2338,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
       final prefs = await CarWashFilterPreferences.load();
       if (!mounted) return;
       setState(() {
+        _activeFilterPrefs = prefs;
         _prefUseCurrentLocation = prefs.useCurrentLocation;
         _prefLimit5Nearest = prefs.limit5Nearest;
         _prefSortNearestToFarthest = prefs.sortNearestToFarthest;
@@ -2351,8 +2354,19 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
 
   Future<void> _checkAndShowInitialFilterChecklist() async {
     try {
-      // Mark as seen so user is not interrupted by a popup on startup;
-      // filters are cleanly available via the top Filters chip.
+      // First-time app launch checklist check
+      final shouldShow = await FirstLaunchChecklistDialog.shouldShowChecklist();
+      if (shouldShow && mounted) {
+        await showDialog(
+          context: context,
+          barrierDismissible: true,
+          builder: (ctx) => FirstLaunchChecklistDialog(
+            currentLocationGranted: _currentLocation != null,
+            onLocationTap: () => _getCurrentLocation(),
+            onExploreTap: () => Navigator.pop(ctx),
+          ),
+        );
+      }
       await CarWashFilterPreferences.markSeen();
     } catch (e) {
       debugPrint('[Map] Initial checklist filter error: $e');
@@ -2375,19 +2389,31 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
     }
   }
 
+  Future<void> _clearAllFilters() async {
+    setState(() {
+      _activeFilter = 'All';
+      _prefShowOnlyOpen = false;
+      _activeFilterPrefs = const CarWashFilterPreferences();
+    });
+    await const CarWashFilterPreferences().save();
+    _rebuildVisibleMarkers();
+  }
+
   void _applyChecklistPreferences(CarWashFilterPreferences prefs) {
     setState(() {
+      _activeFilterPrefs = prefs;
       _prefUseCurrentLocation = prefs.useCurrentLocation;
       _prefLimit5Nearest = prefs.limit5Nearest;
-      _prefSortNearestToFarthest = prefs.sortNearestToFarthest;
+      _prefSortNearestToFarthest = prefs.sortNearestToFarthest || prefs.sortBy == 'nearest';
       _prefShowDistance = prefs.showDistance;
       _prefDisplayOnMap = true;
       _prefShowOnlyOpen = prefs.showOnlyOpen;
       _showCarWash = true;
 
-      if (prefs.vehicleType != 'All') {
-        _activeFilter = prefs.vehicleType == 'SUV' ? 'SUV Services' : prefs.vehicleType;
-      } else if (prefs.serviceType != 'All') {
+      if (!prefs.vehicleTypes.contains('All') && prefs.vehicleTypes.isNotEmpty) {
+        final firstV = prefs.vehicleTypes.first;
+        _activeFilter = firstV == 'SUV' ? 'SUV Services' : firstV;
+      } else if (prefs.serviceType != 'All' && prefs.serviceType.isNotEmpty) {
         _activeFilter = prefs.serviceType;
       } else if (prefs.showOnlyOpen) {
         _activeFilter = 'Open now';
@@ -2505,7 +2531,30 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
         if (!MapGeo.isValidCoord(m.latitude, m.longitude)) continue;
 
         // Saved checklist filter: Show only currently open car washes
-        if (_prefShowOnlyOpen && !m.isOpen) continue;
+        if ((_prefShowOnlyOpen || _activeFilterPrefs.showOnlyOpen) && !m.isOpen) continue;
+
+        // Vehicle Type Filter (supports multi-select)
+        if (!_activeFilterPrefs.vehicleTypes.contains('All') && _activeFilterPrefs.vehicleTypes.isNotEmpty) {
+          final matchesVeh = _activeFilterPrefs.vehicleTypes.any((v) {
+            final vLower = v.toLowerCase();
+            return m.cateredVehicles.any((cv) => cv.toLowerCase().contains(vLower)) ||
+                   m.serviceNames.any((sn) => sn.toLowerCase().contains(vLower));
+          });
+          if (!matchesVeh) continue;
+        }
+
+        // Service Type Filter
+        if (_activeFilterPrefs.serviceType != 'All' && _activeFilterPrefs.serviceType.isNotEmpty) {
+          final sLower = _activeFilterPrefs.serviceType.toLowerCase();
+          final matchesSvc = m.serviceNames.any((sn) => sn.toLowerCase().contains(sLower));
+          if (!matchesSvc) continue;
+        }
+
+        // Maximum Distance Filter
+        if (_activeFilterPrefs.maxDistanceKm != null) {
+          final dKm = _distanceKm(m.latitude, m.longitude);
+          if (dKm > _activeFilterPrefs.maxDistanceKm!) continue;
+        }
 
         final passesFilter = checkCategoryAndChipFilter(
           locationCategory: 'carwash',
@@ -2616,8 +2665,26 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
     final shopHits = hits.where((h) => h.isShop).toList();
     final otherHits = hits.where((h) => !h.isShop).toList();
 
-    // 1. Sort shops by distance if 5 nearest or sort nearest to farthest is requested
-    if (_prefLimit5Nearest || _prefSortNearestToFarthest) {
+    // 1. Sort shops by requested sort criteria or distance
+    if (_activeFilterPrefs.sortBy == 'rating') {
+      shopHits.sort((a, b) {
+        final rA = double.tryParse(a.shop?.avgRating ?? '') ?? 4.0;
+        final rB = double.tryParse(b.shop?.avgRating ?? '') ?? 4.0;
+        return rB.compareTo(rA);
+      });
+    } else if (_activeFilterPrefs.sortBy == 'popular') {
+      shopHits.sort((a, b) {
+        final qA = a.shop?.queueCount ?? 0;
+        final qB = b.shop?.queueCount ?? 0;
+        return qB.compareTo(qA);
+      });
+    } else if (_activeFilterPrefs.sortBy == 'price') {
+      shopHits.sort((a, b) {
+        final bA = a.shop?.washingBays ?? 1;
+        final bB = b.shop?.washingBays ?? 1;
+        return bA.compareTo(bB);
+      });
+    } else if (_prefLimit5Nearest || _prefSortNearestToFarthest || _activeFilterPrefs.sortBy == 'nearest') {
       shopHits.sort((a, b) {
         final distA = _distanceKm(a.latitude, a.longitude);
         final distB = _distanceKm(b.latitude, b.longitude);
@@ -2999,666 +3066,813 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
 
   void _showShopPreview(BuildContext mapContext, _BackendShopMarker marker) {
     final hoursFetchGen = ++_shopSheetGeneration;
+    final distBadge = _formatDistanceBadge(marker.latitude, marker.longitude);
 
     showModalBottomSheet(
       context: mapContext,
       backgroundColor: Colors.transparent,
-      isScrollControlled: true,   // allow the sheet to size itself properly
+      isScrollControlled: true,
+      barrierColor: Colors.black.withOpacity(0.4),
       builder: (sheetContext) {
+        final screenH = MediaQuery.of(sheetContext).size.height;
         return SafeArea(
           child: Padding(
-            // Horizontal + top margin only; SafeArea handles bottom
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-            child: Container(
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(24),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.12),
-                    blurRadius: 24,
-                    offset: const Offset(0, 8),
-                  ),
-                ],
-              ),
-              // Column: scrollable content + pinned button
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // ── Scrollable content ──────────────────────────────
-                  Flexible(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
+            child: Align(
+              alignment: Alignment.bottomCenter,
+              child: Container(
+                constraints: BoxConstraints(
+                  maxHeight: screenH * 0.80,
+                  maxWidth: 580,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(24),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(0.16),
+                      blurRadius: 28,
+                      offset: const Offset(0, 10),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // Top Drag Indicator & Explicit Close Button
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 12, 14, 4),
+                      child: Row(
                         children: [
-                          ShopGalleryCarousel(
-                            shopId: marker.shopId,
-                            fallbackPhotoUrl: marker.shopPhotoUrl,
-                            initialPhotoUrls: marker.photoUrls,
-                            allowUpload: false,
-                          ),
-                          const SizedBox(height: 16),
-
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          const SizedBox(width: 32),
+                          Expanded(
+                            child: Center(
+                              child: Container(
+                                width: 38,
+                                height: 4,
                                 decoration: BoxDecoration(
-                                  color: marker.isOpen
-                                      ? const Color(0xFF10B981).withOpacity(0.12)
-                                      : Colors.red.withOpacity(0.1),
-                                  borderRadius: BorderRadius.circular(20),
-                                ),
-                                child: Text(
-                                  marker.isOpen ? 'Open now' : 'Closed now',
-                                  style: TextStyle(
-                                    color: marker.isOpen ? const Color(0xFF10B981) : Colors.red.shade600,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 11,
-                                  ),
+                                  color: const Color(0xFFCBD5E1),
+                                  borderRadius: BorderRadius.circular(10),
                                 ),
                               ),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF0D9488).withOpacity(0.1),
-                                  borderRadius: BorderRadius.circular(20),
-                                ),
-                                child: const Text(
-                                  'Featured Car Wash',
-                                  style: TextStyle(
-                                    color: Color(0xFF0D9488),
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 11,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-
-                          // Shop name
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  marker.shopName,
-                                  style: const TextStyle(
-                                    fontSize: 24,
-                                    fontWeight: FontWeight.bold,
-                                    color: Color(0xFF0F172A),
-                                  ),
-                                ),
-                              ),
-                              IconButton(
-                                icon: Icon(
-                                  marker.isSaved ? Icons.bookmark : Icons.bookmark_border,
-                                  color: marker.isSaved ? const Color(0xFF0D9488) : const Color(0xFF94A3B8),
-                                ),
-                                onPressed: () {
-                                  _toggleSaveShop(marker.shopId);
-                                  Navigator.pop(sheetContext);
-                                },
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 6),
-
-                          // Dynamic Rating + Reviews Section
-                          FutureBuilder<Map<String, dynamic>>(
-                            future: _fetchShopReviews(marker.shopId),
-                            builder: (_, snapshot) {
-                              if (snapshot.connectionState == ConnectionState.waiting) {
-                                return const _ShopDetailReviewsSkeleton();
-                              }
-                              
-                              final reviews = snapshot.data?['reviews'] as List? ?? [];
-                              final avgRating = _calculateAverageRating(reviews);
-                              
-                              return Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                                        decoration: BoxDecoration(
-                                          color: const Color(0xFFFEF3C7),
-                                          borderRadius: BorderRadius.circular(8),
-                                          border: Border.all(color: const Color(0xFFFDE68A)),
-                                        ),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            const Icon(LucideIcons.star, size: 14, color: Color(0xFFD97706)),
-                                            const SizedBox(width: 4),
-                                            Text(
-                                              avgRating['display'] == 'New' ? 'New' : '${avgRating['stars']} / 5.0',
-                                              style: const TextStyle(
-                                                color: Color(0xFF92400E),
-                                                fontSize: 13,
-                                                fontWeight: FontWeight.w800,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                      const SizedBox(width: 10),
-                                      Expanded(
-                                        child: Text(
-                                          reviews.isEmpty ? 'No ratings yet' : 'Average (${reviews.length} ${reviews.length == 1 ? "review" : "reviews"})',
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(color: Color(0xFF64748B), fontSize: 13, fontWeight: FontWeight.w600),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                        decoration: BoxDecoration(
-                                          color: marker.loadColor.withValues(alpha: 0.1),
-                                          borderRadius: BorderRadius.circular(20),
-                                        ),
-                                        child: Text(
-                                          marker.queueCount == 0
-                                              ? 'No queue'
-                                              : marker.queueCount == 1
-                                                  ? '1 in queue'
-                                                  : '${marker.queueCount} in queue',
-                                          style: TextStyle(
-                                            color: marker.loadColor,
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-
-                                  if (reviews.isNotEmpty) ...[
-                                    const SizedBox(height: 20),
-                                    const Text('CUSTOMER REVIEWS & COMMENTS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF94A3B8), letterSpacing: 1.2)),
-                                    const SizedBox(height: 12),
-                                    ...reviews.take(5).map((r) => _buildReviewItem(r)),
-                                    if (reviews.length > 5) ...[
-                                      const SizedBox(height: 6),
-                                      SizedBox(
-                                        width: double.infinity,
-                                        child: OutlinedButton.icon(
-                                          style: OutlinedButton.styleFrom(
-                                            foregroundColor: const Color(0xFF0D9488),
-                                            side: const BorderSide(color: Color(0xFF0D9488), width: 1.2),
-                                            padding: const EdgeInsets.symmetric(vertical: 12),
-                                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                                          ),
-                                          icon: const Icon(LucideIcons.messageSquare, size: 15),
-                                          label: Text(
-                                            'View all ${reviews.length} reviews',
-                                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                                          ),
-                                          onPressed: () {
-                                            _showAllReviewsModal(sheetContext, marker.shopName, reviews);
-                                          },
-                                        ),
-                                      ),
-                                    ],
-                                  ],
-                                ],
-                              );
-                            },
-                          ),
-                          const SizedBox(height: 24),
-
-                          // Vehicles Catered To Section
-                          const Text(
-                            'VEHICLES CATERED TO',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w900,
-                              color: Color(0xFF94A3B8),
-                              letterSpacing: 1.2,
                             ),
                           ),
-                          const SizedBox(height: 10),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: marker.cateredVehicles
-                                .map((v) => _buildCateredVehicleCard(v))
-                                .toList(),
+                          Material(
+                            color: const Color(0xFFF1F5F9),
+                            shape: const CircleBorder(),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(20),
+                              onTap: () => Navigator.pop(sheetContext),
+                              child: const Padding(
+                                padding: EdgeInsets.all(6),
+                                child: Icon(LucideIcons.x, size: 18, color: Color(0xFF64748B)),
+                              ),
+                            ),
                           ),
-                          const SizedBox(height: 24),
+                        ],
+                      ),
+                    ),
 
-                          // Services Section
-                          const Text('AVAILABLE SERVICES', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF94A3B8), letterSpacing: 1.2)),
-                          const SizedBox(height: 12),
-                          FutureBuilder<List<Map<String, dynamic>>>(
-                            future: _fetchShopServices(marker.shopId),
-                            builder: (_, snapshot) {
-                              if (snapshot.connectionState == ConnectionState.waiting) {
-                                return const _ShopDetailServicesSkeleton();
-                              }
-                              final services = snapshot.data ?? [];
-                              if (services.isEmpty) {
-                                return const Padding(
-                                  padding: EdgeInsets.symmetric(vertical: 8.0),
-                                  child: Text('No services listed yet.', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13, fontStyle: FontStyle.italic)),
-                                );
-                              }
-                              return Column(
-                                children: services.map((s) {
-                                  final inclusions = (s['inclusions'] is List)
-                                      ? List<String>.from(s['inclusions'])
-                                      : <String>[];
-                                  final tiers = (s['tiers'] is Map) ? (s['tiers'] as Map) : null;
-                                  final smallTier = tiers?['Small'] ?? s['size_pricing']?['small'];
-                                  final medTier = tiers?['Medium'] ?? s['size_pricing']?['medium'];
-                                  final bigTier = tiers?['Big'] ?? s['size_pricing']?['big'];
+                    // Scrollable Details
+                    Flexible(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            ShopGalleryCarousel(
+                              shopId: marker.shopId,
+                              fallbackPhotoUrl: marker.shopPhotoUrl,
+                              initialPhotoUrls: marker.photoUrls,
+                              allowUpload: false,
+                            ),
+                            const SizedBox(height: 14),
 
-                                  return Container(
-                                    margin: const EdgeInsets.only(bottom: 8),
-                                    padding: const EdgeInsets.all(12),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFF1F5F9),
-                                      borderRadius: BorderRadius.circular(12),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: marker.isOpen
+                                        ? const Color(0xFF10B981).withOpacity(0.12)
+                                        : Colors.red.withOpacity(0.1),
+                                    borderRadius: BorderRadius.circular(20),
+                                  ),
+                                  child: Text(
+                                    marker.isOpen ? 'Open now' : 'Closed now',
+                                    style: TextStyle(
+                                      color: marker.isOpen ? const Color(0xFF10B981) : Colors.red.shade600,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 11,
                                     ),
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Row(
-                                          children: [
-                                            const Icon(LucideIcons.checkCircle2, size: 16, color: Color(0xFF0D9488)),
-                                            const SizedBox(width: 10),
-                                            Expanded(
-                                              child: Text(
-                                                s['service_name'] ?? 'Service',
-                                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1E293B)),
-                                              ),
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF0D9488).withOpacity(0.1),
+                                    borderRadius: BorderRadius.circular(20),
+                                  ),
+                                  child: const Text(
+                                    'Featured Car Wash',
+                                    style: TextStyle(
+                                      color: Color(0xFF0D9488),
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 11,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+
+                            // Shop Name + Save/Bookmark
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    marker.shopName,
+                                    style: const TextStyle(
+                                      fontSize: 22,
+                                      fontWeight: FontWeight.w900,
+                                      color: Color(0xFF0F172A),
+                                    ),
+                                  ),
+                                ),
+                                IconButton(
+                                  icon: Icon(
+                                    marker.isSaved ? Icons.bookmark : Icons.bookmark_border,
+                                    color: marker.isSaved ? const Color(0xFF0D9488) : const Color(0xFF94A3B8),
+                                  ),
+                                  onPressed: () {
+                                    _toggleSaveShop(marker.shopId);
+                                    Navigator.pop(sheetContext);
+                                  },
+                                ),
+                              ],
+                            ),
+
+                            // Distance and contact badge
+                            if (distBadge.isNotEmpty || marker.contactNumber.isNotEmpty) ...[
+                              const SizedBox(height: 4),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 6,
+                                children: [
+                                  if (distBadge.isNotEmpty)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFF0FDFA),
+                                        borderRadius: BorderRadius.circular(8),
+                                        border: Border.all(color: const Color(0xFF99F6E4)),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(LucideIcons.navigation, size: 12, color: Color(0xFF0D9488)),
+                                          const SizedBox(width: 4),
+                                          Text(
+                                            '$distBadge away',
+                                            style: const TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: Color(0xFF0F766E),
                                             ),
-                                            Text(
-                                              '₱${s['price']}',
-                                              style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: Color(0xFF0D9488)),
-                                            ),
-                                          ],
-                                        ),
-                                        if (inclusions.isNotEmpty) ...[
-                                          const SizedBox(height: 6),
-                                          Wrap(
-                                            spacing: 4,
-                                            runSpacing: 4,
-                                            children: inclusions.map((inc) => Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                              decoration: BoxDecoration(
-                                                color: Colors.white,
-                                                borderRadius: BorderRadius.circular(4),
-                                                border: Border.all(color: const Color(0xFFCBD5E1)),
-                                              ),
-                                              child: Text(
-                                                '• $inc',
-                                                style: const TextStyle(fontSize: 10, color: Color(0xFF475569), fontWeight: FontWeight.w500),
-                                              ),
-                                            )).toList(),
                                           ),
                                         ],
-                                        const SizedBox(height: 6),
-                                        Wrap(
-                                          spacing: 6,
-                                          runSpacing: 4,
-                                          children: [
-                                            if (smallTier != null && smallTier['price'] != null)
-                                              Container(
-                                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                                decoration: BoxDecoration(
-                                                  color: const Color(0xFFE0F2FE),
-                                                  borderRadius: BorderRadius.circular(4),
-                                                ),
-                                                child: Text(
-                                                  'Small: ₱${smallTier['price']}${smallTier['duration_minutes'] != null ? " (~${smallTier['duration_minutes']}m)" : ""}',
-                                                  style: const TextStyle(fontSize: 10, color: Color(0xFF0284C7), fontWeight: FontWeight.bold),
+                                      ),
+                                    ),
+                                  if (marker.contactNumber.isNotEmpty)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFF8FAFC),
+                                        borderRadius: BorderRadius.circular(8),
+                                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(LucideIcons.phone, size: 12, color: Color(0xFF64748B)),
+                                          const SizedBox(width: 4),
+                                          Text(
+                                            marker.contactNumber,
+                                            style: const TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: Color(0xFF475569),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ],
+                            const SizedBox(height: 10),
+
+                            // Dynamic Rating + Reviews Section
+                            FutureBuilder<Map<String, dynamic>>(
+                              future: _fetchShopReviews(marker.shopId),
+                              builder: (_, snapshot) {
+                                if (snapshot.connectionState == ConnectionState.waiting) {
+                                  return const _ShopDetailReviewsSkeleton();
+                                }
+                                
+                                final reviews = (snapshot.data?['reviews'] is List) ? (snapshot.data!['reviews'] as List) : [];
+                                final avgRating = _calculateAverageRating(reviews);
+                                
+                                return Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFFFEF3C7),
+                                            borderRadius: BorderRadius.circular(8),
+                                            border: Border.all(color: const Color(0xFFFDE68A)),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              const Icon(LucideIcons.star, size: 14, color: Color(0xFFD97706)),
+                                              const SizedBox(width: 4),
+                                              Text(
+                                                avgRating['display'] == 'New' ? 'New' : '${avgRating['stars']} / 5.0',
+                                                style: const TextStyle(
+                                                  color: Color(0xFF92400E),
+                                                  fontSize: 13,
+                                                  fontWeight: FontWeight.w800,
                                                 ),
                                               ),
-                                            if (medTier != null && medTier['price'] != null)
-                                              Container(
-                                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                                decoration: BoxDecoration(
-                                                  color: const Color(0xFFCCFBF1),
-                                                  borderRadius: BorderRadius.circular(4),
-                                                ),
-                                                child: Text(
-                                                  'Med: ₱${medTier['price']}${medTier['duration_minutes'] != null ? " (~${medTier['duration_minutes']}m)" : ""}',
-                                                  style: const TextStyle(fontSize: 10, color: Color(0xFF0F766E), fontWeight: FontWeight.bold),
-                                                ),
-                                              ),
-                                            if (bigTier != null && bigTier['price'] != null)
-                                              Container(
-                                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                                decoration: BoxDecoration(
-                                                  color: const Color(0xFFF3E8FF),
-                                                  borderRadius: BorderRadius.circular(4),
-                                                ),
-                                                child: Text(
-                                                  'Big: ₱${bigTier['price']}${bigTier['duration_minutes'] != null ? " (~${bigTier['duration_minutes']}m)" : ""}',
-                                                  style: const TextStyle(fontSize: 10, color: Color(0xFF7E22CE), fontWeight: FontWeight.bold),
-                                                ),
-                                              ),
-                                          ],
+                                            ],
+                                          ),
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Text(
+                                            reviews.isEmpty ? 'No ratings yet' : 'Average (${reviews.length} ${reviews.length == 1 ? "review" : "reviews"})',
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(color: Color(0xFF64748B), fontSize: 13, fontWeight: FontWeight.w600),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                          decoration: BoxDecoration(
+                                            color: marker.loadColor.withValues(alpha: 0.1),
+                                            borderRadius: BorderRadius.circular(20),
+                                          ),
+                                          child: Text(
+                                            marker.queueCount == 0
+                                                ? 'No queue'
+                                                : marker.queueCount == 1
+                                                    ? '1 in queue'
+                                                    : '${marker.queueCount} in queue',
+                                            style: TextStyle(
+                                              color: marker.loadColor,
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
                                         ),
                                       ],
                                     ),
-                                  );
-                                }).toList(),
-                              );
-                            },
-                          ),
-                          const SizedBox(height: 24),
 
-                          // Operating Hours Section
-                          const Text('OPERATING HOURS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF94A3B8), letterSpacing: 1.2)),
-                          const SizedBox(height: 12),
-                          FutureBuilder<List<Map<String, dynamic>>>(
-                            key: ValueKey('hours-${marker.shopId}-$hoursFetchGen'),
-                            future: _fetchShopHours(marker.shopId),
-                            builder: (_, snapshot) {
-                              if (snapshot.connectionState == ConnectionState.waiting) {
-                                return const _ShopDetailHoursSkeleton();
-                              }
-                              final hours = snapshot.data ?? [];
-                              if (hours.isEmpty) {
-                                return const Padding(
-                                  padding: EdgeInsets.symmetric(vertical: 8.0),
-                                  child: Text('Hours not set yet.', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13, fontStyle: FontStyle.italic)),
-                                );
-                              }
-
-                              const dayLabels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-                              const displayOrder = [1, 2, 3, 4, 5, 6, 0];
-                              final sorted = List<Map<String, dynamic>>.from(hours);
-                              sorted.sort((a, b) {
-                                final da = a['day_of_week'] as int? ?? 0;
-                                final db = b['day_of_week'] as int? ?? 0;
-                                return displayOrder.indexOf(da).compareTo(displayOrder.indexOf(db));
-                              });
-                              final wk = DateTime.now().weekday;
-                              final today = wk == 7 ? 0 : wk;
-
-                              return Container(
-                                padding: const EdgeInsets.all(12),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFF1F5F9),
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                                child: Column(
-                                  children: sorted.map((h) {
-                                    final dayIdx = h['day_of_week'] as int? ?? 0;
-                                    final dayName = dayIdx >= 0 && dayIdx < dayLabels.length
-                                        ? dayLabels[dayIdx]
-                                        : 'Day';
-                                    final isClosed = h['is_closed'] == true;
-                                    final openTime = h['opening_time']?.toString().substring(0, 5) ?? '--:--';
-                                    final closeTime = h['closing_time']?.toString().substring(0, 5) ?? '--:--';
-                                    final isToday = dayIdx == today;
-
-                                    return Padding(
-                                      padding: const EdgeInsets.symmetric(vertical: 4),
-                                      child: Row(
-                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                        children: [
-                                          Text(
-                                            isToday ? '$dayName (today)' : dayName,
-                                            style: TextStyle(
-                                              fontWeight: FontWeight.bold,
-                                              fontSize: 13,
-                                              color: isToday ? const Color(0xFF0D9488) : const Color(0xFF1E293B),
+                                    if (reviews.isNotEmpty) ...[
+                                      const SizedBox(height: 20),
+                                      const Text('CUSTOMER REVIEWS & COMMENTS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF94A3B8), letterSpacing: 1.2)),
+                                      const SizedBox(height: 12),
+                                      ...reviews.take(5).map((r) => _buildReviewItem(r)),
+                                      if (reviews.length > 5) ...[
+                                        const SizedBox(height: 6),
+                                        SizedBox(
+                                          width: double.infinity,
+                                          child: OutlinedButton.icon(
+                                            style: OutlinedButton.styleFrom(
+                                              foregroundColor: const Color(0xFF0D9488),
+                                              side: const BorderSide(color: Color(0xFF0D9488), width: 1.2),
+                                              padding: const EdgeInsets.symmetric(vertical: 12),
+                                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                                             ),
+                                            icon: const Icon(LucideIcons.messageSquare, size: 15),
+                                            label: Text(
+                                              'View all ${reviews.length} reviews',
+                                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                            ),
+                                            onPressed: () {
+                                              _showAllReviewsModal(sheetContext, marker.shopName, reviews);
+                                            },
                                           ),
-                                          Text(
-                                            isClosed ? 'Closed' : '$openTime - $closeTime',
-                                            style: TextStyle(
-                                              fontSize: 13,
-                                              color: isClosed ? Colors.red.shade400 : const Color(0xFF0D9488),
-                                              fontWeight: isClosed ? FontWeight.normal : FontWeight.bold,
+                                        ),
+                                      ],
+                                    ],
+                                  ],
+                                );
+                              },
+                            ),
+                            const SizedBox(height: 24),
+
+                            // Vehicles Catered To Section
+                            const Text(
+                              'VEHICLES CATERED TO',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w900,
+                                color: Color(0xFF94A3B8),
+                                letterSpacing: 1.2,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: marker.cateredVehicles
+                                  .map((v) => _buildCateredVehicleCard(v))
+                                  .toList(),
+                            ),
+                            const SizedBox(height: 24),
+
+                            // Available Services Section
+                            const Text('AVAILABLE SERVICES', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF94A3B8), letterSpacing: 1.2)),
+                            const SizedBox(height: 12),
+                            FutureBuilder<List<Map<String, dynamic>>>(
+                              future: _fetchShopServices(marker.shopId),
+                              builder: (_, snapshot) {
+                                if (snapshot.connectionState == ConnectionState.waiting) {
+                                  return const _ShopDetailServicesSkeleton();
+                                }
+                                final services = snapshot.data ?? [];
+                                if (services.isEmpty) {
+                                  return const Padding(
+                                    padding: EdgeInsets.symmetric(vertical: 8.0),
+                                    child: Text('No services listed yet.', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13, fontStyle: FontStyle.italic)),
+                                  );
+                                }
+                                return Column(
+                                  children: services.map((s) {
+                                    final inclusions = (s['inclusions'] is List)
+                                        ? List<String>.from(s['inclusions'])
+                                        : <String>[];
+                                    final tiers = (s['tiers'] is Map) ? (s['tiers'] as Map) : null;
+                                    final smallTier = tiers?['Small'] ?? s['size_pricing']?['small'];
+                                    final medTier = tiers?['Medium'] ?? s['size_pricing']?['medium'];
+                                    final bigTier = tiers?['Big'] ?? s['size_pricing']?['big'];
+
+                                    return Container(
+                                      margin: const EdgeInsets.only(bottom: 8),
+                                      padding: const EdgeInsets.all(12),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFF1F5F9),
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              const Icon(LucideIcons.checkCircle2, size: 16, color: Color(0xFF0D9488)),
+                                              const SizedBox(width: 10),
+                                              Expanded(
+                                                child: Text(
+                                                  s['service_name'] ?? 'Service',
+                                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1E293B)),
+                                                ),
+                                              ),
+                                              Text(
+                                                '₱${s['price']}',
+                                                style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: Color(0xFF0D9488)),
+                                              ),
+                                            ],
+                                          ),
+                                          if (inclusions.isNotEmpty) ...[
+                                            const SizedBox(height: 6),
+                                            Wrap(
+                                              spacing: 4,
+                                              runSpacing: 4,
+                                              children: inclusions.map((inc) => Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                decoration: BoxDecoration(
+                                                  color: Colors.white,
+                                                  borderRadius: BorderRadius.circular(4),
+                                                  border: Border.all(color: const Color(0xFFCBD5E1)),
+                                                ),
+                                                child: Text(
+                                                  '• $inc',
+                                                  style: const TextStyle(fontSize: 10, color: Color(0xFF475569), fontWeight: FontWeight.w500),
+                                                ),
+                                              )).toList(),
                                             ),
+                                          ],
+                                          const SizedBox(height: 6),
+                                          Wrap(
+                                            spacing: 6,
+                                            runSpacing: 4,
+                                            children: [
+                                              if (smallTier != null && smallTier['price'] != null)
+                                                Container(
+                                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                  decoration: BoxDecoration(
+                                                    color: const Color(0xFFE0F2FE),
+                                                    borderRadius: BorderRadius.circular(4),
+                                                  ),
+                                                  child: Text(
+                                                    'Small: ₱${smallTier['price']}${smallTier['duration_minutes'] != null ? " (~" + smallTier['duration_minutes'].toString() + "m)" : ""}',
+                                                    style: const TextStyle(fontSize: 10, color: Color(0xFF0284C7), fontWeight: FontWeight.bold),
+                                                  ),
+                                                ),
+                                              if (medTier != null && medTier['price'] != null)
+                                                Container(
+                                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                  decoration: BoxDecoration(
+                                                    color: const Color(0xFFCCFBF1),
+                                                    borderRadius: BorderRadius.circular(4),
+                                                  ),
+                                                  child: Text(
+                                                    'Med: ₱${medTier['price']}${medTier['duration_minutes'] != null ? " (~" + medTier['duration_minutes'].toString() + "m)" : ""}',
+                                                    style: const TextStyle(fontSize: 10, color: Color(0xFF0F766E), fontWeight: FontWeight.bold),
+                                                  ),
+                                                ),
+                                              if (bigTier != null && bigTier['price'] != null)
+                                                Container(
+                                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                  decoration: BoxDecoration(
+                                                    color: const Color(0xFFF3E8FF),
+                                                    borderRadius: BorderRadius.circular(4),
+                                                  ),
+                                                  child: Text(
+                                                    'Big: ₱${bigTier['price']}${bigTier['duration_minutes'] != null ? " (~" + bigTier['duration_minutes'].toString() + "m)" : ""}',
+                                                    style: const TextStyle(fontSize: 10, color: Color(0xFF7E22CE), fontWeight: FontWeight.bold),
+                                                  ),
+                                                ),
+                                            ],
                                           ),
                                         ],
                                       ),
                                     );
                                   }).toList(),
-                                ),
-                              );
-                            },
-                          ),
-                          const SizedBox(height: 24),
-
-
-                          // Details card
-                          Container(
-                            padding: const EdgeInsets.all(14),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFF8FAFC),
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(color: const Color(0xFFE2E8F0)),
+                                );
+                              },
                             ),
-                            child: Column(
-                              children: [
-                                if (marker.shopAddress.isNotEmpty)
-                                  Padding(
-                                    padding: const EdgeInsets.only(bottom: 10),
-                                    child: Row(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        const Icon(LucideIcons.mapPin, size: 16, color: Color(0xFF94A3B8)),
-                                        const SizedBox(width: 10),
-                                        Expanded(
-                                          child: Text(
-                                            marker.shopAddress,
-                                            style: const TextStyle(
-                                              color: Color(0xFF94A3B8),
-                                              fontSize: 13,
+                            const SizedBox(height: 24),
+
+                            // Operating Hours Section
+                            const Text('OPERATING HOURS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF94A3B8), letterSpacing: 1.2)),
+                            const SizedBox(height: 12),
+                            FutureBuilder<List<Map<String, dynamic>>>(
+                              key: ValueKey('hours-${marker.shopId}-$hoursFetchGen'),
+                              future: _fetchShopHours(marker.shopId),
+                              builder: (_, snapshot) {
+                                if (snapshot.connectionState == ConnectionState.waiting) {
+                                  return const _ShopDetailHoursSkeleton();
+                                }
+                                final hours = snapshot.data ?? [];
+                                if (hours.isEmpty) {
+                                  return const Padding(
+                                    padding: EdgeInsets.symmetric(vertical: 8.0),
+                                    child: Text('Hours not set yet.', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13, fontStyle: FontStyle.italic)),
+                                  );
+                                }
+
+                                const dayLabels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+                                const displayOrder = [1, 2, 3, 4, 5, 6, 0];
+                                final sorted = List<Map<String, dynamic>>.from(hours);
+                                sorted.sort((a, b) {
+                                  final da = a['day_of_week'] as int? ?? 0;
+                                  final db = b['day_of_week'] as int? ?? 0;
+                                  return displayOrder.indexOf(da).compareTo(displayOrder.indexOf(db));
+                                });
+                                final wk = DateTime.now().weekday;
+                                final today = wk == 7 ? 0 : wk;
+
+                                return Container(
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFF1F5F9),
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Column(
+                                    children: sorted.map((h) {
+                                      final dayIdx = h['day_of_week'] as int? ?? 0;
+                                      final dayName = dayIdx >= 0 && dayIdx < dayLabels.length
+                                          ? dayLabels[dayIdx]
+                                          : 'Day';
+                                      final isClosed = h['is_closed'] == true;
+                                      final openTime = h['opening_time']?.toString().substring(0, 5) ?? '--:--';
+                                      final closeTime = h['closing_time']?.toString().substring(0, 5) ?? '--:--';
+                                      final isToday = dayIdx == today;
+
+                                      return Padding(
+                                        padding: const EdgeInsets.symmetric(vertical: 4),
+                                        child: Row(
+                                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                          children: [
+                                            Text(
+                                              isToday ? '$dayName (today)' : dayName,
+                                              style: TextStyle(
+                                                fontWeight: FontWeight.bold,
+                                                fontSize: 13,
+                                                color: isToday ? const Color(0xFF0D9488) : const Color(0xFF1E293B),
+                                              ),
+                                            ),
+                                            Text(
+                                              isClosed ? 'Closed' : '$openTime - $closeTime',
+                                              style: TextStyle(
+                                                fontSize: 13,
+                                                color: isClosed ? Colors.red.shade400 : const Color(0xFF0D9488),
+                                                fontWeight: isClosed ? FontWeight.normal : FontWeight.bold,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                    }).toList(),
+                                  ),
+                                );
+                              },
+                            ),
+                            const SizedBox(height: 24),
+
+                            // Details summary card
+                            Container(
+                              padding: const EdgeInsets.all(14),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF8FAFC),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(color: const Color(0xFFE2E8F0)),
+                              ),
+                              child: Column(
+                                children: [
+                                  if (marker.shopAddress.isNotEmpty)
+                                    Padding(
+                                      padding: const EdgeInsets.only(bottom: 10),
+                                      child: Row(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          const Icon(LucideIcons.mapPin, size: 16, color: Color(0xFF0D9488)),
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                            child: Text(
+                                              marker.shopAddress,
+                                              style: const TextStyle(
+                                                color: Color(0xFF334155),
+                                                fontSize: 13,
+                                              ),
                                             ),
                                           ),
-                                        ),
-                                      ],
+                                        ],
+                                      ),
                                     ),
+                                  if (marker.contactNumber.isNotEmpty)
+                                    Padding(
+                                      padding: const EdgeInsets.only(bottom: 10),
+                                      child: Row(
+                                        children: [
+                                          const Icon(LucideIcons.phone, size: 16, color: Color(0xFF0D9488)),
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                            child: Text(
+                                              marker.contactNumber,
+                                              style: const TextStyle(
+                                                color: Color(0xFF334155),
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Row(
+                                          children: [
+                                            const Icon(LucideIcons.car, size: 16, color: Color(0xFF64748B)),
+                                            const SizedBox(width: 8),
+                                            Text(
+                                              '${marker.washingBays} Washing Bay${marker.washingBays > 1 ? "s" : ""}',
+                                              style: const TextStyle(color: Color(0xFF64748B), fontSize: 12, fontWeight: FontWeight.w600),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      if (marker.queueCapacity > 0)
+                                        Row(
+                                          children: [
+                                            const Icon(LucideIcons.users, size: 16, color: Color(0xFF64748B)),
+                                            const SizedBox(width: 6),
+                                            Text(
+                                              'Capacity: ${marker.queueCapacity}',
+                                              style: const TextStyle(color: Color(0xFF64748B), fontSize: 12, fontWeight: FontWeight.w600),
+                                            ),
+                                          ],
+                                        ),
+                                    ],
                                   ),
                                 ],
                               ),
                             ),
-                            const SizedBox(height: 24),
+                            const SizedBox(height: 20),
+                          ],
+                        ),
+                      ),
+                    ),
+
+                    // Pinned Action Buttons at Bottom
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          // Quick Book Suggested Service button
+                          FutureBuilder<List<Map<String, dynamic>>>(
+                            future: _fetchShopServices(marker.shopId),
+                            builder: (ctx, snap) {
+                              final svcList = snap.data ?? [];
+                              if (svcList.isEmpty) return const SizedBox.shrink();
+                              final suggested = svcList.first;
+                              final name = suggested['service_name']?.toString() ?? 'Car Wash';
+                              final price = suggested['price']?.toString() ?? '';
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 10),
+                                child: SizedBox(
+                                  width: double.infinity,
+                                  height: 44,
+                                  child: ElevatedButton.icon(
+                                    onPressed: !marker.acceptingBookings
+                                        ? null
+                                        : () async {
+                                            final auth = AuthService();
+                                            if (await auth.isGuestMode() || !await auth.isAuthenticated()) {
+                                              Navigator.pop(sheetContext);
+                                              if (!mapContext.mounted) return;
+                                              await AuthRequiredSheet.show(
+                                                mapContext,
+                                                title: 'Sign in to book',
+                                                message: 'Create an account or sign in to schedule a car wash at this shop.',
+                                              );
+                                              return;
+                                            }
+                                            Navigator.pop(sheetContext);
+                                            Navigator.push(
+                                              mapContext,
+                                              MaterialPageRoute(
+                                                builder: (_) => BookingFormScreen(
+                                                  shopId: marker.shopId,
+                                                  shopName: marker.shopName,
+                                                  shopAddress: marker.shopAddress,
+                                                  washingBays: marker.washingBays,
+                                                  services: svcList,
+                                                  acceptingBookings: marker.acceptingBookings,
+                                                  cateredVehicles: marker.cateredVehicles,
+                                                  initialLat: _lastSyncedLocation?.latitude,
+                                                  initialLng: _lastSyncedLocation?.longitude,
+                                                  preselectedServiceId: suggested['service_id']?.toString() ?? suggested['id']?.toString(),
+                                                ),
+                                              ),
+                                            );
+                                          },
+                                    icon: const Icon(LucideIcons.sparkles, size: 16, color: Colors.amber),
+                                    label: Text(
+                                      '⚡ Quick Book: $name (₱$price)',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.white),
+                                    ),
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: const Color(0xFF0F766E),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                      elevation: 0,
+                                    ),
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              Expanded(
+                                child: SizedBox(
+                                  height: 52,
+                                  child: OutlinedButton.icon(
+                                    onPressed: () {
+                                      Navigator.pop(sheetContext);
+                                      _startNavigationFlow(
+                                        LatLng(marker.latitude, marker.longitude),
+                                        shopId: marker.shopId.isNotEmpty ? marker.shopId : null,
+                                        destinationName: marker.shopName,
+                                      );
+                                    },
+                                    icon: const Icon(LucideIcons.navigation, size: 18),
+                                    label: const Text(
+                                      'Navigate',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(fontWeight: FontWeight.bold),
+                                    ),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: const Color(0xFF0D9488),
+                                      side: const BorderSide(color: Color(0xFF0D9488), width: 2),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(14),
+                                      ),
+                                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: SizedBox(
+                                  height: 52,
+                                  child: ElevatedButton(
+                                    onPressed: !marker.acceptingBookings
+                                        ? null
+                                        : () async {
+                                      final auth = AuthService();
+                                      if (await auth.isGuestMode() || !await auth.isAuthenticated()) {
+                                        Navigator.pop(sheetContext);
+                                        if (!mapContext.mounted) return;
+                                        await AuthRequiredSheet.show(
+                                          mapContext,
+                                          title: 'Sign in to book',
+                                          message:
+                                              'Create an account or sign in to schedule a car wash at this shop.',
+                                        );
+                                        return;
+                                      }
+                                      final services = await _fetchShopServices(marker.shopId);
+                                      if (!mapContext.mounted) return;
+                                      Navigator.pop(sheetContext);
+                                      if (services.isEmpty) {
+                                        ScaffoldMessenger.of(mapContext).showSnackBar(
+                                          const SnackBar(
+                                            content: Text('This shop has no bookable services yet.'),
+                                            behavior: SnackBarBehavior.floating,
+                                          ),
+                                        );
+                                        return;
+                                      }
+                                      Navigator.push(
+                                        mapContext,
+                                        MaterialPageRoute(
+                                          builder: (_) => BookingFormScreen(
+                                            shopId: marker.shopId,
+                                            shopName: marker.shopName,
+                                            shopAddress: marker.shopAddress,
+                                            washingBays: marker.washingBays,
+                                            services: services,
+                                            acceptingBookings: marker.acceptingBookings,
+                                            cateredVehicles: marker.cateredVehicles,
+                                            initialLat: _lastSyncedLocation?.latitude,
+                                            initialLng: _lastSyncedLocation?.longitude,
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: marker.acceptingBookings
+                                          ? const Color(0xFF0D9488)
+                                          : const Color(0xFF94A3B8),
+                                      foregroundColor: Colors.white,
+                                      disabledBackgroundColor: const Color(0xFFCBD5E1),
+                                      disabledForegroundColor: Colors.white,
+                                      elevation: marker.acceptingBookings ? 6 : 0,
+                                      shadowColor: const Color(0xFF0D9488).withOpacity(0.4),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(14),
+                                      ),
+                                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                                    ),
+                                    child: Text(
+                                      marker.acceptingBookings ? 'Book Now' : 'Busy',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 15,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ],
                       ),
                     ),
-                  ),
-
-                  // ── Pinned Action Buttons ──────────────────
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        // Recommendation #14: Easy Quick Book Suggested Service button
-                        FutureBuilder<List<Map<String, dynamic>>>(
-                          future: _fetchShopServices(marker.shopId),
-                          builder: (ctx, snap) {
-                            final svcList = snap.data ?? [];
-                            if (svcList.isEmpty) return const SizedBox.shrink();
-                            final suggested = svcList.first;
-                            final name = suggested['service_name'] ?? 'Car Wash';
-                            final price = suggested['price'] ?? '';
-                            return Padding(
-                              padding: const EdgeInsets.only(bottom: 10),
-                              child: SizedBox(
-                                width: double.infinity,
-                                height: 44,
-                                child: ElevatedButton.icon(
-                                  onPressed: !marker.acceptingBookings
-                                      ? null
-                                      : () async {
-                                          final auth = AuthService();
-                                          if (await auth.isGuestMode() || !await auth.isAuthenticated()) {
-                                            Navigator.pop(sheetContext);
-                                            if (!mapContext.mounted) return;
-                                            await AuthRequiredSheet.show(
-                                              mapContext,
-                                              title: 'Sign in to book',
-                                              message: 'Create an account or sign in to schedule a car wash at this shop.',
-                                            );
-                                            return;
-                                          }
-                                          Navigator.pop(sheetContext);
-                                          Navigator.push(
-                                            mapContext,
-                                            MaterialPageRoute(
-                                              builder: (_) => BookingFormScreen(
-                                                shopId: marker.shopId,
-                                                shopName: marker.shopName,
-                                                shopAddress: marker.shopAddress,
-                                                washingBays: marker.washingBays,
-                                                services: svcList,
-                                                acceptingBookings: marker.acceptingBookings,
-                                                cateredVehicles: marker.cateredVehicles,
-                                                initialLat: _lastSyncedLocation?.latitude,
-                                                initialLng: _lastSyncedLocation?.longitude,
-                                                preselectedServiceId: suggested['service_id']?.toString() ?? suggested['id']?.toString(),
-                                              ),
-                                            ),
-                                          );
-                                        },
-                                  icon: const Icon(LucideIcons.sparkles, size: 16, color: Colors.amber),
-                                  label: Text(
-                                    '⚡ Quick Book Suggested Service: ' + name + ' (₱' + price + ')',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.white),
-                                  ),
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: const Color(0xFF0F766E),
-                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                                    elevation: 0,
-                                  ),
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                        Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        Expanded(
-                          child: SizedBox(
-                            height: 52,
-                            child: OutlinedButton.icon(
-                              onPressed: () {
-                                Navigator.pop(sheetContext);
-                                _startNavigationFlow(
-                                  LatLng(marker.latitude, marker.longitude),
-                                  shopId: marker.shopId.isNotEmpty ? marker.shopId : null,
-                                  destinationName: marker.shopName,
-                                );
-                              },
-                              icon: const Icon(LucideIcons.navigation, size: 18),
-                              label: const Text(
-                                'Navigate',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontWeight: FontWeight.bold),
-                              ),
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: const Color(0xFF0D9488),
-                                side: const BorderSide(color: Color(0xFF0D9488), width: 2),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(14),
-                                ),
-                                padding: const EdgeInsets.symmetric(horizontal: 10),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: SizedBox(
-                            height: 52,
-                            child: ElevatedButton(
-                              onPressed: !marker.acceptingBookings
-                                  ? null
-                                  : () async {
-                                final auth = AuthService();
-                                if (await auth.isGuestMode() || !await auth.isAuthenticated()) {
-                                  Navigator.pop(sheetContext);
-                                  if (!mapContext.mounted) return;
-                                  await AuthRequiredSheet.show(
-                                    mapContext,
-                                    title: 'Sign in to book',
-                                    message:
-                                        'Create an account or sign in to schedule a car wash at this shop.',
-                                  );
-                                  return;
-                                }
-                                final services = await _fetchShopServices(marker.shopId);
-                                if (!mapContext.mounted) return;
-                                Navigator.pop(sheetContext);
-                                if (services.isEmpty) {
-                                  ScaffoldMessenger.of(mapContext).showSnackBar(
-                                    const SnackBar(
-                                      content: Text('This shop has no bookable services yet.'),
-                                      behavior: SnackBarBehavior.floating,
-                                    ),
-                                  );
-                                  return;
-                                }
-                                Navigator.push(
-                                  mapContext,
-                                  MaterialPageRoute(
-                                    builder: (_) => BookingFormScreen(
-                                      shopId: marker.shopId,
-                                      shopName: marker.shopName,
-                                      shopAddress: marker.shopAddress,
-                                      washingBays: marker.washingBays,
-                                      services: services,
-                                      acceptingBookings: marker.acceptingBookings,
-                                      cateredVehicles: marker.cateredVehicles,
-                                      initialLat: _lastSyncedLocation?.latitude,
-                                      initialLng: _lastSyncedLocation?.longitude,
-                                    ),
-                                  ),
-                                );
-                              },
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: marker.acceptingBookings
-                                    ? const Color(0xFF0D9488)
-                                    : const Color(0xFF94A3B8),
-                                foregroundColor: Colors.white,
-                                disabledBackgroundColor: const Color(0xFFCBD5E1),
-                                disabledForegroundColor: Colors.white,
-                                elevation: marker.acceptingBookings ? 6 : 0,
-                                shadowColor: const Color(0xFF0D9488).withOpacity(0.4),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(14),
-                                ),
-                                padding: const EdgeInsets.symmetric(horizontal: 10),
-                              ),
-                              child: Text(
-                                marker.acceptingBookings ? 'Book Now' : 'Busy',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 15,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
                   ],
                 ),
-              ),
-                ],
               ),
             ),
           ),
@@ -4655,6 +4869,46 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                                         shape: BoxShape.circle,
                                       ),
                                       child: const Icon(LucideIcons.x, size: 12, color: Colors.white),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      if ((_activeFilterPrefs.isCustomFiltered || _activeFilter != 'All') && _getFilteredLocations().where((h) => h.isShop).isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Center(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF0F172A).withOpacity(0.95),
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(color: const Color(0xFFF43F5E).withOpacity(0.4)),
+                                boxShadow: const [
+                                  BoxShadow(color: Color(0x33000000), blurRadius: 10, offset: Offset(0, 4)),
+                                ],
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(LucideIcons.filterX, size: 15, color: Color(0xFFF43F5E)),
+                                  const SizedBox(width: 8),
+                                  const Text(
+                                    'No car washes match your filters.',
+                                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 12),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  InkWell(
+                                    onTap: _clearAllFilters,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFF0D9488),
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: const Text('Clear Filters', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 11)),
                                     ),
                                   ),
                                 ],
