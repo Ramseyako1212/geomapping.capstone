@@ -2012,6 +2012,67 @@ router.delete('/users/:id', authMiddleware, roleMiddleware(['admin']), async (re
       }
     }
 
+    const isPermanent = req.query.permanent === 'true' || req.query.hard === 'true';
+
+    if (isPermanent) {
+      // Hard delete: cascade all associated records so the email can be re-registered or wiped completely
+      await supabase.from('password_reset_tokens').delete().eq('user_id', id);
+      await supabase.from('email_verification_tokens').delete().eq('user_id', id);
+      await supabase.from('refresh_tokens').delete().eq('user_id', id);
+      await supabase.from('notifications').delete().eq('user_id', id);
+
+      if (ownerProfile?.owner_id) {
+        await supabase.from('pending_shop_registrations').delete().eq('owner_id', ownerProfile.owner_id);
+        const { data: shops } = await supabase.from('shop_profiles').select('shop_id, business_id').eq('owner_id', ownerProfile.owner_id);
+        if (shops && shops.length > 0) {
+          const shopIds = shops.map((s: any) => s.shop_id);
+          const bizIds = shops.map((s: any) => s.business_id).filter(Boolean);
+          await supabase.from('shop_gallery_photos').delete().in('shop_id', shopIds);
+          await supabase.from('operating_hours').delete().in('shop_id', shopIds);
+          await supabase.from('services').delete().in('shop_id', shopIds);
+          await supabase.from('employees').delete().in('shop_id', shopIds);
+          await supabase.from('queue').delete().in('shop_id', shopIds);
+          await supabase.from('walk_ins').delete().in('shop_id', shopIds);
+          await supabase.from('appointments').delete().in('shop_id', shopIds);
+          await supabase.from('shop_profiles').delete().in('shop_id', shopIds);
+          if (bizIds.length > 0) {
+            await supabase.from('approved_business_records').delete().in('business_id', bizIds);
+          }
+        }
+        await supabase.from('system_logs').delete().eq('target_id', ownerProfile.owner_id);
+        await supabase.from('owner_profile').delete().eq('owner_id', ownerProfile.owner_id);
+      }
+
+      if (customerProfile?.customer_id) {
+        await supabase.from('feedbacks').delete().eq('customer_id', customerProfile.customer_id);
+        await supabase.from('customer_shop_rewards').delete().eq('customer_id', customerProfile.customer_id);
+        await supabase.from('point_transactions').delete().eq('customer_id', customerProfile.customer_id);
+        await supabase.from('appointments').delete().eq('customer_id', customerProfile.customer_id);
+        await supabase.from('customer_profile').delete().eq('customer_id', customerProfile.customer_id);
+      }
+
+      await supabase.from('system_logs').delete().eq('actor_id', id);
+      await supabase.from('audit_logs').delete().eq('actor_id', id);
+
+      const { error: finalDeleteErr } = await supabase.from('users').delete().eq('user_id', id);
+      if (finalDeleteErr) {
+        console.error('Final user delete error:', finalDeleteErr);
+        throw finalDeleteErr;
+      }
+
+      await AuditService.logAdminAction(req.user!.user_id, 'USER_PERMANENTLY_PURGED', id, {
+        email: userRow.email,
+        role: userRow.role,
+        permanent: true,
+      });
+
+      return res.json({
+        success: true,
+        message: `Account for ${userRow.email} has been permanently deleted from the database.`,
+        permanent: true,
+      });
+    }
+
     // Soft-deactivate user rather than hard-deleting so audit logs, queue and appointments remain preserved
     await supabase.from('refresh_tokens').delete().eq('user_id', id);
 

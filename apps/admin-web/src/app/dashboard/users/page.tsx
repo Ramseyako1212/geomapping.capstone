@@ -511,7 +511,7 @@ export default function PlatformUsersPage() {
     try {
       const endpoint = customerOnly
         ? `/admin/users/${target.user_id}?scope=customer_only`
-        : `/admin/users/${target.user_id}`;
+        : `/admin/users/${target.user_id}?permanent=true`;
       const response = await apiFetch(endpoint, {
         method: "DELETE",
         headers: { Authorization: `Bearer ${token}` },
@@ -524,7 +524,7 @@ export default function PlatformUsersPage() {
       setSaveNotice(
         customerOnly
           ? "Customer profile removed. Owner account kept."
-          : "User and shop data permanently removed",
+          : "User and all associated data permanently deleted from database.",
       );
       setConfirmAction(null);
       setDeleteConfirmText("");
@@ -731,15 +731,27 @@ export default function PlatformUsersPage() {
                               Deactivate
                             </button>
                           ) : (
-                            <button
-                              onClick={() => {
-                                setFormError(null);
-                                setConfirmAction({ type: "reactivate", user });
-                              }}
-                              className="px-2.5 py-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/20 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all"
-                            >
-                              Reactivate
-                            </button>
+                            <>
+                              <button
+                                onClick={() => {
+                                  setFormError(null);
+                                  setConfirmAction({ type: "reactivate", user });
+                                }}
+                                className="px-2.5 py-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/20 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all"
+                              >
+                                Reactivate
+                              </button>
+                              <button
+                                onClick={() => {
+                                  setFormError(null);
+                                  setDeleteConfirmText("");
+                                  setConfirmAction({ type: "delete", user, customerOnly: false });
+                                }}
+                                className="px-2.5 py-1.5 bg-red-500/15 hover:bg-red-500/25 text-red-400 border border-red-500/30 rounded-lg text-xs font-bold uppercase tracking-wider transition-all"
+                              >
+                                Delete
+                              </button>
+                            </>
                           )
                         )}
                         <button 
