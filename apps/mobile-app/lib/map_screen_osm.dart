@@ -2420,6 +2420,12 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
   static const List<String> _staticMapFilters = [
     'All',
     'Car Wash',
+    'SUV Services',
+    'Sedan',
+    'Pickup',
+    'Van',
+    'Motorcycle',
+    'Hatchback',
     'Peso Vendo',
     'Comfort Room',
     'Open now',
@@ -2520,6 +2526,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
           isSaved: m.isSaved,
           createdAt: m.createdAt,
           serviceNames: m.serviceNames,
+          cateredVehicles: m.cateredVehicles,
         );
         if (!passesFilter) continue;
 

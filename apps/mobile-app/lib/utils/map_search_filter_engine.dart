@@ -258,12 +258,14 @@ bool checkCategoryAndChipFilter({
       .replaceAll(' only', '')
       .trim();
 
-  // 1. Check if filter is vehicle-targeted (e.g. suv, sedan, motorcycle, van, pickup)
+  // 1. Check if filter is vehicle-targeted (e.g. suv, sedan, motorcycle, van, pickup, hatchback, truck)
   final isVehicleTarget = filterLower == 'suv' ||
       filterLower == 'sedan' ||
       filterLower == 'motorcycle' ||
       filterLower == 'van' ||
-      filterLower == 'pickup';
+      filterLower == 'pickup' ||
+      filterLower == 'hatchback' ||
+      filterLower == 'truck';
 
   if (isVehicleTarget) {
     // If shop offers an explicit vehicle service (e.g. SUV Heavy-Duty Mud Wash)

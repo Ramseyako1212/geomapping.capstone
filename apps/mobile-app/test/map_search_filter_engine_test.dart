@@ -264,4 +264,67 @@ void main() {
     );
     expect(noUnderwash, isFalse);
   });
+
+  test('Test 13: Filter by Sedan matches shops with Sedan services or catered vehicles', () {
+    final sedanShopPass = checkCategoryAndChipFilter(
+      locationCategory: 'carwash',
+      activeFilter: 'Sedan',
+      showCarWash: true,
+      showPeeStations: true,
+      showPisonet: true,
+      serviceNames: ['Sedan Daily Commute Express'],
+      cateredVehicles: ['Sedan'],
+    );
+    expect(sedanShopPass, isTrue);
+
+    final motoOnlyShop = checkCategoryAndChipFilter(
+      locationCategory: 'carwash',
+      activeFilter: 'Sedan',
+      showCarWash: true,
+      showPeeStations: true,
+      showPisonet: true,
+      serviceNames: ['Motorcycle Quick Clean'],
+      cateredVehicles: ['Motorcycle'],
+    );
+    expect(motoOnlyShop, isFalse);
+  });
+
+  test('Test 14: Filter by Pickup matches shops with Pickup services or catered vehicles', () {
+    final pickupShopPass = checkCategoryAndChipFilter(
+      locationCategory: 'carwash',
+      activeFilter: 'Pickup',
+      showCarWash: true,
+      showPeeStations: true,
+      showPisonet: true,
+      serviceNames: ['Pickup Truck Heavy Bed Rinse & High-Pressure Wash'],
+      cateredVehicles: ['Pickup'],
+    );
+    expect(pickupShopPass, isTrue);
+  });
+
+  test('Test 15: Filter by Van matches shops with Van services or catered vehicles', () {
+    final vanShopPass = checkCategoryAndChipFilter(
+      locationCategory: 'carwash',
+      activeFilter: 'Van',
+      showCarWash: true,
+      showPeeStations: true,
+      showPisonet: true,
+      serviceNames: ['Van 12-15 Seater Complete Interior Steam & Disinfection'],
+      cateredVehicles: ['Van'],
+    );
+    expect(vanShopPass, isTrue);
+  });
+
+  test('Test 16: Filter by Motorcycle matches shops catering to motorcycles', () {
+    final motoShopPass = checkCategoryAndChipFilter(
+      locationCategory: 'carwash',
+      activeFilter: 'Motorcycle',
+      showCarWash: true,
+      showPeeStations: true,
+      showPisonet: true,
+      serviceNames: ['Motorcycle Quick Rinse & Chain Lube'],
+      cateredVehicles: ['Motorcycle'],
+    );
+    expect(motoShopPass, isTrue);
+  });
 }

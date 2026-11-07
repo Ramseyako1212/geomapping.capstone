@@ -1874,6 +1874,59 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                     ),
                   ],
                 ),
+                const SizedBox(height: 8),
+                // 1-Tap Quick Vehicle Type Selection
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      const Text('Quick Type: ', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF64748B))),
+                      ...['Sedan', 'SUV', 'Pickup', 'Van', 'Motorcycle', 'Hatchback'].map((vt) {
+                        final isSel = vehicle.typeCtrl.text.toLowerCase().trim() == vt.toLowerCase();
+                        return Padding(
+                          padding: const EdgeInsets.only(right: 5),
+                          child: InkWell(
+                            onTap: () {
+                              setState(() {
+                                vehicle.typeCtrl.text = vt;
+                                if (vt == 'Motorcycle' || vt == 'Hatchback') {
+                                  vehicle.vehicleSize = 'Small';
+                                } else if (vt == 'Sedan') {
+                                  vehicle.vehicleSize = 'Medium';
+                                } else if (vt == 'SUV' || vt == 'Pickup' || vt == 'Van') {
+                                  vehicle.vehicleSize = 'Big';
+                                }
+                                vehicle.serviceFilter = vt == 'SUV' ? 'SUV Only' : vt;
+                              });
+                              _fetchSmartRecommendations();
+                              _fetchSlots();
+                            },
+                            borderRadius: BorderRadius.circular(14),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: isSel ? const Color(0xFF0D9488) : const Color(0xFFF1F5F9),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: isSel ? const Color(0xFF0D9488) : const Color(0xFFCBD5E1),
+                                  width: isSel ? 1.4 : 1.0,
+                                ),
+                              ),
+                              child: Text(
+                                vt,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: isSel ? FontWeight.bold : FontWeight.w600,
+                                  color: isSel ? Colors.white : const Color(0xFF334155),
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      }),
+                    ],
+                  ),
+                ),
                 const SizedBox(height: 10),
                 Row(
                   children: [
@@ -2005,78 +2058,145 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                       );
                     },
                   ),
-                  ..._localServices.map((svc) {
-                    final sId = svc['service_id']?.toString() ?? '';
-                    final sName = svc['service_name']?.toString() ?? 'Service';
-                    final isChecked = vehicle.selectedServiceIds.contains(sId);
-                    final sPrice = _getServicePriceForSize(svc, vehicle.vehicleSize);
-                    final sDur = _getServiceDurationForSize(svc, vehicle.vehicleSize);
-                    final inclusions = svc['inclusions'] as List? ?? [];
+                  Builder(
+                    builder: (ctx) {
+                      final filter = vehicle.serviceFilter;
+                      final filterLower = filter
+                          .toLowerCase()
+                          .replaceAll(' only', '')
+                          .replaceAll(' services', '')
+                          .trim();
 
-                    return Container(
-                      margin: const EdgeInsets.only(bottom: 8),
-                      decoration: BoxDecoration(
-                        color: isChecked ? const Color(0xFFF0FDFA) : const Color(0xFFFAFAFA),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                          color: isChecked ? const Color(0xFF0D9488) : const Color(0xFFE2E8F0),
-                          width: isChecked ? 1.5 : 1,
-                        ),
-                      ),
-                      child: CheckboxListTile(
-                        value: isChecked,
-                        activeColor: const Color(0xFF0D9488),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-                        onChanged: (val) {
-                          setState(() {
-                            if (val == true) {
-                              vehicle.selectedServiceIds.add(sId);
-                              vehicle.selectedServiceNames.add(sName);
-                            } else {
-                              vehicle.selectedServiceIds.remove(sId);
-                              vehicle.selectedServiceNames.remove(sName);
-                            }
-                          });
-                          _fetchSmartRecommendations();
-    _fetchSlots();
-                          _fetchSlots();
-                        },
-                        title: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Expanded(
-                              child: Text(
-                                sName,
-                                style: TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 13,
-                                  color: isChecked ? const Color(0xFF0F172A) : const Color(0xFF334155),
+                      final displayedServices = _localServices.where((svc) {
+                        if (filter == 'All') return true;
+                        final name = (svc['service_name'] ?? '').toString().toLowerCase();
+                        final desc = (svc['service_description'] ?? '').toString().toLowerCase();
+                        return name.contains(filterLower) || desc.contains(filterLower);
+                      }).toList();
+
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Row(
+                              children: [
+                                _buildVehicleServiceFilterChip(vehicle, 'All'),
+                                _buildVehicleServiceFilterChip(vehicle, 'SUV Only'),
+                                _buildVehicleServiceFilterChip(vehicle, 'Sedan'),
+                                _buildVehicleServiceFilterChip(vehicle, 'Pickup'),
+                                _buildVehicleServiceFilterChip(vehicle, 'Van'),
+                                _buildVehicleServiceFilterChip(vehicle, 'Motorcycle'),
+                                _buildVehicleServiceFilterChip(vehicle, 'Hatchback'),
+                                _buildVehicleServiceFilterChip(vehicle, 'Underwash'),
+                                _buildVehicleServiceFilterChip(vehicle, 'Detailing'),
+                                _buildVehicleServiceFilterChip(vehicle, 'Basic Wash'),
+                              ],
+                            ),
+                          ),
+                          if (displayedServices.isEmpty)
+                            Container(
+                              padding: const EdgeInsets.all(12),
+                              margin: const EdgeInsets.only(bottom: 8),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF8FAFC),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: const Color(0xFFE2E8F0)),
+                              ),
+                              child: Row(
+                                children: [
+                                  const Icon(LucideIcons.filterX, size: 16, color: Color(0xFF94A3B8)),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      'No services found matching "$filter".',
+                                      style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                                    ),
+                                  ),
+                                  TextButton(
+                                    onPressed: () => setState(() => vehicle.serviceFilter = 'All'),
+                                    child: const Text('View All', style: TextStyle(fontSize: 12, color: Color(0xFF0D9488))),
+                                  ),
+                                ],
+                              ),
+                            )
+                          else
+                            ...displayedServices.map((svc) {
+                              final sId = svc['service_id']?.toString() ?? '';
+                              final sName = svc['service_name']?.toString() ?? 'Service';
+                              final isChecked = vehicle.selectedServiceIds.contains(sId);
+                              final sPrice = _getServicePriceForSize(svc, vehicle.vehicleSize);
+                              final sDur = _getServiceDurationForSize(svc, vehicle.vehicleSize);
+                              final inclusions = svc['inclusions'] as List? ?? [];
+
+                              return Container(
+                                margin: const EdgeInsets.only(bottom: 8),
+                                decoration: BoxDecoration(
+                                  color: isChecked ? const Color(0xFFF0FDFA) : const Color(0xFFFAFAFA),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: isChecked ? const Color(0xFF0D9488) : const Color(0xFFE2E8F0),
+                                    width: isChecked ? 1.5 : 1,
+                                  ),
                                 ),
-                              ),
-                            ),
-                            Text(
-                              '₱${sPrice.toStringAsFixed(0)}',
-                              style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: Color(0xFF0D9488)),
-                            ),
-                          ],
-                        ),
-                        subtitle: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const SizedBox(height: 2),
-                            Text('~$sDur mins · ${vehicle.vehicleSize} tier', style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
-                            if (inclusions.isNotEmpty) ...[
-                              const SizedBox(height: 4),
-                              Text(
-                                'Includes: ${inclusions.take(3).join(', ')}${inclusions.length > 3 ? '...' : ''}',
-                                style: const TextStyle(fontSize: 10, color: Color(0xFF16A34A)),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    );
-                  }),
+                                child: CheckboxListTile(
+                                  value: isChecked,
+                                  activeColor: const Color(0xFF0D9488),
+                                  contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                                  onChanged: (val) {
+                                    setState(() {
+                                      if (val == true) {
+                                        vehicle.selectedServiceIds.add(sId);
+                                        vehicle.selectedServiceNames.add(sName);
+                                      } else {
+                                        vehicle.selectedServiceIds.remove(sId);
+                                        vehicle.selectedServiceNames.remove(sName);
+                                      }
+                                    });
+                                    _fetchSmartRecommendations();
+                                    _fetchSlots();
+                                  },
+                                  title: Row(
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          sName,
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 13,
+                                            color: isChecked ? const Color(0xFF0F172A) : const Color(0xFF334155),
+                                          ),
+                                        ),
+                                      ),
+                                      Text(
+                                        '₱${sPrice.toStringAsFixed(0)}',
+                                        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: Color(0xFF0D9488)),
+                                      ),
+                                    ],
+                                  ),
+                                  subtitle: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      const SizedBox(height: 2),
+                                      Text('~$sDur mins · ${vehicle.vehicleSize} tier', style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                                      if (inclusions.isNotEmpty) ...[
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          'Includes: ${inclusions.take(3).join(', ')}${inclusions.length > 3 ? '...' : ''}',
+                                          style: const TextStyle(fontSize: 10, color: Color(0xFF16A34A)),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              );
+                            }),
+                        ],
+                      );
+                    },
+                  ),
                 ],
 
                 const SizedBox(height: 10),
