@@ -14,7 +14,7 @@ services:
       - key: PORT
         value: 10000
       - key: CORS_ORIGINS
-        value: https://washqueue-admin.vercel.app,https://washqueue.online,https://www.washqueue.online
+        value: https://washqueue-admin.vercel.app,https://web-ten-fawn-58.vercel.app,https://geomapping-capstone.onrender.com,https://washqueue.online,https://www.washqueue.online
       - key: SUPABASE_URL
         sync: false
       - key: SUPABASE_SERVICE_KEY

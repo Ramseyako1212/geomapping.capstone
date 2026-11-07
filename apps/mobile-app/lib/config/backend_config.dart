@@ -20,7 +20,7 @@ class BackendConfig {
   /// Production / explicit API host. Override with --dart-define=API_BASE_URL=...
   static const String _envApiBaseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'https://washqueue-api.fly.dev/api',
+    defaultValue: 'https://geomapping-capstone.onrender.com/api',
   );
 
   /// Match `npm run dev:ngrok` in the repo root package.json (local tunnel only).

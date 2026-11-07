@@ -1,4 +1,4 @@
-const DEFAULT_REMOTE_API_URL = 'https://washqueue.online/api';
+const DEFAULT_REMOTE_API_URL = 'https://geomapping-capstone.onrender.com/api';
 
 function isRenderHost(host: string): boolean {
   return host === 'onrender.com' || host.endsWith('.onrender.com');

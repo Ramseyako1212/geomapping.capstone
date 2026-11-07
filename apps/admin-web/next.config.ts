@@ -23,7 +23,7 @@ const isLocalEnvApi =
 const remoteBackendOrigin =
   rawEnvApi && !isLocalEnvApi
     ? rawEnvApi.replace(/\/api\/?$/, "")
-    : "https://washqueue.online";
+    : "https://geomapping-capstone.onrender.com";
 
 const nextConfig: NextConfig = {
   output: "standalone",
