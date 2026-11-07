@@ -502,8 +502,8 @@ export default function PlatformUsersPage() {
     if (!token || !confirmAction || confirmAction.type !== "delete") return;
     const target = confirmAction.user;
     const customerOnly = !!confirmAction.customerOnly;
-    if (deleteConfirmText !== "DELETE") {
-      setFormError('Type DELETE to confirm permanent removal');
+    if (deleteConfirmText.trim().toUpperCase() !== "DELETE") {
+      setFormError('Please type DELETE to confirm permanent removal');
       return;
     }
     setActionLoading(true);
@@ -1267,10 +1267,17 @@ export default function PlatformUsersPage() {
                 <input
                   type="text"
                   value={deleteConfirmText}
-                  onChange={(e) => setDeleteConfirmText(e.target.value)}
-                  className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-red-500/30"
-                  placeholder="DELETE"
+                  onChange={(e) => {
+                    setDeleteConfirmText(e.target.value);
+                    setFormError(null);
+                  }}
+                  className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-red-500/30 text-white"
+                  placeholder="Type DELETE here..."
+                  autoFocus
                 />
+                <p className="text-[11px] text-white/50 mt-1.5">
+                  Type <strong>DELETE</strong> in the box above to enable the button.
+                </p>
               </FormField>
             )}
             {formError && confirmAction && (
@@ -1288,7 +1295,7 @@ export default function PlatformUsersPage() {
                 Cancel
               </button>
               <button
-                disabled={actionLoading}
+                disabled={actionLoading || (confirmAction.type === "delete" && deleteConfirmText.trim().toUpperCase() !== "DELETE")}
                 onClick={() => {
                   if (confirmAction.type === "delete") {
                     handleDeleteUser();

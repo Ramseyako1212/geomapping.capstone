@@ -2016,12 +2016,20 @@ router.delete('/users/:id', authMiddleware, roleMiddleware(['admin']), async (re
 
     if (isPermanent) {
       // Hard delete: cascade all associated records so the email can be re-registered or wiped completely
-      await supabase.from('password_reset_tokens').delete().eq('user_id', id);
-      await supabase.from('email_verification_tokens').delete().eq('user_id', id);
       await supabase.from('refresh_tokens').delete().eq('user_id', id);
       await supabase.from('notifications').delete().eq('user_id', id);
 
       if (ownerProfile?.owner_id) {
+        // Find and purge all rejection history & pending registrations
+        const { data: pendings } = await supabase
+          .from('pending_shop_registrations')
+          .select('pending_id')
+          .eq('owner_id', ownerProfile.owner_id);
+        const pendingIds = (pendings || []).map((p: any) => p.pending_id);
+        if (pendingIds.length > 0) {
+          await supabase.from('system_logs').delete().in('target_id', pendingIds);
+          await supabase.from('audit_logs').delete().in('target_id', pendingIds);
+        }
         await supabase.from('pending_shop_registrations').delete().eq('owner_id', ownerProfile.owner_id);
         const { data: shops } = await supabase.from('shop_profiles').select('shop_id, business_id').eq('owner_id', ownerProfile.owner_id);
         if (shops && shops.length > 0) {
