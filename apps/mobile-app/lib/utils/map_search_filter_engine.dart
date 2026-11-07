@@ -211,6 +211,7 @@ bool checkCategoryAndChipFilter({
   bool isSaved = false,
   DateTime? createdAt,
   List<String> serviceNames = const [],
+  List<String> cateredVehicles = const [],
 }) {
   // Layer visibility toggles
   if (locationCategory == 'carwash' && !showCarWash) return false;
@@ -249,7 +250,30 @@ bool checkCategoryAndChipFilter({
     return isSaved;
   }
 
-  // Service name chip
-  final filterLower = activeFilter.toLowerCase();
+  // Service and vehicle filter chip (e.g. 'SUV Services', 'SUV Only', 'Underwash', 'Sedan')
+  final filterLower = activeFilter
+      .toLowerCase()
+      .replaceAll(' services', '')
+      .replaceAll(' service', '')
+      .replaceAll(' only', '')
+      .trim();
+
+  // 1. Check if filter is vehicle-targeted (e.g. suv, sedan, motorcycle, van, pickup)
+  final isVehicleTarget = filterLower == 'suv' ||
+      filterLower == 'sedan' ||
+      filterLower == 'motorcycle' ||
+      filterLower == 'van' ||
+      filterLower == 'pickup';
+
+  if (isVehicleTarget) {
+    // If shop offers an explicit vehicle service (e.g. SUV Heavy-Duty Mud Wash)
+    final hasDedicatedService = serviceNames.any((n) => n.toLowerCase().contains(filterLower));
+    if (hasDedicatedService) return true;
+
+    // Otherwise check if shop officially caters to this vehicle type
+    return cateredVehicles.any((v) => v.toLowerCase().contains(filterLower));
+  }
+
+  // 2. Service name keyword match (e.g. underwash, detailing, basic wash)
   return serviceNames.any((n) => n.toLowerCase().contains(filterLower));
 }

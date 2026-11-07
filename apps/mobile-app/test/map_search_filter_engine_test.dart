@@ -218,4 +218,50 @@ void main() {
     );
     expect(nonMatch, isFalse);
   });
+
+  test('Test 11: Filter by SUV Services matches shops with SUV services or catered vehicles', () {
+    final suvShopPass = checkCategoryAndChipFilter(
+      locationCategory: 'carwash',
+      activeFilter: 'SUV Services',
+      showCarWash: true,
+      showPeeStations: true,
+      showPisonet: true,
+      serviceNames: ['Basic Wash', 'SUV Heavy-Duty Mud Wash'],
+      cateredVehicles: ['Sedan', 'SUV'],
+    );
+    expect(suvShopPass, isTrue);
+
+    final nonSuvPass = checkCategoryAndChipFilter(
+      locationCategory: 'carwash',
+      activeFilter: 'SUV Services',
+      showCarWash: true,
+      showPeeStations: true,
+      showPisonet: true,
+      serviceNames: ['Motorcycle Quick Clean'],
+      cateredVehicles: ['Motorcycle'],
+    );
+    expect(nonSuvPass, isFalse);
+  });
+
+  test('Test 12: Filter by Underwash matches only shops with underwash service', () {
+    final hasUnderwash = checkCategoryAndChipFilter(
+      locationCategory: 'carwash',
+      activeFilter: 'Underwash',
+      showCarWash: true,
+      showPeeStations: true,
+      showPisonet: true,
+      serviceNames: ['Basic Wash', 'Underwash', 'Wax'],
+    );
+    expect(hasUnderwash, isTrue);
+
+    final noUnderwash = checkCategoryAndChipFilter(
+      locationCategory: 'carwash',
+      activeFilter: 'Underwash',
+      showCarWash: true,
+      showPeeStations: true,
+      showPisonet: true,
+      serviceNames: ['Quick Wash', 'Interior Vacuum'],
+    );
+    expect(noUnderwash, isFalse);
+  });
 }

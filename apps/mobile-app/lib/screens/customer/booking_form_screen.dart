@@ -17,6 +17,7 @@ class BookingVehicleItem {
   final TextEditingController colorCtrl;
   final Set<String> selectedServiceIds;
   final Set<String> selectedServiceNames;
+  String serviceFilter;
 
   BookingVehicleItem({
     required this.key,
@@ -29,6 +30,7 @@ class BookingVehicleItem {
     String color = '',
     Set<String>? initialServiceIds,
     Set<String>? initialServiceNames,
+    this.serviceFilter = 'All',
   })  : nicknameCtrl = TextEditingController(text: nickname),
         plateCtrl = TextEditingController(text: plate),
         typeCtrl = TextEditingController(text: type),
@@ -2104,6 +2106,38 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildVehicleServiceFilterChip(BookingVehicleItem vehicle, String label) {
+    final isSelected = vehicle.serviceFilter == label;
+    return Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: FilterChip(
+        label: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: isSelected ? FontWeight.w900 : FontWeight.w600,
+            color: isSelected ? Colors.white : const Color(0xFF475569),
+          ),
+        ),
+        selected: isSelected,
+        onSelected: (_) {
+          setState(() {
+            vehicle.serviceFilter = label;
+          });
+        },
+        selectedColor: const Color(0xFF0D9488),
+        backgroundColor: const Color(0xFFF1F5F9),
+        showCheckmark: false,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        side: BorderSide(
+          color: isSelected ? const Color(0xFF0D9488) : const Color(0xFFCBD5E1),
+          width: isSelected ? 1.5 : 1.0,
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0),
       ),
     );
   }

@@ -4602,6 +4602,46 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                         ),
                       ),
                       _buildNearbyProximityBanner(),
+                      if (_activeFilter != 'All')
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Center(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF0F172A).withOpacity(0.92),
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(color: const Color(0xFF2DD4BF), width: 1.2),
+                                boxShadow: const [
+                                  BoxShadow(color: Colors.black26, blurRadius: 8, offset: Offset(0, 3)),
+                                ],
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(LucideIcons.filter, size: 14, color: Color(0xFF2DD4BF)),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    'Filter active: ',
+                                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  InkWell(
+                                    onTap: () => _setActiveFilter('All'),
+                                    child: Container(
+                                      padding: const EdgeInsets.all(3),
+                                      decoration: const BoxDecoration(
+                                        color: Colors.white24,
+                                        shape: BoxShape.circle,
+                                      ),
+                                      child: const Icon(LucideIcons.x, size: 12, color: Colors.white),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
                       if (_searchQuery.trim().isNotEmpty && _visibleMarkers.isEmpty)
                         Padding(
                           padding: const EdgeInsets.only(top: 8),
