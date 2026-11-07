@@ -4600,10 +4600,18 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                             Padding(
                               padding: const EdgeInsets.only(right: 8),
                               child: ActionChip(
-                                avatar: const Icon(LucideIcons.slidersHorizontal, size: 13, color: Color(0xFF0D9488)),
-                                label: const Text('Filters', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF0F172A))),
-                                backgroundColor: Colors.white,
-                                side: BorderSide(color: (_prefLimit5Nearest || _prefSortNearestToFarthest || _prefShowOnlyOpen) ? const Color(0xFF0D9488) : const Color(0xFFCBD5E1)),
+                                avatar: const Icon(LucideIcons.slidersHorizontal, size: 14, color: Colors.white),
+                                label: const Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text('Filters', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Colors.white)),
+                                    SizedBox(width: 4),
+                                    Icon(LucideIcons.chevronDown, size: 12, color: Colors.white70),
+                                  ],
+                                ),
+                                backgroundColor: const Color(0xFF0D9488),
+                                side: const BorderSide(color: Color(0xFF0F766E), width: 1.2),
+                                elevation: 2,
                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
                                 onPressed: _openFilterChecklistPreferences,
                               ),
@@ -4832,6 +4840,28 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
 
           if (_showRoutePicker && _routeOptions.isNotEmpty)
             _buildRoutePickerOverlay(),
+
+          // Floating Filter Button (TikTok-style quick filters for vehicle & service)
+          Positioned(
+            bottom: _showRoutePicker ? 210 : 100,
+            left: 20,
+            child: FloatingActionButton.extended(
+              onPressed: _openFilterChecklistPreferences,
+              backgroundColor: const Color(0xFF0F172A),
+              elevation: 4,
+              heroTag: 'map_floating_filter_btn',
+              icon: const Icon(LucideIcons.slidersHorizontal, color: Color(0xFF2DD4BF), size: 15),
+              label: const Text(
+                'Filter Services',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 12,
+                  letterSpacing: 0.3,
+                ),
+              ),
+            ),
+          ),
 
           // Show My Location Button
           Positioned(

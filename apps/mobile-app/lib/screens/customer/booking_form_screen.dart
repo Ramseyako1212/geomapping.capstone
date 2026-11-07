@@ -2125,6 +2125,19 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: Row(
+                              children: [
+                                const Icon(LucideIcons.filter, size: 13, color: Color(0xFF0D9488)),
+                                const SizedBox(width: 5),
+                                const Text(
+                                  'FILTER SERVICES BY VEHICLE / TYPE:',
+                                  style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFF64748B), letterSpacing: 0.8),
+                                ),
+                              ],
+                            ),
+                          ),
                           SingleChildScrollView(
                             scrollDirection: Axis.horizontal,
                             padding: const EdgeInsets.only(bottom: 8),
