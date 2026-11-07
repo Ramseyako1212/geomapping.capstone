@@ -41,4 +41,5 @@ docs/user-guide/_owner_pw_backup.json
 docs/user-guide/_hours_backup*.json
 
 *.apk
+!packages/backend/public/WashQueue.apk
 
