@@ -35,6 +35,170 @@ async function getOwnerShopId(user_id: string): Promise<string | null> {
   return shop?.shop_id ?? null;
 }
 
+import { parseStaffIdsFromRow, resolveQueueTiming } from './owner-queue';
+
+/** Enrich employees with real-time availability status, ongoing service countdowns, and vehicle info. */
+async function enrichEmployeesWithLiveStatus(shop_id: string, employees: any[]): Promise<void> {
+  if (!employees || employees.length === 0) return;
+
+  // 1. Fetch active queue entries in this shop
+  const { data: queueData, error } = await supabase
+    .from('queue')
+    .select(`
+      queue_id,
+      queue_status,
+      entry_type,
+      employee_id,
+      assigned_staff_ids,
+      joined_at,
+      appointments (
+        appointment_id,
+        scheduled_datetime,
+        status,
+        plate_number,
+        vehicle_type,
+        vehicle_model,
+        notes,
+        updated_at,
+        customer_profile ( full_name, contact_number ),
+        services ( service_name, price, estimated_duration_minutes )
+      ),
+      walk_ins (
+        walkin_id,
+        customer_name,
+        customer_contact,
+        plate_number,
+        vehicle_type,
+        notes,
+        services ( service_name, price, estimated_duration_minutes )
+      )
+    `)
+    .eq('shop_id', shop_id)
+    .in('queue_status', ['waiting', 'called', 'in_service', 'drying']);
+
+  if (error) {
+    console.warn('enrichEmployeesWithLiveStatus error:', error.message);
+  }
+
+  const activeQueue: any[] = (queueData as any[]) || [];
+  for (const q of activeQueue) {
+    resolveQueueTiming(q);
+  }
+
+  // 2. Map each employee
+  for (const emp of employees) {
+    if (!emp.is_active) {
+      emp.availability_status = 'unavailable';
+      emp.is_available = false;
+      emp.active_assignment = null;
+      emp.upcoming_assignment = null;
+      continue;
+    }
+
+    // Check ongoing service (in_service or drying)
+    const ongoingEntry: any = activeQueue.find((q) => {
+      if (!['in_service', 'drying'].includes(q.queue_status)) return false;
+      const staffIds = [
+        ...parseStaffIdsFromRow(q),
+        ...(q.employee_id ? [String(q.employee_id)] : []),
+      ];
+      return staffIds.includes(emp.employee_id) || emp.assigned_task === q.queue_id;
+    });
+
+    if (ongoingEntry) {
+      const isOverdue = ongoingEntry.is_overdue === true;
+      emp.availability_status = isOverdue ? 'overdue' : 'busy';
+      emp.is_available = false;
+      const plate =
+        (ongoingEntry.appointments as any)?.plate_number ||
+        (ongoingEntry.walk_ins as any)?.plate_number ||
+        'N/A';
+      const model =
+        (ongoingEntry.appointments as any)?.vehicle_model ||
+        (ongoingEntry.appointments as any)?.vehicle_type ||
+        (ongoingEntry.walk_ins as any)?.vehicle_type ||
+        'Vehicle';
+      const custName =
+        (ongoingEntry.appointments as any)?.customer_profile?.full_name ||
+        (ongoingEntry.walk_ins as any)?.customer_name ||
+        'Customer';
+      const svcName =
+        (ongoingEntry.appointments as any)?.services?.service_name ||
+        (ongoingEntry.walk_ins as any)?.services?.service_name ||
+        'Car wash';
+
+      emp.active_assignment = {
+        queue_id: ongoingEntry.queue_id,
+        queue_status: ongoingEntry.queue_status,
+        customer_name: custName,
+        customer_type: ongoingEntry.entry_type === 'walkin' ? 'Walk-in' : 'Booking',
+        vehicle_plate: plate,
+        vehicle_model: model,
+        service_name: svcName,
+        service_started_at: ongoingEntry.service_started_at,
+        estimated_duration_minutes: ongoingEntry.estimated_duration_minutes,
+        estimated_completion_at: ongoingEntry.estimated_completion_at,
+        elapsed_seconds: ongoingEntry.elapsed_seconds,
+        remaining_seconds: ongoingEntry.remaining_seconds,
+        is_overdue: isOverdue,
+        overdue_seconds: ongoingEntry.overdue_seconds || 0,
+      };
+      emp.upcoming_assignment = null;
+      continue;
+    }
+
+    // Check upcoming entry (called or waiting)
+    const upcomingEntry: any = activeQueue.find((q) => {
+      if (!['called', 'waiting'].includes(q.queue_status)) return false;
+      const staffIds = [
+        ...parseStaffIdsFromRow(q),
+        ...(q.employee_id ? [String(q.employee_id)] : []),
+      ];
+      return staffIds.includes(emp.employee_id);
+    });
+
+    if (upcomingEntry) {
+      emp.availability_status = 'assigned';
+      emp.is_available = true; // Still available before service starts, but has pending vehicle
+      const plate =
+        (upcomingEntry.appointments as any)?.plate_number ||
+        (upcomingEntry.walk_ins as any)?.plate_number ||
+        'N/A';
+      const model =
+        (upcomingEntry.appointments as any)?.vehicle_model ||
+        (upcomingEntry.appointments as any)?.vehicle_type ||
+        (upcomingEntry.walk_ins as any)?.vehicle_type ||
+        'Vehicle';
+      const custName =
+        (upcomingEntry.appointments as any)?.customer_profile?.full_name ||
+        (upcomingEntry.walk_ins as any)?.customer_name ||
+        'Customer';
+      const svcName =
+        (upcomingEntry.appointments as any)?.services?.service_name ||
+        (upcomingEntry.walk_ins as any)?.services?.service_name ||
+        'Car wash';
+
+      emp.upcoming_assignment = {
+        queue_id: upcomingEntry.queue_id,
+        queue_status: upcomingEntry.queue_status,
+        customer_name: custName,
+        customer_type: upcomingEntry.entry_type === 'walkin' ? 'Walk-in' : 'Booking',
+        vehicle_plate: plate,
+        vehicle_model: model,
+        service_name: svcName,
+      };
+      emp.active_assignment = null;
+      continue;
+    }
+
+    // Default: fully available
+    emp.availability_status = 'available';
+    emp.is_available = true;
+    emp.active_assignment = null;
+    emp.upcoming_assignment = null;
+  }
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // GET /api/owner/staff  — list all employees for the owner's shop
 // ═══════════════════════════════════════════════════════════════════════════
@@ -61,6 +225,10 @@ router.get(
 
       const { data, error } = await query;
       if (error) throw error;
+
+      if (Array.isArray(data)) {
+        await enrichEmployeesWithLiveStatus(shop_id, data);
+      }
 
       res.json({ shop_id, employees: data });
     } catch (error: any) {
@@ -93,6 +261,8 @@ router.get(
 
       if (error) throw error;
       if (!data) return res.status(404).json({ error: 'Employee not found' });
+
+      await enrichEmployeesWithLiveStatus(shop_id, [data]);
 
       // Get their service record count
       const { count: totalServices } = await supabase

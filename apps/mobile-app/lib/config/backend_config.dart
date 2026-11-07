@@ -79,6 +79,8 @@ class BackendConfig {
   /// Hosts where the Flutter PWA is served by this same backend.
   static bool isSameOriginPwaHost(String host) {
     if (host.contains('fly.dev')) return true;
+    if (host.contains('vercel.app')) return true;
+    if (host.contains('onrender.com')) return true;
     if (host.contains('ngrok-free.dev') || host.contains('ngrok.app')) {
       return true;
     }

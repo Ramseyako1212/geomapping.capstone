@@ -91,6 +91,8 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
   Timer? _routeRetryTimer;
   bool _appInForeground = true;
   bool _mapReady = false;
+  String? _shopName;
+  String _permissionStatus = 'pending'; // 'pending' | 'accepted' | 'rejected'
 
   bool _isLocationLive(DateTime? updatedAt) {
     if (updatedAt == null) return false;
@@ -103,8 +105,8 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
   }
 
   LatLng get _mapInitialCenter {
-    final c = _customerLocation ?? _shopLocation ?? const LatLng(10.3157, 123.8854);
-    return MapGeo.sanitizeLatLng(c) ?? const LatLng(10.3157, 123.8854);
+    final c = _customerLocation ?? _shopLocation ?? const LatLng(10.6765, 122.9509);
+    return MapGeo.sanitizeLatLng(c) ?? const LatLng(10.6765, 122.9509);
   }
 
   @override
@@ -447,11 +449,16 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
     _hasCustomerId = customerId != null && customerId.isNotEmpty;
     _applyNavigationPayload(data);
 
-    if (shop != null && shop['latitude'] != null && shop['longitude'] != null) {
-      final slat = double.tryParse(shop['latitude'].toString());
-      final slng = double.tryParse(shop['longitude'].toString());
-      if (slat != null && slng != null && MapGeo.isValidCoord(slat, slng)) {
-        _shopLocation = MapGeo.sanitizeLatLng(LatLng(slat, slng));
+    if (shop != null) {
+      if (shop['shop_name'] != null) {
+        _shopName = shop['shop_name'].toString();
+      }
+      if (shop['latitude'] != null && shop['longitude'] != null) {
+        final slat = double.tryParse(shop['latitude'].toString());
+        final slng = double.tryParse(shop['longitude'].toString());
+        if (slat != null && slng != null && MapGeo.isValidCoord(slat, slng)) {
+          _shopLocation = MapGeo.sanitizeLatLng(LatLng(slat, slng));
+        }
       }
     }
 
@@ -497,6 +504,38 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
     }
   }
 
+  Future<void> _sendLocationPermissionRequest({bool showFeedback = false}) async {
+    if (_channel == null) return;
+    try {
+      await _channel!.sendBroadcastMessage(
+        event: 'location_permission_request',
+        payload: {
+          'queue_id': widget.queueId,
+          'shop_name': _shopName ?? 'Car Wash Shop',
+          'timestamp': DateTime.now().toIso8601String(),
+        },
+      );
+      if (mounted) {
+        setState(() {
+          if (_permissionStatus == 'rejected') {
+            _permissionStatus = 'pending';
+          }
+        });
+        if (showFeedback) {
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+            SnackBar(
+              content: Text('Location permission request sent to ${widget.customerName}.'),
+              backgroundColor: const Color(0xFF0D9488),
+              duration: const Duration(seconds: 2),
+            ),
+          );
+        }
+      }
+    } catch (e) {
+      debugPrint('[TrackingMap] permission request send failed: $e');
+    }
+  }
+
   void _subscribeToLocation(String customerId) {
     if (!mounted) return;
     final sb = _sb;
@@ -519,10 +558,37 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
             final lat = double.tryParse(payload['latitude']?.toString() ?? '');
             final lng = double.tryParse(payload['longitude']?.toString() ?? '');
             if (lat == null || lng == null) return;
+            _permissionStatus = 'accepted';
             _setCustomerLocation(lat, lng, updatedAt: DateTime.now(), forceLive: true);
           },
         )
-        .subscribe();
+        .onBroadcast(
+          event: 'location_permission_response',
+          callback: (payload) {
+            if (!mounted) return;
+            final status = payload['status']?.toString();
+            if (status == 'rejected') {
+              setState(() {
+                _permissionStatus = 'rejected';
+                _customerLocation = null;
+                _lastSeenLocation = null;
+                _lastSeenAt = null;
+                _lastUpdate = null;
+              });
+            } else if (status == 'accepted') {
+              setState(() {
+                _permissionStatus = 'accepted';
+              });
+            }
+          },
+        )
+        .subscribe((status, [error]) {
+          if (status == RealtimeSubscribeStatus.subscribed &&
+              _customerLocation == null &&
+              !_isWalkin) {
+            _sendLocationPermissionRequest();
+          }
+        });
   }
 
   void _fitToBounds() {
@@ -950,6 +1016,17 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
         body: 'This booking has no linked customer account, so GPS sharing is unavailable.',
       );
     }
+    if (_permissionStatus == 'rejected' && _customerLocation == null) {
+      return _MessageBanner(
+        icon: LucideIcons.locateOff,
+        color: const Color(0xFFEF4444),
+        title: 'LOCATION PERMISSION REJECTED',
+        body:
+            '${widget.customerName} declined the request to share their live location.',
+        actionLabel: 'Ask Again',
+        onAction: () => _sendLocationPermissionRequest(showFeedback: true),
+      );
+    }
     if (_customerLocation == null && _lastSeenLocation != null) {
       final ago = _formatAgo(_lastSeenAt);
       return _MessageBanner(
@@ -958,15 +1035,19 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
         title: 'GPS UNAVAILABLE',
         body:
             'Customer location is off or not updating. Last seen $ago. Live GPS must update within ${LiveLocationConfig.liveMaxAgeSeconds} seconds.',
+        actionLabel: 'Ask Permission',
+        onAction: () => _sendLocationPermissionRequest(showFeedback: true),
       );
     }
     if (_customerLocation == null) {
-      return const _MessageBanner(
+      return _MessageBanner(
         icon: LucideIcons.locate,
-        color: Color(0xFF2563EB),
-        title: 'WAITING FOR GPS',
+        color: const Color(0xFF2563EB),
+        title: 'WAITING FOR CUSTOMER PERMISSION',
         body:
-            'Ask the customer to open their app with GPS on while in the queue. Their blue dot appears here when location is actively shared.',
+            'A location permission request has been sent to ${widget.customerName}. Their blue dot appears once they accept.',
+        actionLabel: 'Ask Permission',
+        onAction: () => _sendLocationPermissionRequest(showFeedback: true),
       );
     }
     return _buildInfoCard();
@@ -1162,12 +1243,16 @@ class _MessageBanner extends StatelessWidget {
   final Color color;
   final String title;
   final String body;
+  final String? actionLabel;
+  final VoidCallback? onAction;
 
   const _MessageBanner({
     required this.icon,
     required this.color,
     required this.title,
     required this.body,
+    this.actionLabel,
+    this.onAction,
   });
 
   @override
@@ -1219,6 +1304,27 @@ class _MessageBanner extends StatelessWidget {
               ],
             ),
           ),
+          if (actionLabel != null && onAction != null) ...[
+            const SizedBox(width: 10),
+            TextButton(
+              onPressed: onAction,
+              style: TextButton.styleFrom(
+                backgroundColor: color.withValues(alpha: 0.12),
+                foregroundColor: color,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              child: Text(
+                actionLabel!,
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );

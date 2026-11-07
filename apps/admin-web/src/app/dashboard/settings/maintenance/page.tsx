@@ -349,7 +349,7 @@ export default function MaintenancePage() {
                 type="button"
                 disabled={isSaving}
                 onClick={() => void handleSave()}
-                className="flex items-center gap-3 px-6 py-3 bg-teal-500 text-white rounded-xl font-black uppercase tracking-widest text-[11px] hover:bg-teal-400 transition-all active:scale-95 shadow-xl shadow-teal-500/20 disabled:opacity-50"
+                className="flex items-center gap-3 px-6 py-3 bg-teal-500 text-white rounded-xl font-black uppercase tracking-widest text-[11px] hover:bg-teal-400 transition-all active:scale-95 shadow-lg shadow-black/30 disabled:opacity-50"
               >
                 {isSaving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
                 Commit Changes
@@ -372,7 +372,7 @@ export default function MaintenancePage() {
             </p>
 
             <div className="flex-1 flex items-center justify-center min-h-[280px]">
-              <div className="w-full max-w-[280px] rounded-[2rem] border-4 border-white/10 bg-gradient-to-b from-[#065F46] to-[#0F172A] p-6 shadow-2xl">
+              <div className="w-full max-w-[280px] rounded-[2rem] border-4 border-slate-200 bg-white p-6 shadow-md">
                 <div className="flex flex-col items-center text-center space-y-4">
                   <div
                     className={`w-14 h-14 rounded-2xl flex items-center justify-center ${

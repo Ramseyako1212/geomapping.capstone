@@ -1,20 +1,75 @@
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../services/booking_service.dart';
 import '../../services/rewards_service.dart';
+import '../../utils/plate_number_formatter.dart';
+
+class BookingVehicleItem {
+  final String key;
+  String? savedVehicleId;
+  String nickname;
+  String vehicleSize; // 'Small', 'Medium', 'Big'
+  final TextEditingController nicknameCtrl;
+  final TextEditingController plateCtrl;
+  final TextEditingController typeCtrl;
+  final TextEditingController modelCtrl;
+  final TextEditingController colorCtrl;
+  final Set<String> selectedServiceIds;
+  final Set<String> selectedServiceNames;
+
+  BookingVehicleItem({
+    required this.key,
+    this.savedVehicleId,
+    this.nickname = '',
+    this.vehicleSize = 'Medium',
+    String plate = '',
+    String type = 'Sedan',
+    String model = '',
+    String color = '',
+    Set<String>? initialServiceIds,
+    Set<String>? initialServiceNames,
+  })  : nicknameCtrl = TextEditingController(text: nickname),
+        plateCtrl = TextEditingController(text: plate),
+        typeCtrl = TextEditingController(text: type),
+        modelCtrl = TextEditingController(text: model),
+        colorCtrl = TextEditingController(text: color),
+        selectedServiceIds = initialServiceIds ?? <String>{},
+        selectedServiceNames = initialServiceNames ?? <String>{};
+
+  void dispose() {
+    nicknameCtrl.dispose();
+    plateCtrl.dispose();
+    typeCtrl.dispose();
+    modelCtrl.dispose();
+    colorCtrl.dispose();
+  }
+}
 
 class BookingFormScreen extends StatefulWidget {
-  final String shopId;
-  final String shopName;
+  final String? shopId;
+  final String? shopName;
+  final String? shopAddress;
+  final int? washingBays;
   final List<Map<String, dynamic>> services;
   final bool acceptingBookings;
+  final List<String> cateredVehicles;
+  final String initialMode; // 'vehicleFirst' | 'serviceFirst'
+  final double? initialLat;
+  final double? initialLng;
 
   const BookingFormScreen({
     super.key,
-    required this.shopId,
-    required this.shopName,
-    required this.services,
+    this.shopId,
+    this.shopName,
+    this.shopAddress,
+    this.washingBays,
+    this.services = const [],
     this.acceptingBookings = true,
+    this.cateredVehicles = const ['Sedan', 'SUV', 'Motorcycle', 'Van', 'Pickup'],
+    this.initialMode = 'vehicleFirst',
+    this.initialLat,
+    this.initialLng,
   });
 
   @override
@@ -22,25 +77,49 @@ class BookingFormScreen extends StatefulWidget {
 }
 
 class _BookingFormScreenState extends State<BookingFormScreen> {
+  // Mode: 'vehicleFirst' or 'serviceFirst'
+  late String _workflowMode;
+
+  // Selected Shop State
+  String? _currentShopId;
+  String? _currentShopName;
+  String? _currentShopAddress;
+  int _currentShopBays = 1;
+  bool _currentShopAcceptingBookings = true;
+  List<String> _currentCateredVehicles = const ['Sedan', 'SUV', 'Motorcycle', 'Van', 'Pickup'];
+
+  // Scheduling State
   DateTime _selectedDate = DateTime.now().add(const Duration(days: 1));
-  TimeOfDay? _selectedTime; 
+  TimeOfDay? _selectedTime;
   String? _selectedBayId;
-  Map<String, dynamic>? _selectedService;
-  final _vehicleTypeController = TextEditingController();
-  final _vehicleModelController = TextEditingController();
-  final _vehicleColorController = TextEditingController();
-  final _plateController = TextEditingController();
   bool _isLoading = false;
   bool _isFetchingServices = false;
   bool _isFetchingSlots = false;
   List<Map<String, dynamic>> _localServices = [];
   List<dynamic> _availableSlots = [];
+  List<Map<String, dynamic>> _savedVehicles = [];
+
+  // Recommendations & Catalog State
+  List<Map<String, dynamic>> _recommendedShops = [];
+  bool _isFetchingRecommendations = false;
+  List<Map<String, dynamic>> _globalCatalog = [];
+  Map<String, dynamic> _sizeGuidance = {};
+  bool _isFetchingCatalog = false;
+  final Set<String> _serviceFirstSelectedNames = {};
+  String _serviceSearchQuery = '';
+  bool _policyAccepted = false;
+
+  // Location
+  double? _userLat;
+  double? _userLng;
+
   final BookingService _bookingService = BookingService();
   final RewardsService _rewardsService = RewardsService();
 
-  // ── Loyalty redemption (customer-locked at booking submission) ──
-  // Off by default — the user must explicitly opt in (toggle ON) before
-  // the slider becomes interactive. Points are per-shop only.
+  // Multi-vehicle list
+  final List<BookingVehicleItem> _vehicles = [];
+
+  // Loyalty redemption
   int _pointsBalance = 0;
   bool _redeemEnabled = false;
   int _pointsToRedeem = 0;
@@ -52,34 +131,410 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
   @override
   void initState() {
     super.initState();
+    _workflowMode = widget.initialMode;
+    _currentShopId = widget.shopId;
+    _currentShopName = widget.shopName;
+    _currentShopAddress = widget.shopAddress;
+    _currentShopBays = widget.washingBays ?? 1;
+    _currentShopAcceptingBookings = widget.acceptingBookings;
+    _currentCateredVehicles = widget.cateredVehicles;
+    _userLat = widget.initialLat;
+    _userLng = widget.initialLng;
+
     if (widget.services.isNotEmpty) {
       _localServices = widget.services;
-      _selectedService = _localServices.first;
-    } else {
-      _fetchServices();
     }
+
+    _initLocation();
+    _loadSavedVehicles();
+    _fetchGlobalCatalog();
+
+    if (_currentShopId != null && _currentShopId!.isNotEmpty) {
+      if (_localServices.isEmpty) {
+        _fetchServices();
+      }
+      _fetchSlots();
+      _fetchPointsBalance();
+    }
+  }
+
+  Future<void> _initLocation() async {
+    if (_userLat != null && _userLng != null) {
+      _fetchSmartRecommendations();
     _fetchSlots();
-    _fetchPointsBalance();
-    // Re-render when vehicle fields change so the Confirm button enables
-    // as soon as both required fields have content.
-    _vehicleTypeController.addListener(_onVehicleFieldChanged);
-    _vehicleModelController.addListener(_onVehicleFieldChanged);
-    _vehicleColorController.addListener(_onVehicleFieldChanged);
-    _plateController.addListener(_onVehicleFieldChanged);
+      return;
+    }
+    try {
+      final perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.always || perm == LocationPermission.whileInUse) {
+        final pos = await Geolocator.getLastKnownPosition();
+        if (pos != null && mounted) {
+          setState(() {
+            _userLat = pos.latitude;
+            _userLng = pos.longitude;
+          });
+          _fetchSmartRecommendations();
+    _fetchSlots();
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _loadSavedVehicles() async {
+    final list = await _bookingService.getSavedVehicles();
+    if (!mounted) return;
+    setState(() {
+      _savedVehicles = list;
+      if (_vehicles.isEmpty ||
+          (_vehicles.length == 1 &&
+              _vehicles.first.plateCtrl.text.isEmpty &&
+              _vehicles.first.modelCtrl.text.isEmpty)) {
+        if (_savedVehicles.isNotEmpty) {
+          final firstSaved = _savedVehicles.first;
+          if (_vehicles.isNotEmpty) {
+            _vehicles.first.savedVehicleId = firstSaved['id']?.toString();
+            _vehicles.first.nicknameCtrl.text = firstSaved['nickname']?.toString() ?? '';
+            _vehicles.first.plateCtrl.text = firstSaved['plate_number']?.toString() ?? '';
+            _vehicles.first.typeCtrl.text = firstSaved['vehicle_type']?.toString() ?? 'Sedan';
+            _vehicles.first.vehicleSize = _normalizeSize(firstSaved['vehicle_size']?.toString());
+            _vehicles.first.modelCtrl.text = firstSaved['vehicle_model']?.toString() ?? '';
+            _vehicles.first.colorCtrl.text = firstSaved['vehicle_color']?.toString() ?? '';
+          } else {
+            final item = BookingVehicleItem(
+              key: 'veh_${DateTime.now().millisecondsSinceEpoch}_0',
+              savedVehicleId: firstSaved['id']?.toString(),
+              nickname: firstSaved['nickname']?.toString() ?? '',
+              plate: firstSaved['plate_number']?.toString() ?? '',
+              type: firstSaved['vehicle_type']?.toString() ?? 'Sedan',
+              vehicleSize: _normalizeSize(firstSaved['vehicle_size']?.toString()),
+              model: firstSaved['vehicle_model']?.toString() ?? '',
+              color: firstSaved['vehicle_color']?.toString() ?? '',
+              initialServiceIds: _localServices.isNotEmpty
+                  ? {_localServices.first['service_id'].toString()}
+                  : {},
+              initialServiceNames: _localServices.isNotEmpty
+                  ? {_localServices.first['service_name'].toString()}
+                  : {},
+            );
+            _attachListeners(item);
+            _vehicles.add(item);
+          }
+        } else if (_vehicles.isEmpty) {
+          _addNewVehicle();
+        }
+      }
+    });
+    _fetchSmartRecommendations();
+    _fetchSlots();
+  }
+
+  void _addNewVehicle({Map<String, dynamic>? prefill}) {
+    final defaultType = _currentCateredVehicles.isNotEmpty ? _currentCateredVehicles.first : 'Sedan';
+    final initialSvcIds = <String>{};
+    final initialSvcNames = <String>{};
+
+    if (_workflowMode == 'serviceFirst' && _serviceFirstSelectedNames.isNotEmpty) {
+      initialSvcNames.addAll(_serviceFirstSelectedNames);
+      for (final sName in _serviceFirstSelectedNames) {
+        final found = _localServices.firstWhere(
+          (s) => s['service_name']?.toString().toLowerCase() == sName.toLowerCase(),
+          orElse: () => {},
+        );
+        if (found.isNotEmpty) {
+          initialSvcIds.add(found['service_id'].toString());
+        }
+      }
+    } else if (_localServices.isNotEmpty) {
+      initialSvcIds.add(_localServices.first['service_id'].toString());
+      initialSvcNames.add(_localServices.first['service_name'].toString());
+    }
+
+    final item = BookingVehicleItem(
+      key: 'veh_${DateTime.now().millisecondsSinceEpoch}_${_vehicles.length}',
+      savedVehicleId: prefill?['id']?.toString(),
+      nickname: prefill?['nickname']?.toString() ?? '',
+      plate: prefill?['plate_number']?.toString() ?? '',
+      type: prefill?['vehicle_type']?.toString() ?? defaultType,
+      vehicleSize: _normalizeSize(prefill?['vehicle_size']?.toString()),
+      model: prefill?['vehicle_model']?.toString() ?? '',
+      color: prefill?['vehicle_color']?.toString() ?? '',
+      initialServiceIds: initialSvcIds,
+      initialServiceNames: initialSvcNames,
+    );
+    _attachListeners(item);
+    setState(() {
+      _vehicles.add(item);
+    });
+    _fetchSmartRecommendations();
+    _fetchSlots();
+  }
+
+  void _attachListeners(BookingVehicleItem item) {
+    item.plateCtrl.addListener(_onVehicleFieldChanged);
+    item.typeCtrl.addListener(_onVehicleFieldChanged);
+    item.modelCtrl.addListener(_onVehicleFieldChanged);
+    item.colorCtrl.addListener(_onVehicleFieldChanged);
+  }
+
+  void _removeVehicle(int index) {
+    if (_vehicles.length <= 1) return;
+    final item = _vehicles.removeAt(index);
+    item.dispose();
+    setState(() {});
+    _fetchSmartRecommendations();
+    _fetchSlots();
+    _fetchSlots();
+  }
+
+  String _normalizeSize(String? raw) {
+    final s = (raw ?? 'Medium').toLowerCase();
+    if (s == 'small') return 'Small';
+    if (s == 'big' || s == 'large') return 'Big';
+    return 'Medium';
   }
 
   void _onVehicleFieldChanged() {
     if (mounted) setState(() {});
   }
 
-  bool get _vehicleInfoComplete =>
-      _vehicleTypeController.text.trim().length >= 2 &&
-      _vehicleModelController.text.trim().length >= 2 &&
-      _vehicleColorController.text.trim().length >= 2 &&
-      _plateController.text.trim().length >= 3;
+  @override
+  void dispose() {
+    for (final v in _vehicles) {
+      v.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _fetchGlobalCatalog() async {
+    setState(() => _isFetchingCatalog = true);
+    final res = await _bookingService.getGlobalServiceCatalog();
+    if (!mounted) return;
+    setState(() {
+      _isFetchingCatalog = false;
+      if (res['status'] == 'success') {
+        _globalCatalog = List<Map<String, dynamic>>.from(res['services']);
+        _sizeGuidance = res['vehicle_size_guidance'] as Map<String, dynamic>? ?? {};
+        if (_serviceFirstSelectedNames.isEmpty && _globalCatalog.isNotEmpty) {
+          _serviceFirstSelectedNames.add(_globalCatalog.first['service_name'].toString());
+        }
+      }
+    });
+    _fetchSmartRecommendations();
+    _fetchSlots();
+  }
+
+  Future<void> _fetchSmartRecommendations() async {
+    if (_vehicles.isEmpty && _serviceFirstSelectedNames.isEmpty) return;
+    setState(() => _isFetchingRecommendations = true);
+
+    final vehiclesPayload = _vehicles.map((v) {
+      final names = <String>[];
+      for (final sId in v.selectedServiceIds) {
+        final match = _localServices.firstWhere((s) => s['service_id']?.toString() == sId, orElse: () => {});
+        if (match.isNotEmpty && match['service_name'] != null) {
+          names.add(match['service_name'].toString());
+        }
+      }
+      names.addAll(v.selectedServiceNames);
+
+      return {
+        'vehicle_size': v.vehicleSize,
+        'vehicle_type': v.typeCtrl.text.trim().isNotEmpty ? v.typeCtrl.text.trim() : 'Sedan',
+        'vehicle_model': v.modelCtrl.text.trim(),
+        'service_names': names.toList(),
+      };
+    }).toList();
+
+    final desiredServices = _workflowMode == 'serviceFirst'
+        ? _serviceFirstSelectedNames.toList()
+        : null;
+
+    final dateStr =
+        '${_selectedDate.year}-${_selectedDate.month.toString().padLeft(2, '0')}-${_selectedDate.day.toString().padLeft(2, '0')}';
+
+    final res = await _bookingService.getBookingRecommendations(
+      lat: _userLat,
+      lng: _userLng,
+      vehicles: vehiclesPayload,
+      desiredServices: desiredServices,
+      date: dateStr,
+    );
+
+    if (!mounted) return;
+    setState(() {
+      _isFetchingRecommendations = false;
+      if (res['status'] == 'success') {
+        _recommendedShops = List<Map<String, dynamic>>.from(res['recommended_shops']);
+
+        // If no shop was selected yet, select the top recommended shop
+        if ((_currentShopId == null || _currentShopId!.isEmpty) && _recommendedShops.isNotEmpty) {
+          _selectShop(_recommendedShops.first);
+        } else if (_currentShopId != null) {
+          // Update current shop bays and services from recommendation data if available
+          final cur = _recommendedShops.firstWhere(
+            (s) => s['shop_id']?.toString() == _currentShopId,
+            orElse: () => {},
+          );
+          if (cur.isNotEmpty) {
+            _currentShopBays = (cur['washing_bays'] as num?)?.toInt() ?? 1;
+            if (cur['available_services'] is List) {
+              _localServices = List<Map<String, dynamic>>.from(cur['available_services']);
+            }
+          }
+        }
+      }
+    });
+  }
+
+  void _selectShop(Map<String, dynamic> shop) {
+    setState(() {
+      _currentShopId = shop['shop_id']?.toString();
+      _currentShopName = shop['shop_name']?.toString() ?? 'Car Wash';
+      _currentShopAddress = shop['shop_address']?.toString();
+      _currentShopBays = (shop['washing_bays'] as num?)?.toInt() ?? 1;
+      _currentShopAcceptingBookings = shop['accepting_bookings'] != false;
+      if (shop['catered_vehicles'] is List) {
+        _currentCateredVehicles = List<String>.from(shop['catered_vehicles']);
+      }
+      if (shop['available_services'] is List) {
+        _localServices = List<Map<String, dynamic>>.from(shop['available_services']);
+      }
+    });
+    _syncVehicleServicesWithShop();
+    _fetchSlots();
+    _fetchPointsBalance();
+  }
+
+  void _syncVehicleServicesWithShop() {
+    for (final v in _vehicles) {
+      final validIds = _localServices.map((s) => s['service_id']?.toString()).toSet();
+      v.selectedServiceIds.retainWhere((id) => validIds.contains(id));
+      for (final sName in v.selectedServiceNames) {
+        final match = _localServices.firstWhere(
+          (s) => s['service_name']?.toString().toLowerCase() == sName.toLowerCase(),
+          orElse: () => {},
+        );
+        if (match.isNotEmpty && match['service_id'] != null) {
+          v.selectedServiceIds.add(match['service_id'].toString());
+        }
+      }
+      if (v.selectedServiceIds.isEmpty && _localServices.isNotEmpty) {
+        v.selectedServiceIds.add(_localServices.first['service_id'].toString());
+        v.selectedServiceNames.add(_localServices.first['service_name'].toString());
+      }
+    }
+  }
+
+  double _getServicePriceForSize(Map<String, dynamic> service, String size) {
+    final tiers = service['tiers'];
+    if (tiers is Map && tiers[size] != null) {
+      final t = tiers[size];
+      final p = (t is Map) ? t['price'] : null;
+      if (p != null) return (p as num).toDouble();
+    }
+    final sp = service['size_pricing'];
+    if (sp is Map) {
+      final key = size.toLowerCase();
+      if (sp[key] != null && sp[key]['price'] != null) {
+        return (sp[key]['price'] as num).toDouble();
+      }
+    }
+    return double.tryParse(service['price']?.toString() ?? '0') ?? 0.0;
+  }
+
+  int _getServiceDurationForSize(Map<String, dynamic> service, String size) {
+    final tiers = service['tiers'];
+    if (tiers is Map && tiers[size] != null) {
+      final t = tiers[size];
+      final d = (t is Map) ? t['duration_minutes'] : null;
+      if (d != null) return (d as num).toInt();
+    }
+    final sp = service['size_pricing'];
+    if (sp is Map) {
+      final key = size.toLowerCase();
+      if (sp[key] != null && sp[key]['duration_minutes'] != null) {
+        return (sp[key]['duration_minutes'] as num).toInt();
+      }
+    }
+    return (num.tryParse(service['estimated_duration_minutes']?.toString() ?? '30') ?? 30).toInt();
+  }
+
+  double _getVehicleSubtotal(BookingVehicleItem v) {
+    double total = 0.0;
+    for (final sId in v.selectedServiceIds) {
+      final svc = _localServices.firstWhere(
+        (s) => s['service_id']?.toString() == sId,
+        orElse: () => <String, dynamic>{},
+      );
+      if (svc.isNotEmpty) {
+        total += _getServicePriceForSize(svc, v.vehicleSize);
+      }
+    }
+    return total;
+  }
+
+  int _getVehicleDuration(BookingVehicleItem v) {
+    int total = 0;
+    for (final sId in v.selectedServiceIds) {
+      final svc = _localServices.firstWhere(
+        (s) => s['service_id']?.toString() == sId,
+        orElse: () => <String, dynamic>{},
+      );
+      if (svc.isNotEmpty) {
+        total += _getServiceDurationForSize(svc, v.vehicleSize);
+      }
+    }
+    return total > 0 ? total : 30;
+  }
+
+  double get _grandTotalPrice {
+    double total = 0.0;
+    for (final v in _vehicles) {
+      total += _getVehicleSubtotal(v);
+    }
+    return total;
+  }
+
+  int get _compositeDuration {
+    if (_vehicles.isEmpty) return 30;
+    final durations = _vehicles.map((v) => _getVehicleDuration(v)).toList();
+    final bays = _currentShopBays > 0 ? _currentShopBays : 1;
+
+    if (bays >= durations.length) {
+      // Parallel wash
+      final maxDur = durations.fold(0, (max, d) => d > max ? d : max);
+      return (maxDur > 0 ? maxDur : 30) + 5;
+    } else {
+      // Sequential/waves
+      final waves = (durations.length / bays).ceil();
+      final avg = durations.reduce((a, b) => a + b) / durations.length;
+      return ((waves * avg).round()) + 5;
+    }
+  }
+
+  int get _totalSelectedServicesCount {
+    int count = 0;
+    for (final v in _vehicles) {
+      count += v.selectedServiceIds.length;
+    }
+    return count;
+  }
+
+  bool get _allVehiclesValid {
+    if (_vehicles.isEmpty) return false;
+    for (final v in _vehicles) {
+      if (v.plateCtrl.text.trim().length < 3 || !isValidPhilippinePlate(v.plateCtrl.text.trim())) return false;
+      if (v.typeCtrl.text.trim().length < 2) return false;
+      if (v.modelCtrl.text.trim().length < 2) return false;
+      if (v.colorCtrl.text.trim().length < 2) return false;
+      if (v.selectedServiceIds.isEmpty) return false;
+    }
+    return true;
+  }
 
   Future<void> _fetchPointsBalance() async {
-    final res = await _rewardsService.getMyRewards(shopId: widget.shopId);
+    if (_currentShopId == null || _currentShopId!.isEmpty) return;
+    final res = await _rewardsService.getMyRewards(shopId: _currentShopId);
     if (!mounted) return;
     if (res['status'] == 'success') {
       final shopWallet = res['shop_wallet'] as Map<String, dynamic>? ?? {};
@@ -103,7 +558,6 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
     }
   }
 
-  /// Maximum redeemable points for the current shop wallet.
   int get _maxRedeemable {
     final capByRule = _maxRedeemPoints;
     final capByBalance = _pointsBalance > capByRule ? capByRule : _pointsBalance;
@@ -111,54 +565,47 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
     return stepped;
   }
 
-  Future<void> _fetchSlots() async {
-    setState(() {
-      _isFetchingSlots = true;
-      _selectedTime = null;
-      _selectedBayId = null;
-    });
-    
-    final res = await _bookingService.getAvailability(
-      widget.shopId,
-      _selectedDate,
-      serviceId: _selectedService?['service_id']?.toString(),
-    );
-    
-    if (!mounted) return;
-    setState(() {
-      _isFetchingSlots = false;
-      if (res['status'] == 'success') {
-        _availableSlots = res['slots'];
-      }
-    });
-  }
-
   Future<void> _fetchServices() async {
+    if (_currentShopId == null || _currentShopId!.isEmpty) return;
     setState(() => _isFetchingServices = true);
-    final res = await _bookingService.getShopServices(widget.shopId);
+    final res = await _bookingService.getShopServices(_currentShopId!);
     if (!mounted) return;
     setState(() {
       _isFetchingServices = false;
       if (res['status'] == 'success') {
         _localServices = List<Map<String, dynamic>>.from(res['services']);
-        if (_localServices.isNotEmpty) _selectedService = _localServices.first;
+        _syncVehicleServicesWithShop();
         _fetchSlots();
       }
     });
   }
 
+  Future<void> _fetchSlots() async {
+    if (_currentShopId == null || _currentShopId!.isEmpty) return;
+    setState(() {
+      _isFetchingSlots = true;
+      _selectedTime = null;
+      _selectedBayId = null;
+    });
 
-  @override
-  void dispose() {
-    _vehicleTypeController.removeListener(_onVehicleFieldChanged);
-    _vehicleModelController.removeListener(_onVehicleFieldChanged);
-    _vehicleColorController.removeListener(_onVehicleFieldChanged);
-    _plateController.removeListener(_onVehicleFieldChanged);
-    _vehicleTypeController.dispose();
-    _vehicleModelController.dispose();
-    _vehicleColorController.dispose();
-    _plateController.dispose();
-    super.dispose();
+    final primaryServiceId = _localServices.isNotEmpty ? _localServices.first['service_id']?.toString() : null;
+    final primarySize = _vehicles.isNotEmpty ? _vehicles.first.vehicleSize : 'Medium';
+
+    final res = await _bookingService.getAvailability(
+      _currentShopId!,
+      _selectedDate,
+      serviceId: primaryServiceId,
+      vehicleSize: primarySize,
+      durationMinutes: _compositeDuration,
+    );
+
+    if (!mounted) return;
+    setState(() {
+      _isFetchingSlots = false;
+      if (res['status'] == 'success') {
+        _availableSlots = res['slots'] ?? [];
+      }
+    });
   }
 
   String _fmtDate(DateTime d) {
@@ -180,108 +627,347 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
     if (d != null) {
       setState(() => _selectedDate = d);
       _fetchSlots();
+      _fetchSmartRecommendations();
+    _fetchSlots();
     }
   }
 
   DateTime? get _scheduled {
     if (_selectedTime == null) return null;
     return DateTime(
-        _selectedDate.year, _selectedDate.month, _selectedDate.day,
-        _selectedTime!.hour, _selectedTime!.minute);
+      _selectedDate.year,
+      _selectedDate.month,
+      _selectedDate.day,
+      _selectedTime!.hour,
+      _selectedTime!.minute,
+    );
   }
 
-  List<Map<String, dynamic>> _baysForSelectedSlot() {
+  List<dynamic> _baysForSelectedSlot() {
     if (_selectedTime == null) return [];
-    for (final raw in _availableSlots) {
-      final timeStr = (raw['time'] ?? '').toString();
-      final parts = timeStr.split(':');
-      if (parts.length < 2) continue;
-      final hour = int.tryParse(parts[0]);
-      final minute = int.tryParse(parts[1]);
-      if (hour != _selectedTime!.hour || minute != _selectedTime!.minute) continue;
-      final bays = raw['bays'];
-      if (bays is List) {
-        return bays
-            .whereType<Map>()
-            .map((e) => Map<String, dynamic>.from(e))
-            .toList();
+    final h = _selectedTime!.hour;
+    final m = _selectedTime!.minute;
+    for (final s in _availableSlots) {
+      final tStr = s['time']?.toString() ?? '';
+      final parts = tStr.split(':');
+      if (parts.length >= 2) {
+        final sh = int.tryParse(parts[0]);
+        final sm = int.tryParse(parts[1]);
+        if (sh == h && sm == m) {
+          final bays = s['bays'];
+          if (bays is List) return bays;
+        }
       }
     }
     return [];
   }
 
+  void _showAddVehicleModal() {
+    final nickCtrl = TextEditingController();
+    final plateCtrl = TextEditingController();
+    final modelCtrl = TextEditingController();
+    final colorCtrl = TextEditingController();
+    final typeCtrl = TextEditingController(text: 'Sedan');
+    String chosenSize = 'Medium';
+    bool saveToAccount = true;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            return Container(
+              padding: EdgeInsets.only(
+                left: 20,
+                right: 20,
+                top: 20,
+                bottom: MediaQuery.of(context).viewInsets.bottom + 24,
+              ),
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          'Register Vehicle',
+                          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: Color(0xFF0F172A)),
+                        ),
+                        IconButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          icon: const Icon(LucideIcons.x, size: 20, color: Color(0xFF64748B)),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    _field(ctrl: nickCtrl, hint: 'e.g. Daily Ride (Optional)', label: 'Nickname', icon: LucideIcons.tag),
+                    const SizedBox(height: 12),
+                    _plateField(ctrl: plateCtrl),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(child: _field(ctrl: modelCtrl, hint: 'e.g. Toyota Vios', label: 'Model', icon: LucideIcons.car)),
+                        const SizedBox(width: 10),
+                        Expanded(child: _field(ctrl: colorCtrl, hint: 'e.g. White', label: 'Color', icon: LucideIcons.palette)),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    _field(ctrl: typeCtrl, hint: 'e.g. Sedan, SUV, Motorcycle', label: 'Vehicle Type', icon: LucideIcons.tags),
+                    const SizedBox(height: 16),
+                    const Text('Vehicle Size Category', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: Color(0xFF0F172A))),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: ['Small', 'Medium', 'Big'].map((sz) {
+                        final isSel = chosenSize == sz;
+                        return Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            child: ChoiceChip(
+                              label: Center(child: Text(sz)),
+                              selected: isSel,
+                              selectedColor: const Color(0xFF0D9488),
+                              labelStyle: TextStyle(
+                                color: isSel ? Colors.white : const Color(0xFF0F172A),
+                                fontWeight: FontWeight.bold,
+                                fontSize: 12,
+                              ),
+                              onSelected: (_) => setModalState(() => chosenSize = sz),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 14),
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: saveToAccount,
+                      activeColor: const Color(0xFF0D9488),
+                      title: const Text('Save vehicle to my account for future bookings', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                      onChanged: (v) => setModalState(() => saveToAccount = v ?? true),
+                    ),
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 50,
+                      child: ElevatedButton(
+                        onPressed: () async {
+                          final plate = formatPhilippinePlate(plateCtrl.text.trim());
+                          if (plate.isEmpty || !isValidPhilippinePlate(plate)) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('Please enter a valid Philippine plate number (e.g. ABC 1234)'), backgroundColor: Colors.red),
+                            );
+                            return;
+                          }
+                          if (modelCtrl.text.trim().length < 2 || colorCtrl.text.trim().length < 2 || typeCtrl.text.trim().length < 2) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('Please complete vehicle model, color, and type'), backgroundColor: Colors.red),
+                            );
+                            return;
+                          }
+
+                          final vehicleMap = <String, dynamic>{
+                            'nickname': nickCtrl.text.trim(),
+                            'plate_number': plate,
+                            'vehicle_type': typeCtrl.text.trim(),
+                            'vehicle_size': chosenSize,
+                            'vehicle_model': modelCtrl.text.trim(),
+                            'vehicle_color': colorCtrl.text.trim(),
+                          };
+
+                          if (saveToAccount) {
+                            await _bookingService.saveVehicle(vehicleMap);
+                            await _loadSavedVehicles();
+                          }
+
+                          Navigator.pop(ctx);
+                          _addNewVehicle(prefill: vehicleMap);
+                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF0D9488),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        ),
+                        child: const Text('Add Vehicle', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   Future<void> _confirm() async {
-    if (!widget.acceptingBookings) {
-      _err('This shop is closed or not accepting bookings right now.');
+    if (_currentShopId == null || _currentShopId!.isEmpty) {
+      _err('Please select a car wash shop first');
       return;
     }
-    if (_selectedService == null) { _err('Please select a service'); return; }
-    if (_scheduled == null) { _err('Please select a time slot'); return; }
-    if (_scheduled!.isBefore(DateTime.now())) { _err('Please select a future time'); return; }
+    if (!_currentShopAcceptingBookings) {
+      _err('This shop is Busy and is not accepting new bookings right now.');
+      return;
+    }
+    if (_vehicles.isEmpty) {
+      _err('Please add at least one vehicle');
+      return;
+    }
+    if (_scheduled == null) {
+      _err('Please select a time slot');
+      return;
+    }
+    if (_scheduled!.isBefore(DateTime.now())) {
+      _err('Please select a future time');
+      return;
+    }
+
     final slotBays = _baysForSelectedSlot();
-    if (slotBays.isNotEmpty && (_selectedBayId == null || !slotBays.any((b) => b['bay_id'] == _selectedBayId && b['is_available'] == true))) {
+    if (slotBays.isNotEmpty &&
+        (_selectedBayId == null ||
+            !slotBays.any((b) => b['bay_id'] == _selectedBayId && b['is_available'] == true))) {
       _err('Please pick an available washing bay');
       return;
     }
 
-    // Vehicle info is now required — the owner needs it to identify the
-    // car at the wash bay. Validate before hitting the backend.
-    final vehicleType = _vehicleTypeController.text.trim();
-    final vehicleModel = _vehicleModelController.text.trim();
-    final vehicleColor = _vehicleColorController.text.trim();
-    final plateNumber = _plateController.text.trim();
-    if (vehicleType.isEmpty) {
-      _err('Vehicle type is required (e.g. Sedan, SUV, Pickup)');
-      return;
-    }
-    if (vehicleType.length < 2) {
-      _err('Vehicle type is too short');
-      return;
-    }
-    if (vehicleModel.isEmpty) {
-      _err('Vehicle model is required (e.g. Toyota Vios)');
-      return;
-    }
-    if (vehicleModel.length < 2) {
-      _err('Vehicle model is too short');
-      return;
-    }
-    if (vehicleColor.isEmpty) {
-      _err('Vehicle color is required');
-      return;
-    }
-    if (vehicleColor.length < 2) {
-      _err('Vehicle color is too short');
-      return;
-    }
-    if (plateNumber.isEmpty) {
-      _err('Plate number is required');
-      return;
-    }
-    if (plateNumber.length < 3) {
-      _err('Plate number looks too short');
-      return;
+    // Validate each vehicle
+    for (int i = 0; i < _vehicles.length; i++) {
+      final v = _vehicles[i];
+      final plate = formatPhilippinePlate(v.plateCtrl.text.trim());
+      if (plate.isEmpty || !isValidPhilippinePlate(plate)) {
+        _err('Car ${i + 1}: Valid plate number is required (e.g. ABC 1234)');
+        return;
+      }
+      if (v.typeCtrl.text.trim().length < 2) {
+        _err('Car ${i + 1}: Vehicle type is required');
+        return;
+      }
+      if (v.modelCtrl.text.trim().length < 2) {
+        _err('Car ${i + 1}: Vehicle model is required');
+        return;
+      }
+      if (v.colorCtrl.text.trim().length < 2) {
+        _err('Car ${i + 1}: Vehicle color is required');
+        return;
+      }
+      if (v.selectedServiceIds.isEmpty) {
+        _err('Car ${i + 1} (${v.plateCtrl.text}): Please select at least one service');
+        return;
+      }
     }
 
     final pointsToRedeem = _redeemEnabled ? _pointsToRedeem : 0;
-    final serviceName = (_selectedService!['service_name'] ?? 'service').toString();
     final when = _scheduled!;
     final whenLabel = '${when.year}-'
         '${when.month.toString().padLeft(2, '0')}-'
         '${when.day.toString().padLeft(2, '0')} '
         '${when.hour.toString().padLeft(2, '0')}:'
         '${when.minute.toString().padLeft(2, '0')}';
-    final redeemLine = pointsToRedeem > 0
-        ? '\n\nRedeem $pointsToRedeem loyalty points for a discount.'
-        : '';
+
+    if (!_policyAccepted) {
+      _err('Please acknowledge and accept the Appointment Lateness Policy before confirming.');
+      return;
+    }
+
+    final discountPercent = pointsToRedeem > 0 ? (pointsToRedeem / _pointsPerPercent) : 0.0;
+    final discountAmount = _grandTotalPrice * (discountPercent / 100.0);
+    final finalPrice = _grandTotalPrice - discountAmount;
+
     final proceed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Confirm Booking'),
-        content: Text(
-          'Book $serviceName at ${widget.shopName} for $whenLabel?'
-          '\n\nVehicle: $vehicleModel ($vehicleColor) · $vehicleType · $plateNumber'
-          '$redeemLine',
+        title: Row(
+          children: const [
+            Icon(LucideIcons.calendarCheck, color: Color(0xFF0D9488), size: 22),
+            SizedBox(width: 8),
+            Text('Confirm Appointment', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18)),
+          ],
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('Shop: ${_currentShopName ?? "Car Wash"}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+              const SizedBox(height: 4),
+              Text('Schedule: $whenLabel', style: const TextStyle(fontSize: 13, color: Color(0xFF64748B))),
+              const Divider(height: 24),
+              Text(
+                'VEHICLES INCLUDED (${_vehicles.length}):',
+                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 0.8, color: Color(0xFF0D9488)),
+              ),
+              const SizedBox(height: 8),
+              ..._vehicles.asMap().entries.map((entry) {
+                final idx = entry.key;
+                final v = entry.value;
+                final vSub = _getVehicleSubtotal(v);
+                final vDur = _getVehicleDuration(v);
+                final serviceNames = v.selectedServiceIds.map((sId) {
+                  final svc = _localServices.firstWhere((s) => s['service_id']?.toString() == sId, orElse: () => {});
+                  return svc['service_name']?.toString() ?? 'Service';
+                }).join(', ');
+
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text('Car ${idx + 1}: ${v.plateCtrl.text}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                          Text('₱${vSub.toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.w900, color: Color(0xFF0D9488))),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Text('${v.modelCtrl.text} (${v.colorCtrl.text}) · ${v.vehicleSize}', style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                      const SizedBox(height: 4),
+                      Text('Services: $serviceNames (~$vDur mins)', style: const TextStyle(fontSize: 11, color: Color(0xFF334155), fontWeight: FontWeight.w500)),
+                    ],
+                  ),
+                );
+              }),
+              const Divider(height: 20),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('Subtotal:', style: TextStyle(fontSize: 13, color: Color(0xFF64748B))),
+                  Text('₱${_grandTotalPrice.toStringAsFixed(2)}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                ],
+              ),
+              if (pointsToRedeem > 0) ...[
+                const SizedBox(height: 4),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text('Loyalty Discount (${discountPercent.toStringAsFixed(0)}%):', style: const TextStyle(fontSize: 12, color: Color(0xFF0D9488))),
+                    Text('-₱${discountAmount.toStringAsFixed(2)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0D9488))),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('Grand Total:', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: Color(0xFF0F172A))),
+                  Text('₱${finalPrice.toStringAsFixed(2)}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: Color(0xFF0D9488))),
+                ],
+              ),
+            ],
+          ),
         ),
         actions: [
           TextButton(
@@ -291,27 +977,40 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
             style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D9488)),
-            child: const Text('Confirm', style: TextStyle(color: Colors.white)),
+            child: const Text('Confirm', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
           ),
         ],
       ),
     );
+
     if (proceed != true || !mounted) return;
 
     setState(() => _isLoading = true);
+
+    final vehiclesPayload = _vehicles.map((v) => {
+      'nickname': v.nicknameCtrl.text.trim(),
+      'plate_number': formatPhilippinePlate(v.plateCtrl.text.trim()),
+      'vehicle_type': v.typeCtrl.text.trim(),
+      'vehicle_size': v.vehicleSize,
+      'vehicle_model': v.modelCtrl.text.trim(),
+      'vehicle_color': v.colorCtrl.text.trim(),
+      'service_ids': v.selectedServiceIds.toList(),
+      if (_selectedBayId != null) 'bay_id': _selectedBayId,
+    }).toList();
+
     final res = await _bookingService.createBooking(
-      shopId: widget.shopId,
-      serviceId: _selectedService!['service_id'].toString(),
+      shopId: _currentShopId!,
+      vehicles: vehiclesPayload,
       scheduledDatetime: _scheduled!,
-      vehicleType: vehicleType,
-      vehicleModel: vehicleModel,
-      vehicleColor: vehicleColor,
-      plateNumber: plateNumber,
       pointsToRedeem: pointsToRedeem,
       bayId: _selectedBayId,
+      policyAccepted: _policyAccepted,
+      policyVersion: 'v1.0',
     );
+
     if (!mounted) return;
     setState(() => _isLoading = false);
+
     if (res['status'] == 'success') {
       _showSuccess();
     } else {
@@ -320,105 +1019,55 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
   }
 
   void _err(String msg) => ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(content: Text(msg), backgroundColor: const Color(0xFFEF4444),
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))));
+    SnackBar(content: Text(msg), backgroundColor: const Color(0xFFEF4444), behavior: SnackBarBehavior.floating),
+  );
 
   void _showSuccess() {
     showDialog(
       context: context,
       barrierDismissible: false,
-      builder: (_) => Dialog(
-        backgroundColor: Colors.transparent,
-        insetPadding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
-        child: Container(
-          width: double.infinity,
-          padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(32),
-          ),
-          clipBehavior: Clip.antiAlias,
+      builder: (context) => Dialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+        child: Padding(
+          padding: const EdgeInsets.all(28.0),
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Container(
-                width: 80,
-                height: 80,
-                decoration: const BoxDecoration(
-                  color: Color(0xFFD1FAE5),
-                  shape: BoxShape.circle,
-                ),
-                child: Center(
-                  child: Container(
-                    width: 54,
-                    height: 54,
-                    decoration: const BoxDecoration(
-                      color: Colors.white,
-                      shape: BoxShape.circle,
-                      boxShadow: [
-                        BoxShadow(
-                          color: Color(0x330D9488),
-                          blurRadius: 10,
-                          offset: Offset(0, 4),
-                        )
-                      ],
-                    ),
-                    child: const Icon(
-                      LucideIcons.check,
-                      color: Color(0xFF0D9488),
-                      size: 32,
-                    ),
-                  ),
+                width: 72,
+                height: 72,
+                decoration: const BoxDecoration(color: Color(0xFFF0FDF4), shape: BoxShape.circle),
+                child: const Center(
+                  child: Icon(LucideIcons.checkCheck, color: Color(0xFF16A34A), size: 36),
                 ),
               ),
-              const SizedBox(height: 24),
+              const SizedBox(height: 20),
               const Text(
-                'Booking Submitted!',
+                'Appointment Confirmed!',
                 textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w900,
-                  color: Color(0xFF0F172A),
-                  letterSpacing: -0.5,
-                ),
+                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: Color(0xFF0F172A), letterSpacing: -0.5),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               Text(
-                'Your appointment for ${_selectedService!['service_name']} at ${widget.shopName} is pending confirmation.',
+                'Successfully booked ${_vehicles.length} vehicle${_vehicles.length > 1 ? 's' : ''} at ${_currentShopName ?? "Car Wash"}. Total: ₱${_grandTotalPrice.toStringAsFixed(0)}',
                 textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 14,
-                  color: Color(0xFF64748B),
-                  height: 1.5,
-                ),
+                style: const TextStyle(fontSize: 13, color: Color(0xFF64748B), height: 1.5),
               ),
-              const SizedBox(height: 32),
+              const SizedBox(height: 28),
               SizedBox(
                 width: double.infinity,
-                height: 56,
+                height: 52,
                 child: ElevatedButton(
                   onPressed: () {
-                    Navigator.pop(context); // Close dialog
-                    Navigator.pop(context); // Go back to shop/map
+                    Navigator.pop(context);
+                    Navigator.pop(context);
                   },
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF0D9488),
                     foregroundColor: Colors.white,
-                    elevation: 0,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                    ),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                   ),
-                  child: const Text(
-                    'Done',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 0.5,
-                    ),
-                  ),
+                  child: const Text('View in Timeline', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
                 ),
               ),
             ],
@@ -433,251 +1082,1378 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
-        title: Text('Book at ${widget.shopName}',
-            style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 18, color: Color(0xFF0F172A))),
-        backgroundColor: Colors.white, foregroundColor: const Color(0xFF0F172A), elevation: 0,
-        bottom: const PreferredSize(preferredSize: Size.fromHeight(1),
-            child: Divider(height: 1, color: Color(0xFFE2E8F0))),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              _currentShopName != null ? 'Book at $_currentShopName' : 'Smart Car Wash Booking',
+              style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 17, color: Color(0xFF0F172A)),
+            ),
+            const Text(
+              'Multi-Vehicle Dynamic Booking',
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF0D9488)),
+            ),
+          ],
+        ),
+        backgroundColor: Colors.white,
+        foregroundColor: const Color(0xFF0F172A),
+        elevation: 0,
+        bottom: const PreferredSize(
+          preferredSize: Size.fromHeight(1),
+          child: Divider(height: 1, color: Color(0xFFE2E8F0)),
+        ),
       ),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          if (!widget.acceptingBookings) ...[
-            Container(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Selected Car Wash Header Card (if opened from map or shop selected)
+            if (_currentShopId != null && _currentShopId!.isNotEmpty) ...[
+              _buildSelectedShopCard(),
+              const SizedBox(height: 20),
+            ],
+
+            // Dynamic Vehicles & Services Configuration
+            _buildVehiclesSection(),
+            const SizedBox(height: 24),
+
+            // Step: Smart Matching Car Wash Shops (shown only when no shop chosen yet)
+            if (_currentShopId == null || _currentShopId!.isEmpty) ...[
+              _buildShopMatchingSection(),
+              const SizedBox(height: 24),
+            ],
+
+            // Step: Date & Time Slot Selection (if shop chosen)
+            if (_currentShopId != null && _currentShopId!.isNotEmpty) ...[
+              _buildSchedulingSection(),
+              const SizedBox(height: 24),
+            ],
+
+            // Step: Loyalty Points
+            if (_maxRedeemable >= 10 && _currentShopId != null) ...[
+              _buildLoyaltyCard(),
+              const SizedBox(height: 24),
+            ],
+
+            // Step: Consolidated Booking Summary
+            _buildBookingSummaryCard(),
+            const SizedBox(height: 24),
+
+            // Step: Appointment Lateness Policy Agreement
+            _buildPolicyAgreementCard(),
+            const SizedBox(height: 24),
+
+            // Confirm Button
+            SizedBox(
               width: double.infinity,
-              padding: const EdgeInsets.all(14),
-              margin: const EdgeInsets.only(bottom: 20),
-              decoration: BoxDecoration(
-                color: const Color(0xFFFEF2F2),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: const Color(0xFFFECACA)),
+              height: 56,
+              child: ElevatedButton(
+                onPressed: (!_currentShopAcceptingBookings || _isLoading || !_allVehiclesValid || _currentShopId == null || !_policyAccepted)
+                    ? null
+                    : _confirm,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF0D9488),
+                  disabledBackgroundColor: const Color(0xFFCBD5E1),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                  elevation: 0,
+                ),
+                child: _isLoading
+                    ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5))
+                    : Text(
+                        _currentShopId == null
+                            ? 'Please Select a Matching Car Wash'
+                            : (!_currentShopAcceptingBookings
+                                ? 'Shop Busy — Booking Unavailable'
+                                : (!_policyAccepted
+                                    ? 'Accept Lateness Policy to Continue'
+                                    : (_allVehiclesValid
+                                        ? 'Confirm Booking (${_vehicles.length} Car${_vehicles.length > 1 ? 's' : ''} · ₱${_grandTotalPrice.toStringAsFixed(0)})'
+                                        : 'Complete Car Details & Services'))),
+                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.white),
+                      ),
               ),
-              child: const Row(
-                children: [
-                  Icon(LucideIcons.store, color: Color(0xFFDC2626), size: 18),
-                  SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      'This shop is closed or busy. Booking is unavailable until it opens again.',
-                      style: TextStyle(
-                        color: Color(0xFF991B1B),
-                        fontWeight: FontWeight.w700,
-                        fontSize: 13,
+            ),
+            const SizedBox(height: 30),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSelectedShopCard() {
+    final isAccepting = _currentShopAcceptingBookings;
+    final bays = _currentShopBays > 0 ? _currentShopBays : 1;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.03),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0D9488).withOpacity(0.12),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(LucideIcons.store, size: 20, color: Color(0xFF0D9488)),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'SELECTED CAR WASH',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: 0.8,
+                              color: Color(0xFF0D9488),
+                            ),
+                          ),
+                          Text(
+                            _currentShopName ?? 'Car Wash',
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w900,
+                              color: Color(0xFF0F172A),
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          ],
-          // Service
-          _label('Select Service'),
-          const SizedBox(height: 12),
-          if (_isFetchingServices)
-            const Center(child: CircularProgressIndicator(color: Color(0xFF0D9488)))
-          else if (_localServices.isEmpty)
-            _card(child: const Center(child: Text('No services available', style: TextStyle(color: Color(0xFF94A3B8)))))
-          else
-            _card(child: DropdownButtonHideUnderline(
-              child: DropdownButton<Map<String, dynamic>>(
-                value: _selectedService, isExpanded: true,
-                dropdownColor: Colors.white,
-                icon: const Icon(LucideIcons.chevronDown, color: Color(0xFF94A3B8)),
-                style: const TextStyle(color: Color(0xFF1E293B)),
-                items: _localServices.map((s) => DropdownMenuItem(
-                  value: s,
-                  child: Row(children: [
-                    Expanded(child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(s['service_name'] ?? '', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: Color(0xFF1E293B))),
-                        const SizedBox(height: 2),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF0D9488).withOpacity(0.1),
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                          child: Text('+${s['reward_points'] ?? 10} points', style: const TextStyle(color: Color(0xFF0D9488), fontSize: 10, fontWeight: FontWeight.bold)),
-                        ),
-                      ],
-                    )),
-                    Text('₱${s['price']}', style: const TextStyle(color: Color(0xFF0D9488), fontWeight: FontWeight.bold, fontSize: 13)),
-                  ]),
-                )).toList(),
-                onChanged: (v) {
-                  setState(() => _selectedService = v);
-                  _fetchSlots();
+              TextButton(
+                onPressed: () {
+                  setState(() {
+                    _currentShopId = null;
+                    _currentShopName = null;
+                  });
+                  _fetchSmartRecommendations();
+    _fetchSlots();
                 },
+                child: const Text('Change Shop', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF64748B))),
               ),
-            )),
-
-
-          if (_selectedService != null && _maxRedeemable >= 10) ...[
-            const SizedBox(height: 24),
-            _buildLoyaltyCard(),
-          ],
-
-          const SizedBox(height: 24),
-          // Date & Time
-          _label('Select Date'),
-          const SizedBox(height: 12),
-          _picker(icon: LucideIcons.calendar, label: _fmtDate(_selectedDate), sub: 'Tap to change date', onTap: _pickDate),
-
-          const SizedBox(height: 24),
-          _label('Available Slots'),
-          const SizedBox(height: 4),
-          const Text('Choose a time that works for you', style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8))),
-          const SizedBox(height: 16),
-          if (_isFetchingSlots)
-            const Center(child: Padding(
-              padding: EdgeInsets.all(20.0),
-              child: CircularProgressIndicator(color: Color(0xFF0D9488)),
-            ))
-          else if (_availableSlots.isEmpty)
-            _card(child: const Center(child: Text('No slots available for this day', style: TextStyle(color: Color(0xFF94A3B8)))))
-          else
-            _buildSlotGrid(),
-
-          if (_selectedTime != null && _baysForSelectedSlot().isNotEmpty) ...[
-            const SizedBox(height: 20),
-            _label('Choose Bay'),
-            const SizedBox(height: 4),
-            const Text('Pick which wash bay you want', style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8))),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: _baysForSelectedSlot().map((bay) {
-                final bayId = bay['bay_id']?.toString();
-                final available = bay['is_available'] == true;
-                final selected = bayId != null && bayId == _selectedBayId;
-                final label = (bay['label'] ?? 'Bay ${bay['bay_number']}').toString();
-                return ChoiceChip(
-                  label: Text(available ? label : '$label (taken)'),
-                  selected: selected,
-                  onSelected: !available
-                      ? null
-                      : (_) => setState(() => _selectedBayId = bayId),
-                  selectedColor: const Color(0xFF0D9488),
-                  labelStyle: TextStyle(
-                    color: selected
-                        ? Colors.white
-                        : (available ? const Color(0xFF0F172A) : const Color(0xFF94A3B8)),
-                    fontWeight: FontWeight.w700,
+            ],
+          ),
+          if (_currentShopAddress != null && _currentShopAddress!.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                const Icon(LucideIcons.mapPin, size: 13, color: Color(0xFF94A3B8)),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text(
+                    _currentShopAddress!,
+                    style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                );
-              }).toList(),
+                ),
+              ],
             ),
           ],
-
-          const SizedBox(height: 24),
-          // Vehicle Info — both fields are required so the owner can
-          // identify the vehicle at the wash bay.
-          Row(
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
             children: [
-              _label('Vehicle Info'),
-              const SizedBox(width: 6),
-              const Text(
-                '*',
-                style: TextStyle(
-                  color: Color(0xFFEF4444),
-                  fontSize: 14,
-                  fontWeight: FontWeight.w900,
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: isAccepting ? const Color(0xFFF0FDF4) : const Color(0xFFFEF2F2),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: isAccepting ? const Color(0xFFBBF7D0) : const Color(0xFFFECACA)),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      isAccepting ? LucideIcons.checkCircle2 : LucideIcons.alertCircle,
+                      size: 13,
+                      color: isAccepting ? const Color(0xFF16A34A) : const Color(0xFFEF4444),
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      isAccepting ? 'Accepting Bookings' : 'Shop Busy',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        color: isAccepting ? const Color(0xFF166534) : const Color(0xFF991B1B),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(width: 8),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFFEE2E2),
-                  borderRadius: BorderRadius.circular(4),
+                  color: const Color(0xFFF0FDFA),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: const Color(0xFF99F6E4)),
                 ),
-                child: const Text(
-                  'REQUIRED',
-                  style: TextStyle(
-                    color: Color(0xFFB91C1C),
-                    fontSize: 9,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 0.6,
-                  ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(LucideIcons.zap, size: 13, color: Color(0xFF0D9488)),
+                    const SizedBox(width: 5),
+                    Text(
+                      '$bays Washing Bay${bays > 1 ? 's' : ''}',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF0F766E),
+                      ),
+                    ),
+                  ],
                 ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMultiVehicleCapacityBanner() {
+    final bays = _currentShopBays > 0 ? _currentShopBays : 1;
+    final count = _vehicles.length;
+    final isParallel = bays >= count;
+    final waves = (count / bays).ceil();
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF0FDFA),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFF99F6E4)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              color: const Color(0xFF0D9488).withOpacity(0.15),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(LucideIcons.zap, size: 16, color: Color(0xFF0D9488)),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Multi-Vehicle Washing Capacity ($count Cars)',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: Color(0xFF0F766E)),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  isParallel
+                      ? 'This car wash has $bays washing bays. All $count vehicles will be serviced in parallel at the same time!'
+                      : 'This car wash has $bays bay${bays > 1 ? 's' : ''}. Your $count vehicles will be washed across $bays bay${bays > 1 ? 's' : ''} in $waves wave${waves > 1 ? 's' : ''}.',
+                  style: const TextStyle(fontSize: 11, color: Color(0xFF334155), height: 1.3),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Est. combined turnaround: ~$_compositeDuration mins',
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0D9488)),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildModeSwitcher() {
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: const Color(0xFFE2E8F0),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: GestureDetector(
+              onTap: () {
+                if (_workflowMode != 'vehicleFirst') {
+                  setState(() => _workflowMode = 'vehicleFirst');
+                  _fetchSmartRecommendations();
+    _fetchSlots();
+                }
+              },
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                decoration: BoxDecoration(
+                  color: _workflowMode == 'vehicleFirst' ? Colors.white : Colors.transparent,
+                  borderRadius: BorderRadius.circular(12),
+                  boxShadow: _workflowMode == 'vehicleFirst'
+                      ? [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 4, offset: const Offset(0, 2))]
+                      : null,
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      LucideIcons.car,
+                      size: 16,
+                      color: _workflowMode == 'vehicleFirst' ? const Color(0xFF0D9488) : const Color(0xFF64748B),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Vehicle First',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 13,
+                        color: _workflowMode == 'vehicleFirst' ? const Color(0xFF0F172A) : const Color(0xFF64748B),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: GestureDetector(
+              onTap: () {
+                if (_workflowMode != 'serviceFirst') {
+                  setState(() => _workflowMode = 'serviceFirst');
+                  _fetchSmartRecommendations();
+    _fetchSlots();
+                }
+              },
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                decoration: BoxDecoration(
+                  color: _workflowMode == 'serviceFirst' ? Colors.white : Colors.transparent,
+                  borderRadius: BorderRadius.circular(12),
+                  boxShadow: _workflowMode == 'serviceFirst'
+                      ? [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 4, offset: const Offset(0, 2))]
+                      : null,
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      LucideIcons.sparkles,
+                      size: 16,
+                      color: _workflowMode == 'serviceFirst' ? const Color(0xFF0D9488) : const Color(0xFF64748B),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Service First',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 13,
+                        color: _workflowMode == 'serviceFirst' ? const Color(0xFF0F172A) : const Color(0xFF64748B),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildServiceFirstSection() {
+    final filtered = _globalCatalog.where((svc) {
+      if (_serviceSearchQuery.isEmpty) return true;
+      final q = _serviceSearchQuery.toLowerCase();
+      final n = svc['service_name']?.toString().toLowerCase() ?? '';
+      final d = svc['description']?.toString().toLowerCase() ?? '';
+      return n.contains(q) || d.contains(q);
+    }).toList();
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+        boxShadow: [
+          BoxShadow(color: Colors.black.withOpacity(0.02), blurRadius: 10, offset: const Offset(0, 3)),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              _label('1. Choose Desired Services'),
+              Text(
+                '${_serviceFirstSelectedNames.length} selected',
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0D9488)),
               ),
             ],
           ),
           const SizedBox(height: 4),
           const Text(
-            'Helps the carwash identify your vehicle at the bay.',
-            style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+            'Select the wash packages you want. We will find matching car washes and compatible vehicle sizes.',
+            style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
           ),
           const SizedBox(height: 12),
-          Row(children: [
-            Expanded(child: _field(ctrl: _vehicleModelController, hint: 'e.g. Toyota Vios', label: 'Model', icon: LucideIcons.car)),
-            const SizedBox(width: 12),
-            Expanded(child: _field(ctrl: _vehicleColorController, hint: 'e.g. White', label: 'Color', icon: LucideIcons.palette)),
-          ]),
-          const SizedBox(height: 12),
-          Row(children: [
-            Expanded(child: _field(ctrl: _vehicleTypeController, hint: 'e.g. Sedan', label: 'Type', icon: LucideIcons.tags)),
-            const SizedBox(width: 12),
-            Expanded(child: _field(ctrl: _plateController, hint: 'e.g. ABC 123', label: 'Plate No.', icon: LucideIcons.hash)),
-          ]),
 
-          const SizedBox(height: 24),
-          // Notes box
+          // Search Field
+          TextField(
+            onChanged: (v) => setState(() => _serviceSearchQuery = v.trim()),
+            decoration: InputDecoration(
+              hintText: 'Search services (e.g. Basic Wash, Detailing)...',
+              prefixIcon: const Icon(LucideIcons.search, size: 16, color: Color(0xFF94A3B8)),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              isDense: true,
+              filled: true,
+              fillColor: const Color(0xFFF8FAFC),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
+              enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          if (_isFetchingCatalog)
+            const Center(child: Padding(padding: EdgeInsets.all(16), child: CircularProgressIndicator(color: Color(0xFF0D9488))))
+          else if (filtered.isEmpty)
+            const Center(child: Padding(padding: EdgeInsets.all(12), child: Text('No matching services found', style: TextStyle(color: Color(0xFF94A3B8)))))
+          else
+            ...filtered.map((svc) {
+              final sName = svc['service_name']?.toString() ?? 'Service';
+              final isChecked = _serviceFirstSelectedNames.contains(sName);
+              final desc = svc['description']?.toString() ?? '';
+              final pSmall = (svc['sample_price_small'] as num?)?.toDouble() ?? 150.0;
+              final pMed = (svc['sample_price_medium'] as num?)?.toDouble() ?? 200.0;
+              final pBig = (svc['sample_price_big'] as num?)?.toDouble() ?? 280.0;
+              final inclusions = svc['inclusions'] as List? ?? [];
+              final shopCount = svc['shop_count'] ?? 1;
+
+              return Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                decoration: BoxDecoration(
+                  color: isChecked ? const Color(0xFFF0FDFA) : const Color(0xFFFAFAFA),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: isChecked ? const Color(0xFF0D9488) : const Color(0xFFE2E8F0),
+                    width: isChecked ? 1.5 : 1,
+                  ),
+                ),
+                child: CheckboxListTile(
+                  value: isChecked,
+                  activeColor: const Color(0xFF0D9488),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                  onChanged: (val) {
+                    setState(() {
+                      if (val == true) {
+                        _serviceFirstSelectedNames.add(sName);
+                      } else {
+                        _serviceFirstSelectedNames.remove(sName);
+                      }
+                    });
+                    // Sync with vehicles
+                    for (final v in _vehicles) {
+                      if (val == true) {
+                        v.selectedServiceNames.add(sName);
+                      } else {
+                        v.selectedServiceNames.remove(sName);
+                      }
+                    }
+                    _syncVehicleServicesWithShop();
+                    _fetchSmartRecommendations();
+    _fetchSlots();
+                  },
+                  title: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          sName,
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 14,
+                            color: isChecked ? const Color(0xFF0F172A) : const Color(0xFF334155),
+                          ),
+                        ),
+                      ),
+                      Text(
+                        '₱${pMed.toStringAsFixed(0)}',
+                        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: Color(0xFF0D9488)),
+                      ),
+                    ],
+                  ),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const SizedBox(height: 2),
+                      Text(
+                        'Tier prices: Small ₱${pSmall.toStringAsFixed(0)} · Med ₱${pMed.toStringAsFixed(0)} · Big ₱${pBig.toStringAsFixed(0)}',
+                        style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w500),
+                      ),
+                      if (desc.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(desc, style: const TextStyle(fontSize: 11, color: Color(0xFF475569)), maxLines: 2, overflow: TextOverflow.ellipsis),
+                      ],
+                      if (inclusions.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          'Includes: ${inclusions.take(3).join(', ')}${inclusions.length > 3 ? '...' : ''}',
+                          style: const TextStyle(fontSize: 10, color: Color(0xFF16A34A), fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(color: const Color(0xFFE2E8F0), borderRadius: BorderRadius.circular(6)),
+                            child: Text('Available at $shopCount shop${shopCount == 1 ? '' : 's'}', style: const TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Color(0xFF475569))),
+                          ),
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(color: const Color(0xFFCCFBF1), borderRadius: BorderRadius.circular(6)),
+                            child: const Text('Compatible: Small, Med, Big', style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Color(0xFF0F766E))),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildVehiclesSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _label('Your Vehicles & Services'),
+                const SizedBox(height: 2),
+                Text(
+                  'Configured: ${_vehicles.length} vehicle${_vehicles.length > 1 ? 's' : ''}',
+                  style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                ),
+              ],
+            ),
+            Row(
+              children: [
+                TextButton.icon(
+                  onPressed: () => _showAddVehicleModal(),
+                  icon: const Icon(LucideIcons.plus, size: 14, color: Color(0xFF0D9488)),
+                  label: const Text('Register', style: TextStyle(color: Color(0xFF0D9488), fontWeight: FontWeight.bold, fontSize: 12)),
+                  style: TextButton.styleFrom(
+                    backgroundColor: const Color(0xFFF0FDFA),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                TextButton.icon(
+                  onPressed: () => _addNewVehicle(),
+                  icon: const Icon(LucideIcons.plusCircle, size: 14, color: Color(0xFF0D9488)),
+                  label: const Text('Add Car', style: TextStyle(color: Color(0xFF0D9488), fontWeight: FontWeight.w900, fontSize: 12)),
+                  style: TextButton.styleFrom(
+                    backgroundColor: const Color(0xFFF0FDFA),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+
+        // Multi-Vehicle Bay Capacity Banner if more than 1 vehicle
+        if (_vehicles.length > 1) _buildMultiVehicleCapacityBanner(),
+
+        // Vehicle Cards List
+        ..._vehicles.asMap().entries.map((entry) {
+          final idx = entry.key;
+          final vehicle = entry.value;
+          return _buildVehicleCard(vehicle, idx);
+        }),
+
+        const SizedBox(height: 4),
+        OutlinedButton.icon(
+          onPressed: () => _addNewVehicle(),
+          icon: const Icon(LucideIcons.car, size: 18, color: Color(0xFF0D9488)),
+          label: const Text(
+            '+ Add Another Vehicle to This Booking',
+            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: Color(0xFF0D9488)),
+          ),
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(double.infinity, 48),
+            side: const BorderSide(color: Color(0xFF0D9488), width: 1.5),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            backgroundColor: const Color(0xFFF0FDFA),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildVehicleCard(BookingVehicleItem vehicle, int index) {
+    final vSubtotal = _getVehicleSubtotal(vehicle);
+    final vDuration = _getVehicleDuration(vehicle);
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 20),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.03),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Header Bar
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF8FAFC),
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+              border: const Border(bottom: BorderSide(color: Color(0xFFF1F5F9))),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0D9488).withOpacity(0.12),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Icon(LucideIcons.car, size: 16, color: Color(0xFF0D9488)),
+                    ),
+                    const SizedBox(width: 10),
+                    Text(
+                      'Car ${index + 1}${vehicle.plateCtrl.text.isNotEmpty ? ' · ${vehicle.plateCtrl.text}' : ''}',
+                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: Color(0xFF0F172A)),
+                    ),
+                  ],
+                ),
+                Row(
+                  children: [
+                    if (_savedVehicles.isNotEmpty)
+                      PopupMenuButton<Map<String, dynamic>>(
+                        tooltip: 'Choose Saved Vehicle',
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: const Color(0xFFCBD5E1)),
+                          ),
+                          child: Row(
+                            children: const [
+                              Icon(LucideIcons.bookmark, size: 12, color: Color(0xFF0D9488)),
+                              SizedBox(width: 4),
+                              Text('Saved', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0D9488))),
+                            ],
+                          ),
+                        ),
+                        itemBuilder: (ctx) => _savedVehicles.map((sv) {
+                          return PopupMenuItem<Map<String, dynamic>>(
+                            value: sv,
+                            child: Text('${sv['plate_number']} (${sv['vehicle_model'] ?? sv['vehicle_type']})'),
+                          );
+                        }).toList(),
+                        onSelected: (sv) {
+                          setState(() {
+                            vehicle.savedVehicleId = sv['id']?.toString();
+                            vehicle.nicknameCtrl.text = sv['nickname']?.toString() ?? '';
+                            vehicle.plateCtrl.text = sv['plate_number']?.toString() ?? '';
+                            vehicle.typeCtrl.text = sv['vehicle_type']?.toString() ?? 'Sedan';
+                            vehicle.modelCtrl.text = sv['vehicle_model']?.toString() ?? '';
+                            vehicle.colorCtrl.text = sv['vehicle_color']?.toString() ?? '';
+                            vehicle.vehicleSize = _normalizeSize(sv['vehicle_size']?.toString());
+                          });
+                          _fetchSmartRecommendations();
+    _fetchSlots();
+                        },
+                      ),
+                    const SizedBox(width: 6),
+                    if (_vehicles.length > 1)
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                        icon: const Icon(LucideIcons.trash2, size: 16, color: Color(0xFFEF4444)),
+                        onPressed: () => _removeVehicle(index),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Vehicle Inputs
+                Row(
+                  children: [
+                    Expanded(
+                      flex: 5,
+                      child: _plateField(ctrl: vehicle.plateCtrl),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      flex: 6,
+                      child: _field(ctrl: vehicle.typeCtrl, hint: 'e.g. Sedan, SUV', label: 'Type', icon: LucideIcons.tags),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(child: _field(ctrl: vehicle.modelCtrl, hint: 'e.g. Toyota Vios', label: 'Model', icon: LucideIcons.car)),
+                    const SizedBox(width: 10),
+                    Expanded(child: _field(ctrl: vehicle.colorCtrl, hint: 'e.g. White', label: 'Color', icon: LucideIcons.palette)),
+                  ],
+                ),
+
+                const SizedBox(height: 14),
+
+                // Size Category Selection
+                const Text('Vehicle Size Category (determines tier pricing):', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF475569))),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    _buildSizeChip(vehicle, 'Small', 'Hatchback/Compact', const Color(0xFF0284C7)),
+                    const SizedBox(width: 6),
+                    _buildSizeChip(vehicle, 'Medium', 'Sedan/Crossover', const Color(0xFF0D9488)),
+                    const SizedBox(width: 6),
+                    _buildSizeChip(vehicle, 'Big', 'SUV/Pickup/Van', const Color(0xFF8B5CF6)),
+                  ],
+                ),
+                const SizedBox(height: 10),
+
+                // Intelligent Recommendation Guidance for Vehicle Size
+                _buildSizeGuidanceBanner(vehicle.vehicleSize),
+
+                const Divider(height: 28),
+
+                // Multi-Service Checkboxes for this vehicle
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('Services for this Car:', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: Color(0xFF0F172A))),
+                    Text('${vehicle.selectedServiceIds.length} selected', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0D9488))),
+                  ],
+                ),
+                const SizedBox(height: 10),
+
+                if (_localServices.isEmpty)
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Row(
+                      children: [
+                        Icon(LucideIcons.info, size: 16, color: Color(0xFF94A3B8)),
+                        SizedBox(width: 8),
+                        Expanded(child: Text('Select a matching car wash below to view services.', style: TextStyle(fontSize: 12, color: Color(0xFF64748B)))),
+                      ],
+                    ),
+                  )
+                else
+                  ..._localServices.map((svc) {
+                    final sId = svc['service_id']?.toString() ?? '';
+                    final sName = svc['service_name']?.toString() ?? 'Service';
+                    final isChecked = vehicle.selectedServiceIds.contains(sId);
+                    final sPrice = _getServicePriceForSize(svc, vehicle.vehicleSize);
+                    final sDur = _getServiceDurationForSize(svc, vehicle.vehicleSize);
+                    final inclusions = svc['inclusions'] as List? ?? [];
+
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      decoration: BoxDecoration(
+                        color: isChecked ? const Color(0xFFF0FDFA) : const Color(0xFFFAFAFA),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: isChecked ? const Color(0xFF0D9488) : const Color(0xFFE2E8F0),
+                          width: isChecked ? 1.5 : 1,
+                        ),
+                      ),
+                      child: CheckboxListTile(
+                        value: isChecked,
+                        activeColor: const Color(0xFF0D9488),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                        onChanged: (val) {
+                          setState(() {
+                            if (val == true) {
+                              vehicle.selectedServiceIds.add(sId);
+                              vehicle.selectedServiceNames.add(sName);
+                            } else {
+                              vehicle.selectedServiceIds.remove(sId);
+                              vehicle.selectedServiceNames.remove(sName);
+                            }
+                          });
+                          _fetchSmartRecommendations();
+    _fetchSlots();
+                          _fetchSlots();
+                        },
+                        title: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                sName,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13,
+                                  color: isChecked ? const Color(0xFF0F172A) : const Color(0xFF334155),
+                                ),
+                              ),
+                            ),
+                            Text(
+                              '₱${sPrice.toStringAsFixed(0)}',
+                              style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: Color(0xFF0D9488)),
+                            ),
+                          ],
+                        ),
+                        subtitle: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const SizedBox(height: 2),
+                            Text('~$sDur mins · ${vehicle.vehicleSize} tier', style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                            if (inclusions.isNotEmpty) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                'Includes: ${inclusions.take(3).join(', ')}${inclusions.length > 3 ? '...' : ''}',
+                                style: const TextStyle(fontSize: 10, color: Color(0xFF16A34A)),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    );
+                  }),
+
+                const SizedBox(height: 10),
+                // Vehicle Subtotal Strip
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF0FDF4),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFFBBF7D0)),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(LucideIcons.clock, size: 14, color: Color(0xFF16A34A)),
+                          const SizedBox(width: 6),
+                          Text('Est. Wash: ~$vDuration mins', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF166534))),
+                        ],
+                      ),
+                      Text('Car Subtotal: ₱${vSubtotal.toStringAsFixed(0)}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: Color(0xFF166534))),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSizeGuidanceBanner(String size) {
+    String tip;
+    List<String> examples;
+    if (size == 'Small') {
+      tip = 'Ideal for hatchbacks & compact cars. Quick wash cycle with light rinse & tire shine.';
+      examples = ['Toyota Wigo', 'Mitsubishi Mirage', 'Honda Brio'];
+    } else if (size == 'Big') {
+      tip = 'Tailored for large SUVs, pickups & vans. High-clearance underchassis and deep vacuuming.';
+      examples = ['Toyota Fortuner', 'Ford Ranger', 'Toyota Hiace'];
+    } else {
+      tip = 'Designed for sedans & crossovers. Full exterior foam wash & interior vacuuming.';
+      examples = ['Toyota Vios', 'Honda City', 'Honda Civic'];
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(LucideIcons.sparkles, size: 13, color: Color(0xFF0D9488)),
+              const SizedBox(width: 6),
+              Text('$size Vehicle Recommendation:', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
+            ],
+          ),
+          const SizedBox(height: 3),
+          Text(tip, style: const TextStyle(fontSize: 11, color: Color(0xFF475569))),
+          const SizedBox(height: 4),
+          Text('Examples: ${examples.join(', ')}', style: const TextStyle(fontSize: 10, color: Color(0xFF64748B), fontStyle: FontStyle.italic)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSizeChip(BookingVehicleItem vehicle, String size, String label, Color color) {
+    final isSel = vehicle.vehicleSize == size;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () {
+          setState(() => vehicle.vehicleSize = size);
+          _fetchSmartRecommendations();
+    _fetchSlots();
+          _fetchSlots();
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+          decoration: BoxDecoration(
+            color: isSel ? color.withOpacity(0.1) : Colors.white,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: isSel ? color : const Color(0xFFCBD5E1), width: isSel ? 2 : 1),
+          ),
+          child: Column(
+            children: [
+              Text(size, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: isSel ? color : const Color(0xFF334155))),
+              const SizedBox(height: 2),
+              Text(label, style: TextStyle(fontSize: 9, color: isSel ? color : const Color(0xFF94A3B8)), maxLines: 1, overflow: TextOverflow.ellipsis),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildShopMatchingSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            _label('Matching Car Wash Shops'),
+            if (_isFetchingRecommendations)
+              const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF0D9488)))
+            else
+              Text('${_recommendedShops.length} shops found', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0D9488))),
+          ],
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          'Ranked by compatibility with your vehicle sizes, service coverage, distance, and washing bays capacity.',
+          style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+        ),
+        const SizedBox(height: 12),
+
+        if (_recommendedShops.isEmpty && !_isFetchingRecommendations)
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: const Color(0xFFF0FDF9), borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: const Color(0xFF99F6E4)),
+              color: const Color(0xFFFEF2F2),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: const Color(0xFFFECACA)),
             ),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('Important Notes', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 10),
-              ...[
-                'Arrive 5 minutes before your schedule.',
-                'The shop must confirm before booking is final.',
-                'You can cancel anytime from the Timeline screen.',
-              ].map((t) => Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  const Padding(padding: EdgeInsets.only(top: 2), child: Icon(LucideIcons.checkCircle, size: 14, color: Color(0xFF0D9488))),
-                  const SizedBox(width: 8),
-                  Expanded(child: Text(t, style: const TextStyle(color: Color(0xFF64748B), fontSize: 12))),
-                ]),
-              )),
-            ]),
-          ),
-
-          const SizedBox(height: 32),
-          SizedBox(
-            width: double.infinity, height: 56,
-            child: ElevatedButton(
-              onPressed: (!widget.acceptingBookings ||
-                      _isLoading ||
-                      _selectedService == null ||
-                      !_vehicleInfoComplete)
-                  ? null
-                  : _confirm,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF0D9488),
-                disabledBackgroundColor: const Color(0xFF94A3B8),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)), elevation: 0,
-              ),
-              child: _isLoading
-                ? const SizedBox(width: 24, height: 24,
-                    child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5))
-                : Text(
-                    !widget.acceptingBookings
-                        ? 'Shop Closed — Booking Unavailable'
-                        : (_vehicleInfoComplete ? 'Confirm Appointment' : 'Add Vehicle Info to Continue'),
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
+            child: const Row(
+              children: [
+                Icon(LucideIcons.alertCircle, color: Color(0xFFDC2626), size: 20),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'No active car wash shops found matching your current configuration. Try selecting standard services or nearby locations.',
+                    style: TextStyle(fontSize: 12, color: Color(0xFF991B1B), fontWeight: FontWeight.w600),
                   ),
+                ),
+              ],
+            ),
+          )
+        else
+          ..._recommendedShops.map((shop) {
+            final sId = shop['shop_id']?.toString() ?? '';
+            final sName = shop['shop_name']?.toString() ?? 'Car Wash';
+            final isSelected = sId == _currentShopId;
+            final distFormatted = shop['distance_formatted']?.toString();
+            final badges = (shop['badges'] as List? ?? []).map((b) => b.toString()).toList();
+            final reasons = (shop['recommendation_reasons'] as List? ?? []).map((r) => r.toString()).toList();
+            final sPrice = (shop['total_price'] as num?)?.toDouble() ?? 0.0;
+            final sDuration = (shop['estimated_duration_minutes'] as num?)?.toInt() ?? 45;
+            final bays = (shop['washing_bays'] as num?)?.toInt() ?? 1;
+            final rating = shop['avg_rating']?.toString() ?? 'Good';
+            final matchStatus = shop['match_status']?.toString() ?? 'full_match';
+
+            return GestureDetector(
+              onTap: () => _selectShop(shop),
+              child: Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: isSelected ? const Color(0xFFF0FDFA) : Colors.white,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: isSelected ? const Color(0xFF0D9488) : const Color(0xFFE2E8F0),
+                    width: isSelected ? 2 : 1,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(isSelected ? 0.05 : 0.02),
+                      blurRadius: 8,
+                      offset: const Offset(0, 3),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Top Row: Shop Name & Selected Badge
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            sName,
+                            style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: Color(0xFF0F172A)),
+                          ),
+                        ),
+                        if (isSelected)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF0D9488),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: const Row(
+                              children: [
+                                Icon(LucideIcons.check, size: 12, color: Colors.white),
+                                SizedBox(width: 4),
+                                Text('Selected', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
+                              ],
+                            ),
+                          )
+                        else
+                          Text(
+                            'Tap to Select',
+                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: const Color(0xFF0D9488)),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+
+                    // Address, Distance & Rating
+                    Row(
+                      children: [
+                        if (distFormatted != null) ...[
+                          const Icon(LucideIcons.mapPin, size: 12, color: Color(0xFF64748B)),
+                          const SizedBox(width: 3),
+                          Text('$distFormatted away · ', style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600)),
+                        ],
+                        const Icon(LucideIcons.star, size: 12, color: Color(0xFFF59E0B)),
+                        const SizedBox(width: 3),
+                        Text(rating, style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.bold)),
+                        const SizedBox(width: 8),
+                        Text('· $bays bay${bays == 1 ? '' : 's'}', style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+
+                    // Badges Wrap
+                    if (badges.isNotEmpty)
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: badges.map((b) {
+                          Color bColor = const Color(0xFF0D9488);
+                          if (b.contains('Nearest')) bColor = const Color(0xFF0284C7);
+                          if (b.contains('Value')) bColor = const Color(0xFF16A34A);
+                          if (b.contains('Services')) bColor = const Color(0xFFF59E0B);
+
+                          return Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: bColor.withOpacity(0.1),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(b, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: bColor)),
+                          );
+                        }).toList(),
+                      ),
+                    const SizedBox(height: 8),
+
+                    // Price & Duration Strip
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(LucideIcons.clock, size: 13, color: Color(0xFF64748B)),
+                              const SizedBox(width: 5),
+                              Text('Est. ~$sDuration mins (for ${_vehicles.length} car${_vehicles.length > 1 ? 's' : ''})', style: const TextStyle(fontSize: 11, color: Color(0xFF475569), fontWeight: FontWeight.w600)),
+                            ],
+                          ),
+                          Text('₱${sPrice.toStringAsFixed(0)}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: Color(0xFF0D9488))),
+                        ],
+                      ),
+                    ),
+
+                    if (reasons.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        '💡 ${reasons.first}',
+                        style: const TextStyle(fontSize: 11, color: Color(0xFF475569), fontWeight: FontWeight.w500),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            );
+          }),
+      ],
+    );
+  }
+
+  Widget _buildSchedulingSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (!_currentShopAcceptingBookings) ...[
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(14),
+            margin: const EdgeInsets.only(bottom: 20),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFEF2F2),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: const Color(0xFFFECACA)),
+            ),
+            child: const Row(
+              children: [
+                Icon(LucideIcons.store, color: Color(0xFFDC2626), size: 18),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'This shop is Busy. Booking is unavailable until the owner turns bookings back on.',
+                    style: TextStyle(color: Color(0xFF991B1B), fontWeight: FontWeight.w700, fontSize: 13),
+                  ),
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 24),
-        ]),
+        ],
+
+        _label('Schedule Date & Time'),
+        const SizedBox(height: 10),
+        _picker(icon: LucideIcons.calendar, label: _fmtDate(_selectedDate), sub: 'Tap to change date', onTap: _pickDate),
+        const SizedBox(height: 16),
+        const Text('Available Time Slots (accounting for multi-car wash workload)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF475569))),
+        const SizedBox(height: 8),
+
+        if (_isFetchingSlots)
+          const Center(child: Padding(
+            padding: EdgeInsets.all(16.0),
+            child: CircularProgressIndicator(color: Color(0xFF0D9488)),
+          ))
+        else if (_availableSlots.isEmpty)
+          _card(child: const Center(child: Text('No slots available for this day. Try another date.', style: TextStyle(color: Color(0xFF94A3B8)))))
+        else
+          _buildSlotGrid(),
+
+        if (_selectedTime != null && _baysForSelectedSlot().isNotEmpty) ...[
+          const SizedBox(height: 16),
+          const Text('Washing Bay Assignment', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF475569))),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: _baysForSelectedSlot().map((bay) {
+              final bayId = bay['bay_id']?.toString();
+              final available = bay['is_available'] == true;
+              final selected = bayId != null && bayId == _selectedBayId;
+              final label = (bay['label'] ?? 'Bay ${bay['bay_number']}').toString();
+              return ChoiceChip(
+                label: Text(available ? label : '$label (occupied)'),
+                selected: selected,
+                onSelected: !available ? null : (_) => setState(() => _selectedBayId = bayId),
+                selectedColor: const Color(0xFF0D9488),
+                labelStyle: TextStyle(
+                  color: selected ? Colors.white : (available ? const Color(0xFF0F172A) : const Color(0xFF94A3B8)),
+                  fontWeight: FontWeight.w700,
+                ),
+              );
+            }).toList(),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildBookingSummaryCard() {
+    final pointsToRedeem = _redeemEnabled ? _pointsToRedeem : 0;
+    final discountPercent = pointsToRedeem > 0 ? (pointsToRedeem / _pointsPerPercent) : 0.0;
+    final discountAmount = _grandTotalPrice * (discountPercent / 100.0);
+    final finalPrice = _grandTotalPrice - discountAmount;
+
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.04),
+            blurRadius: 16,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text('CONSOLIDATED BOOKING SUMMARY', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 0.8, color: Color(0xFF0D9488))),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0D9488).withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text('${_vehicles.length} Vehicle${_vehicles.length > 1 ? 's' : ''}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0D9488))),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text('Selected Shop:', style: TextStyle(fontSize: 13, color: Color(0xFF64748B))),
+              Text(_currentShopName ?? 'None selected', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text('Total Services Selected:', style: TextStyle(fontSize: 13, color: Color(0xFF64748B))),
+              Text('$_totalSelectedServicesCount service${_totalSelectedServicesCount == 1 ? '' : 's'}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text('Estimated Wash Workload:', style: TextStyle(fontSize: 13, color: Color(0xFF64748B))),
+              Text('~$_compositeDuration mins (${_currentShopBays} bay${_currentShopBays == 1 ? '' : 's'})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+            ],
+          ),
+          const Divider(height: 20),
+          ..._vehicles.asMap().entries.map((entry) {
+            final idx = entry.key;
+            final v = entry.value;
+            final sub = _getVehicleSubtotal(v);
+            final plate = v.plateCtrl.text.isNotEmpty ? v.plateCtrl.text : 'Car ${idx + 1}';
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Car ${idx + 1} ($plate · ${v.vehicleSize}): ${v.selectedServiceIds.length} svc',
+                      style: const TextStyle(fontSize: 12, color: Color(0xFF334155)),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  Text('₱${sub.toStringAsFixed(0)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                ],
+              ),
+            );
+          }),
+          if (pointsToRedeem > 0) ...[
+            const SizedBox(height: 4),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text('Loyalty Discount (${discountPercent.toStringAsFixed(0)}%):', style: const TextStyle(fontSize: 12, color: Color(0xFF0D9488), fontWeight: FontWeight.bold)),
+                Text('-₱${discountAmount.toStringAsFixed(2)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0D9488))),
+              ],
+            ),
+          ],
+          const Divider(height: 20),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text('Grand Total Price:', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: Color(0xFF0F172A))),
+              Text(
+                '₱${finalPrice.toStringAsFixed(2)}',
+                style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: Color(0xFF0D9488)),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -687,10 +2463,8 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
       return const SizedBox.shrink();
     }
 
-    final servicePrice = double.tryParse(_selectedService?['price']?.toString() ?? '0') ?? 0.0;
-    final discountPercent = _redeemEnabled && _pointsPerPercent > 0
-        ? (_pointsToRedeem / _pointsPerPercent)
-        : 0.0;
+    final servicePrice = _grandTotalPrice;
+    final discountPercent = _redeemEnabled && _pointsPerPercent > 0 ? (_pointsToRedeem / _pointsPerPercent) : 0.0;
     final discountAmount = servicePrice * (discountPercent / 100.0);
     final maxPts = _maxRedeemable;
     final step = _pointsPerPercent > 0 ? _pointsPerPercent : 10;
@@ -723,12 +2497,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                   children: const [
                     Text(
                       'SHOP LOYALTY POINTS',
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 0.8,
-                        color: Color(0xFF0D9488),
-                      ),
+                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900, letterSpacing: 0.8, color: Color(0xFF0D9488)),
                     ),
                     SizedBox(height: 2),
                     Text(
@@ -764,28 +2533,12 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  'You have $_pointsBalance pts at ${widget.shopName}',
+                  'You have $_pointsBalance pts at ${_currentShopName ?? "this shop"}',
                   style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
                 ),
               ),
             ],
           ),
-          if (!_shopAcceptsRedeem)
-            const Padding(
-              padding: EdgeInsets.only(top: 8),
-              child: Text(
-                'This shop is not accepting point redemptions right now.',
-                style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
-              ),
-            )
-          else if (!canRedeem)
-            const Padding(
-              padding: EdgeInsets.only(top: 8),
-              child: Text(
-                'Not enough points at this shop to redeem a discount yet.',
-                style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
-              ),
-            ),
           if (_redeemEnabled && canRedeem) ...[
             const SizedBox(height: 12),
             Container(
@@ -810,9 +2563,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                         divisions: (maxPts ~/ step) == 0 ? 1 : (maxPts ~/ step),
                         activeColor: const Color(0xFF0D9488),
                         inactiveColor: const Color(0xFFE2E8F0),
-                        onChanged: (val) {
-                          setState(() => _pointsToRedeem = val.toInt());
-                        },
+                        onChanged: (val) => setState(() => _pointsToRedeem = val.toInt()),
                       ),
                     ),
                   ),
@@ -822,10 +2573,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                       color: const Color(0xFF0D9488).withOpacity(0.1),
                       borderRadius: BorderRadius.circular(8),
                     ),
-                    child: Text(
-                      '$_pointsToRedeem pts',
-                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12, color: Color(0xFF0D9488)),
-                    ),
+                    child: Text('$_pointsToRedeem pts', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12, color: Color(0xFF0D9488))),
                   ),
                 ],
               ),
@@ -835,65 +2583,88 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    'Discount: ${discountPercent.toStringAsFixed(1)}%',
-                    style: const TextStyle(fontSize: 12, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
-                  ),
-                  Text(
-                    'You save -₱${discountAmount.toStringAsFixed(2)}',
-                    style: const TextStyle(fontSize: 12, color: Color(0xFF0D9488), fontWeight: FontWeight.w900),
-                  ),
+                  Text('Discount: ${discountPercent.toStringAsFixed(1)}%', style: const TextStyle(fontSize: 12, color: Color(0xFF64748B), fontWeight: FontWeight.w600)),
+                  Text('You save -₱${discountAmount.toStringAsFixed(2)}', style: const TextStyle(fontSize: 12, color: Color(0xFF0D9488), fontWeight: FontWeight.w900)),
                 ],
-              )
-            else
-              const Text(
-                'Slide to choose how many points to redeem.',
-                style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8), fontStyle: FontStyle.italic),
               ),
-            const SizedBox(height: 4),
-            Text(
-              '$_pointsPerPercent pts = 1% off, up to $_maxRedeemPoints pts (10%). '
-              'Only points from this shop can be used. Deducted when the wash is completed.',
-              style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8)),
-            ),
           ],
         ],
       ),
     );
   }
 
-  Widget _label(String t) => Text(t, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w900, letterSpacing: 0.5, color: Color(0xFF0F172A)));
+  Widget _label(String t) => Text(
+        t,
+        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w900, letterSpacing: 0.5, color: Color(0xFF0F172A)),
+      );
+
   Widget _card({required Widget child}) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFE2E8F0))),
-    child: child,
-  );
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFE2E8F0))),
+        child: child,
+      );
+
   Widget _picker({required IconData icon, required String label, required String sub, required VoidCallback onTap}) =>
-    GestureDetector(onTap: onTap, child: Container(
-      padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
-      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFE2E8F0))),
-      child: Column(children: [
-        Icon(icon, color: const Color(0xFF0D9488), size: 20),
-        const SizedBox(height: 6),
-        Text(label, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-        Text(sub, style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8))),
-      ]),
-    ));
+      GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
+          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFE2E8F0))),
+          child: Column(
+            children: [
+              Icon(icon, color: const Color(0xFF0D9488), size: 20),
+              const SizedBox(height: 6),
+              Text(label, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+              Text(sub, style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8))),
+            ],
+          ),
+        ),
+      );
+
   Widget _field({required TextEditingController ctrl, required String hint, required String label, required IconData icon}) =>
-    TextField(
-      controller: ctrl,
-      style: const TextStyle(color: Color(0xFF0F172A)),
-      decoration: InputDecoration(
-        labelText: label, hintText: hint,
-        labelStyle: const TextStyle(color: Color(0xFF64748B)),
-        hintStyle: const TextStyle(color: Color(0xFF94A3B8)),
-        prefixIcon: Icon(icon, size: 18, color: const Color(0xFF94A3B8)),
-        filled: true, fillColor: Colors.white,
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
-        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
-        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: Color(0xFF0D9488), width: 2)),
-      ),
-    );
+      TextField(
+        controller: ctrl,
+        style: const TextStyle(color: Color(0xFF0F172A)),
+        decoration: InputDecoration(
+          labelText: label,
+          hintText: hint,
+          labelStyle: const TextStyle(color: Color(0xFF64748B)),
+          hintStyle: const TextStyle(color: Color(0xFF94A3B8)),
+          prefixIcon: Icon(icon, size: 18, color: const Color(0xFF94A3B8)),
+          filled: true,
+          fillColor: Colors.white,
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
+          enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
+          focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: Color(0xFF0D9488), width: 2)),
+        ),
+      );
+
+  Widget _plateField({required TextEditingController ctrl}) => TextField(
+        controller: ctrl,
+        textCapitalization: TextCapitalization.characters,
+        inputFormatters: [
+          PhilippinePlateFormatter(),
+        ],
+        style: const TextStyle(
+          color: Color(0xFF0F172A),
+          fontWeight: FontWeight.w800,
+          letterSpacing: 1.5,
+        ),
+        decoration: InputDecoration(
+          labelText: 'Plate No.',
+          hintText: 'e.g. ABC 1234',
+          counterText: '',
+          labelStyle: const TextStyle(color: Color(0xFF64748B)),
+          hintStyle: const TextStyle(color: Color(0xFF94A3B8), letterSpacing: 1.0),
+          prefixIcon: const Icon(LucideIcons.hash, size: 18, color: Color(0xFF94A3B8)),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+          filled: true,
+          fillColor: Colors.white,
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
+          enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
+          focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: Color(0xFF0D9488), width: 2)),
+        ),
+      );
 
   Widget _buildSlotGrid() {
     return GridView.builder(
@@ -913,40 +2684,42 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
         final currentBookings = slot['currentBookings'] ?? 0;
         final capacity = slot['capacity'] ?? 1;
         final availableBays = slot['availableBays'] ?? (capacity - currentBookings);
-        
+
         final parts = timeStr.split(':');
         final slotTime = TimeOfDay(hour: int.parse(parts[0]), minute: int.parse(parts[1]));
         final isSelected = _selectedTime?.hour == slotTime.hour && _selectedTime?.minute == slotTime.minute;
 
         return GestureDetector(
-          onTap: isAvailable ? () {
-            final rawBays = slot['bays'];
-            String? firstFree;
-            if (rawBays is List) {
-              for (final b in rawBays) {
-                if (b is Map && b['is_available'] == true) {
-                  firstFree = b['bay_id']?.toString();
-                  break;
+          onTap: isAvailable
+              ? () {
+                  final rawBays = slot['bays'];
+                  String? firstFree;
+                  if (rawBays is List) {
+                    for (final b in rawBays) {
+                      if (b is Map && b['is_available'] == true) {
+                        firstFree = b['bay_id']?.toString();
+                        break;
+                      }
+                    }
+                  }
+                  setState(() {
+                    _selectedTime = slotTime;
+                    _selectedBayId = firstFree;
+                  });
                 }
-              }
-            }
-            setState(() {
-              _selectedTime = slotTime;
-              _selectedBayId = firstFree;
-            });
-          } : null,
+              : null,
           child: Stack(
             clipBehavior: Clip.none,
             children: [
               Container(
                 decoration: BoxDecoration(
-                  color: isSelected 
-                      ? const Color(0xFF0D9488) 
+                  color: isSelected
+                      ? const Color(0xFF0D9488)
                       : (isAvailable ? Colors.white : const Color(0xFFF1F5F9)),
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(
-                    color: isSelected 
-                        ? const Color(0xFF0D9488) 
+                    color: isSelected
+                        ? const Color(0xFF0D9488)
                         : (isAvailable ? const Color(0xFFE2E8F0) : const Color(0xFFCBD5E1)),
                   ),
                 ),
@@ -959,8 +2732,8 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                         style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.bold,
-                          color: isSelected 
-                              ? Colors.white 
+                          color: isSelected
+                              ? Colors.white
                               : (isAvailable ? const Color(0xFF1E293B) : const Color(0xFF94A3B8)),
                           decoration: isAvailable ? null : TextDecoration.lineThrough,
                         ),
@@ -968,20 +2741,12 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                       if (!isAvailable)
                         const Text(
                           'TAKEN',
-                          style: TextStyle(
-                            fontSize: 8,
-                            fontWeight: FontWeight.w900,
-                            color: Color(0xFFEF4444),
-                          ),
+                          style: TextStyle(fontSize: 8, fontWeight: FontWeight.w900, color: Color(0xFFEF4444)),
                         )
                       else if (availableBays > 0)
                         Text(
                           '$availableBays bay${availableBays == 1 ? '' : 's'} free',
-                          style: const TextStyle(
-                            fontSize: 8,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFF059669),
-                          ),
+                          style: const TextStyle(fontSize: 8, fontWeight: FontWeight.w700, color: Color(0xFF059669)),
                         ),
                     ],
                   ),
@@ -994,17 +2759,13 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFF59E0B), // Amber for partially taken
+                      color: const Color(0xFFF59E0B),
                       borderRadius: BorderRadius.circular(6),
                       border: Border.all(color: Colors.white, width: 1),
                     ),
                     child: Text(
                       '$currentBookings/$capacity',
-                      style: const TextStyle(
-                        fontSize: 8,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
-                      ),
+                      style: const TextStyle(fontSize: 8, fontWeight: FontWeight.bold, color: Colors.white),
                     ),
                   ),
                 ),
@@ -1012,6 +2773,184 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
           ),
         );
       },
+    );
+  }
+
+  Widget _buildPolicyAgreementCard() {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: _policyAccepted ? const Color(0xFFF0FDF4) : const Color(0xFFFFFBEB),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: _policyAccepted ? const Color(0xFF86EFAC) : const Color(0xFFFDE68A),
+          width: 1.5,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                LucideIcons.alertCircle,
+                color: _policyAccepted ? const Color(0xFF16A34A) : const Color(0xFFD97706),
+                size: 20,
+              ),
+              const SizedBox(width: 8),
+              Text(
+                'Appointment Lateness Policy',
+                style: TextStyle(
+                  fontWeight: FontWeight.w800,
+                  fontSize: 15,
+                  color: _policyAccepted ? const Color(0xFF166534) : const Color(0xFF92400E),
+                ),
+              ),
+              const Spacer(),
+              TextButton(
+                onPressed: _showPolicyDetailsDialog,
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: const Text(
+                  'View Policy',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0D9488)),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            '• Arrive on time for your scheduled time slot.\n'
+            '• A strictly enforced 5-minute arrival grace period applies.\n'
+            '• Appointments without arrival check-in after 5 minutes are automatically Voided and bay capacity is released.\n'
+            '• Reporting "Running Late" alerts shop staff but does NOT automatically extend the grace period without staff approval.',
+            style: TextStyle(
+              fontSize: 12,
+              height: 1.4,
+              color: Color(0xFF334155),
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          const SizedBox(height: 12),
+          InkWell(
+            onTap: () {
+              setState(() {
+                _policyAccepted = !_policyAccepted;
+              });
+            },
+            borderRadius: BorderRadius.circular(8),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                SizedBox(
+                  width: 24,
+                  height: 24,
+                  child: Checkbox(
+                    value: _policyAccepted,
+                    activeColor: const Color(0xFF0D9488),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+                    onChanged: (val) {
+                      setState(() {
+                        _policyAccepted = val ?? false;
+                      });
+                    },
+                  ),
+                ),
+                const SizedBox(width: 10),
+                const Expanded(
+                  child: Text(
+                    'I have read, understood, and accept the Appointment Terms & 5-Minute Lateness Policy (v1.0)',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showPolicyDetailsDialog() {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Row(
+          children: [
+            Icon(LucideIcons.shieldAlert, color: Color(0xFF0D9488)),
+            SizedBox(width: 10),
+            Text('Appointment Policy (v1.0)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+          ],
+        ),
+        content: const SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '1. Punctuality & Scheduling',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
+              ),
+              SizedBox(height: 4),
+              Text(
+                'Customers must arrive at the car wash shop on or before their scheduled appointment time. Bays are reserved specifically for your slot.',
+                style: TextStyle(fontSize: 13, color: Color(0xFF475569)),
+              ),
+              SizedBox(height: 12),
+              Text(
+                '2. 5-Minute Grace Period & Auto-Voiding',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
+              ),
+              SizedBox(height: 4),
+              Text(
+                'Customers who arrive more than five (5) minutes after their scheduled appointment time without confirmed check-in will have their appointment automatically marked as Voided.',
+                style: TextStyle(fontSize: 13, color: Color(0xFF475569)),
+              ),
+              SizedBox(height: 12),
+              Text(
+                '3. Slot Forfeiture & Rebooking',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
+              ),
+              SizedBox(height: 4),
+              Text(
+                'A voided appointment frees up bay and queue capacity for waiting customers. Voided bookings cannot be serviced under the original reservation; customers must book another available slot.',
+                style: TextStyle(fontSize: 13, color: Color(0xFF475569)),
+              ),
+              SizedBox(height: 12),
+              Text(
+                '4. Running Late Reporting',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
+              ),
+              SizedBox(height: 4),
+              Text(
+                'If you are delayed, notify the shop via the "I\'m Running Late" button in the app. Note that submitting this notice does NOT guarantee an extension. Extensions are granted only at the shop\'s sole operational discretion.',
+                style: TextStyle(fontSize: 13, color: Color(0xFF475569)),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close', style: TextStyle(color: Color(0xFF64748B), fontWeight: FontWeight.bold)),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              setState(() => _policyAccepted = true);
+              Navigator.pop(ctx);
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF0D9488),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            child: const Text('Accept Terms', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
     );
   }
 }

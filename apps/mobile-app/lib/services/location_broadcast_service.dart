@@ -6,7 +6,8 @@ import 'auth_service.dart';
 import 'supabase_service.dart';
 
 /// Broadcasts the customer's GPS position to a Supabase Realtime channel
-/// so that the owner dashboard can display it on the live map.
+/// so that the owner dashboard can display it on the live map — only after
+/// the customer explicitly grants location-sharing permission.
 class LocationBroadcastService {
   static final LocationBroadcastService _instance =
       LocationBroadcastService._internal();
@@ -26,9 +27,95 @@ class LocationBroadcastService {
   bool _channelReady = false;
   Position? _pendingPosition;
 
+  bool _hasCustomerConsent = false;
+  void Function(Map<String, dynamic> payload)? _onPermissionRequest;
+
   bool get isActive => _isActive;
+  bool get hasCustomerConsent => _hasCustomerConsent;
+
+  void setCustomerConsent(bool allowed) {
+    _hasCustomerConsent = allowed;
+  }
+
+  /// Subscribes to `customer-location:$customerId` so the customer can receive
+  /// live `location_permission_request` events from the shop owner even before
+  /// GPS broadcasting starts.
+  Future<void> listenForPermissionRequests(
+    String customerId,
+    void Function(Map<String, dynamic> payload) onRequest,
+  ) async {
+    _onPermissionRequest = onRequest;
+    final sb = _sb;
+    if (sb == null || customerId.isEmpty) return;
+
+    if (_customerId == customerId && _channel != null && _channelReady) {
+      return;
+    }
+
+    if (_channel != null && _customerId != customerId) {
+      await _sb?.removeChannel(_channel!);
+      _channel = null;
+      _channelReady = false;
+    }
+
+    _customerId = customerId;
+    final channelName = 'customer-location:$customerId';
+    _channel = sb.channel(channelName);
+
+    final subscribed = Completer<void>();
+    _channel!
+        .onBroadcast(
+          event: 'location_permission_request',
+          callback: (payload) {
+            _onPermissionRequest?.call(payload);
+          },
+        )
+        .subscribe((status, [error]) {
+          if (status == RealtimeSubscribeStatus.subscribed) {
+            _channelReady = true;
+            if (!subscribed.isCompleted) subscribed.complete();
+            if (_pendingPosition != null && _hasCustomerConsent) {
+              final pos = _pendingPosition!;
+              _pendingPosition = null;
+              _publish(pos);
+            }
+          } else if (status == RealtimeSubscribeStatus.channelError ||
+              status == RealtimeSubscribeStatus.timedOut) {
+            print('[LocationBroadcast] channel error: $status $error');
+            if (!subscribed.isCompleted) subscribed.completeError(error ?? status);
+          }
+        });
+
+    try {
+      await subscribed.future.timeout(const Duration(seconds: 8));
+    } catch (e) {
+      print('[LocationBroadcast] subscribe timeout: $e');
+    }
+  }
+
+  /// Sends the customer's Accept / Reject response over the Realtime channel
+  /// so the owner's map screen updates immediately.
+  Future<void> sendPermissionResponse(String status) async {
+    if (_channel == null || !_channelReady) return;
+    try {
+      await _channel!.sendBroadcastMessage(
+        event: 'location_permission_response',
+        payload: {
+          'status': status,
+          'customer_id': _customerId,
+          'timestamp': DateTime.now().toIso8601String(),
+        },
+      );
+    } catch (e) {
+      print('[LocationBroadcast] permission response send failed: $e');
+    }
+  }
 
   Future<void> start(String customerId) async {
+    if (!_hasCustomerConsent) {
+      print('[LocationBroadcast] waiting for customer consent before starting');
+      return;
+    }
     if (_isActive && _customerId == customerId && _channelReady) return;
 
     final sb = _sb;
@@ -37,7 +124,7 @@ class LocationBroadcastService {
       return;
     }
 
-    if (_customerId != customerId || !_channelReady) {
+    if (_customerId != customerId) {
       await stop();
     }
 
@@ -50,30 +137,42 @@ class LocationBroadcastService {
       return;
     }
 
-    final channelName = 'customer-location:$customerId';
-    _channel = sb.channel(channelName);
-
-    final subscribed = Completer<void>();
-    _channel!.subscribe((status, [error]) {
-      if (status == RealtimeSubscribeStatus.subscribed) {
-        _channelReady = true;
-        if (!subscribed.isCompleted) subscribed.complete();
-        if (_pendingPosition != null) {
-          final pos = _pendingPosition!;
-          _pendingPosition = null;
-          _publish(pos);
-        }
-      } else if (status == RealtimeSubscribeStatus.channelError ||
-          status == RealtimeSubscribeStatus.timedOut) {
-        print('[LocationBroadcast] channel error: $status $error');
-        if (!subscribed.isCompleted) subscribed.completeError(error ?? status);
+    if (_channel == null || !_channelReady) {
+      final channelName = 'customer-location:$customerId';
+      if (_channel != null) {
+        await _sb?.removeChannel(_channel!);
       }
-    });
+      _channel = sb.channel(channelName);
 
-    try {
-      await subscribed.future.timeout(const Duration(seconds: 8));
-    } catch (e) {
-      print('[LocationBroadcast] subscribe timeout: $e');
+      final subscribed = Completer<void>();
+      _channel!
+          .onBroadcast(
+            event: 'location_permission_request',
+            callback: (payload) {
+              _onPermissionRequest?.call(payload);
+            },
+          )
+          .subscribe((status, [error]) {
+            if (status == RealtimeSubscribeStatus.subscribed) {
+              _channelReady = true;
+              if (!subscribed.isCompleted) subscribed.complete();
+              if (_pendingPosition != null && _hasCustomerConsent) {
+                final pos = _pendingPosition!;
+                _pendingPosition = null;
+                _publish(pos);
+              }
+            } else if (status == RealtimeSubscribeStatus.channelError ||
+                status == RealtimeSubscribeStatus.timedOut) {
+              print('[LocationBroadcast] channel error: $status $error');
+              if (!subscribed.isCompleted) subscribed.completeError(error ?? status);
+            }
+          });
+
+      try {
+        await subscribed.future.timeout(const Duration(seconds: 8));
+      } catch (e) {
+        print('[LocationBroadcast] subscribe timeout: $e');
+      }
     }
 
     Future<void> publish(Position pos) => _publish(pos);
@@ -97,12 +196,13 @@ class LocationBroadcastService {
       distanceFilter: 1,
     );
 
+    await _positionSub?.cancel();
     _positionSub = Geolocator.getPositionStream(locationSettings: settings).listen(
       (pos) => publish(pos),
       onError: (_) async {
         print('[LocationBroadcast] position stream error – clearing location');
         await _auth.clearCustomerLocation();
-        await stop();
+        await stop(keepChannelForRequests: true);
       },
     );
 
@@ -115,7 +215,7 @@ class LocationBroadcastService {
         if (!enabled) {
           print('[LocationBroadcast] GPS disabled on device – clearing location');
           await _auth.clearCustomerLocation();
-          await stop();
+          await stop(keepChannelForRequests: true);
         }
       },
     );
@@ -131,7 +231,7 @@ class LocationBroadcastService {
   }
 
   Future<void> _heartbeatPublish() async {
-    if (!_isActive || !_channelReady) return;
+    if (!_isActive || !_channelReady || !_hasCustomerConsent) return;
     if (_lastPublished != null) {
       await _publish(_lastPublished!);
       return;
@@ -148,6 +248,7 @@ class LocationBroadcastService {
   }
 
   Future<void> _publish(Position pos) async {
+    if (!_hasCustomerConsent) return;
     _lastPublished = pos;
     if (!_channelReady) {
       _pendingPosition = pos;
@@ -174,7 +275,7 @@ class LocationBroadcastService {
     print('[LocationBroadcast] sent ${pos.latitude}, ${pos.longitude}');
   }
 
-  Future<void> stop() async {
+  Future<void> stop({bool keepChannelForRequests = false}) async {
     await _positionSub?.cancel();
     _positionSub = null;
     _serviceWatchTimer?.cancel();
@@ -183,15 +284,18 @@ class LocationBroadcastService {
     _heartbeatTimer = null;
     _lastPublished = null;
     _lastDbWrite = null;
-    if (_channel != null) {
+    if (!keepChannelForRequests && _channel != null) {
       await _sb?.removeChannel(_channel!);
       _channel = null;
+      _channelReady = false;
     }
     _isActive = false;
-    _channelReady = false;
     _pendingPosition = null;
     final hadCustomer = _customerId != null;
-    _customerId = null;
+    if (!keepChannelForRequests) {
+      _customerId = null;
+      _hasCustomerConsent = false;
+    }
     if (hadCustomer) {
       await _auth.clearCustomerLocation();
     }

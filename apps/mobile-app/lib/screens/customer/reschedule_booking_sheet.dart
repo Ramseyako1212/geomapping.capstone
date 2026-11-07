@@ -176,6 +176,12 @@ class _RescheduleBookingSheetState extends State<RescheduleBookingSheet> {
   }
 
   Future<void> _save() async {
+    final remaining = widget.currentScheduled.difference(DateTime.now());
+    if (remaining.inSeconds <= 3600) {
+      _toast('Cannot reschedule an appointment with 1 hour or less remaining', error: true);
+      return;
+    }
+
     final scheduled = _scheduled;
     if (scheduled == null) {
       _toast('Please select a time slot', error: true);

@@ -24,15 +24,15 @@ import {
 } from "recharts";
 
 const ROLE_COLORS: Record<string, string> = {
-  customer: "#2dd4bf",
-  owner: "#38bdf8",
-  admin: "#a78bfa",
+  customer: "#0d9488",
+  owner: "#0284c7",
+  admin: "#475569",
 };
 
 const LOG_COLORS: Record<string, string> = {
-  info: "#34d399",
-  warning: "#fbbf24",
-  critical: "#f87171",
+  info: "#0d9488",
+  warning: "#d97706",
+  critical: "#dc2626",
 };
 
 const LAYER_LABELS: Record<string, string> = {
@@ -44,18 +44,18 @@ const LAYER_LABELS: Record<string, string> = {
 };
 
 const TOOLTIP_STYLE = {
-  backgroundColor: "rgba(15, 23, 42, 0.96)",
-  border: "1px solid rgba(255, 255, 255, 0.12)",
-  borderRadius: "12px",
+  backgroundColor: "#ffffff",
+  border: "1px solid #e2e8f0",
+  borderRadius: "10px",
   padding: "10px 14px",
   fontSize: "12px",
-  color: "#f8fafc",
+  color: "#0f172a",
+  boxShadow: "0 4px 12px rgba(15, 23, 42, 0.08)",
 };
 
-const GRID_STROKE = "rgba(255, 255, 255, 0.06)";
-const AXIS_TICK = { fill: "#94a3b8", fontSize: 11 };
-/** Recharts default tooltip cursor is light gray — clashes with dark UI */
-const TOOLTIP_CURSOR = { fill: "rgba(255, 255, 255, 0.05)" };
+const GRID_STROKE = "#e2e8f0";
+const AXIS_TICK = { fill: "#64748b", fontSize: 11 };
+const TOOLTIP_CURSOR = { fill: "rgba(15, 23, 42, 0.04)" };
 
 export type AdminAnalyticsPayload = {
   users_by_role: { customer: number; owner: number; admin: number };
@@ -132,14 +132,14 @@ export default function AdminOperationalAnalytics({ analytics }: Props) {
 
   return (
     <section className="space-y-3">
-      <div className="flex items-center gap-3 pl-2">
-        <BarChart3 className="w-4 h-4 text-teal-400" />
-        <h2 className="text-[10px] font-black text-white/30 tracking-[0.4em] uppercase">
+      <div className="flex items-center gap-2.5 pl-1">
+        <BarChart3 className="w-4 h-4 text-teal-700" />
+        <h2 className="text-xs font-bold text-slate-500 tracking-wider uppercase">
           Platform Analytics
         </h2>
       </div>
 
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         {[
           {
             icon: Users,
@@ -149,33 +149,43 @@ export default function AdminOperationalAnalytics({ analytics }: Props) {
               analytics.users_by_role.owner +
               analytics.users_by_role.admin,
             sub: `${analytics.users_by_role.customer} customers · ${analytics.users_by_role.owner} owners`,
+            iconBox: "bg-teal-50 border-teal-200 text-teal-700",
+            topBorder: "border-t-[#0d9488]",
           },
           {
             icon: Store,
             label: "Shop queue",
             value: analytics.shop_queue.pending + analytics.shop_queue.under_review,
             sub: `${analytics.shop_queue.approved} approved · ${analytics.shop_queue.rejected} rejected`,
+            iconBox: "bg-blue-50 border-blue-200 text-blue-700",
+            topBorder: "border-t-[#0284c7]",
           },
           {
             icon: Layers,
             label: "Add-on map layers",
             value: analytics.map_layers_total,
             sub: "Restrooms, vendo & add-ons",
+            iconBox: "bg-emerald-50 border-emerald-200 text-emerald-700",
+            topBorder: "border-t-[#059669]",
           },
           {
             icon: ScrollText,
             label: "Audit (24h)",
             value: analytics.logs_24h.total,
             sub: `${analytics.logs_24h.critical} critical events`,
+            iconBox: "bg-indigo-50 border-indigo-200 text-indigo-700",
+            topBorder: "border-t-[#4f46e5]",
           },
         ].map((kpi, i) => (
-          <div key={i} className="glass-card dashboard-card p-4">
-            <kpi.icon className="w-4 h-4 text-teal-400/80 mb-2" />
-            <div className="text-2xl font-black text-white tracking-tight">{kpi.value}</div>
-            <div className="text-[10px] font-black text-white/50 uppercase tracking-widest mt-1">
+          <div key={i} className={`glass-card dashboard-card p-4 border-t-[3px] ${kpi.topBorder}`}>
+            <div className={`w-8 h-8 rounded-lg border flex items-center justify-center mb-2.5 shadow-sm ${kpi.iconBox}`}>
+              <kpi.icon className="w-4 h-4" />
+            </div>
+            <div className="text-2xl font-extrabold text-slate-900 tracking-tight">{kpi.value}</div>
+            <div className="text-xs font-bold text-slate-700 uppercase tracking-wide mt-1">
               {kpi.label}
             </div>
-            <div className="text-[9px] text-white/25 font-bold mt-1">{kpi.sub}</div>
+            <div className="text-[11px] text-slate-500 font-medium mt-0.5">{kpi.sub}</div>
           </div>
         ))}
       </div>
@@ -183,10 +193,10 @@ export default function AdminOperationalAnalytics({ analytics }: Props) {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
         <div className="glass-card p-4 space-y-3">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-black text-white/40 uppercase tracking-widest">
+            <span className="text-xs font-bold text-slate-600 uppercase tracking-wide">
               New signups (7 days)
             </span>
-            <span className="text-[10px] font-bold text-teal-400">{weekSignups ?? 0} total</span>
+            <span className="text-xs font-bold text-teal-700">{weekSignups ?? 0} total</span>
           </div>
           <div className="h-[220px]">
             <ResponsiveContainer width="100%" height="100%">
@@ -195,19 +205,19 @@ export default function AdminOperationalAnalytics({ analytics }: Props) {
                 <XAxis dataKey="day" tick={AXIS_TICK} axisLine={false} tickLine={false} />
                 <YAxis tick={AXIS_TICK} axisLine={false} tickLine={false} allowDecimals={false} />
                 <Tooltip contentStyle={TOOLTIP_STYLE} cursor={TOOLTIP_CURSOR} />
-                <Bar dataKey="signups" fill="#14b8a6" radius={[6, 6, 0, 0]} maxBarSize={40} />
+                <Bar dataKey="signups" fill="#0d9488" radius={[6, 6, 0, 0]} maxBarSize={40} />
               </BarChart>
             </ResponsiveContainer>
           </div>
         </div>
 
         <div className="glass-card p-4 space-y-3">
-          <span className="text-[10px] font-black text-white/40 uppercase tracking-widest">
+          <span className="text-xs font-bold text-slate-600 uppercase tracking-wide">
             Users by role
           </span>
           <div className="h-[220px]">
             {rolePie.length === 0 ? (
-              <div className="h-full flex items-center justify-center text-[10px] text-white/20 font-bold uppercase tracking-widest">
+              <div className="h-full flex items-center justify-center text-xs text-slate-400 font-semibold uppercase tracking-wider">
                 No users yet
               </div>
             ) : (
@@ -229,8 +239,8 @@ export default function AdminOperationalAnalytics({ analytics }: Props) {
                   </Pie>
                   <Tooltip contentStyle={TOOLTIP_STYLE} cursor={false} />
                   <Legend
-                    wrapperStyle={{ fontSize: "11px", color: "#94a3b8" }}
-                    formatter={(value) => <span className="text-white/70">{value}</span>}
+                    wrapperStyle={{ fontSize: "12px", color: "#475569" }}
+                    formatter={(value) => <span className="text-slate-700 font-medium">{value}</span>}
                   />
                 </PieChart>
               </ResponsiveContainer>
@@ -240,10 +250,10 @@ export default function AdminOperationalAnalytics({ analytics }: Props) {
 
         <div className="glass-card p-4 space-y-3">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-black text-white/40 uppercase tracking-widest">
+            <span className="text-xs font-bold text-slate-600 uppercase tracking-wide">
               Carwash registrations (7 days)
             </span>
-            <span className="text-[10px] font-bold text-emerald-400">{weekRegistrations} submitted</span>
+            <span className="text-xs font-bold text-emerald-700">{weekRegistrations} submitted</span>
           </div>
           <div className="h-[220px]">
             <ResponsiveContainer width="100%" height="100%">
@@ -271,7 +281,7 @@ export default function AdminOperationalAnalytics({ analytics }: Props) {
                   }}
                   formatter={(value) => [`${value}`, "Registrations"]}
                 />
-                <Bar dataKey="registrations" fill="#34d399" radius={[6, 6, 0, 0]} maxBarSize={40} />
+                <Bar dataKey="registrations" fill="#0f766e" radius={[6, 6, 0, 0]} maxBarSize={40} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -279,10 +289,10 @@ export default function AdminOperationalAnalytics({ analytics }: Props) {
 
         <div className="glass-card p-4 space-y-3">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-black text-white/40 uppercase tracking-widest">
+            <span className="text-xs font-bold text-slate-600 uppercase tracking-wide">
               System logs (24h)
             </span>
-            <CalendarCheck className="w-3.5 h-3.5 text-white/30" />
+            <CalendarCheck className="w-4 h-4 text-slate-400" />
           </div>
           <div className="h-[200px]">
             <ResponsiveContainer width="100%" height="100%">
@@ -304,7 +314,7 @@ export default function AdminOperationalAnalytics({ analytics }: Props) {
 
       {infraBars.length > 0 && (
         <div className="glass-card p-4 space-y-3">
-          <span className="text-[10px] font-black text-white/40 uppercase tracking-widest">
+          <span className="text-xs font-bold text-slate-600 uppercase tracking-wide">
             Infrastructure nodes by type
           </span>
           <div className="h-[180px]">
@@ -314,7 +324,7 @@ export default function AdminOperationalAnalytics({ analytics }: Props) {
                 <XAxis dataKey="name" tick={AXIS_TICK} axisLine={false} tickLine={false} />
                 <YAxis tick={AXIS_TICK} axisLine={false} tickLine={false} allowDecimals={false} />
                 <Tooltip contentStyle={TOOLTIP_STYLE} cursor={TOOLTIP_CURSOR} />
-                <Bar dataKey="nodes" fill="#22d3ee" radius={[6, 6, 0, 0]} maxBarSize={48} />
+                <Bar dataKey="nodes" fill="#0284c7" radius={[6, 6, 0, 0]} maxBarSize={48} />
               </BarChart>
             </ResponsiveContainer>
           </div>

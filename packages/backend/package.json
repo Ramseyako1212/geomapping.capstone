@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "ts-node-dev --respawn --clear --transpile-only src/index.ts",
     "dev:3100": "cross-env PORT=3100 npm run dev",
-    "build": "tsc",
+    "build": "tsc && node -e \"const fs=require('fs'),path=require('path');fs.mkdirSync('dist/data',{recursive:true});['descriptive_lexicon.csv','sentiment_lexicon.csv'].forEach(f=>fs.copyFileSync(path.join('src/data',f),path.join('dist/data',f)))\"",
     "start": "node dist/index.js",
     "build:pwa": "cd ../../apps/mobile-app && flutter build web --release --no-wasm-dry-run && node -e \"const fs=require('fs');['google-auth-callback.html','google-auth-callback.js','google-sign-in.html','google-sign-in.js','google-auth-bridge.js'].forEach(f=>fs.copyFileSync('web/'+f,'build/web/'+f))\"",
     "start:all": "npm run build:pwa && npm run dev",
@@ -36,7 +36,9 @@
     "test:wb18": "jest tests/Whitebox/WB18_map_public.test.ts --colors",
     "test:wb19": "jest tests/Whitebox/WB19_google_web_redirect.test.ts --colors",
     "test:wb20": "jest tests/Whitebox/WB20_password_reset.test.ts --colors",
-    "db:fix-auth-check": "ts-node --transpile-only src/scripts/fix_auth_check_constraint.ts"
+    "test:wb21": "jest tests/Whitebox/WB21_service_catalog.test.ts --colors",
+    "db:fix-auth-check": "ts-node --transpile-only src/scripts/fix_auth_check_constraint.ts",
+    "db:wipe-keep-admin": "ts-node --transpile-only src/scripts/wipe_data_keep_admin.ts"
   },
   "keywords": [],
   "author": "",

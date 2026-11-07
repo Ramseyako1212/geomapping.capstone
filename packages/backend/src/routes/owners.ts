@@ -22,6 +22,7 @@ import {
   OWNER_SHOP_GEOFENCE_ERROR,
 } from '../utils/shop-geofence';
 import { getUnchangedReturnResubmitError } from '../utils/returned-registration-changes';
+import { getOwnerRejectionHistory } from '../utils/rejection-history';
 
 const router = Router();
 const documentUploadParser = express.json({ limit: '28mb' });
@@ -253,30 +254,22 @@ router.post('/shop-registration', validateRequest(ShopRegistrationSchema), async
       return res.status(404).json({ error: 'Owner profile not found. Complete owner setup first.' });
     }
 
-    if (ownerProfile.registration_status === 'rejected') {
+    // Maximum 3 rejections allowed before permanent lockout
+    const rejectionSummary = await getOwnerRejectionHistory(ownerProfile.owner_id);
+    const MAX_REGISTRATION_REJECTIONS = 3;
+    if (rejectionSummary.rejection_count >= MAX_REGISTRATION_REJECTIONS) {
       return res.status(403).json({
-        error: 'This shop registration was rejected and cannot be edited or resubmitted.',
+        error: `This shop registration was rejected ${rejectionSummary.rejection_count} times and cannot be edited or resubmitted (maximum of ${MAX_REGISTRATION_REJECTIONS} rejections reached).`,
+        code: 'max_rejections_exceeded',
+        rejection_count: rejectionSummary.rejection_count,
+        max_rejections: MAX_REGISTRATION_REJECTIONS,
+        can_resubmit: false,
       });
     }
 
-    // Belt-and-suspenders: block even if owner_profile status drifted.
-    const { data: latestAnyRows, error: latestAnyError } = await supabase
-      .from('pending_shop_registrations')
-      .select('pending_id, status')
-      .eq('owner_id', ownerProfile.owner_id)
-      .order('submission_date', { ascending: false })
-      .limit(1);
-
-    if (latestAnyError) {
-      throw latestAnyError;
-    }
-
-    const latestAny = latestAnyRows?.[0];
-    if (latestAny?.status === 'rejected') {
-      return res.status(403).json({
-        error: 'This shop registration was rejected and cannot be edited or resubmitted.',
-      });
-    }
+    // If the owner previously had a rejected registration, that record is locked as historical.
+    // They are permitted to submit a new application, which creates a separate pending registration
+    // and preserves their prior rejection history.
 
     const { data: pendingRows, error: pendingFetchError } = await supabase
       .from('pending_shop_registrations')
@@ -447,9 +440,16 @@ router.get('/shop-registration', async (req: Request, res: Response) => {
       throw latestPendingError;
     }
 
+    const rejectionSummary = await getOwnerRejectionHistory(ownerProfile.owner_id);
+
     res.json({
       owner_registration_status: ownerProfile.registration_status,
       latest_shop_registration: latestPending || null,
+      rejection_count: rejectionSummary.rejection_count,
+      max_rejections: 3,
+      can_resubmit: rejectionSummary.rejection_count < 3,
+      remaining_attempts: Math.max(0, 3 - rejectionSummary.rejection_count),
+      rejections: rejectionSummary.rejections,
     });
   } catch (error: any) {
     console.error('Get owner shop registration error:', error);

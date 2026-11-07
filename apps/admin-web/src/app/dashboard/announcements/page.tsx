@@ -67,47 +67,43 @@ export default function AnnouncementsPage() {
       
       {/* Header */}
       <div className="flex items-end justify-between dashboard-page-header">
-        <div className="space-y-2">
-          <div className="flex items-center gap-3 text-teal-400">
-            <Bell size={16} className="animate-pulse" />
-            <span className="text-[10px] font-black tracking-[0.4em] uppercase">Send a message</span>
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-2 text-slate-400">
+            <Bell size={15} />
+            <span className="text-xs font-semibold tracking-wider uppercase">Broadcast Messages</span>
           </div>
           <h1 className="dashboard-title">Post Announcement</h1>
-          <p className="text-white/40 text-xs font-bold tracking-widest uppercase">Notify WashQueue users</p>
+          <p className="text-slate-400 text-xs font-medium tracking-wide">Notify WashQueue platform users</p>
         </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
         
         {/* Left Column: Form */}
-        <div className="glass-card relative overflow-hidden group">
-          <div className="absolute top-0 right-0 p-5 opacity-5 transition-transform duration-1000 group-hover:scale-110">
-            <Bell className="w-32 h-32" />
-          </div>
-          
+        <div className="glass-card relative overflow-hidden">
           <div className="relative z-10 dashboard-card">
-            <div className="flex items-center gap-4 mb-5 border-b border-white/5 pb-4">
-              <div className="w-12 h-12 rounded-xl bg-teal-500/20 flex items-center justify-center border border-teal-500/30">
-                <Send className="w-6 h-6 text-teal-400" />
+            <div className="flex items-center gap-3.5 mb-5 border-b border-slate-800 pb-4">
+              <div className="w-10 h-10 rounded-xl bg-slate-800 border border-slate-700/80 flex items-center justify-center">
+                <Send className="w-5 h-5 text-slate-200" />
               </div>
               <div>
-                <h2 className="text-2xl font-black italic tracking-tight text-white uppercase">Create Notification</h2>
-                <p className="text-[10px] text-teal-400 font-bold uppercase tracking-widest">App-wide notice</p>
+                <h2 className="text-lg font-bold text-white tracking-tight">Create Notification</h2>
+                <p className="text-xs text-slate-400 font-medium">App-wide broadcast notice</p>
               </div>
             </div>
 
-            <form onSubmit={handlePublish} className="space-y-6">
+            <form onSubmit={handlePublish} className="space-y-5">
               
-              <div className="space-y-3 mb-4">
-                <label className="text-[10px] font-black text-white/40 uppercase tracking-[0.2em] px-1">Quick message presets</label>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              <div className="space-y-2 mb-4">
+                <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider px-0.5">Quick Presets</label>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   {[
-                    { icon: Zap, label: "New Release", title: "New Features Released", body: "We have just deployed a major system update! Enjoy a faster queue experience and new tracking features.", color: "text-teal-400" },
-                    { icon: Gift, label: "Promotion", title: "Holiday Special Rewards", body: "Earn 2x reward points for every car wash this weekend! Valid for all services. Book your slot now!", color: "text-purple-400" },
-                    { icon: CheckCircle2, label: "System OK", title: "System Update Complete", body: "Our scheduled maintenance is finished. All services are back online and fully synchronized.", color: "text-green-400" },
-                    { icon: ShieldAlert, label: "Policy", title: "Important Policy Update", body: "Please review our updated service terms in the profile section. These changes help us serve you better.", color: "text-red-400" },
-                    { icon: Sparkles, label: "Performance", title: "Speed Optimization", body: "We've improved our map loading speeds by 50%. Finding your favorite shop is now faster than ever!", color: "text-blue-400" },
-                    { icon: Megaphone, label: "General", title: "WashQueue Update", body: "Important update regarding WashQueue service availability in Negros for this coming week.", color: "text-amber-400" }
+                    { icon: Zap, label: "New Release", title: "New Features Released", body: "We have just deployed a major system update! Enjoy a faster queue experience and new tracking features." },
+                    { icon: Gift, label: "Promotion", title: "Holiday Special Rewards", body: "Earn 2x reward points for every car wash this weekend! Valid for all services. Book your slot now!" },
+                    { icon: CheckCircle2, label: "System OK", title: "System Update Complete", body: "Our scheduled maintenance is finished. All services are back online and fully synchronized." },
+                    { icon: ShieldAlert, label: "Policy", title: "Important Policy Update", body: "Please review our updated service terms in the profile section. These changes help us serve you better." },
+                    { icon: Sparkles, label: "Performance", title: "Speed Optimization", body: "We've improved our map loading speeds by 50%. Finding your favorite shop is now faster than ever!" },
+                    { icon: Megaphone, label: "General", title: "WashQueue Update", body: "Important update regarding WashQueue service availability in Negros for this coming week." }
                   ].map((preset, idx) => (
                     <button
                       key={idx}
@@ -116,43 +112,43 @@ export default function AnnouncementsPage() {
                         setTitle(preset.title);
                         setBody(preset.body);
                       }}
-                      className="flex flex-col items-center justify-center p-4 bg-white/5 border border-white/5 rounded-2xl hover:bg-white/10 hover:border-teal-500/30 transition-all text-center group"
+                      className="flex flex-col items-center justify-center p-3 bg-slate-900/60 border border-slate-800 rounded-xl hover:bg-slate-800/80 hover:border-slate-700 transition-all text-center group"
                     >
-                      <div className={`w-10 h-10 rounded-xl bg-white/5 flex items-center justify-center mb-2 group-hover:scale-110 transition-transform`}>
-                        <preset.icon size={18} className={preset.color} />
+                      <div className="w-8 h-8 rounded-lg bg-slate-800 border border-slate-700 flex items-center justify-center mb-1.5 text-slate-300 group-hover:text-white transition-colors">
+                        <preset.icon size={15} />
                       </div>
-                      <span className="text-[9px] font-black uppercase tracking-widest text-white/40 group-hover:text-teal-400 transition-colors">{preset.label}</span>
+                      <span className="text-[11px] font-semibold text-slate-300 group-hover:text-white transition-colors">{preset.label}</span>
                     </button>
                   ))}
                 </div>
               </div>
 
-              <div className="space-y-2">
-                <label className="text-[10px] font-black text-white/40 uppercase tracking-[0.2em] px-1">Announcement Title</label>
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider px-0.5">Announcement Title</label>
                 <input 
                   type="text" 
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="e.g., Scheduled maintenance this weekend" 
-                  className="w-full px-5 py-4 bg-white/5 border border-white/5 rounded-2xl text-sm font-bold text-white placeholder-white/20 focus:outline-none focus:ring-2 focus:ring-teal-500/50 transition-all"
+                  className="dashboard-input w-full px-4 py-3 text-sm font-medium"
                   disabled={isSubmitting}
                 />
               </div>
               
-              <div className="space-y-2">
-                <label className="text-[10px] font-black text-white/40 uppercase tracking-[0.2em] px-1">Message Content</label>
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider px-0.5">Message Content</label>
                 <textarea 
                   rows={5} 
                   value={body}
                   onChange={(e) => setBody(e.target.value)}
-                  placeholder="Write your announcement here..." 
-                  className="w-full px-5 py-4 bg-white/5 border border-white/5 rounded-2xl text-sm font-bold text-white placeholder-white/20 focus:outline-none focus:ring-2 focus:ring-teal-500/50 transition-all resize-none"
+                  placeholder="Write your announcement details here..." 
+                  className="dashboard-input w-full px-4 py-3 text-sm font-medium resize-none leading-relaxed"
                   disabled={isSubmitting}
                 ></textarea>
               </div>
 
-              <div className="space-y-2">
-                <label className="text-[10px] font-black text-white/40 uppercase tracking-[0.2em] px-1">Who should see this?</label>
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider px-0.5">Target Audience</label>
                 <DashboardSelect
                   value={audience}
                   onChange={setAudience}
@@ -164,10 +160,10 @@ export default function AnnouncementsPage() {
               </div>
 
               {statusMessage && (
-                <div className={`p-4 rounded-xl flex items-center gap-3 text-xs font-bold uppercase tracking-widest ${
+                <div className={`p-3.5 rounded-xl flex items-center gap-2.5 text-xs font-semibold uppercase tracking-wider ${
                   statusMessage.type === 'success' 
-                    ? 'bg-green-500/20 text-green-400 border border-green-500/30' 
-                    : 'bg-red-500/20 text-red-400 border border-red-500/30'
+                    ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' 
+                    : 'bg-red-500/10 text-red-400 border border-red-500/20'
                 }`}>
                   {statusMessage.type === 'success' ? <CheckCircle2 size={16} /> : <ShieldAlert size={16} />}
                   {statusMessage.text}
@@ -177,17 +173,17 @@ export default function AnnouncementsPage() {
               <button 
                 type="submit" 
                 disabled={isSubmitting}
-                className="w-full bg-teal-500 hover:bg-teal-400 text-teal-950 font-black text-xs uppercase tracking-[0.2em] py-5 rounded-2xl shadow-[0_0_20px_rgba(20,184,166,0.3)] hover:shadow-[0_0_30px_rgba(20,184,166,0.5)] transition-all active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none flex items-center justify-center gap-2 mt-4"
+                className="w-full bg-slate-100 hover:bg-white text-slate-900 font-bold text-xs uppercase tracking-wider py-3.5 rounded-xl transition-all active:scale-[0.99] disabled:opacity-50 disabled:pointer-events-none flex items-center justify-center gap-2 mt-4"
               >
                 {isSubmitting ? (
                   <>
                     <Activity className="animate-spin" size={16} />
-                    Sending…
+                    Sending Announcement…
                   </>
                 ) : (
                   <>
-                    <Send size={16} />
-                    Send announcement
+                    <Send size={15} />
+                    Send Announcement
                   </>
                 )}
               </button>
@@ -198,32 +194,29 @@ export default function AnnouncementsPage() {
         {/* Right Column: Status / Emergency */}
         <div className="space-y-4 flex flex-col">
           
-          <div className="glass-card dashboard-card border-l-4 border-l-red-500 relative overflow-hidden bg-gradient-to-br from-red-950/40 to-transparent">
-            <div className="relative z-10">
-              <div className="flex items-center gap-3 mb-4">
-                <div className="w-10 h-10 rounded-full bg-red-500/20 flex items-center justify-center animate-pulse">
-                  <ShieldAlert className="w-5 h-5 text-red-400" />
-                </div>
-                <h3 className="text-xl font-black italic uppercase tracking-tighter text-red-400">Urgent notice</h3>
+          <div className="glass-card dashboard-card border border-red-500/30 bg-red-950/20 p-5 rounded-2xl">
+            <div className="flex items-center gap-3 mb-3">
+              <div className="w-9 h-9 rounded-xl bg-red-500/20 flex items-center justify-center">
+                <ShieldAlert className="w-5 h-5 text-red-400" />
               </div>
-              <p className="text-white/40 text-xs font-bold leading-relaxed mb-6">
-                Send an urgent alert right away to everyone using the app.
-              </p>
-              <button className="px-6 py-3 bg-red-500/10 border border-red-500/30 hover:bg-red-500/20 rounded-xl text-[10px] text-red-400 font-black uppercase tracking-widest transition-all w-full md:w-auto">
-                Send urgent alert
-              </button>
+              <h3 className="text-base font-bold text-red-300">Urgent Platform Notice</h3>
             </div>
-            <div className="absolute -top-16 -right-16 w-48 h-48 bg-red-500/10 blur-[50px] rounded-full" />
+            <p className="text-slate-300 text-xs font-normal leading-relaxed mb-4">
+              Send an urgent emergency alert immediately to all active application users.
+            </p>
+            <button className="px-4 py-2 bg-red-600 hover:bg-red-500 text-white rounded-lg text-xs font-bold uppercase tracking-wider transition-colors w-full sm:w-auto">
+              Send Urgent Alert
+            </button>
           </div>
 
-          <div className="glass-card flex-1 flex flex-col items-center justify-center text-center gap-3 p-5 border-dashed border-white/10 bg-transparent">
-            <div className="w-20 h-20 rounded-full bg-white/5 border border-white/10 flex items-center justify-center mb-2">
-              <Bell className="w-8 h-8 text-white/20" />
+          <div className="glass-card flex-1 flex flex-col items-center justify-center text-center gap-3 p-8 border border-slate-800 rounded-2xl">
+            <div className="w-12 h-12 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-400">
+              <Bell className="w-6 h-6" />
             </div>
             <div>
-              <div className="font-black text-white/40 uppercase text-xs tracking-[0.2em]">Past announcements</div>
-              <p className="text-white/20 text-[10px] font-bold uppercase mt-2 tracking-widest leading-relaxed max-w-[200px]">
-                Sent messages will show up here.
+              <div className="font-bold text-slate-200 text-sm">Past Announcements</div>
+              <p className="text-slate-400 text-xs mt-1 leading-relaxed max-w-[240px]">
+                Previously broadcasted messages and user delivery logs will appear here.
               </p>
             </div>
           </div>

@@ -17,7 +17,7 @@ class NotificationService {
     };
   }
 
-  Future<Map<String, dynamic>> getNotifications() async {
+  Future<Map<String, dynamic>> getNotifications({String? role}) async {
     try {
       final headers = await _authHeaders();
       if (headers == null) {
@@ -28,9 +28,19 @@ class NotificationService {
         };
       }
 
+      final activeRole = (role ?? await _authService.getUserRole())?.toLowerCase().trim();
+      final queryParams = <String, String>{};
+      if (activeRole != null && activeRole.isNotEmpty) {
+        queryParams['role'] = activeRole;
+      }
+
+      final uri = Uri.parse('$_baseUrl/notifications').replace(
+        queryParameters: queryParams.isNotEmpty ? queryParams : null,
+      );
+
       final response = await http
           .get(
-            Uri.parse('$_baseUrl/notifications'),
+            uri,
             headers: headers,
           )
           .timeout(const Duration(seconds: 10));
@@ -59,14 +69,24 @@ class NotificationService {
     }
   }
 
-  Future<bool> markAsRead(String notificationId) async {
+  Future<bool> markAsRead(String notificationId, {String? role}) async {
     try {
       final headers = await _authHeaders();
       if (headers == null) return false;
 
+      final activeRole = (role ?? await _authService.getUserRole())?.toLowerCase().trim();
+      final queryParams = <String, String>{};
+      if (activeRole != null && activeRole.isNotEmpty) {
+        queryParams['role'] = activeRole;
+      }
+
+      final uri = Uri.parse('$_baseUrl/notifications/$notificationId/read').replace(
+        queryParameters: queryParams.isNotEmpty ? queryParams : null,
+      );
+
       final response = await http
           .patch(
-            Uri.parse('$_baseUrl/notifications/$notificationId/read'),
+            uri,
             headers: headers,
           )
           .timeout(const Duration(seconds: 10));
@@ -76,14 +96,24 @@ class NotificationService {
     }
   }
 
-  Future<bool> markAllAsRead() async {
+  Future<bool> markAllAsRead({String? role}) async {
     try {
       final headers = await _authHeaders();
       if (headers == null) return false;
 
+      final activeRole = (role ?? await _authService.getUserRole())?.toLowerCase().trim();
+      final queryParams = <String, String>{};
+      if (activeRole != null && activeRole.isNotEmpty) {
+        queryParams['role'] = activeRole;
+      }
+
+      final uri = Uri.parse('$_baseUrl/notifications/read-all').replace(
+        queryParameters: queryParams.isNotEmpty ? queryParams : null,
+      );
+
       final response = await http
           .patch(
-            Uri.parse('$_baseUrl/notifications/read-all'),
+            uri,
             headers: headers,
           )
           .timeout(const Duration(seconds: 10));

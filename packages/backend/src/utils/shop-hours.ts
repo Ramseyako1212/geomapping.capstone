@@ -55,7 +55,8 @@ export function getShopWashingCapacity(shop: {
   return 1;
 }
 
-/** How many customers may wait in the queue. Stored 0/null is treated as unset. */
+/** How many customers may wait in the queue per bay. */
+export const QUEUE_SLOTS_PER_BAY = 10;
 export const DEFAULT_QUEUE_CAPACITY = 10;
 
 export function getShopQueueCapacity(shop: {
@@ -68,7 +69,7 @@ export function getShopQueueCapacity(shop: {
   }
   const bays = shop?.washing_bays;
   if (typeof bays === 'number' && Number.isFinite(bays) && bays > 0) {
-    return Math.max(Math.floor(bays) * 4, DEFAULT_QUEUE_CAPACITY);
+    return Math.floor(bays) * QUEUE_SLOTS_PER_BAY;
   }
   return DEFAULT_QUEUE_CAPACITY;
 }
@@ -135,9 +136,13 @@ export function normalizeManualStatus(raw: unknown): ShopManualStatus {
   return 'open';
 }
 
-/** True when shop may accept new bookings (not busy/closed override). */
+/**
+ * True when shop may accept advance bookings.
+ * Busy pauses new bookings; Closed / outside hours still allow early booking
+ * for a future slot within that day's open hours.
+ */
 export function shopAcceptsBookings(manualStatus: unknown): boolean {
-  return normalizeManualStatus(manualStatus) === 'open';
+  return normalizeManualStatus(manualStatus) !== 'busy';
 }
 
 /**

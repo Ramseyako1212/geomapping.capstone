@@ -2,11 +2,12 @@ import { Router, Request, Response } from 'express';
 import supabase from '../config/supabase';
 import { authMiddleware, roleMiddleware } from '../middleware/auth';
 import { validateRequest } from '../middleware/validation';
-import { BookingSchema, RescheduleBookingSchema } from '../validators/schemas';
+import { BookingSchema, RescheduleBookingSchema, UpdateArrivalStatusSchema, ApproveLatenessExceptionSchema } from '../validators/schemas';
 import { createNotification } from './notifications';
 import { getAvailableSlots } from '../utils/booking-discovery';
 import { AuditService } from '../services/audit';
 import { appointmentHasFeedback, buildLegacyFeedbackClaims } from '../utils/feedback-linkage';
+import { enrichAppointmentWithLatenessPolicy, setNoteTag } from '../utils/lateness-policy';
 import {
   applyGlobalServiceRewards,
   capRedeemAmount,
@@ -20,7 +21,6 @@ import {
   getShopLocalDayAndTime,
   getShopWashingCapacity,
   parseShopLocalDateTime,
-  computeShopIsOpen,
   shopAcceptsBookings,
   normalizeManualStatus,
 } from '../utils/shop-hours';
@@ -35,6 +35,15 @@ import {
   isExclusionViolation,
   withShopBayLock,
 } from '../utils/bay-scheduling';
+import {
+  resolveServicePricingAndDuration,
+  parseServiceCatalog,
+  inferVehicleSize,
+} from '../utils/service-catalog';
+import {
+  getRecommendedShops,
+  getGlobalServiceCatalog,
+} from '../utils/shop-recommendations';
 
 const router = Router();
 
@@ -129,7 +138,7 @@ async function enrichHistoryWithServiceSummary(appt: any): Promise<void> {
     const { data } = await supabase
       .from('service_records')
       .select(
-        'service_record_id, final_amount_paid, discount_amount, points_redeemed, original_price, points_granted, service_end_time, employee_id'
+        'service_record_id, final_amount_paid, discount_amount, points_redeemed, original_price, points_granted, service_start_time, service_end_time, employee_id'
       )
       .eq('queue_id', queueEntry.queue_id)
       .maybeSingle();
@@ -139,7 +148,7 @@ async function enrichHistoryWithServiceSummary(appt: any): Promise<void> {
     const { data } = await supabase
       .from('service_records')
       .select(
-        'service_record_id, final_amount_paid, discount_amount, points_redeemed, original_price, points_granted, service_end_time, employee_id'
+        'service_record_id, final_amount_paid, discount_amount, points_redeemed, original_price, points_granted, service_start_time, service_end_time, employee_id'
       )
       .eq('walkin_id', rowId)
       .order('service_end_time', { ascending: false })
@@ -155,6 +164,7 @@ async function enrichHistoryWithServiceSummary(appt: any): Promise<void> {
     appt.points_redeemed = svcRec.points_redeemed ?? 0;
     appt.original_price = svcRec.original_price ?? appt.services?.price ?? null;
     appt.points_granted = svcRec.points_granted ?? 0;
+    appt.service_start_time = svcRec.service_start_time ?? null;
     appt.service_end_time = svcRec.service_end_time ?? null;
     appt.assigned_staff = await resolveStaffForBooking(
       queueEntry?.queue_id ?? null,
@@ -276,6 +286,41 @@ async function refundPoints(appointment_id: string): Promise<void> {
 // Customer creates a new appointment.
 // Body: { shop_id, service_id, scheduled_datetime, vehicle_type?, plate_number?, notes? }
 // ───────────────────────────────────────────────────────────────────────────
+export function enrichAppointmentWithMultiServices(appt: any) {
+  if (!appt) return appt;
+  const notesStr = String(appt.notes || '');
+
+  const groupMatch = notesStr.match(/\[Group:\s*([a-f0-9\-]+)\]/i);
+  if (groupMatch) {
+    appt.group_booking_id = groupMatch[1];
+  }
+
+  const sizeMatch = notesStr.match(/\[Size:\s*([A-Za-z]+)\]/i);
+  if (sizeMatch) {
+    appt.vehicle_size = sizeMatch[1];
+  }
+
+  const servicesMatch = notesStr.match(/\[Services:\s*(\[.*?\])\]/);
+  if (servicesMatch) {
+    try {
+      const parsed = JSON.parse(servicesMatch[1]);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        appt.services_list = parsed;
+        const calcPrice = parsed.reduce((sum: number, s: any) => sum + (Number(s.price) || 0), 0);
+        if (calcPrice > 0) {
+          appt.multi_service_total_price = calcPrice;
+        }
+      }
+    } catch (_) {}
+  }
+  enrichAppointmentWithLatenessPolicy(appt);
+  return appt;
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// POST /api/bookings
+// Customer creates a new appointment (supports multiple vehicles & services).
+// ───────────────────────────────────────────────────────────────────────────
 router.post(
   '/',
   authMiddleware,
@@ -291,6 +336,8 @@ router.post(
       const {
         shop_id,
         service_id,
+        service_ids: reqServiceIds,
+        vehicles: reqVehicles,
         scheduled_datetime,
         vehicle_type,
         plate_number,
@@ -300,25 +347,80 @@ router.post(
         payment_method,
         points_to_redeem: rawPointsToRedeem,
         bay_id: requestedBayIdRaw,
+        vehicle_size: requestedVehicleSizeRaw,
+        policy_accepted,
+        policy_version,
       } = req.body;
+
+      const requestedVehicleSize = typeof requestedVehicleSizeRaw === 'string' ? requestedVehicleSizeRaw.trim() : null;
       const requestedBayId =
         typeof requestedBayIdRaw === 'string' && requestedBayIdRaw.trim()
           ? requestedBayIdRaw.trim()
           : null;
 
-      if (!shop_id || !service_id || !scheduled_datetime) {
-        return res.status(400).json({ error: 'shop_id, service_id, and scheduled_datetime are required' });
+      if (!shop_id || !scheduled_datetime) {
+        return res.status(400).json({ error: 'shop_id and scheduled_datetime are required' });
+      }
+
+      // Normalize vehicles list
+      let vehiclesList: Array<{
+        id?: string;
+        nickname?: string;
+        plate_number: string;
+        vehicle_type: string;
+        vehicle_size: string;
+        vehicle_model: string;
+        vehicle_color: string;
+        service_ids: string[];
+        bay_id?: string | null;
+      }> = [];
+
+      if (Array.isArray(reqVehicles) && reqVehicles.length > 0) {
+        vehiclesList = reqVehicles.map((v: any) => ({
+          id: v.id,
+          nickname: v.nickname || v.vehicle_name,
+          plate_number: String(v.plate_number || '').trim().toUpperCase(),
+          vehicle_type: String(v.vehicle_type || '').trim(),
+          vehicle_size: String(v.vehicle_size || requestedVehicleSize || 'Medium').trim(),
+          vehicle_model: String(v.vehicle_model || '').trim(),
+          vehicle_color: String(v.vehicle_color || '').trim(),
+          service_ids: Array.from(new Set((Array.isArray(v.service_ids) ? v.service_ids : []).map(String).filter(Boolean))),
+          bay_id: v.bay_id || null,
+        }));
+      } else {
+        const fallbackServiceIds = Array.isArray(reqServiceIds) && reqServiceIds.length > 0
+          ? Array.from(new Set(reqServiceIds.map(String).filter(Boolean)))
+          : (service_id ? [String(service_id)] : []);
+
+        if (fallbackServiceIds.length === 0) {
+          return res.status(400).json({ error: 'At least one service is required' });
+        }
+        if (!plate_number || !vehicle_type || !vehicle_model || !vehicle_color) {
+          return res.status(400).json({ error: 'Vehicle details (plate, type, model, color) are required' });
+        }
+
+        vehiclesList = [{
+          plate_number: String(plate_number).trim().toUpperCase(),
+          vehicle_type: String(vehicle_type).trim(),
+          vehicle_size: String(requestedVehicleSize || 'Medium').trim(),
+          vehicle_model: String(vehicle_model).trim(),
+          vehicle_color: String(vehicle_color).trim(),
+          service_ids: fallbackServiceIds,
+          bay_id: requestedBayId,
+        }];
+      }
+
+      // Ensure every vehicle has at least one service
+      for (const v of vehiclesList) {
+        if (!v.service_ids || v.service_ids.length === 0) {
+          return res.status(400).json({ error: `Vehicle ${v.plate_number || 'selected'} must have at least one service` });
+        }
       }
 
       // ── Customer-locked partial-discount redemption ─────────────────────
-      // Distinct from `payment_method='points'` (full pay-with-points). The
-      // value is stored on the appointment and consumed by owner-queue.ts
-      // when the wash transitions to "Service Complete". Points are NOT
-      // deducted here, so cancelled / no-show bookings never burn points.
       let pointsToRedeemPartial = Number(rawPointsToRedeem ?? 0);
       if (!Number.isFinite(pointsToRedeemPartial)) pointsToRedeemPartial = 0;
       if (payment_method === 'points') {
-        // Conflict with full pay-with-points -> ignore the partial value.
         pointsToRedeemPartial = 0;
       } else if (pointsToRedeemPartial > 0) {
         if (
@@ -334,7 +436,7 @@ router.post(
       }
 
       // Validate the shop exists and is active
-        const { data: shop } = await supabase
+      const { data: shop } = await supabase
         .from('shop_profiles')
         .select('shop_id, shop_name, queue_capacity, accepts_point_redemption, min_points_for_redemption, reward_type, reward_value, manual_status')
         .eq('shop_id', shop_id)
@@ -347,27 +449,7 @@ router.post(
       const manualStatus = normalizeManualStatus((shop as any).manual_status);
       if (!shopAcceptsBookings(manualStatus)) {
         return res.status(403).json({
-          error:
-            manualStatus === 'busy'
-              ? 'This shop is currently Busy and is not accepting new bookings. Please try again later.'
-              : 'This shop is currently Closed and is not accepting new bookings.',
-          accepting_bookings: false,
-        });
-      }
-
-      const { data: hoursForOpen } = await supabase
-        .from('operating_hours')
-        .select('day_of_week, is_closed, opening_time, closing_time, open_time, close_time')
-        .eq('shop_id', shop_id);
-      const hoursRows = (hoursForOpen ?? []).map((h: any) => ({
-        day_of_week: h.day_of_week,
-        is_closed: h.is_closed,
-        opening_time: h.opening_time || h.open_time,
-        closing_time: h.closing_time || h.close_time,
-      }));
-      if (hoursRows.length > 0 && !computeShopIsOpen(hoursRows)) {
-        return res.status(403).json({
-          error: 'This shop is closed right now and is not accepting new bookings.',
+          error: 'This shop is currently Busy and is not accepting new bookings. Please try again later.',
           accepting_bookings: false,
         });
       }
@@ -389,7 +471,6 @@ router.post(
             error: `Maximum redemption at this shop is ${maxRedeem} points`,
           });
         }
-        // Per-shop wallet only — points from other shops cannot be used here.
         const currentBalance = await getShopWalletBalance(customer_id, shop_id);
         if (pointsToRedeemPartial > currentBalance) {
           return res.status(400).json({
@@ -398,18 +479,55 @@ router.post(
         }
       }
 
-      // Validate service belongs to the shop and is active
-      const { data: service } = await supabase
+      // Validate all services belong to the shop and are active
+      const allServiceIds = Array.from(new Set(vehiclesList.flatMap((v) => v.service_ids)));
+      const { data: servicesRows } = await supabase
         .from('services')
-        .select('service_id, service_name, price, estimated_duration_minutes')
-        .eq('service_id', service_id)
+        .select('service_id, service_name, price, estimated_duration_minutes, service_description, reward_points')
+        .in('service_id', allServiceIds)
         .eq('shop_id', shop_id)
-        .eq('is_active', true)
-        .maybeSingle();
+        .eq('is_active', true);
 
-      if (!service) {
-        return res.status(404).json({ error: 'Service not found or inactive' });
+      const serviceMap = new Map<string, any>((servicesRows || []).map((s) => [s.service_id, s]));
+      for (const sId of allServiceIds) {
+        if (!serviceMap.has(sId)) {
+          return res.status(404).json({ error: `Service ${sId} not found or inactive at this shop` });
+        }
       }
+
+      // Compute pricing and duration for each vehicle and each selected service
+      const vehiclesBreakdown = vehiclesList.map((veh, vIdx) => {
+        let vehSubtotal = 0;
+        let vehDuration = 0;
+        const resolvedServices = veh.service_ids.map((sId) => {
+          const svc = serviceMap.get(sId);
+          const { price, duration_minutes, vehicle_size } = resolveServicePricingAndDuration(
+            svc,
+            veh.vehicle_size,
+            veh.vehicle_type,
+            veh.vehicle_model
+          );
+          vehSubtotal += Number(price);
+          vehDuration += Number(duration_minutes);
+          return {
+            service_id: sId,
+            service_name: svc.service_name,
+            price,
+            duration_minutes,
+            vehicle_size,
+          };
+        });
+
+        return {
+          ...veh,
+          vehicle_index: vIdx + 1,
+          services: resolvedServices,
+          subtotal: vehSubtotal,
+          duration_minutes: vehDuration,
+        };
+      });
+
+      const grandTotalPrice = vehiclesBreakdown.reduce((sum, v) => sum + v.subtotal, 0);
 
       // Validate scheduled time is in the future
       const scheduledDate = parseShopLocalDateTime(scheduled_datetime);
@@ -427,10 +545,8 @@ router.post(
         return res.status(400).json({ error: 'Booking cannot be more than 30 days in advance' });
       }
 
-      // ── New Validations: Operating Hours & Capacity ──
+      // Operating Hours check
       const { dayOfWeek, timeVal: scheduledTimeVal } = getShopLocalDayAndTime(scheduledDate);
-
-      // 1. Check Operating Hours
       const { data: hours } = await supabase
         .from('operating_hours')
         .select('*')
@@ -457,10 +573,20 @@ router.post(
         }
       }
 
-
-      // 2. Check Capacity — overlap against washing bays (+ buffer)
+      // Capacity & composite duration calculation
       const { washingBays, bufferMinutes } = await getShopBaySettings(supabase, shop_id);
-      const serviceDuration = service.estimated_duration_minutes ?? 60;
+      const totalVehiclesCount = vehiclesBreakdown.length;
+
+      let compositeDuration = 0;
+      if (totalVehiclesCount <= washingBays) {
+        compositeDuration = Math.max(...vehiclesBreakdown.map((v) => v.duration_minutes), 30);
+      } else {
+        const maxSingle = Math.max(...vehiclesBreakdown.map((v) => v.duration_minutes), 30);
+        const waves = Math.ceil(totalVehiclesCount / Math.max(washingBays, 1));
+        compositeDuration = maxSingle * waves;
+      }
+
+      const serviceDuration = compositeDuration;
       const newStart = scheduledDate;
       const newEnd = holdEndForJob(newStart, serviceDuration, bufferMinutes);
 
@@ -477,9 +603,7 @@ router.post(
         });
       }
 
-
-      // 3. Check for duplicate booking (same customer, ANY shop, overlapping time window)
-      //    This prevents a customer from having two bookings at the same time across different shops.
+      // 3. Check for external duplicate booking (same customer, ANY shop, overlapping time window)
       const slotStart = new Date(scheduledDate.getTime() - 30 * 60000).toISOString();
       const slotEnd = new Date(scheduledDate.getTime() + 30 * 60000).toISOString();
 
@@ -487,23 +611,22 @@ router.post(
         .from('appointments')
         .select('appointment_id', { count: 'exact', head: true })
         .eq('customer_id', customer_id)
-        // NOTE: No shop_id filter — checks globally across all shops
         .gte('scheduled_datetime', slotStart)
         .lte('scheduled_datetime', slotEnd)
         .in('status', ['booked', 'confirmed', 'in_progress']);
 
       if (conflictCount && conflictCount > 0) {
-        return res.status(409).json({ error: 'You already have a booking during this time slot. Please choose a different time.' });
+        return res.status(409).json({ error: 'You already have an existing booking during this time slot. Please choose a different time.' });
       }
 
       // 4. Handle "Pay with Points" logic
       let pointsToRedeem = 0;
       if (payment_method === 'points') {
         const conversionRate = 10; // ₱10 = 1 pt
-        pointsToRedeem = Math.floor(Number(service.price) / conversionRate);
+        pointsToRedeem = Math.floor(Number(grandTotalPrice) / conversionRate);
 
         if (pointsToRedeem <= 0) {
-          return res.status(400).json({ error: 'This service is too cheap to pay with points' });
+          return res.status(400).json({ error: 'Total amount is too low to pay with points' });
         }
 
         if (shop.accepts_point_redemption === false) {
@@ -521,99 +644,141 @@ router.post(
           customer_id,
           shop_id,
           amount: pointsToRedeem,
-          notes: `Paid for ${service.service_name} with points`,
+          notes: `Paid for ${vehiclesBreakdown.length} vehicle(s) booking with points`,
         });
         if (!ok) {
           return res.status(400).json({ error: 'Insufficient points at this shop. Please try again.' });
         }
       }
 
-      // Create appointment - Auto-Accept by setting status to 'confirmed'
+      // Create appointments atomically under withShopBayLock
+      const groupBookingId = crypto.randomUUID();
+      const createdAppointments: any[] = [];
       const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
       const dayName = days[scheduledDate.getDay()];
       const timeStr = scheduledDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       const bookingLabel = `Booked for ${dayName} at ${timeStr}`;
-      const bayHoldEnd = holdEndForJob(scheduledDate, serviceDuration, bufferMinutes);
 
-      let appointment: any = null;
+      let primaryAppointment: any = null;
       try {
-        appointment = await withShopBayLock(shop_id, async () => {
-          const assignedBayId = await assignBayForInterval(
-            supabase,
-            shop_id,
-            scheduledDate,
-            serviceDuration,
-            {
-              preferredBayId: requestedBayId,
-              requirePreferred: Boolean(requestedBayId),
-            }
-          );
-
+        primaryAppointment = await withShopBayLock(shop_id, async () => {
           const bayRows = await ensureShopBaysSynced(supabase, shop_id, washingBays);
-          if (bayRows.length > 0 && !assignedBayId) {
-            const err: any = new Error(
-              requestedBayId
-                ? 'That washing bay is no longer available for this time. Please pick another bay or slot.'
-                : 'No washing bay is available for this time. Please choose a different slot.'
+          const usedBaysInBatch = new Set<string>();
+
+          for (const vItem of vehiclesBreakdown) {
+            let assignedBayId = await assignBayForInterval(
+              supabase,
+              shop_id,
+              scheduledDate,
+              vItem.duration_minutes,
+              {
+                preferredBayId: vItem.bay_id || undefined,
+                requirePreferred: Boolean(vItem.bay_id),
+              }
             );
-            err.status = 409;
-            throw err;
-          }
 
-          const payload: Record<string, unknown> = {
-            customer_id,
-            shop_id,
-            service_id,
-            scheduled_datetime: scheduledDate.toISOString(),
-            vehicle_type,
-            plate_number,
-            vehicle_model,
-            vehicle_color,
-            notes: notes ? `${notes.trim()} (${bookingLabel})` : bookingLabel,
-            status: 'confirmed',
-            payment_method: payment_method || 'cash',
-            points_spent: pointsToRedeem,
-            points_to_redeem: pointsToRedeemPartial,
-            ...(assignedBayId
-              ? { bay_id: assignedBayId, bay_hold_end: bayHoldEnd.toISOString() }
-              : {}),
-          };
-
-          const selectCols = `
-          appointment_id,
-          status,
-          scheduled_datetime,
-          bay_id,
-          vehicle_type,
-          plate_number,
-          vehicle_model,
-          vehicle_color,
-          notes,
-          created_at,
-          payment_method,
-          points_spent,
-          points_to_redeem,
-          shop_profiles ( shop_id, shop_name, shop_address, contact_number ),
-          services ( service_id, service_name, price, estimated_duration_minutes ),
-          shop_bays ( bay_id, bay_number, label )
-        `;
-
-          let { data, error } = await supabase.from('appointments').insert(payload).select(selectCols).single();
-          if (error && String(error.message || '').toLowerCase().includes('bay_hold_end')) {
-            const { bay_hold_end: _ignored, ...withoutHold } = payload;
-            ({ data, error } = await supabase.from('appointments').insert(withoutHold).select(selectCols).single());
-          }
-          if (error) {
-            if (isExclusionViolation(error)) {
-              const err: any = new Error(
-                'That time slot was just taken. Please choose another slot or bay.'
-              );
-              err.status = 409;
-              throw err;
+            // Avoid reusing the same bay for distinct parallel vehicles if multiple free bays exist
+            if (assignedBayId && usedBaysInBatch.has(assignedBayId) && bayRows.length > usedBaysInBatch.size) {
+              const alternativeBay = bayRows.find((b) => !usedBaysInBatch.has(b.bay_id));
+              if (alternativeBay) assignedBayId = alternativeBay.bay_id;
             }
-            throw error;
+            if (assignedBayId) usedBaysInBatch.add(assignedBayId);
+
+            const bayHoldEnd = holdEndForJob(scheduledDate, vItem.duration_minutes, bufferMinutes);
+            const sizeTag = `[Size: ${vItem.vehicle_size}]`;
+            const groupTag = `[Group: ${groupBookingId}]`;
+            const indexTag = `[Vehicle: ${vItem.vehicle_index}/${totalVehiclesCount}]`;
+            const servicesJson = JSON.stringify(vItem.services.map((s) => ({
+              service_id: s.service_id,
+              service_name: s.service_name,
+              price: s.price,
+              duration_minutes: s.duration_minutes,
+            })));
+            const servicesTag = `[Services: ${servicesJson}]`;
+            const subtotalTag = `[VehicleTotal: ${vItem.subtotal}]`;
+            const nicknameTag = vItem.nickname ? `[Nickname: ${vItem.nickname}]` : '';
+            const policyTag = policy_accepted
+              ? `[PolicyAccepted: ${policy_version || 'v1.0'}, ${new Date().toISOString()}]`
+              : `[PolicyAccepted: v1.0, ${new Date().toISOString()}]`;
+            const arrivalTag = `[ArrivalStatus: pending]`;
+
+            const formattedNotes = [
+              notes ? notes.trim() : null,
+              groupTag,
+              indexTag,
+              nicknameTag,
+              sizeTag,
+              subtotalTag,
+              servicesTag,
+              policyTag,
+              arrivalTag,
+              `(${bookingLabel})`,
+            ].filter(Boolean).join(' ');
+
+            const primaryServiceId = vItem.services[0].service_id;
+            const payload: Record<string, unknown> = {
+              customer_id,
+              shop_id,
+              service_id: primaryServiceId,
+              scheduled_datetime: scheduledDate.toISOString(),
+              vehicle_type: vItem.vehicle_type,
+              plate_number: vItem.plate_number,
+              vehicle_model: vItem.vehicle_model,
+              vehicle_color: vItem.vehicle_color,
+              notes: formattedNotes,
+              status: 'confirmed',
+              payment_method: payment_method || 'cash',
+              points_spent: vItem.vehicle_index === 1 ? pointsToRedeem : 0,
+              points_to_redeem: vItem.vehicle_index === 1 ? pointsToRedeemPartial : 0,
+              ...(assignedBayId
+                ? { bay_id: assignedBayId, bay_hold_end: bayHoldEnd.toISOString() }
+                : {}),
+            };
+
+            const selectCols = `
+              appointment_id,
+              status,
+              scheduled_datetime,
+              bay_id,
+              vehicle_type,
+              plate_number,
+              vehicle_model,
+              vehicle_color,
+              notes,
+              created_at,
+              payment_method,
+              points_spent,
+              points_to_redeem,
+              shop_profiles ( shop_id, shop_name, shop_address, contact_number ),
+              services ( service_id, service_name, price, estimated_duration_minutes, service_description ),
+              shop_bays ( bay_id, bay_number, label )
+            `;
+
+            let { data: apptData, error: insertErr } = await supabase.from('appointments').insert(payload).select(selectCols).single();
+            if (insertErr && String(insertErr.message || '').toLowerCase().includes('bay_hold_end')) {
+              const { bay_hold_end: _ignored, ...withoutHold } = payload;
+              ({ data: apptData, error: insertErr } = await supabase.from('appointments').insert(withoutHold).select(selectCols).single());
+            }
+
+            if (insertErr) {
+              if (isExclusionViolation(insertErr)) {
+                const err: any = new Error('That time slot was just taken. Please choose another slot or bay.');
+                err.status = 409;
+                throw err;
+              }
+              throw insertErr;
+            }
+
+            if (apptData) {
+              (apptData as any).vehicle_size = vItem.vehicle_size;
+              (apptData as any).services_list = vItem.services;
+              (apptData as any).multi_service_total_price = vItem.subtotal;
+              (apptData as any).group_booking_id = groupBookingId;
+              createdAppointments.push(apptData);
+            }
           }
-          return data;
+
+          return createdAppointments[0];
         });
       } catch (lockErr: any) {
         if (lockErr?.status === 409) {
@@ -622,50 +787,113 @@ router.post(
         throw lockErr;
       }
 
-      // ── AUTO-QUEUE LOGIC ──
-      // Automatically add to live queue if the appointment is confirmed
+      // Auto-queue each created appointment in live queue
+      for (const apptItem of createdAppointments) {
+        try {
+          const { data: lastInQueue } = await supabase
+            .from('queue')
+            .select('queue_position')
+            .eq('shop_id', shop_id)
+            .in('queue_status', ['waiting', 'called', 'in_service', 'drying'])
+            .order('queue_position', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+
+          const nextPosition = (lastInQueue?.queue_position ?? 0) + 1;
+
+          await supabase.from('queue').insert({
+            shop_id,
+            appointment_id: apptItem.appointment_id,
+            queue_position: nextPosition,
+            entry_type: 'appointment',
+            queue_status: 'waiting',
+          });
+          console.log(`[AutoQueue] Added Appt ${apptItem.appointment_id} to position ${nextPosition}`);
+        } catch (queueErr) {
+          console.error('[AutoQueue Error] Failed to auto-queue:', queueErr);
+        }
+      }
+
+      // Send notifications to Customer & Shop Owner
       try {
-        const { data: lastInQueue } = await supabase
-          .from('queue')
-          .select('queue_position')
+        const shopName = (primaryAppointment?.shop_profiles as any)?.shop_name || 'the shop';
+        const platesList = vehiclesBreakdown.map((v) => v.plate_number).join(', ');
+        const vehicleDesc = vehiclesBreakdown.length > 1
+          ? `${vehiclesBreakdown.length} vehicles (${platesList})`
+          : `${vehiclesBreakdown[0].plate_number}`;
+
+        // 1. Customer Notification
+        await createNotification(
+          req.user!.user_id,
+          'Booking confirmed',
+          `Your appointment for ${vehicleDesc} at ${shopName} for ${dayName} at ${timeStr} is confirmed.`,
+          'appointment',
+          'customer'
+        );
+
+        // 2. Owner Notification
+        const { data: shopRow } = await supabase
+          .from('shop_profiles')
+          .select('business_id')
           .eq('shop_id', shop_id)
-          .in('queue_status', ['waiting', 'called', 'in_service', 'drying'])
-          .order('queue_position', { ascending: false })
-          .limit(1)
           .maybeSingle();
 
-        const nextPosition = (lastInQueue?.queue_position ?? 0) + 1;
+        if (shopRow?.business_id) {
+          const { data: biz } = await supabase
+            .from('approved_business_records')
+            .select('owner_id')
+            .eq('business_id', shopRow.business_id)
+            .maybeSingle();
 
-        await supabase.from('queue').insert({
-          shop_id,
-          appointment_id: appointment.appointment_id,
-          queue_position: nextPosition,
-          entry_type: 'appointment',
-          queue_status: 'waiting',
-        });
-        console.log(`[AutoQueue] Added Appt ${appointment.appointment_id} to position ${nextPosition}`);
-      } catch (queueErr) {
-        console.error('[AutoQueue Error] Failed to auto-queue:', queueErr);
-        // We don't fail the whole request if auto-queueing fails, 
-        // as the booking itself is already saved.
+          if (biz?.owner_id) {
+            const { data: ownerProf } = await supabase
+              .from('owner_profile')
+              .select('user_id')
+              .eq('owner_id', biz.owner_id)
+              .maybeSingle();
+
+            if (ownerProf?.user_id) {
+              await createNotification(
+                ownerProf.user_id,
+                'New booking received',
+                `New booking for ${vehicleDesc} on ${dayName} at ${timeStr} (Total: ₱${grandTotalPrice}).`,
+                'appointment',
+                'owner'
+              );
+            }
+          }
+        }
+      } catch (notifyErr) {
+        console.warn('[Bookings] Creation notification error:', notifyErr);
       }
 
       void AuditService.log({
         action_type: 'BOOKING_CREATED',
         actor_id: req.user!.user_id,
         actor_role: 'customer',
-        target_id: appointment.appointment_id,
+        target_id: primaryAppointment.appointment_id,
         target_type: 'appointments',
         details: {
           shop_id,
-          service_id,
-          scheduled_datetime: appointment.scheduled_datetime,
+          group_booking_id: groupBookingId,
+          total_vehicles: vehiclesBreakdown.length,
+          total_price: grandTotalPrice,
+          scheduled_datetime: primaryAppointment.scheduled_datetime,
           points_to_redeem: pointsToRedeem,
         },
         severity: 'info',
       });
 
-      res.status(201).json({ success: true, appointment, points_redeemed: pointsToRedeem });
+      res.status(201).json({
+        success: true,
+        appointment: primaryAppointment,
+        group_booking_id: groupBookingId,
+        appointments: createdAppointments,
+        total_price: grandTotalPrice,
+        total_duration: compositeDuration,
+        vehicles: vehiclesBreakdown,
+        points_redeemed: pointsToRedeem,
+      });
     } catch (error: any) {
       console.error('Create booking error:', error);
       res.status(500).json({ error: error.message || 'Failed to create booking' });
@@ -727,6 +955,7 @@ router.get(
       // Expose customer_id on each row so the mobile app can start live GPS broadcast.
       // Also expose grace_period_ends_at (scheduled + 5 min) for the on-screen countdown.
       for (const appt of appointments) {
+        enrichAppointmentWithMultiServices(appt);
         appt.customer_id = customer_id;
         const scheduledMs = new Date(appt.scheduled_datetime).getTime();
         const defaultGrace = Number.isFinite(scheduledMs)
@@ -768,7 +997,7 @@ router.get(
           if (queueId) {
             const { data } = await supabase
               .from('service_records')
-              .select('service_record_id, final_amount_paid, discount_amount, points_redeemed, original_price, points_granted, service_end_time, employee_id')
+              .select('service_record_id, final_amount_paid, discount_amount, points_redeemed, original_price, points_granted, service_start_time, service_end_time, employee_id')
               .eq('queue_id', queueId)
               .maybeSingle();
             svcRec = data;
@@ -784,6 +1013,7 @@ router.get(
             // Full Service Summary breakdown for the history card
             appt.original_price = svcRec.original_price ?? appt.services?.price ?? null;
             appt.points_granted = svcRec.points_granted ?? 0;
+            appt.service_start_time = svcRec.service_start_time ?? null;
             appt.service_end_time = svcRec.service_end_time ?? null;
 
             // Resolve staff who actually performed the service (lead + team)
@@ -805,7 +1035,7 @@ router.get(
             // Service Summary stays internally consistent (Base − Discount =
             // Total). Without this, the UI would show the un-discounted base
             // price as Total Paid and a discount line that doesn't subtract.
-            const basePrice = Number(appt.services?.price) || 0;
+            const basePrice = Number(appt.multi_service_total_price) || Number(appt.services?.price) || 0;
             const lockedRedeem = Math.min(Number(appt.points_to_redeem) || 0, 100);
             const fallbackDiscount = basePrice * (lockedRedeem / 1000);
             const grantedPoints = Number(appt.services?.reward_points) || 1;
@@ -856,7 +1086,7 @@ router.delete(
       // Verify ownership and status
       const { data: existing } = await supabase
         .from('appointments')
-        .select('appointment_id, status, shop_id')
+        .select('appointment_id, status, shop_id, scheduled_datetime')
         .eq('appointment_id', appointment_id)
         .eq('customer_id', customer_id)
         .maybeSingle();
@@ -867,6 +1097,18 @@ router.delete(
 
       if (!['booked', 'confirmed'].includes(existing.status)) {
         return res.status(409).json({ error: `Cannot cancel a booking that is already ${existing.status}` });
+      }
+
+      if (existing.scheduled_datetime) {
+        const scheduledDate = parseShopLocalDateTime(existing.scheduled_datetime);
+        if (!Number.isNaN(scheduledDate.getTime())) {
+          const diffMs = scheduledDate.getTime() - Date.now();
+          if (diffMs <= 60 * 60 * 1000) {
+            return res.status(409).json({
+              error: 'Cannot cancel an appointment with 1 hour or less remaining before the scheduled time.',
+            });
+          }
+        }
       }
 
       const { data, error } = await supabase
@@ -920,7 +1162,7 @@ router.post(
 
       const { data: appt, error: apptErr } = await supabase
         .from('appointments')
-        .select('appointment_id, shop_id, status, scheduled_datetime, customer_id')
+        .select('appointment_id, shop_id, status, scheduled_datetime, customer_id, notes')
         .eq('appointment_id', appointment_id)
         .eq('customer_id', customer_id)
         .maybeSingle();
@@ -996,9 +1238,12 @@ router.post(
 
       if (updateErr) throw updateErr;
 
+      let updatedNotes = setNoteTag(String(appt.notes || ''), /\[ArrivalStatus:\s*[^\]]+\]/i, '[ArrivalStatus: arrived]');
+      updatedNotes = setNoteTag(updatedNotes, /\[ArrivedAt:\s*[^\]]+\]/i, `[ArrivedAt: ${new Date().toISOString()}]`);
+
       await supabase
         .from('appointments')
-        .update({ status: 'confirmed', updated_at: new Date().toISOString() })
+        .update({ status: 'confirmed', notes: updatedNotes, updated_at: new Date().toISOString() })
         .eq('appointment_id', appointment_id);
 
       // Notify shop owner
@@ -1025,7 +1270,8 @@ router.post(
                 owner.user_id,
                 'Customer arrived',
                 `A customer marked "I Have Arrived" at ${shop.shop_name || 'your shop'}.`,
-                'queue'
+                'queue',
+                'owner'
               );
             }
           }
@@ -1042,6 +1288,295 @@ router.post(
     } catch (error: any) {
       console.error('Customer arrive error:', error);
       res.status(500).json({ error: error.message || 'Failed to mark arrival' });
+    }
+  }
+);
+
+// ───────────────────────────────────────────────────────────────────────────
+// PATCH /api/bookings/:appointment_id/arrival-status
+// Customer updates arrival status: 'on_the_way', 'arrived', or 'running_late'.
+// ───────────────────────────────────────────────────────────────────────────
+router.patch(
+  '/:appointment_id/arrival-status',
+  authMiddleware,
+  roleMiddleware(['customer']),
+  validateRequest(UpdateArrivalStatusSchema),
+  async (req: Request, res: Response) => {
+    try {
+      const customer_id = await getCustomerId(req.user!.user_id);
+      if (!customer_id) {
+        return res.status(404).json({ error: 'Customer profile not found' });
+      }
+
+      const { appointment_id } = req.params;
+      const {
+        arrival_status,
+        late_reason,
+        late_comments,
+        estimated_arrival_time,
+        contact_preference,
+        person_contacted,
+      } = req.body;
+
+      const { data: appt, error: apptErr } = await supabase
+        .from('appointments')
+        .select(`
+          appointment_id,
+          shop_id,
+          status,
+          scheduled_datetime,
+          customer_id,
+          plate_number,
+          vehicle_type,
+          vehicle_model,
+          notes,
+          shop_profiles ( shop_name, business_id, contact_number )
+        `)
+        .eq('appointment_id', appointment_id)
+        .eq('customer_id', customer_id)
+        .maybeSingle();
+
+      if (apptErr) throw apptErr;
+      if (!appt) return res.status(404).json({ error: 'Booking not found' });
+
+      if (['cancelled', 'voided', 'completed', 'done'].includes(String(appt.status))) {
+        return res.status(400).json({
+          error: `Cannot update arrival status for a booking that is ${appt.status}`,
+        });
+      }
+
+      let updatedNotes = String(appt.notes || '');
+      const nowIso = new Date().toISOString();
+
+      if (arrival_status === 'on_the_way') {
+        updatedNotes = setNoteTag(updatedNotes, /\[ArrivalStatus:\s*[^\]]+\]/i, '[ArrivalStatus: on_the_way]');
+      } else if (arrival_status === 'arrived') {
+        updatedNotes = setNoteTag(updatedNotes, /\[ArrivalStatus:\s*[^\]]+\]/i, '[ArrivalStatus: arrived]');
+        updatedNotes = setNoteTag(updatedNotes, /\[ArrivedAt:\s*[^\]]+\]/i, `[ArrivedAt: ${nowIso}]`);
+        // If in queue, mark called / clear grace
+        await supabase
+          .from('queue')
+          .update({ queue_status: 'called', grace_period_ends_at: null })
+          .eq('appointment_id', appointment_id)
+          .eq('queue_status', 'waiting');
+      } else if (arrival_status === 'running_late') {
+        const lateReport = {
+          reason: late_reason || 'Delay',
+          comments: late_comments || '',
+          person_contacted: person_contacted || '',
+          estimated_arrival_time: estimated_arrival_time || '',
+          contact_preference: contact_preference || '',
+          reported_at: nowIso,
+        };
+        updatedNotes = setNoteTag(updatedNotes, /\[ArrivalStatus:\s*[^\]]+\]/i, '[ArrivalStatus: running_late]');
+        updatedNotes = setNoteTag(updatedNotes, /\[LateReport:\s*\{.*?\}\]/, `[LateReport: ${JSON.stringify(lateReport)}]`);
+      }
+
+      const { error: updateNotesErr } = await supabase
+        .from('appointments')
+        .update({ notes: updatedNotes, updated_at: nowIso })
+        .eq('appointment_id', appointment_id);
+
+      if (updateNotesErr) throw updateNotesErr;
+
+      // Notify owner
+      try {
+        const shop: any = appt.shop_profiles;
+        if (shop?.business_id) {
+          const { data: business } = await supabase
+            .from('approved_business_records')
+            .select('owner_id')
+            .eq('business_id', shop.business_id)
+            .maybeSingle();
+          if (business?.owner_id) {
+            const { data: owner } = await supabase
+              .from('owner_profile')
+              .select('user_id')
+              .eq('owner_id', business.owner_id)
+              .maybeSingle();
+            if (owner?.user_id) {
+              const carInfo = `${appt.plate_number || ''} ${appt.vehicle_model || appt.vehicle_type || ''}`.trim();
+              if (arrival_status === 'on_the_way') {
+                await createNotification(
+                  owner.user_id,
+                  'Customer On The Way',
+                  `A customer is on the way for appointment (${carInfo}) at ${shop.shop_name || 'your shop'}.`,
+                  'queue',
+                  'owner'
+                );
+              } else if (arrival_status === 'arrived') {
+                await createNotification(
+                  owner.user_id,
+                  'Customer Arrived',
+                  `A customer has arrived for appointment (${carInfo}) at ${shop.shop_name || 'your shop'}.`,
+                  'queue',
+                  'owner'
+                );
+              } else if (arrival_status === 'running_late') {
+                await createNotification(
+                  owner.user_id,
+                  'Customer Running Late',
+                  `Customer reported running late for ${carInfo}. Reason: ${late_reason || 'Delay'}. Est Arrival: ${estimated_arrival_time || 'Soon'}. Note: Standard 5-minute policy applies unless an exception is approved.`,
+                  'appointment',
+                  'owner'
+                );
+              }
+            }
+          }
+        }
+      } catch (notifyErr) {
+        console.warn('[arrival-status] notify owner error:', notifyErr);
+      }
+
+      const returnMsg =
+        arrival_status === 'running_late'
+          ? 'Late notification submitted. Note: Submitting this notice does not automatically extend the 5-minute grace period without shop approval.'
+          : arrival_status === 'arrived'
+          ? 'Arrival confirmed. The shop has been notified.'
+          : 'Arrival status updated: On the Way.';
+
+      return res.json({
+        success: true,
+        arrival_status,
+        message: returnMsg,
+      });
+    } catch (error: any) {
+      console.error('Update arrival status error:', error);
+      return res.status(500).json({ error: error.message || 'Failed to update arrival status' });
+    }
+  }
+);
+
+// ───────────────────────────────────────────────────────────────────────────
+// POST /api/bookings/:appointment_id/approve-lateness-exception
+// Shop Owner or Staff approves a grace period exception for a late customer.
+// ───────────────────────────────────────────────────────────────────────────
+router.post(
+  '/:appointment_id/approve-lateness-exception',
+  authMiddleware,
+  roleMiddleware(['owner', 'admin']),
+  validateRequest(ApproveLatenessExceptionSchema),
+  async (req: Request, res: Response) => {
+    try {
+      const { appointment_id } = req.params;
+      const { additional_minutes, reason } = req.body;
+
+      const { data: appt, error: apptErr } = await supabase
+        .from('appointments')
+        .select(`
+          appointment_id,
+          shop_id,
+          status,
+          scheduled_datetime,
+          customer_id,
+          plate_number,
+          vehicle_model,
+          notes,
+          customer_profile ( user_id, full_name ),
+          shop_profiles ( shop_name, business_id )
+        `)
+        .eq('appointment_id', appointment_id)
+        .maybeSingle();
+
+      if (apptErr) throw apptErr;
+      if (!appt) return res.status(404).json({ error: 'Appointment not found' });
+
+      // If owner, verify they own this shop
+      if (req.user!.role === 'owner') {
+        const ownerShopId = await getOwnerShopId(req.user!.user_id);
+        if (ownerShopId !== appt.shop_id) {
+          return res.status(403).json({ error: 'Unauthorized: this appointment belongs to another shop' });
+        }
+      }
+
+      if (['cancelled', 'voided', 'completed', 'done'].includes(String(appt.status))) {
+        return res.status(400).json({
+          error: `Cannot approve exception for an appointment that is ${appt.status}`,
+        });
+      }
+
+      // Compute new extended grace period
+      const scheduledMs = new Date(appt.scheduled_datetime).getTime();
+      const baseMs = Math.max(scheduledMs, Date.now());
+      const extendedGraceMs = baseMs + Number(additional_minutes) * 60 * 1000;
+      const extendedGraceIso = new Date(extendedGraceMs).toISOString();
+
+      const { data: callerUser } = await supabase
+        .from('users')
+        .select('email')
+        .eq('user_id', req.user!.user_id)
+        .maybeSingle();
+
+      const approverName = callerUser?.email ? callerUser.email.split('@')[0] : 'Shop Management';
+
+      const graceException = {
+        approved: true,
+        approved_by: approverName,
+        approved_at: new Date().toISOString(),
+        reason: reason.trim(),
+        additional_minutes: Number(additional_minutes),
+        extended_grace_ends_at: extendedGraceIso,
+      };
+
+      let updatedNotes = String(appt.notes || '');
+      updatedNotes = setNoteTag(
+        updatedNotes,
+        /\[GraceException:\s*\{.*?\}\]/,
+        `[GraceException: ${JSON.stringify(graceException)}]`
+      );
+
+      const { error: updateErr } = await supabase
+        .from('appointments')
+        .update({ notes: updatedNotes, updated_at: new Date().toISOString() })
+        .eq('appointment_id', appointment_id);
+
+      if (updateErr) throw updateErr;
+
+      // Update queue grace period if entry exists
+      await supabase
+        .from('queue')
+        .update({ grace_period_ends_at: extendedGraceIso })
+        .eq('appointment_id', appointment_id)
+        .in('queue_status', ['waiting', 'called']);
+
+      // Notify customer
+      const customerUserId = (appt.customer_profile as any)?.user_id;
+      if (customerUserId) {
+        const shopName = (appt.shop_profiles as any)?.shop_name || 'Car Wash';
+        const formattedTime = new Date(extendedGraceIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        await createNotification(
+          customerUserId,
+          'Lateness Exception Approved',
+          `${shopName} approved your late notice. Your arrival grace period is extended until ${formattedTime}.`,
+          'appointment',
+          'customer'
+        );
+      }
+
+      await AuditService.log({
+        action_type: 'LATENESS_EXCEPTION_APPROVED',
+        actor_id: req.user!.user_id,
+        actor_role: req.user!.role,
+        target_id: String(appointment_id),
+        target_type: 'appointments',
+        details: {
+          additional_minutes,
+          reason,
+          extended_grace_ends_at: extendedGraceIso,
+          shop_id: appt.shop_id,
+        },
+        severity: 'info',
+      });
+
+      return res.json({
+        success: true,
+        message: `Exception approved. Grace period extended until ${new Date(extendedGraceIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`,
+        extended_grace_ends_at: extendedGraceIso,
+        grace_exception: graceException,
+      });
+    } catch (error: any) {
+      console.error('Approve exception error:', error);
+      return res.status(500).json({ error: error.message || 'Failed to approve exception' });
     }
   }
 );
@@ -1099,6 +1634,18 @@ router.patch(
         return res.status(409).json({
           error: `Cannot reschedule a booking that is already ${existing.status}`,
         });
+      }
+
+      if (existing.scheduled_datetime) {
+        const currentScheduled = parseShopLocalDateTime(existing.scheduled_datetime);
+        if (!Number.isNaN(currentScheduled.getTime())) {
+          const diffMs = currentScheduled.getTime() - Date.now();
+          if (diffMs <= 60 * 60 * 1000) {
+            return res.status(409).json({
+              error: 'Cannot reschedule an appointment with 1 hour or less remaining before the scheduled time.',
+            });
+          }
+        }
       }
 
       const { data: queueRow } = await supabase
@@ -1308,7 +1855,8 @@ router.patch(
         req.user!.user_id,
         'Booking rescheduled',
         customerMsg,
-        'appointment'
+        'appointment',
+        'customer'
       );
 
       try {
@@ -1334,7 +1882,8 @@ router.patch(
                 ownerProf.user_id,
                 'Customer rescheduled booking',
                 `An appointment was moved to ${dayName} at ${timeStr}.`,
-                'appointment'
+                'appointment',
+                'owner'
               );
             }
           }
@@ -1364,6 +1913,52 @@ router.patch(
     }
   }
 );
+
+// ───────────────────────────────────────────────────────────────────────────
+// POST /api/bookings/recommendations
+// Recommends compatible services, matching shops, dynamic pricing & duration
+// ───────────────────────────────────────────────────────────────────────────
+router.post('/recommendations', async (req: Request, res: Response) => {
+  try {
+    let userId: string | null = null;
+    const authHeader = req.headers.authorization;
+    if (authHeader) {
+      try {
+        const token = authHeader.replace(/^Bearer\s+/i, '');
+        const { data: { user } } = await supabase.auth.getUser(token);
+        userId = user?.id || null;
+      } catch {}
+    }
+
+    const { user_lat, user_lng, vehicles, desired_services, date } = req.body || {};
+    const result = await getRecommendedShops({
+      user_lat: typeof user_lat === 'number' ? user_lat : user_lat ? parseFloat(user_lat) : null,
+      user_lng: typeof user_lng === 'number' ? user_lng : user_lng ? parseFloat(user_lng) : null,
+      vehicles: Array.isArray(vehicles) ? vehicles : undefined,
+      desired_services: Array.isArray(desired_services) ? desired_services : undefined,
+      date: typeof date === 'string' ? date : null,
+      user_id: userId,
+    });
+    res.json(result);
+  } catch (err: any) {
+    console.error('Smart recommendations error:', err);
+    res.status(500).json({ error: err.message || 'Failed to generate recommendations' });
+  }
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// GET /api/bookings/recommendations/catalog
+// Distinct global service catalog across shops for Option B (Service First)
+// ───────────────────────────────────────────────────────────────────────────
+router.get('/recommendations/catalog', async (_req: Request, res: Response) => {
+  try {
+    const result = await getGlobalServiceCatalog();
+    res.json(result);
+  } catch (err: any) {
+    console.error('Global service catalog error:', err);
+    res.status(500).json({ error: err.message || 'Failed to fetch service catalog' });
+  }
+});
 
 // ───────────────────────────────────────────────────────────────────────────
 // GET /api/bookings/availability/:shop_id
@@ -1399,20 +1994,30 @@ router.get(
           date: dateStr,
           slots: [],
           accepting_bookings: false,
-          reason: manualStatus === 'busy' ? 'busy' : 'closed',
+          reason: 'busy',
         });
       }
 
-      // Fetch service duration if serviceId is provided
+      // Fetch service duration or custom duration override
       let estimatedDuration = 60;
-      if (serviceId) {
-        const { data: service } = await supabase
-          .from('services')
-          .select('estimated_duration_minutes')
-          .eq('service_id', serviceId)
-          .single();
-        if (service) {
-          estimatedDuration = service.estimated_duration_minutes;
+      const durationOverride = parseInt(
+        (req.query.duration_minutes || req.query.duration || req.query.estimated_duration) as string,
+        10
+      );
+      if (durationOverride > 0) {
+        estimatedDuration = durationOverride;
+      } else {
+        const vehicleSize = req.query.vehicle_size as string | undefined;
+        if (serviceId) {
+          const { data: service } = await supabase
+            .from('services')
+            .select('service_id, estimated_duration_minutes, service_description, price')
+            .eq('service_id', serviceId)
+            .single();
+          if (service) {
+            const resolved = resolveServicePricingAndDuration(service, vehicleSize);
+            estimatedDuration = resolved.duration_minutes;
+          }
         }
       }
 
@@ -1893,7 +2498,7 @@ router.patch(
         }
 
         if (title) {
-          await createNotification(customerUserId, title, body, 'appointment');
+          await createNotification(customerUserId, title, body, 'appointment', 'customer');
         }
       }
 

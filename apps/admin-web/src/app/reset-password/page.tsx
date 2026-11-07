@@ -84,27 +84,27 @@ function ResetPasswordForm() {
 
   if (tokenValid === null) {
     return (
-      <div className="glass-card p-10 flex flex-col items-center gap-4">
-        <Loader2 className="w-10 h-10 animate-spin text-teal-400" />
-        <p className="text-white/50 text-sm">Validating reset link…</p>
+      <div className="glass-card p-10 flex flex-col items-center gap-4 bg-white border border-slate-200">
+        <Loader2 className="w-8 h-8 animate-spin text-teal-700" />
+        <p className="text-slate-500 text-sm">Validating reset link…</p>
       </div>
     );
   }
 
   if (!tokenValid) {
     return (
-      <div className="glass-card p-10 space-y-6">
-        <div className="space-y-2">
-          <h2 className="text-xl font-bold uppercase tracking-tight">Link expired</h2>
-          <p className="text-white/50 text-sm">{tokenError}</p>
+      <div className="glass-card p-8 md:p-10 space-y-6 bg-white border border-slate-200">
+        <div className="space-y-1.5">
+          <h2 className="text-xl font-bold tracking-tight text-slate-900">Link expired</h2>
+          <p className="text-slate-600 text-sm">{tokenError}</p>
         </div>
-        <div className="space-y-3">
-          <Link href="/forgot-password" className="btn-primary w-full flex items-center justify-center gap-3">
+        <div className="space-y-2.5">
+          <Link href="/forgot-password" className="btn-primary w-full flex items-center justify-center gap-2.5">
             Request new link
           </Link>
           <Link
             href="/"
-            className="w-full py-3 bg-white/10 rounded-2xl text-[10px] font-black tracking-widest uppercase text-center block"
+            className="w-full py-2.5 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 text-center block transition-colors"
           >
             Back to sign in
           </Link>
@@ -115,18 +115,18 @@ function ResetPasswordForm() {
 
   if (success) {
     return (
-      <div className="glass-card p-10 space-y-6">
+      <div className="glass-card p-8 md:p-10 space-y-6 bg-white border border-slate-200">
         <div className="flex justify-center">
-          <div className="w-16 h-16 rounded-full bg-teal-500/20 flex items-center justify-center">
-            <CheckCircle2 className="w-8 h-8 text-teal-400" />
+          <div className="w-14 h-14 rounded-full bg-teal-50 border border-teal-200 flex items-center justify-center">
+            <CheckCircle2 className="w-7 h-7 text-teal-700" />
           </div>
         </div>
-        <div className="space-y-2 text-center">
-          <h2 className="text-xl font-bold uppercase tracking-tight">Password updated</h2>
-          <p className="text-white/50 text-sm">You can sign in with your new password.</p>
+        <div className="space-y-1.5 text-center">
+          <h2 className="text-xl font-bold tracking-tight text-slate-900">Password updated</h2>
+          <p className="text-slate-600 text-sm">You can sign in with your new password.</p>
         </div>
-        <Link href="/" className="btn-primary w-full flex items-center justify-center gap-3">
-          <ShieldCheck className="w-5 h-5" />
+        <Link href="/" className="btn-primary w-full flex items-center justify-center gap-2.5">
+          <ShieldCheck className="w-4 h-4" />
           Sign in
         </Link>
       </div>
@@ -134,74 +134,74 @@ function ResetPasswordForm() {
   }
 
   return (
-    <div className="glass-card p-10 space-y-8">
-      <div className="space-y-2">
-        <h2 className="text-xl font-bold uppercase tracking-tight">Set new password</h2>
-        <p className="text-white/40 text-xs font-bold uppercase tracking-widest">
+    <div className="glass-card p-8 md:p-10 space-y-6 bg-white border border-slate-200">
+      <div className="space-y-1">
+        <h2 className="text-xl font-bold tracking-tight text-slate-900">Set new password</h2>
+        <p className="text-slate-500 text-xs font-medium">
           Min 8 chars · 1 uppercase · 1 number
         </p>
       </div>
 
-      <form onSubmit={handleSubmit} className="space-y-6">
-        <div className="space-y-2">
-          <label className="text-[10px] font-black text-white/30 uppercase tracking-widest ml-1">
+      <form onSubmit={handleSubmit} className="space-y-5">
+        <div className="space-y-1.5">
+          <label className="text-xs font-bold text-slate-700 ml-0.5">
             New password
           </label>
           <div className="relative group">
-            <Lock className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-white/20 group-focus-within:text-teal-400 transition-colors" />
+            <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 group-focus-within:text-teal-700 transition-colors" />
             <input
               type="password"
               required
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
-              className="w-full bg-white/5 border border-white/5 rounded-2xl pl-12 pr-6 py-4 focus:outline-none focus:ring-2 focus:ring-teal-500/50 transition-all font-medium text-sm"
+              className="w-full bg-white border border-slate-300 rounded-xl pl-10 pr-4 py-3 focus:outline-none transition-all font-medium text-sm text-slate-900"
               placeholder="••••••••"
             />
           </div>
         </div>
 
-        <div className="space-y-2">
-          <label className="text-[10px] font-black text-white/30 uppercase tracking-widest ml-1">
+        <div className="space-y-1.5">
+          <label className="text-xs font-bold text-slate-700 ml-0.5">
             Confirm password
           </label>
           <div className="relative group">
-            <Lock className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-white/20 group-focus-within:text-teal-400 transition-colors" />
+            <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 group-focus-within:text-teal-700 transition-colors" />
             <input
               type="password"
               required
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
-              className="w-full bg-white/5 border border-white/5 rounded-2xl pl-12 pr-6 py-4 focus:outline-none focus:ring-2 focus:ring-teal-500/50 transition-all font-medium text-sm"
+              className="w-full bg-white border border-slate-300 rounded-xl pl-10 pr-4 py-3 focus:outline-none transition-all font-medium text-sm text-slate-900"
               placeholder="••••••••"
             />
           </div>
           {confirmPassword && !passwordsMatch && (
-            <p className="text-[10px] text-red-400 uppercase tracking-widest font-black">
+            <p className="text-xs text-red-700 font-semibold">
               Passwords do not match
             </p>
           )}
         </div>
 
         {error && (
-          <div className="bg-red-500/10 border border-red-500/20 p-4 rounded-2xl flex items-center gap-3 text-red-400">
+          <div className="bg-red-50 border border-red-200 p-3.5 rounded-xl flex items-center gap-3 text-red-700">
             <AlertCircle size={18} />
-            <span className="text-[10px] font-black uppercase tracking-widest">{error}</span>
+            <span className="text-xs font-semibold">{error}</span>
           </div>
         )}
 
         <button
           disabled={isSubmitting || !passwordOk || !passwordsMatch}
           type="submit"
-          className="btn-primary w-full flex items-center justify-center gap-3 active:scale-95 disabled:opacity-50"
+          className="btn-primary w-full py-3 flex items-center justify-center gap-2.5 active:scale-98 disabled:opacity-50"
         >
           {isSubmitting ? (
             <>
-              <Loader2 className="w-5 h-5 animate-spin" />
+              <Loader2 className="w-4 h-4 animate-spin" />
               Saving…
             </>
           ) : (
             <>
-              <ShieldCheck className="w-5 h-5" />
+              <ShieldCheck className="w-4 h-4" />
               Reset password
             </>
           )}
@@ -210,9 +210,9 @@ function ResetPasswordForm() {
 
       <Link
         href="/"
-        className="flex items-center justify-center gap-2 text-[10px] font-black uppercase tracking-widest text-white/40 hover:text-teal-400 transition-colors"
+        className="flex items-center justify-center gap-2 text-xs font-semibold text-slate-500 hover:text-teal-700 transition-colors"
       >
-        <ArrowLeft className="w-3 h-3" />
+        <ArrowLeft className="w-3.5 h-3.5" />
         Back to sign in
       </Link>
     </div>
@@ -221,26 +221,21 @@ function ResetPasswordForm() {
 
 export default function AdminResetPasswordPage() {
   return (
-    <main className="admin-app min-h-screen flex items-center justify-center p-6 relative overflow-hidden text-white">
-      <div className="absolute inset-0 z-0">
-        <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] bg-teal-500/20 rounded-full blur-[120px] animate-pulse" />
-        <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] bg-blue-600/20 rounded-full blur-[120px]" />
-      </div>
-
+    <main className="admin-app min-h-screen flex items-center justify-center p-6 relative overflow-hidden bg-[#f8fafc] text-slate-900">
       <div className="w-full max-w-md z-10 animate-in">
-        <div className="flex flex-col items-center mb-12">
-          <WashQueueLogo size={96} className="mb-6" />
-          <h1 className="text-4xl font-black italic tracking-tighter uppercase mb-2">WASHQUEUE</h1>
-          <p className="text-teal-400 font-black tracking-[0.4em] uppercase text-[10px] opacity-80">
-            Reset password
+        <div className="flex flex-col items-center mb-8">
+          <WashQueueLogo size={84} className="mb-4" />
+          <h1 className="text-3xl font-extrabold tracking-tight uppercase text-slate-900 mb-1">WASHQUEUE</h1>
+          <p className="text-teal-700 font-bold tracking-[0.25em] uppercase text-xs">
+            Reset Password
           </p>
         </div>
 
         <Suspense
           fallback={
-            <div className="glass-card p-10 flex flex-col items-center gap-4">
-              <Loader2 className="w-10 h-10 animate-spin text-teal-400" />
-              <p className="text-white/50 text-sm">Loading…</p>
+            <div className="glass-card p-10 flex flex-col items-center gap-4 bg-white border border-slate-200">
+              <Loader2 className="w-8 h-8 animate-spin text-teal-700" />
+              <p className="text-slate-500 text-sm">Loading…</p>
             </div>
           }
         >

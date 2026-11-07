@@ -1,5 +1,3 @@
-import 'dart:ui' show FontFeature;
-
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 import 'package:lucide_icons/lucide_icons.dart';
@@ -93,12 +91,33 @@ class _RegisterScreenState extends State<RegisterScreen> {
     if (!mounted) return;
 
     if (result['status'] == 'success') {
+      final token = result['token']?.toString() ?? '';
+      if (token.isNotEmpty) {
+        final needsProfile = result['needsProfileSetup'] == true;
+        if (needsProfile) {
+          navigateAfterAuth(
+            context,
+            '/profile-setup',
+            arguments: {
+              'user': result['user'],
+              'token': token,
+              'role': role,
+            },
+          );
+        } else if (role == 'owner') {
+          navigateAfterAuth(context, '/owner-dashboard');
+        } else {
+          navigateAfterAuth(context, '/user-dashboard');
+        }
+        return;
+      }
+
+      final email = _emailController.text.trim();
       navigateAfterAuth(
         context,
-        '/profile-setup',
+        '/otp-verification',
         arguments: {
-          'user': result['user'],
-          'token': result['token'],
+          'email': email,
           'role': role,
         },
       );

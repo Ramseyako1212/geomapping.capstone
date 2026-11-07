@@ -1,19 +1,29 @@
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb, listEquals;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 
 import '../services/shop_gallery_service.dart';
+import '../utils/web_image_picker.dart';
 import 'map_photo_carousel.dart';
 
 class _GalleryItem {
   final String? photoId;
   final String url;
+  final bool isCover;
+  final bool isPlaceholder;
 
-  const _GalleryItem({required this.url, this.photoId});
+  const _GalleryItem({
+    required this.url,
+    this.photoId,
+    this.isCover = false,
+    this.isPlaceholder = false,
+  });
 
-  bool get canEdit => photoId != null && photoId!.isNotEmpty;
+  bool get canEdit => !isPlaceholder && (isCover || (photoId != null && photoId!.isNotEmpty));
+  bool get canDelete => !isPlaceholder && (isCover || (photoId != null && photoId!.isNotEmpty));
 }
 
 /// Swipeable carwash photos on the map shop preview sheet or owner shop profile (mobile + web).
@@ -27,12 +37,16 @@ class ShopGalleryCarousel extends StatefulWidget {
   /// When true, shows owner CRUD controls (Shop Profile).
   final bool allowUpload;
 
+  /// Optional callback invoked when photos are added, replaced, or deleted.
+  final VoidCallback? onPhotosChanged;
+
   const ShopGalleryCarousel({
     super.key,
     required this.shopId,
     this.fallbackPhotoUrl,
     this.initialPhotoUrls = const [],
     this.allowUpload = false,
+    this.onPhotosChanged,
   });
 
   @override
@@ -55,7 +69,7 @@ class _ShopGalleryCarouselState extends State<ShopGalleryCarousel> {
       _items.map((e) => e.url).where((u) => u.isNotEmpty).toList();
 
   int get _galleryOnlyCount =>
-      _items.where((e) => e.canEdit).length;
+      _items.where((e) => !e.isCover && !e.isPlaceholder).length;
 
   _GalleryItem? get _currentItem =>
       _currentIndex >= 0 && _currentIndex < _items.length ? _items[_currentIndex] : null;
@@ -73,7 +87,7 @@ class _ShopGalleryCarouselState extends State<ShopGalleryCarousel> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.shopId != widget.shopId ||
         oldWidget.fallbackPhotoUrl != widget.fallbackPhotoUrl ||
-        oldWidget.initialPhotoUrls != widget.initialPhotoUrls) {
+        !listEquals(oldWidget.initialPhotoUrls, widget.initialPhotoUrls)) {
       _items = _mergeInitialItems();
       _currentIndex = 0;
       _loadPhotos(force: true);
@@ -84,15 +98,21 @@ class _ShopGalleryCarouselState extends State<ShopGalleryCarousel> {
     final seen = <String>{};
     final out = <_GalleryItem>[];
 
-    void add(String? url) {
+    void addCover(String? url) {
       if (url == null || url.isEmpty || seen.contains(url)) return;
       seen.add(url);
-      out.add(_GalleryItem(url: url));
+      out.add(_GalleryItem(url: url, isCover: true));
     }
 
-    add(widget.fallbackPhotoUrl);
+    void addGallery(String? url) {
+      if (url == null || url.isEmpty || seen.contains(url)) return;
+      seen.add(url);
+      out.add(_GalleryItem(url: url, isCover: false));
+    }
+
+    addCover(widget.fallbackPhotoUrl);
     for (final u in widget.initialPhotoUrls) {
-      add(u);
+      addGallery(u);
     }
     return out;
   }
@@ -100,6 +120,7 @@ class _ShopGalleryCarouselState extends State<ShopGalleryCarousel> {
   List<_GalleryItem> _itemsFromOwnerData({
     required List<GalleryPhotoRecord> records,
     required List<String> photoUrls,
+    String? coverPhotoUrl,
   }) {
     final idByUrl = <String, String>{};
     for (final r in records) {
@@ -109,18 +130,29 @@ class _ShopGalleryCarouselState extends State<ShopGalleryCarousel> {
     final seen = <String>{};
     final out = <_GalleryItem>[];
 
-    void add(String? url) {
+    void addCover(String? url) {
       if (url == null || url.isEmpty || seen.contains(url)) return;
       seen.add(url);
-      out.add(_GalleryItem(url: url, photoId: idByUrl[url]));
+      out.add(_GalleryItem(url: url, isCover: true));
+    }
+
+    void addGallery(String? url) {
+      if (url == null || url.isEmpty || seen.contains(url)) return;
+      seen.add(url);
+      out.add(_GalleryItem(url: url, photoId: idByUrl[url], isCover: false));
+    }
+
+    if (coverPhotoUrl != null && coverPhotoUrl.isNotEmpty) {
+      addCover(coverPhotoUrl);
     }
 
     for (final u in photoUrls) {
-      add(u);
+      addGallery(u);
     }
-    if (out.isEmpty) {
-      add(widget.fallbackPhotoUrl);
+    for (final r in records) {
+      addGallery(r.photoUrl);
     }
+
     return out;
   }
 
@@ -128,10 +160,10 @@ class _ShopGalleryCarouselState extends State<ShopGalleryCarousel> {
     final safe = items.isNotEmpty
         ? items
         : [
-            if (widget.fallbackPhotoUrl != null)
-              _GalleryItem(url: widget.fallbackPhotoUrl!)
+            if (widget.fallbackPhotoUrl != null && widget.fallbackPhotoUrl!.isNotEmpty)
+              _GalleryItem(url: widget.fallbackPhotoUrl!, isCover: true)
             else
-              const _GalleryItem(url: _placeholder),
+              const _GalleryItem(url: _placeholder, isPlaceholder: true),
           ];
     setState(() {
       _items = safe;
@@ -154,6 +186,7 @@ class _ShopGalleryCarouselState extends State<ShopGalleryCarousel> {
         _applyItems(_itemsFromOwnerData(
           records: data.photos,
           photoUrls: data.photoUrls,
+          coverPhotoUrl: data.coverPhotoUrl,
         ));
         return;
       }
@@ -167,7 +200,7 @@ class _ShopGalleryCarouselState extends State<ShopGalleryCarousel> {
         if (_items.isEmpty) {
           _items = _mergeInitialItems();
           if (_items.isEmpty && widget.fallbackPhotoUrl != null) {
-            _items = [_GalleryItem(url: widget.fallbackPhotoUrl!)];
+            _items = [_GalleryItem(url: widget.fallbackPhotoUrl!, isCover: true)];
           }
         }
         _loading = false;
@@ -175,13 +208,33 @@ class _ShopGalleryCarouselState extends State<ShopGalleryCarousel> {
     }
   }
 
-  Future<void> _addPhotos() async {
+  void _addPhotos() {
     if (_galleryOnlyCount >= ShopGalleryService.maxPhotos) {
       _toast('Gallery limit is ${ShopGalleryService.maxPhotos} photos.', warn: true);
       return;
     }
 
+    // Capture file picker synchronously on web/PWA so iOS Safari doesn't discard user tap gesture
+    final webPickFuture = kIsWeb ? pickWebImageWithBytes() : null;
+    _runAddPhotos(webPickFuture);
+  }
+
+  Future<void> _runAddPhotos(Future<WebPickedImage?>? webPickFuture) async {
     try {
+      if (kIsWeb) {
+        final picked = await (webPickFuture ?? pickWebImageWithBytes());
+        if (picked == null) return;
+        setState(() => _busy = true);
+        await _gallery.uploadAndAddPhotos(widget.shopId, [
+          (bytes: picked.bytes, fileName: picked.name),
+        ]);
+        if (!mounted) return;
+        await _loadPhotos(force: true);
+        widget.onPhotosChanged?.call();
+        _toast('Photo added!');
+        return;
+      }
+
       final images = await _picker.pickMultiImage(imageQuality: 85);
       if (images.isEmpty) return;
 
@@ -201,6 +254,7 @@ class _ShopGalleryCarouselState extends State<ShopGalleryCarousel> {
       await _gallery.uploadAndAddPhotos(widget.shopId, files);
       if (!mounted) return;
       await _loadPhotos(force: true);
+      widget.onPhotosChanged?.call();
 
       final added = toUpload.length;
       _toast(
@@ -216,27 +270,50 @@ class _ShopGalleryCarouselState extends State<ShopGalleryCarousel> {
     }
   }
 
-  Future<void> _replaceCurrentPhoto() async {
+  void _replaceCurrentPhoto() {
     final item = _currentItem;
-    if (item == null || !item.canEdit) {
-      _toast('Cover photo is set during shop setup — add gallery photos to replace those.', warn: true);
-      return;
-    }
+    if (item == null || !item.canEdit) return;
 
+    // Capture file picker synchronously on web/PWA so iOS Safari doesn't discard user tap gesture
+    final webPickFuture = kIsWeb ? pickWebImageWithBytes() : null;
+    _runReplacePhoto(item, webPickFuture);
+  }
+
+  Future<void> _runReplacePhoto(
+    _GalleryItem item,
+    Future<WebPickedImage?>? webPickFuture,
+  ) async {
     try {
-      final image = await _picker.pickImage(source: ImageSource.gallery, imageQuality: 85);
-      if (image == null) return;
+      Uint8List bytes;
+      String name;
+
+      if (kIsWeb) {
+        final picked = await (webPickFuture ?? pickWebImageWithBytes());
+        if (picked == null) return;
+        bytes = picked.bytes;
+        name = picked.name;
+      } else {
+        final image = await _picker.pickImage(source: ImageSource.gallery, imageQuality: 85);
+        if (image == null) return;
+        bytes = Uint8List.fromList(await image.readAsBytes());
+        name = image.name;
+      }
 
       setState(() => _busy = true);
-      await _gallery.replacePhoto(
-        widget.shopId,
-        item.photoId!,
-        Uint8List.fromList(await image.readAsBytes()),
-        image.name,
-      );
-      if (!mounted) return;
-      await _loadPhotos(force: true);
-      _toast('Photo updated!');
+
+      if (item.isCover) {
+        await _gallery.updateShopCoverPhoto(widget.shopId, bytes, name);
+        if (!mounted) return;
+        await _loadPhotos(force: true);
+        widget.onPhotosChanged?.call();
+        _toast('Cover photo updated!');
+      } else {
+        await _gallery.replacePhoto(widget.shopId, item.photoId!, bytes, name);
+        if (!mounted) return;
+        await _loadPhotos(force: true);
+        widget.onPhotosChanged?.call();
+        _toast('Photo updated!');
+      }
     } catch (e) {
       if (!mounted) return;
       _toast(e.toString().replaceFirst('Exception: ', ''), error: true);
@@ -246,17 +323,19 @@ class _ShopGalleryCarouselState extends State<ShopGalleryCarousel> {
   }
 
   Future<void> _deletePhoto(_GalleryItem item) async {
-    if (!item.canEdit) {
-      _toast('This cover photo cannot be removed here.', warn: true);
-      return;
-    }
+    if (!item.canDelete) return;
 
+    final isCover = item.isCover;
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Delete photo?'),
-        content: const Text('Customers will no longer see this image on the map.'),
+        title: Text(isCover ? 'Delete cover photo?' : 'Delete photo?'),
+        content: Text(
+          isCover
+              ? 'This will remove your shop cover photo from the profile and customer map.'
+              : 'Customers will no longer see this image on the map.',
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
           TextButton(
@@ -270,10 +349,15 @@ class _ShopGalleryCarouselState extends State<ShopGalleryCarousel> {
 
     try {
       setState(() => _busy = true);
-      await _gallery.deletePhoto(widget.shopId, item.photoId!);
+      if (isCover) {
+        await _gallery.deleteShopCoverPhoto(widget.shopId);
+      } else {
+        await _gallery.deletePhoto(widget.shopId, item.photoId!);
+      }
       if (!mounted) return;
       await _loadPhotos(force: true);
-      _toast('Photo removed');
+      widget.onPhotosChanged?.call();
+      _toast(isCover ? 'Cover photo removed' : 'Photo removed');
     } catch (e) {
       if (!mounted) return;
       _toast(e.toString().replaceFirst('Exception: ', ''), error: true);
@@ -385,13 +469,13 @@ class _ShopGalleryCarouselState extends State<ShopGalleryCarousel> {
             textAlign: TextAlign.center,
             style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
           ),
-          if (current != null && !current.canEdit)
+          if (current != null && current.isCover)
             const Padding(
               padding: EdgeInsets.only(top: 4),
               child: Text(
-                'Cover photo (from shop setup) — add or edit gallery photos below',
+                'Cover photo (main photo shown on shop profile and map)',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 10, color: Color(0xFF94A3B8), fontStyle: FontStyle.italic),
+                style: TextStyle(fontSize: 10, color: Color(0xFF0D9488), fontStyle: FontStyle.italic),
               ),
             ),
           const SizedBox(height: 10),
@@ -412,7 +496,7 @@ class _ShopGalleryCarouselState extends State<ShopGalleryCarousel> {
               const SizedBox(width: 8),
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: (_busy || current == null || !current.canEdit) ? null : () => _deletePhoto(current),
+                  onPressed: (_busy || current == null || !current.canDelete) ? null : () => _deletePhoto(current),
                   icon: const Icon(LucideIcons.trash2, size: 16),
                   label: const Text('Delete'),
                   style: OutlinedButton.styleFrom(
@@ -467,7 +551,25 @@ class _ShopGalleryCarouselState extends State<ShopGalleryCarousel> {
                             ),
                           ),
                         ),
-                        if (item.canEdit)
+                        if (item.isCover)
+                          Positioned(
+                            bottom: 2,
+                            left: 2,
+                            right: 2,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(vertical: 1),
+                              decoration: BoxDecoration(
+                                color: const Color(0xCC0F172A),
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: const Text(
+                                'Cover',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                          ),
+                        if (item.canDelete)
                           Positioned(
                             top: -6,
                             right: -6,

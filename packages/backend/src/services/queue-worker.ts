@@ -1,15 +1,19 @@
 import supabase from '../config/supabase';
 import { createNotification } from '../routes/notifications';
 import { AuditService } from './audit';
+import { refundGlobalPoints } from '../utils/global-rewards';
+import { setNoteTag } from '../utils/lateness-policy';
 
 /**
  * QueueWorker Service
- * Responsible for enforcing automated queue rules.
+ * Responsible for enforcing automated queue rules, 10-minute reminders,
+ * and 5-minute lateness policy auto-voiding.
  */
 export class QueueWorker {
   private intervalId: NodeJS.Timeout | null = null;
   private isProcessing = false;
-  private readonly CHECK_INTERVAL = 15 * 1000; // Check every 15s so no-show is near the 5:00 mark
+  private isProcessingReminders = false;
+  private readonly CHECK_INTERVAL = 15 * 1000; // Check every 15s so voiding is near the 5:00 mark
   private readonly GRACE_PERIOD = 5 * 60 * 1000; // 5 minutes grace period
 
   /**
@@ -34,11 +38,12 @@ export class QueueWorker {
   }
 
   /**
-   * Runs all automated checks every minute
+   * Runs all automated checks
    */
   private async runChecks() {
     await this.checkUpcomingAppointments(); // Auto-add to queue at scheduled time
-    await this.checkLateAppointments();    // Auto-no-show if missed
+    await this.checkTenMinuteReminders();   // 10-minute automated reminder
+    await this.checkLateAppointments();     // Auto-void if past grace period
   }
 
   /**
@@ -84,7 +89,7 @@ export class QueueWorker {
           .maybeSingle();
 
         const nextPosition = (lastPos?.queue_position ?? 0) + 1;
-        // Grace ends 5 minutes after scheduled time (matches checkLateAppointments).
+        // Grace ends 5 minutes after scheduled time
         const scheduledIso = (appt as any).scheduled_datetime as string | undefined;
         const graceBase = scheduledIso ? new Date(scheduledIso).getTime() : Date.now();
         const graceEnd = new Date(
@@ -107,7 +112,8 @@ export class QueueWorker {
             userId,
             'Added to queue',
             "Your appointment is starting soon. You've been added to the service queue. Please arrive within 5 minutes.",
-            'queue'
+            'queue',
+            'customer'
           );
         }
 
@@ -119,7 +125,86 @@ export class QueueWorker {
   }
 
   /**
+   * Automated reminder sent 10 minutes before the scheduled appointment.
+   * Includes: shop name, scheduled time, vehicle, lateness policy reminder, and arrival buttons hint.
+   */
+  private async checkTenMinuteReminders() {
+    if (this.isProcessingReminders) return;
+    this.isProcessingReminders = true;
+    try {
+      const now = new Date();
+      // Look for appointments scheduled within [now, now + 10.5 minutes]
+      const windowStart = new Date(now.getTime() - 60 * 1000).toISOString();
+      const windowEnd = new Date(now.getTime() + 10.5 * 60 * 1000).toISOString();
+
+      const { data: upcoming, error } = await supabase
+        .from('appointments')
+        .select(`
+          appointment_id,
+          shop_id,
+          scheduled_datetime,
+          plate_number,
+          vehicle_model,
+          vehicle_type,
+          notes,
+          status,
+          customer_profile ( user_id ),
+          shop_profiles ( shop_name, shop_address, contact_number ),
+          services ( service_name )
+        `)
+        .in('status', ['booked', 'confirmed'])
+        .gte('scheduled_datetime', windowStart)
+        .lte('scheduled_datetime', windowEnd);
+
+      if (error) throw error;
+      if (!upcoming || upcoming.length === 0) return;
+
+      for (const appt of upcoming) {
+        const notesStr = String(appt.notes || '');
+        // Skip if 10-minute reminder has already been sent
+        if (/\[Reminder10mSent:/i.test(notesStr)) continue;
+
+        const userId = (appt.customer_profile as any)?.user_id;
+        if (!userId) continue;
+
+        const shop = appt.shop_profiles as any;
+        const shopName = shop?.shop_name || 'Car Wash';
+        const carInfo = `${appt.plate_number || ''} ${appt.vehicle_model || appt.vehicle_type || ''}`.trim();
+        const scheduledTime = new Date(appt.scheduled_datetime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+        const reminderBody =
+          `Your appointment at ${shopName} for ${carInfo} is scheduled in 10 minutes (${scheduledTime}).\n` +
+          `• Lateness Policy: Customers arriving more than 5 minutes late will have their appointment automatically voided.\n` +
+          `• Please update your arrival status in the app: 'On the Way', 'Already Arrived', or 'Running Late'.`;
+
+        await createNotification(
+          userId,
+          'Appointment Reminder (in 10 minutes)',
+          reminderBody,
+          'appointment',
+          'customer'
+        );
+
+        // Record reminder sent tag in appointment notes
+        const nowIso = new Date().toISOString();
+        const updatedNotes = setNoteTag(notesStr, /\[Reminder10mSent:\s*[^\]]+\]/i, `[Reminder10mSent: ${nowIso}]`);
+        await supabase
+          .from('appointments')
+          .update({ notes: updatedNotes, updated_at: nowIso })
+          .eq('appointment_id', appt.appointment_id);
+
+        console.log(`[QueueWorker] 🔔 10-minute reminder sent for appointment ${appt.appointment_id}`);
+      }
+    } catch (error) {
+      console.error('[QueueWorker] Error checking 10-minute reminders:', error);
+    } finally {
+      this.isProcessingReminders = false;
+    }
+  }
+
+  /**
    * Scans for appointments more than 5 minutes past scheduled time without arrival.
+   * If customer did not arrive and no active exception was approved, marks as Voided.
    */
   private async checkLateAppointments() {
     if (this.isProcessing) return;
@@ -128,7 +213,7 @@ export class QueueWorker {
       const now = new Date();
       const cutoffTime = new Date(now.getTime() - this.GRACE_PERIOD).toISOString();
 
-      // 1. Find appointments that are 'booked' or 'confirmed' but late
+      // Find appointments that are 'booked' or 'confirmed' and past the 5-minute mark
       const { data: lateAppointments, error: fetchError } = await supabase
         .from('appointments')
         .select(`
@@ -136,19 +221,25 @@ export class QueueWorker {
           customer_id,
           shop_id,
           scheduled_datetime,
-          customer_profile ( user_id )
+          payment_method,
+          points_spent,
+          notes,
+          plate_number,
+          vehicle_model,
+          vehicle_type,
+          customer_profile ( user_id ),
+          shop_profiles ( shop_name )
         `)
         .in('status', ['booked', 'confirmed'])
         .lt('scheduled_datetime', cutoffTime);
 
       if (fetchError) throw fetchError;
-
       if (!lateAppointments || lateAppointments.length === 0) return;
 
-      console.log(`[QueueWorker] Found ${lateAppointments.length} late appointments. Processing...`);
+      console.log(`[QueueWorker] Found ${lateAppointments.length} late appointments. Evaluating grace period...`);
 
       for (const appt of lateAppointments) {
-        await this.handleNoShow(appt);
+        await this.handleGracePeriodExpiration(appt);
       }
     } catch (error) {
       console.error('[QueueWorker] Error checking late appointments:', error);
@@ -158,14 +249,20 @@ export class QueueWorker {
   }
 
   /**
-   * Marks an appointment as No-Show unless the customer already arrived / is in service.
+   * Checks whether an appointment should be voided for exceeding the 5-minute grace period.
+   * If the customer arrived or an approved exception is active, auto-void is prevented.
    */
-  private async handleNoShow(appt: any) {
-    const { appointment_id, customer_id, shop_id, customer_profile } = appt;
+  private async handleGracePeriodExpiration(appt: any) {
+    const { appointment_id, customer_id, shop_id, customer_profile, notes } = appt;
     const user_id = (customer_profile as any)?.user_id;
+    const notesStr = String(notes || '');
 
     try {
-      // Skip if customer already On Site / In Service / Drying / Complete
+      // 1. Skip if customer already arrived or in service
+      if (/\[ArrivalStatus:\s*arrived\]/i.test(notesStr) || /\[ArrivedAt:/i.test(notesStr)) {
+        return;
+      }
+
       const { data: activeQueue } = await supabase
         .from('queue')
         .select('queue_id, queue_status')
@@ -175,64 +272,101 @@ export class QueueWorker {
         .maybeSingle();
 
       if (activeQueue) {
-        console.log(
-          `[QueueWorker] Skipping no-show for ${appointment_id} — already ${activeQueue.queue_status}`
-        );
         return;
       }
 
-      // 1. Update appointment status
+      // 2. Check if an approved exception exists and is still valid
+      const exceptionMatch = notesStr.match(/\[GraceException:\s*(\{.*?\})\]/);
+      if (exceptionMatch) {
+        try {
+          const parsedEx = JSON.parse(exceptionMatch[1]);
+          if (parsedEx.approved === true && parsedEx.extended_grace_ends_at) {
+            const extendedUntil = new Date(parsedEx.extended_grace_ends_at).getTime();
+            if (Date.now() < extendedUntil) {
+              console.log(`[QueueWorker] Skipping void for ${appointment_id} — approved exception active until ${parsedEx.extended_grace_ends_at}`);
+              return;
+            }
+          }
+        } catch (_) {}
+      }
+
+      // 3. Grace period has expired! Automatically mark appointment as VOIDED.
+      console.log(`[QueueWorker] ⚠️ Auto-voiding appointment ${appointment_id} — exceeded 5-minute grace period.`);
+
+      // Refund points if customer paid with points
+      if (appt.payment_method === 'points' && (appt.points_spent ?? 0) > 0 && shop_id) {
+        try {
+          await refundGlobalPoints({
+            customer_id,
+            shop_id,
+            amount: appt.points_spent,
+            notes: `Refund for voided appointment ${appointment_id}`,
+          });
+          console.log(`[QueueWorker] 💰 Refunded ${appt.points_spent} points for voided appointment ${appointment_id}`);
+        } catch (refundErr) {
+          console.error(`[QueueWorker] Failed to refund points for voided ${appointment_id}:`, refundErr);
+        }
+      }
+
+      const nowIso = new Date().toISOString();
+      const voidPayload = {
+        voided_at: nowIso,
+        reason: 'exceeded_5min_grace_period',
+      };
+      let updatedNotes = setNoteTag(notesStr, /\[Voided:\s*\{.*?\}\]/, `[Voided: ${JSON.stringify(voidPayload)}]`);
+      updatedNotes = setNoteTag(updatedNotes, /\[ArrivalStatus:\s*[^\]]+\]/i, '[ArrivalStatus: voided]');
+
+      // Update appointment status to 'voided'
       const { error: updateError } = await supabase
         .from('appointments')
-        .update({ status: 'no_show', updated_at: new Date().toISOString() })
+        .update({ status: 'voided', notes: updatedNotes, updated_at: nowIso })
         .eq('appointment_id', appointment_id);
 
       if (updateError) throw updateError;
 
-      // 2. Mark waiting queue entry abandoned (prefer status over hard delete)
-      const { error: queueError } = await supabase
+      // Abandon queue entry and release queue capacity
+      await supabase
         .from('queue')
         .update({
           queue_status: 'abandoned',
-          left_queue_at: new Date().toISOString(),
+          left_queue_at: nowIso,
           grace_period_ends_at: null,
         })
         .eq('appointment_id', appointment_id)
         .eq('queue_status', 'waiting');
 
-      if (queueError) {
-        await supabase.from('queue').delete().eq('appointment_id', appointment_id);
-      }
-
-      // 3. Notify the customer
+      // Notify customer that appointment was automatically voided
       if (user_id) {
+        const shopName = (appt.shop_profiles as any)?.shop_name || 'Car Wash';
         await createNotification(
           user_id,
-          'Missed appointment',
-          'You did not arrive within the grace period and were marked as a no-show.',
-          'appointment'
+          'Appointment Voided',
+          `Your appointment at ${shopName} was automatically voided because you did not arrive within the 5-minute grace period. You may book another available time slot.`,
+          'appointment',
+          'customer'
         );
       }
 
-      // 4. Log the audit event (visible in admin System Logs)
+      // Log the audit event
       await AuditService.log({
-        action_type: 'BOOKING_NO_SHOW',
+        action_type: 'BOOKING_VOIDED',
         actor_id: user_id || 'queue-worker',
         actor_role: 'system',
         target_id: appointment_id,
         target_type: 'appointments',
         details: {
-          reason: 'Grace period expired (5 min)',
+          reason: 'exceeded_5min_grace_period',
           scheduled_at: appt.scheduled_datetime,
           shop_id,
           customer_id,
+          voided_at: nowIso,
         },
         severity: 'warning',
       });
 
-      console.log(`[QueueWorker] Marked appointment ${appointment_id} as NO-SHOW.`);
+      console.log(`[QueueWorker] ✅ Successfully marked appointment ${appointment_id} as VOIDED.`);
     } catch (error) {
-      console.error(`[QueueWorker] Failed to process no-show for ${appointment_id}:`, error);
+      console.error(`[QueueWorker] Failed to void appointment ${appointment_id}:`, error);
     }
   }
 }

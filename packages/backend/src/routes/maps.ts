@@ -9,7 +9,9 @@ import {
   sanitizePublicAddress,
   isPlaceholderPublicShop,
   preferCompleteNearbyShops,
+  resolveCateredVehicles,
 } from '../utils/map-public';
+import { parseServiceCatalog } from '../utils/service-catalog';
 
 const router = Router();
 
@@ -189,8 +191,9 @@ router.get('/shops', async (req: Request, res: Response) => {
       const shopHours = hoursByShop.get(shop.shop_id) || [];
       const manualStatus = String(shop.manual_status || 'open').toLowerCase();
       const hoursOpen = computeShopIsOpen(shopHours);
-      const isOpen = hoursOpen && manualStatus !== 'closed';
-      const acceptingBookings = manualStatus === 'open' && hoursOpen;
+      const isOpen = (hoursOpen || manualStatus === 'open') && manualStatus !== 'closed';
+      // Early booking stays open when closed/outside hours; only Busy pauses it.
+      const acceptingBookings = manualStatus !== 'busy';
 
       return {
         marker_type: 'approved_shop',
@@ -203,6 +206,7 @@ router.get('/shops', async (req: Request, res: Response) => {
         owner_name: owner?.full_name || null,
         queue_count: countMap.get(shop.shop_id) || 0,
         queue_capacity: getShopQueueCapacity(shop),
+        washing_bays: Math.max(1, Number(shop.washing_bays || 1)),
         shop_photo_url: shop.shop_photo_url || null,
         photo_urls: shopPhotoUrlsById.get(shop.shop_id) ?? [],
         avg_rating: ratingMap.get(shop.shop_id) || 'Good',
@@ -213,6 +217,10 @@ router.get('/shops', async (req: Request, res: Response) => {
         accepting_bookings: acceptingBookings,
         is_saved: savedShopIds.has(shop.shop_id),
         service_names: uniqueLabelsCaseInsensitive(serviceNamesByShop.get(shop.shop_id) ?? []),
+        catered_vehicles: resolveCateredVehicles(
+          shop,
+          serviceNamesByShop.get(shop.shop_id) ?? [],
+        ),
       };
     });
 
@@ -256,6 +264,7 @@ router.get('/layers', async (_req: Request, res: Response) => {
       address: sanitizePublicAddress(row.address),
       latitude: row.latitude,
       longitude: row.longitude,
+      operating_hours: row.operating_hours ?? null,
       notes: row.notes,
       photo_url: row.photo_url ?? null,
       photo_urls: row.photo_urls ?? [],
@@ -281,17 +290,32 @@ router.get('/shops/:shop_id/services', async (req: Request, res: Response) => {
     if (!(await isShopVisibleToPublic(shop_id))) {
       return res.status(404).json({ error: 'Shop not found or unavailable' });
     }
-    const { data, error } = await supabase
-      .from('services')
-      .select('*')
-      .eq('shop_id', shop_id)
-      .eq('is_active', true);
+    const [servicesRes, shopRes] = await Promise.all([
+      supabase
+        .from('services')
+        .select('*')
+        .eq('shop_id', shop_id)
+        .eq('is_active', true),
+      supabase
+        .from('shop_profiles')
+        .select('shop_name, rules_description, shop_description')
+        .eq('shop_id', shop_id)
+        .maybeSingle(),
+    ]);
 
-    if (error) throw error;
+    if (servicesRes.error) throw servicesRes.error;
+
+    const rawServices = servicesRes.data || [];
+    const parsedServices = rawServices.map(parseServiceCatalog);
+    const cateredVehicles = resolveCateredVehicles(
+      shopRes.data ?? {},
+      parsedServices.map((s: any) => s.service_name),
+    );
 
     res.json({
       success: true,
-      services: data || [],
+      services: parsedServices,
+      catered_vehicles: cateredVehicles,
     });
   } catch (error: any) {
     console.error('Fetch shop services error:', error);

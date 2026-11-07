@@ -1,8 +1,10 @@
 import nodemailer from 'nodemailer';
+import path from 'path';
+import fs from 'fs';
 
 function smtpPass(): string | undefined {
   const pass = process.env.SMTP_PASS || process.env.SMTP_PASSWORD;
-  return pass?.trim() ? pass.trim() : undefined;
+  return pass?.trim() ? pass.trim().replace(/\s+/g, '') : undefined;
 }
 
 export function isEmailConfigured(): boolean {
@@ -24,6 +26,18 @@ function resolveFromAddress(): string {
     }
   }
   return configured || smtpUser || 'noreply@washqueue.com';
+}
+
+export const EMAIL_LOGO_CID = 'washqueue-logo';
+
+function getLogoPath(): string | null {
+  const candidates = [
+    path.resolve(__dirname, '../../public/branding/washqueue-logo.png'),
+    path.resolve(__dirname, '../public/branding/washqueue-logo.png'),
+    path.resolve(process.cwd(), 'packages/backend/public/branding/washqueue-logo.png'),
+    path.resolve(process.cwd(), 'public/branding/washqueue-logo.png'),
+  ];
+  return candidates.find((p) => fs.existsSync(p)) || null;
 }
 
 export const emailTransporter = nodemailer.createTransport({
@@ -73,12 +87,25 @@ export async function sendEmail(
     return false;
   }
   try {
+    const logoFile = getLogoPath();
+    const attachments = logoFile
+      ? [
+          {
+            filename: 'washqueue-logo.png',
+            path: logoFile,
+            cid: EMAIL_LOGO_CID,
+            contentDisposition: 'inline' as const,
+          },
+        ]
+      : [];
+
     await emailTransporter.sendMail({
       from: `"${emailConfig.fromName}" <${emailConfig.from}>`,
       to,
       subject,
       text: text || 'WashQueue',
       html,
+      attachments,
     });
     return true;
   } catch (error: any) {
@@ -116,6 +143,9 @@ function emailShell(options: {
   const footerNote =
     options.footerNote ||
     'This message was sent by WashQueue. If you did not expect it, you can ignore this email.';
+  const logoSrc = getLogoPath()
+    ? `cid:${EMAIL_LOGO_CID}`
+    : 'https://washqueue.online/branding/washqueue-logo.png';
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -134,14 +164,19 @@ function emailShell(options: {
       <td align="center">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;background:#FFFFFF;border-radius:16px;overflow:hidden;border:1px solid #E2E8F0;">
           <tr>
-            <td style="background:#0F172A;padding:28px 32px;text-align:left;">
+            <td style="background:#0F172A;padding:24px 32px;text-align:left;">
               <table role="presentation" cellpadding="0" cellspacing="0" border="0">
                 <tr>
-                  <td style="width:40px;height:40px;background:#0D9488;border-radius:10px;text-align:center;vertical-align:middle;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:18px;font-weight:700;color:#FFFFFF;letter-spacing:-0.5px;">
-                    W
+                  <td style="vertical-align:middle;">
+                    <img src="${logoSrc}" alt="WashQueue" width="46" height="46" style="display:block;width:46px;height:46px;border-radius:10px;border:0;outline:none;" />
                   </td>
-                  <td style="padding-left:12px;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:18px;font-weight:700;color:#FFFFFF;letter-spacing:0.2px;">
-                    WashQueue
+                  <td style="padding-left:14px;vertical-align:middle;">
+                    <div style="font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:20px;font-weight:800;color:#FFFFFF;letter-spacing:0.3px;line-height:1.2;">
+                      WashQueue
+                    </div>
+                    <div style="font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:11px;font-weight:600;color:#2DD4BF;letter-spacing:1.2px;text-transform:uppercase;margin-top:2px;">
+                      Smart Queue &amp; Map
+                    </div>
                   </td>
                 </tr>
               </table>
@@ -179,7 +214,7 @@ function primaryButton(href: string, label: string): string {
   const safeHref = escapeHtml(href);
   const safeLabel = escapeHtml(label);
   return `
-    <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:28px 0 8px;">
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:24px 0 8px;">
       <tr>
         <td style="border-radius:10px;background:#0D9488;">
           <a href="${safeHref}" style="display:inline-block;padding:14px 28px;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:15px;font-weight:700;color:#FFFFFF;text-decoration:none;letter-spacing:0.2px;">
@@ -196,27 +231,39 @@ function mutedParagraph(text: string): string {
 
 export const emailTemplates = {
   verificationEmail: (verificationLink: string, verificationCode: string) => ({
-    subject: 'Verify your WashQueue email',
+    subject: `Your WashQueue Verification Code: ${verificationCode}`,
     html: emailShell({
-      preheader: 'Confirm your email to activate your WashQueue account.',
-      title: 'Verify your email',
+      preheader: `Your WashQueue verification code is ${verificationCode}. Confirm your email to activate your account.`,
+      title: 'Verify your email address',
       bodyHtml: `
         ${mutedParagraph(
-          'Thanks for joining WashQueue. Confirm your email address to activate your account and start booking.',
+          'Thanks for joining WashQueue! Enter the 6-digit verification code below in the app to activate your account and start booking:',
         )}
-        ${primaryButton(verificationLink, 'Verify email')}
-        <p style="margin:20px 0 8px;font-size:13px;line-height:1.6;color:#64748B;">
-          Or enter this code in the app:
-        </p>
-        <p style="margin:0 0 20px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:22px;font-weight:700;letter-spacing:4px;color:#0F172A;">
-          ${escapeHtml(verificationCode)}
-        </p>
-        <p style="margin:0;font-size:13px;line-height:1.6;color:#94A3B8;">
-          This link expires in 24 hours. If you did not create an account, you can ignore this message.
+        <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:20px 0 24px;width:100%;">
+          <tr>
+            <td align="center" style="background:#F0FDFA;border:2px dashed #0D9488;border-radius:14px;padding:22px 16px;">
+              <div style="font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:11px;font-weight:700;letter-spacing:2px;color:#0F766E;text-transform:uppercase;margin-bottom:8px;">
+                One-Time Verification Code (OTP)
+              </div>
+              <div style="font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:36px;font-weight:800;letter-spacing:10px;color:#0F172A;padding-left:10px;">
+                ${escapeHtml(verificationCode)}
+              </div>
+              <div style="font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:12px;color:#64748B;margin-top:8px;">
+                Valid for 10 minutes
+              </div>
+            </td>
+          </tr>
+        </table>
+        ${mutedParagraph(
+          'Or tap the button below to verify your email directly in your browser:',
+        )}
+        ${primaryButton(verificationLink, 'Verify email address')}
+        <p style="margin:20px 0 0;font-size:12px;line-height:1.6;color:#94A3B8;">
+          If you did not request this verification code, please ignore this email.
         </p>
       `,
     }),
-    text: `Verify your WashQueue email\n\nOpen: ${verificationLink}\n\nOr enter code: ${verificationCode}\n\nThis link expires in 24 hours.`,
+    text: `Your WashQueue verification code is: ${verificationCode}\n\nEnter this 6-digit code in the app to activate your account.\n\nOr open this link: ${verificationLink}\n\nThis code expires in 10 minutes.`,
   }),
 
   resetPasswordEmail: (resetLink: string) => ({

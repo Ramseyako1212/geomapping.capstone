@@ -8,7 +8,6 @@ const path = require('path');
 const dir = path.join(process.env.TEMP || '/tmp', 'wq_geo');
 const root = path.resolve(__dirname, '../../..');
 const outTs = path.join(root, 'packages/backend/src/utils/shop-geofence.ts');
-const outWeb = path.join(root, 'apps/owner-web/src/lib/shop-geofence.ts');
 const outDart = path.join(root, 'apps/mobile-app/lib/utils/shop_geofence.dart');
 
 const files = [
@@ -110,7 +109,6 @@ export function getOwnerShopZoneName(latitude: number, longitude: number): strin
 }
 
 fs.writeFileSync(outTs, buildTs());
-fs.writeFileSync(outWeb, buildTs());
 
 const dartLines = [
   '/// Owner shop geofence: Bacolod City + Negros Occidental 3rd District LGUs.',
@@ -175,7 +173,6 @@ dartLines.push(
 
 fs.writeFileSync(outDart, dartLines.join('\n'));
 console.log('Wrote', outTs);
-console.log('Wrote', outWeb);
 console.log('Wrote', outDart);
 
 function allowed(lat, lng) {

@@ -163,4 +163,182 @@ router.post('/saved-shops/:shop_id', async (req: Request, res: Response) => {
   }
 });
 
+// ═══════════════════════════════════════════════════════════════════════════
+// CUSTOMER VEHICLE MANAGEMENT
+// ═══════════════════════════════════════════════════════════════════════════
+
+export interface SavedVehicleRecord {
+  id: string;
+  nickname?: string;
+  plate_number: string;
+  vehicle_type: string;
+  vehicle_size: string; // Small | Medium | Big
+  vehicle_model: string;
+  vehicle_color: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export function parseCustomerVehicles(raw: string | null | undefined): { text: string; vehicles: SavedVehicleRecord[] } {
+  if (!raw) return { text: '', vehicles: [] };
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      const vehicles = Array.isArray(parsed.vehicles) ? parsed.vehicles : [];
+      const text = typeof parsed.text === 'string' ? parsed.text : (typeof parsed.address === 'string' ? parsed.address : '');
+      return { text, vehicles };
+    }
+  } catch (_) {
+    // raw plain address string
+  }
+  return { text: String(raw), vehicles: [] };
+}
+
+export function serializeCustomerVehicles(text: string, vehicles: SavedVehicleRecord[]): string {
+  return JSON.stringify({ text, vehicles });
+}
+
+/**
+ * GET /api/customers/vehicles
+ * Get saved vehicles for the authenticated customer
+ */
+router.get('/vehicles', async (req: Request, res: Response) => {
+  try {
+    const user_id = req.user?.user_id;
+    if (!user_id) return res.status(401).json({ error: 'Unauthorized' });
+
+    const { data: profile } = await supabase
+      .from('customer_profile')
+      .select('customer_id, address')
+      .eq('user_id', user_id)
+      .maybeSingle();
+
+    if (!profile) return res.status(404).json({ error: 'Profile not found' });
+
+    const { vehicles } = parseCustomerVehicles(profile.address);
+    res.json({ success: true, vehicles });
+  } catch (error: any) {
+    console.error('[Vehicles] Get error:', error);
+    res.status(500).json({ error: error.message || 'Failed to get saved vehicles' });
+  }
+});
+
+/**
+ * POST /api/customers/vehicles
+ * Save or update a customer vehicle
+ */
+router.post('/vehicles', async (req: Request, res: Response) => {
+  try {
+    const user_id = req.user?.user_id;
+    if (!user_id) return res.status(401).json({ error: 'Unauthorized' });
+
+    const { data: profile } = await supabase
+      .from('customer_profile')
+      .select('customer_id, address')
+      .eq('user_id', user_id)
+      .maybeSingle();
+
+    if (!profile) return res.status(404).json({ error: 'Profile not found' });
+
+    const { id, nickname, vehicle_name, plate_number, vehicle_type, vehicle_size, vehicle_model, vehicle_color } = req.body;
+
+    if (!plate_number || typeof plate_number !== 'string' || plate_number.trim().length < 3) {
+      return res.status(400).json({ error: 'Valid plate number is required' });
+    }
+    if (!vehicle_type || typeof vehicle_type !== 'string' || vehicle_type.trim().length < 2) {
+      return res.status(400).json({ error: 'Vehicle type is required (e.g. Sedan, SUV)' });
+    }
+    if (!vehicle_model || typeof vehicle_model !== 'string' || vehicle_model.trim().length < 2) {
+      return res.status(400).json({ error: 'Vehicle model is required (e.g. Toyota Vios)' });
+    }
+    if (!vehicle_color || typeof vehicle_color !== 'string' || vehicle_color.trim().length < 2) {
+      return res.status(400).json({ error: 'Vehicle color is required' });
+    }
+
+    const cleanPlate = plate_number.trim().toUpperCase().replace(/\s+/g, ' ');
+    const normalizedSize = String(vehicle_size || 'Medium').toLowerCase();
+    const finalSize = normalizedSize === 'small' ? 'Small' : normalizedSize === 'big' ? 'Big' : 'Medium';
+
+    const { text, vehicles } = parseCustomerVehicles(profile.address);
+    const existingIndex = vehicles.findIndex((v) => 
+      (id && v.id === id) || v.plate_number.toUpperCase() === cleanPlate
+    );
+
+    const nowIso = new Date().toISOString();
+    const vehicleRecord: SavedVehicleRecord = {
+      id: id || vehicles[existingIndex]?.id || `veh_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      nickname: (nickname || vehicle_name || '').trim(),
+      plate_number: cleanPlate,
+      vehicle_type: vehicle_type.trim(),
+      vehicle_size: finalSize,
+      vehicle_model: vehicle_model.trim(),
+      vehicle_color: vehicle_color.trim(),
+      created_at: vehicles[existingIndex]?.created_at || nowIso,
+      updated_at: nowIso,
+    };
+
+    let updatedVehicles: SavedVehicleRecord[];
+    if (existingIndex >= 0) {
+      updatedVehicles = [...vehicles];
+      updatedVehicles[existingIndex] = vehicleRecord;
+    } else {
+      updatedVehicles = [...vehicles, vehicleRecord];
+    }
+
+    const serialized = serializeCustomerVehicles(text, updatedVehicles);
+    const { error: updateErr } = await supabase
+      .from('customer_profile')
+      .update({ address: serialized })
+      .eq('customer_id', profile.customer_id);
+
+    if (updateErr) throw updateErr;
+
+    res.status(200).json({ success: true, vehicle: vehicleRecord, vehicles: updatedVehicles });
+  } catch (error: any) {
+    console.error('[Vehicles] Save error:', error);
+    res.status(500).json({ error: error.message || 'Failed to save vehicle' });
+  }
+});
+
+/**
+ * DELETE /api/customers/vehicles/:identifier
+ * Delete a saved vehicle by ID or plate number
+ */
+router.delete('/vehicles/:identifier', async (req: Request, res: Response) => {
+  try {
+    const user_id = req.user?.user_id;
+    if (!user_id) return res.status(401).json({ error: 'Unauthorized' });
+
+    const identifier = String(req.params.identifier || '');
+    if (!identifier) return res.status(400).json({ error: 'Missing vehicle identifier' });
+
+    const { data: profile } = await supabase
+      .from('customer_profile')
+      .select('customer_id, address')
+      .eq('user_id', user_id)
+      .maybeSingle();
+
+    if (!profile) return res.status(404).json({ error: 'Profile not found' });
+
+    const { text, vehicles } = parseCustomerVehicles(profile.address);
+    const cleanId = decodeURIComponent(identifier).trim().toUpperCase();
+    const filtered = vehicles.filter(
+      (v) => v.id !== identifier && v.plate_number.toUpperCase() !== cleanId
+    );
+
+    const serialized = serializeCustomerVehicles(text, filtered);
+    const { error: updateErr } = await supabase
+      .from('customer_profile')
+      .update({ address: serialized })
+      .eq('customer_id', profile.customer_id);
+
+    if (updateErr) throw updateErr;
+
+    res.json({ success: true, vehicles: filtered });
+  } catch (error: any) {
+    console.error('[Vehicles] Delete error:', error);
+    res.status(500).json({ error: error.message || 'Failed to delete vehicle' });
+  }
+});
+
 export default router;

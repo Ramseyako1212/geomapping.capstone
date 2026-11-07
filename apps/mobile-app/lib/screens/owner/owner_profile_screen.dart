@@ -201,7 +201,19 @@ class _OwnerProfileScreenState extends State<OwnerProfileScreen> {
     }
 
     onPickingChanged(true);
-    ImagePicker().pickImage(source: ImageSource.gallery, imageQuality: 85).then(handleResult);
+    ImagePicker().pickImage(source: ImageSource.gallery, imageQuality: 85).then(
+      handleResult,
+      onError: (Object e) {
+        onPickingChanged(false);
+        if (!ctx.mounted) return;
+        ScaffoldMessenger.of(ctx).showSnackBar(
+          SnackBar(
+            content: Text('Could not pick photo: ${e.toString().replaceFirst('Exception: ', '')}'),
+            backgroundColor: const Color(0xFFEF4444),
+          ),
+        );
+      },
+    );
   }
 
   void _showEditProfile() {

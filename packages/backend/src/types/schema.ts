@@ -160,6 +160,7 @@ export interface AddOnMapLayers {
   address: string | null;
   latitude: number;
   longitude: number;
+  operating_hours?: string | null;
   notes: string | null;
   photo_url: string | null;
   is_active: boolean;

@@ -12,6 +12,7 @@ import {
   LocateFixed,
   Car,
   RefreshCw,
+  X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
@@ -29,6 +30,7 @@ import {
   ADMIN_BACKGROUND_POLL_MS,
   useVisibilityAwarePoll,
 } from "@/lib/useVisibilityAwarePoll";
+import { getOwnerShopZoneName } from "@/lib/shop-geofence";
 
 const DETAIL_PANEL_W = 400;
 
@@ -79,6 +81,10 @@ type ApprovedShop = {
   updated_at?: string | null;
   shop_photo_url?: string | null;
   photo_urls?: string[];
+  owner_id?: string | null;
+  owner_name?: string | null;
+  owner_email?: string | null;
+  shop_email?: string | null;
 };
 
 const toCoord = (value: unknown): number => {
@@ -134,16 +140,18 @@ const rewardSummary = (node: ApprovedShop) => {
 
 const approvedDetailFields = (node: ApprovedShop, photoCount: number): PlaceDetailField[] => {
   const fields: PlaceDetailField[] = [];
+  pushField(fields, "Shop Name", node.shop_name);
+  pushField(fields, "Shop ID", node.shop_id, { mono: true });
+  pushField(fields, "Owner Name", node.owner_name || "Unassigned");
+  pushField(fields, "Owner ID", node.owner_id || "Unassigned", { mono: true });
+  pushField(fields, "Owner Email / Shop Email", node.owner_email || node.shop_email || "Unassigned", { fullWidth: true });
   pushField(fields, "Contact", node.contact_number);
   pushField(fields, "Queue capacity", node.queue_capacity);
   pushField(fields, "Description", node.shop_description, { fullWidth: true });
   pushField(fields, "Shop rules", node.rules_description, { fullWidth: true });
   pushField(fields, "Rewards", rewardSummary(node), { fullWidth: true });
   pushField(fields, "Gallery", photoCount > 0 ? `${photoCount} photo${photoCount === 1 ? "" : "s"}` : null);
-  pushField(fields, "Shop ID", shortId(node.shop_id), { mono: true });
-  pushField(fields, "Business ID", node.business_id ? shortId(node.business_id) : null, {
-    mono: true,
-  });
+  pushField(fields, "Business ID", node.business_id, { mono: true });
   pushField(fields, "Listed", formatMapDate(node.created_at));
   pushField(fields, "Last updated", formatMapDate(node.updated_at));
   return fields;
@@ -152,6 +160,7 @@ const approvedDetailFields = (node: ApprovedShop, photoCount: number): PlaceDeta
 const layerDetailFields = (
   node: {
     id: string;
+    operating_hours?: string | null;
     notes?: string;
     photo_urls?: string[];
     photo_url?: string;
@@ -159,6 +168,7 @@ const layerDetailFields = (
   photoCount: number
 ): PlaceDetailField[] => {
   const fields: PlaceDetailField[] = [];
+  pushField(fields, "Operating hours", node.operating_hours, { fullWidth: true });
   pushField(fields, "Notes", node.notes, { fullWidth: true });
   pushField(fields, "Gallery", photoCount > 0 ? `${photoCount} photo${photoCount === 1 ? "" : "s"}` : null);
   pushField(fields, "Layer ID", shortId(node.id), { mono: true });
@@ -188,6 +198,7 @@ const placeFromLayer = (node: {
   name: string;
   marker_type: string;
   address?: string;
+  operating_hours?: string | null;
   notes?: string;
   photo_urls?: string[];
   photo_url?: string;
@@ -238,6 +249,94 @@ const collectMapPoints = (
   approved.forEach((n) => push(n.latitude, n.longitude));
   layers.forEach((n) => push(n.latitude, n.longitude));
   return points;
+};
+
+const matchThirdDistrictPlace = (address: string): string | null => {
+  const text = (address || "").toLowerCase();
+  if (!text) return null;
+  const places = [
+    "Bacolod City",
+    "Silay City",
+    "Talisay City",
+    "Victorias City",
+    "Enrique B. Magalona",
+    "Murcia",
+  ];
+  for (const p of places) {
+    if (text.includes(p.toLowerCase())) return p;
+    const clean = p.toLowerCase().replace(" city", "");
+    if (text.includes(clean)) return p;
+  }
+  if (text.includes("magalona")) return "Enrique B. Magalona";
+  return null;
+};
+
+const matchesLocationSearch = (
+  rawQuery: string,
+  lat: number,
+  lng: number,
+  name: string,
+  address: string,
+  notes: string = "",
+  category: "approved" | "pee" | "vendo"
+): boolean => {
+  const raw = rawQuery.trim().toLowerCase();
+  if (!raw) return true;
+
+  const terms = raw.split(/\s+/).filter(Boolean);
+  if (terms.length === 0) return true;
+
+  let queriedCity: string | null = null;
+  const knownCities = ["talisay", "bacolod", "silay", "victorias", "murcia", "magalona"];
+  for (const c of knownCities) {
+    if (raw === c || terms.includes(c) || (c.length >= 4 && c.startsWith(raw))) {
+      queriedCity = c;
+      break;
+    }
+  }
+  if (!queriedCity) {
+    if (raw.startsWith("tali") || terms.some((t) => t.startsWith("tali"))) queriedCity = "talisay";
+    else if (raw.startsWith("baco") || terms.some((t) => t.startsWith("baco"))) queriedCity = "bacolod";
+    else if (raw.startsWith("sila") || terms.some((t) => t.startsWith("sila"))) queriedCity = "silay";
+    else if (raw.startsWith("vict") || terms.some((t) => t.startsWith("vict"))) queriedCity = "victorias";
+    else if (raw.startsWith("murc") || terms.some((t) => t.startsWith("murc"))) queriedCity = "murcia";
+  }
+
+  const zone = (getOwnerShopZoneName(lat, lng) || "").toLowerCase();
+  const lowerAddr = (address || "").toLowerCase();
+  const districtPlace = (matchThirdDistrictPlace(address) || "").toLowerCase();
+
+  if (queriedCity) {
+    const belongs = zone.includes(queriedCity) || lowerAddr.includes(queriedCity) || districtPlace.includes(queriedCity);
+    if (!belongs) return false;
+  }
+
+  const categoryAliases: string[] = [];
+  if (category === "approved") {
+    categoryAliases.push("car wash", "carwash", "auto detailing", "car care");
+  } else if (category === "pee") {
+    categoryAliases.push("pee", "pee station", "public restroom", "restroom", "comfort room", "toilet", "cr", "bathroom");
+  } else if (category === "vendo") {
+    categoryAliases.push("peso vendo", "vendo", "peso", "pisonet", "coin wash", "diy", "self service");
+  }
+
+  const allText = [name, address, zone, districtPlace, notes, ...categoryAliases].join(" ").toLowerCase();
+
+  for (const t of terms) {
+    if (queriedCity && queriedCity.includes(t)) continue;
+    if (category === "pee" && ["pee", "cr", "restroom", "toilet", "comfort"].includes(t)) continue;
+    if (category === "vendo" && ["peso", "vendo", "pisonet", "coin", "diy"].includes(t)) continue;
+    if (category === "approved" && ["car", "wash", "carwash"].includes(t)) continue;
+
+    if (t.length <= 2) {
+      const reg = new RegExp(`\\b${t}\\b`, "i");
+      if (!reg.test(allText)) return false;
+    } else {
+      if (!allText.includes(t)) return false;
+    }
+  }
+
+  return true;
 };
 
 type MapCategoryFilter = "all" | "approved" | "pee" | "vendo";
@@ -383,19 +482,43 @@ export default function NetworkPage() {
 
   const filteredApproved = useMemo(() => {
     if (categoryFilter !== "all" && categoryFilter !== "approved") return [];
-    return approved;
-  }, [approved, categoryFilter]);
+    if (!searchQuery.trim()) return approved;
+    return approved.filter((s) =>
+      matchesLocationSearch(
+        searchQuery,
+        toCoord(s.latitude),
+        toCoord(s.longitude),
+        s.shop_name,
+        s.shop_address,
+        s.shop_description || "",
+        "approved"
+      )
+    );
+  }, [approved, categoryFilter, searchQuery]);
 
   const filteredLayers = useMemo(() => {
-    if (categoryFilter === "all") return layers;
+    let list = layers;
     if (categoryFilter === "pee") {
-      return layers.filter((l) => l.marker_type === "public_restroom");
+      list = layers.filter((l) => l.marker_type === "public_restroom");
+    } else if (categoryFilter === "vendo") {
+      list = layers.filter((l) => l.marker_type === "peso_vendo");
+    } else if (categoryFilter !== "all") {
+      return [];
     }
-    if (categoryFilter === "vendo") {
-      return layers.filter((l) => l.marker_type === "peso_vendo");
-    }
-    return [];
-  }, [layers, categoryFilter]);
+
+    if (!searchQuery.trim()) return list;
+    return list.filter((l) =>
+      matchesLocationSearch(
+        searchQuery,
+        toCoord(l.latitude),
+        toCoord(l.longitude),
+        l.name,
+        l.address || "",
+        l.notes || "",
+        l.marker_type === "public_restroom" ? "pee" : "vendo"
+      )
+    );
+  }, [layers, categoryFilter, searchQuery]);
 
   const fitAllMarkers = useCallback(() => {
     const map = mapInstanceRef.current;
@@ -613,17 +736,10 @@ export default function NetworkPage() {
       })),
     ];
 
-    const valid = rows.filter(
+    return rows.filter(
       (n) => Number.isFinite(n.latitude) && Number.isFinite(n.longitude)
     );
-    const query = searchQuery.trim().toLowerCase();
-    if (!query) return valid;
-    return valid.filter(
-      (n) =>
-        n.name.toLowerCase().includes(query) ||
-        n.area.toLowerCase().includes(query)
-    );
-  }, [filteredApproved, filteredLayers, searchQuery]);
+  }, [filteredApproved, filteredLayers]);
 
   const counts = useMemo(
     () => ({
@@ -788,8 +904,18 @@ export default function NetworkPage() {
                 placeholder="Search locations…"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-3 py-2 bg-white/5 border border-white/10 rounded-xl text-xs font-bold text-white placeholder:text-white/25 focus:outline-none focus:ring-2 focus:ring-teal-500/40"
+                className="w-full pl-9 pr-8 py-2 bg-white/5 border border-white/10 rounded-xl text-xs font-bold text-white placeholder:text-white/25 focus:outline-none focus:ring-2 focus:ring-teal-500/40"
               />
+              {searchQuery ? (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery("")}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-white/40 hover:text-white transition-colors"
+                  aria-label="Clear search"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              ) : null}
             </div>
             <div className="pt-1">
               <p className="text-[8px] font-black text-white/30 uppercase tracking-widest mb-1.5">
@@ -814,11 +940,22 @@ export default function NetworkPage() {
 
           <div className="flex-1 overflow-y-auto p-2 space-y-1.5 min-h-0 custom-scrollbar">
             {allNodes.length === 0 && !loading ? (
-              <div className="dashboard-empty opacity-50 py-8">
-                <MapPin className="w-8 h-8 text-white/20" />
-                <p className="text-[10px] font-black uppercase tracking-widest text-white/30 text-center">
-                  No nodes on map yet
+              <div className="dashboard-empty opacity-50 py-8 text-center px-3">
+                <MapPin className="w-8 h-8 text-white/20 mx-auto" />
+                <p className="text-[10px] font-black uppercase tracking-widest text-white/40 mt-2">
+                  {searchQuery.trim()
+                    ? `No locations found in "${searchQuery.trim()}"`
+                    : "No nodes on map yet"}
                 </p>
+                {searchQuery.trim() ? (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery("")}
+                    className="mt-2 text-[10px] font-bold text-teal-400 hover:text-teal-300 underline"
+                  >
+                    Clear search
+                  </button>
+                ) : null}
               </div>
             ) : (
               allNodes.map((node) => {

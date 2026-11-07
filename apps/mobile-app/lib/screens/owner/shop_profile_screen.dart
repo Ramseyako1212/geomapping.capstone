@@ -18,6 +18,7 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
   Map<String, dynamic> _owner = {};
   List<dynamic> _hours = [];
   List<dynamic> _services = [];
+  List<String> _cateredVehicles = const ['Sedan', 'SUV', 'Motorcycle', 'Van', 'Pickup'];
   bool _isLoading = true;
 
   @override
@@ -45,6 +46,10 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
         _owner = (data['owner'] ?? {}) as Map<String, dynamic>;
         _hours = data['operating_hours'] ?? [];
         _services = data['services'] ?? [];
+        final rawCatered = data['catered_vehicles'] ?? _shop['catered_vehicles'];
+        _cateredVehicles = (rawCatered is List && rawCatered.isNotEmpty)
+            ? rawCatered.map((e) => e.toString()).toList()
+            : const ['Sedan', 'SUV', 'Motorcycle', 'Van', 'Pickup'];
         debugPrint('✅ [ShopProfile] Loaded ${_hours.length} hours and ${_services.length} services');
       } else {
         debugPrint('❌ [ShopProfile] Load failed: ${result['message']}');
@@ -143,64 +148,276 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
     );
   }
 
+  static const _commonInclusions = [
+    'Exterior washing',
+    'Soap application & rinsing',
+    'Exterior hand drying',
+    'Tire & wheel cleaning',
+    'Interior vacuuming',
+    'Dashboard cleaning',
+    'Window & glass wiping',
+    'Air freshener',
+    'Wax protection',
+  ];
+
+  Widget _buildSizeInputCard({
+    required String title,
+    required String subtitle,
+    required Color color,
+    required TextEditingController priceCtrl,
+    required TextEditingController durationCtrl,
+  }) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: color.withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    color: color,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  subtitle,
+                  style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: priceCtrl,
+                  decoration: _inputDecor('Price (₱) *'),
+                  keyboardType: TextInputType.number,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: TextField(
+                  controller: durationCtrl,
+                  decoration: _inputDecor('Duration (min)'),
+                  keyboardType: TextInputType.number,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   void _showAddServiceDialog() {
     final nameCtrl = TextEditingController();
     final descCtrl = TextEditingController();
-    final priceCtrl = TextEditingController();
-    final durationCtrl = TextEditingController();
+    final priceSmallCtrl = TextEditingController();
+    final durSmallCtrl = TextEditingController(text: '20');
+    final priceMedCtrl = TextEditingController();
+    final durMedCtrl = TextEditingController(text: '30');
+    final priceBigCtrl = TextEditingController();
+    final durBigCtrl = TextEditingController(text: '45');
     final pointsCtrl = TextEditingController(text: '10');
+    final customInclusionCtrl = TextEditingController();
+    final selectedInclusions = <String>{};
 
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => Container(
-        padding: EdgeInsets.only(left: 24, right: 24, top: 24, bottom: MediaQuery.of(ctx).viewInsets.bottom + 24),
-        decoration: const BoxDecoration(color: Colors.white, borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-        child: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Center(child: Container(width: 40, height: 4, decoration: BoxDecoration(color: const Color(0xFFE2E8F0), borderRadius: BorderRadius.circular(2)))),
-            const SizedBox(height: 16),
-            const Text('Add Service', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 20),
-            TextField(controller: nameCtrl, decoration: _inputDecor('Service Name *')),
-            const SizedBox(height: 12),
-            TextField(controller: descCtrl, decoration: _inputDecor('Description'), maxLines: 2),
-            const SizedBox(height: 12),
-            Row(children: [
-              Expanded(child: TextField(controller: priceCtrl, decoration: _inputDecor('Price (₱) *'), keyboardType: TextInputType.number)),
-              const SizedBox(width: 12),
-              Expanded(child: TextField(controller: durationCtrl, decoration: _inputDecor('Duration (min)'), keyboardType: TextInputType.number)),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => Container(
+          padding: EdgeInsets.only(left: 24, right: 24, top: 24, bottom: MediaQuery.of(ctx).viewInsets.bottom + 24),
+          decoration: const BoxDecoration(color: Colors.white, borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Center(child: Container(width: 40, height: 4, decoration: BoxDecoration(color: const Color(0xFFE2E8F0), borderRadius: BorderRadius.circular(2)))),
+              const SizedBox(height: 16),
+              const Text('Add Service with Size Categories', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 4),
+              const Text('Configure inclusions and size tiers (Small, Medium, Big)', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+              const SizedBox(height: 16),
+              TextField(controller: nameCtrl, decoration: _inputDecor('Service Name * (e.g. Basic Wash, Premium Detailing)')),
+              const SizedBox(height: 12),
+              TextField(controller: descCtrl, decoration: _inputDecor('Description'), maxLines: 2),
+              const SizedBox(height: 16),
+
+              // Inclusions Section
+              const Text('Service Inclusions', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF1E293B))),
+              const SizedBox(height: 4),
+              const Text('Specify what items are included in this service:', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: _commonInclusions.map((inc) {
+                  final has = selectedInclusions.contains(inc);
+                  return FilterChip(
+                    label: Text(inc, style: TextStyle(fontSize: 11, color: has ? const Color(0xFF0D9488) : const Color(0xFF334155))),
+                    selected: has,
+                    selectedColor: const Color(0xFF0D9488).withOpacity(0.15),
+                    checkmarkColor: const Color(0xFF0D9488),
+                    side: BorderSide(color: has ? const Color(0xFF0D9488) : const Color(0xFFCBD5E1)),
+                    onSelected: (val) {
+                      setSheetState(() {
+                        if (val) selectedInclusions.add(inc);
+                        else selectedInclusions.remove(inc);
+                      });
+                    },
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: customInclusionCtrl,
+                      decoration: InputDecoration(
+                        hintText: 'Add custom inclusion...',
+                        hintStyle: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF0D9488),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    ),
+                    onPressed: () {
+                      final text = customInclusionCtrl.text.trim();
+                      if (text.isNotEmpty) {
+                        setSheetState(() {
+                          selectedInclusions.add(text);
+                          customInclusionCtrl.clear();
+                        });
+                      }
+                    },
+                    child: const Text('Add', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                  ),
+                ],
+              ),
+              if (selectedInclusions.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: selectedInclusions.map((inc) => Chip(
+                    label: Text(inc, style: const TextStyle(fontSize: 11, color: Color(0xFF0F766E), fontWeight: FontWeight.w600)),
+                    backgroundColor: const Color(0xFFCCFBF1),
+                    deleteIcon: const Icon(LucideIcons.x, size: 14, color: Color(0xFF0F766E)),
+                    onDeleted: () => setSheetState(() => selectedInclusions.remove(inc)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  )).toList(),
+                ),
+              ],
+
+              const SizedBox(height: 20),
+              // Size Pricing & Durations Section
+              const Text('Vehicle Size Pricing & Durations', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF1E293B))),
+              const SizedBox(height: 4),
+              const Text('Set prices and estimated wash times per vehicle size category:', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+              const SizedBox(height: 10),
+
+              _buildSizeInputCard(
+                title: 'Small',
+                subtitle: 'Hatchbacks, compact passenger cars',
+                color: const Color(0xFF0284C7),
+                priceCtrl: priceSmallCtrl,
+                durationCtrl: durSmallCtrl,
+              ),
+              _buildSizeInputCard(
+                title: 'Medium',
+                subtitle: 'Sedans, crossovers, mid-size SUVs',
+                color: const Color(0xFF0D9488),
+                priceCtrl: priceMedCtrl,
+                durationCtrl: durMedCtrl,
+              ),
+              _buildSizeInputCard(
+                title: 'Big',
+                subtitle: 'Large SUVs, pickup trucks, vans',
+                color: const Color(0xFF8B5CF6),
+                priceCtrl: priceBigCtrl,
+                durationCtrl: durBigCtrl,
+              ),
+
+              const SizedBox(height: 12),
+              TextField(controller: pointsCtrl, decoration: _inputDecor('Reward Points to Grant'), keyboardType: TextInputType.number),
+              const SizedBox(height: 20),
+              SizedBox(width: double.infinity, height: 50, child: ElevatedButton(
+                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D9488), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
+                onPressed: () async {
+                  final name = nameCtrl.text.trim();
+                  if (name.isEmpty) {
+                    ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('Service name is required')));
+                    return;
+                  }
+                  final pMed = double.tryParse(priceMedCtrl.text.trim()) ?? 0;
+                  final pSmall = double.tryParse(priceSmallCtrl.text.trim()) ?? (pMed > 0 ? (pMed * 0.85).roundToDouble() : 0);
+                  final pBig = double.tryParse(priceBigCtrl.text.trim()) ?? (pMed > 0 ? (pMed * 1.3).roundToDouble() : 0);
+
+                  final dMed = int.tryParse(durMedCtrl.text.trim()) ?? 30;
+                  final dSmall = int.tryParse(durSmallCtrl.text.trim()) ?? (dMed > 0 ? (dMed * 0.8).round() : 20);
+                  final dBig = int.tryParse(durBigCtrl.text.trim()) ?? (dMed > 0 ? (dMed * 1.3).round() : 45);
+
+                  final basePrice = pMed > 0 ? pMed : (pSmall > 0 ? pSmall : pBig);
+                  if (basePrice <= 0) {
+                    ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('Please enter at least one price')));
+                    return;
+                  }
+
+                  final result = await _service.addService({
+                    'service_name': name,
+                    'service_description': descCtrl.text.trim(),
+                    'price': basePrice,
+                    'estimated_duration_minutes': dMed,
+                    'reward_points': int.tryParse(pointsCtrl.text.trim()) ?? 10,
+                    'inclusions': selectedInclusions.toList(),
+                    'price_small': pSmall > 0 ? pSmall : basePrice,
+                    'duration_small': dSmall,
+                    'price_medium': pMed > 0 ? pMed : basePrice,
+                    'duration_medium': dMed,
+                    'price_big': pBig > 0 ? pBig : basePrice,
+                    'duration_big': dBig,
+                  });
+                  if (!mounted) return;
+                  Navigator.pop(ctx);
+                  if (result['status'] == 'success') {
+                    _loadProfile();
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Service added!'), backgroundColor: Color(0xFF10B981)));
+                  } else {
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(result['message'] ?? 'Failed'), backgroundColor: Colors.red));
+                  }
+                },
+                child: const Text('Add Service', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
+              )),
             ]),
-            const SizedBox(height: 12),
-            TextField(controller: pointsCtrl, decoration: _inputDecor('Reward Points to Grant'), keyboardType: TextInputType.number),
-            const SizedBox(height: 20),
-            SizedBox(width: double.infinity, height: 50, child: ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D9488), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
-              onPressed: () async {
-                if (nameCtrl.text.trim().isEmpty || priceCtrl.text.trim().isEmpty) {
-                  ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('Name and price are required')));
-                  return;
-                }
-                final result = await _service.addService({
-                  'service_name': nameCtrl.text.trim(),
-                  'service_description': descCtrl.text.trim(),
-                  'price': double.tryParse(priceCtrl.text.trim()) ?? 0,
-                  'estimated_duration_minutes': int.tryParse(durationCtrl.text.trim()),
-                  'reward_points': int.tryParse(pointsCtrl.text.trim()) ?? 10,
-                });
-                if (!mounted) return;
-                Navigator.pop(ctx);
-                if (result['status'] == 'success') {
-                  _loadProfile();
-                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Service added!'), backgroundColor: Color(0xFF10B981)));
-                } else {
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(result['message'] ?? 'Failed'), backgroundColor: Colors.red));
-                }
-              },
-              child: const Text('Add Service', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
-            )),
-          ]),
+          ),
         ),
       ),
     );
@@ -209,9 +426,35 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
   void _showEditServiceDialog(Map<String, dynamic> service) {
     final nameCtrl = TextEditingController(text: service['service_name'] ?? '');
     final descCtrl = TextEditingController(text: service['service_description'] ?? '');
-    final priceCtrl = TextEditingController(text: service['price']?.toString() ?? '');
-    final durationCtrl = TextEditingController(text: service['estimated_duration_minutes']?.toString() ?? '');
+
+    final tiers = (service['tiers'] is Map) ? (service['tiers'] as Map) : null;
+    final smallTier = tiers?['Small'] ?? service['size_pricing']?['small'];
+    final medTier = tiers?['Medium'] ?? service['size_pricing']?['medium'];
+    final bigTier = tiers?['Big'] ?? service['size_pricing']?['big'];
+
+    final baseP = service['price']?.toString() ?? '';
+    final baseD = service['estimated_duration_minutes']?.toString() ?? '30';
+
+    final priceSmallCtrl = TextEditingController(text: smallTier?['price']?.toString() ?? baseP);
+    final durSmallCtrl = TextEditingController(text: smallTier?['duration_minutes']?.toString() ?? (int.tryParse(baseD) != null ? (int.parse(baseD) * 0.8).round().toString() : '20'));
+
+    final priceMedCtrl = TextEditingController(text: medTier?['price']?.toString() ?? baseP);
+    final durMedCtrl = TextEditingController(text: medTier?['duration_minutes']?.toString() ?? baseD);
+
+    final priceBigCtrl = TextEditingController(text: bigTier?['price']?.toString() ?? (double.tryParse(baseP) != null ? (double.parse(baseP) * 1.3).round().toString() : baseP));
+    final durBigCtrl = TextEditingController(text: bigTier?['duration_minutes']?.toString() ?? (int.tryParse(baseD) != null ? (int.parse(baseD) * 1.3).round().toString() : '45'));
+
     final pointsCtrl = TextEditingController(text: service['reward_points']?.toString() ?? '10');
+    final customInclusionCtrl = TextEditingController();
+    final selectedInclusions = <String>{};
+    if (service['inclusions'] is List) {
+      for (final inc in service['inclusions']) {
+        if (inc != null && inc.toString().trim().isNotEmpty) {
+          selectedInclusions.add(inc.toString().trim());
+        }
+      }
+    }
+
     bool isActive = service['is_active'] ?? true;
 
     showModalBottomSheet(
@@ -227,7 +470,7 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
               Center(child: Container(width: 40, height: 4, decoration: BoxDecoration(color: const Color(0xFFE2E8F0), borderRadius: BorderRadius.circular(2)))),
               const SizedBox(height: 16),
               Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                const Text('Edit Service', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                const Text('Edit Service Catalog', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
                 TextButton.icon(
                   onPressed: () async {
                     final confirm = await showDialog<bool>(
@@ -255,16 +498,115 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
                   label: const Text('Deactivate', style: TextStyle(color: Colors.red, fontSize: 12)),
                 ),
               ]),
-              const SizedBox(height: 20),
+              const SizedBox(height: 16),
               TextField(controller: nameCtrl, decoration: _inputDecor('Service Name *')),
               const SizedBox(height: 12),
               TextField(controller: descCtrl, decoration: _inputDecor('Description'), maxLines: 2),
-              const SizedBox(height: 12),
-              Row(children: [
-                Expanded(child: TextField(controller: priceCtrl, decoration: _inputDecor('Price (₱) *'), keyboardType: TextInputType.number)),
-                const SizedBox(width: 12),
-                Expanded(child: TextField(controller: durationCtrl, decoration: _inputDecor('Duration (min)'), keyboardType: TextInputType.number)),
-              ]),
+              const SizedBox(height: 16),
+
+              // Inclusions Section
+              const Text('Service Inclusions', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF1E293B))),
+              const SizedBox(height: 4),
+              const Text('Specify what items are included in this service:', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: _commonInclusions.map((inc) {
+                  final has = selectedInclusions.contains(inc);
+                  return FilterChip(
+                    label: Text(inc, style: TextStyle(fontSize: 11, color: has ? const Color(0xFF0D9488) : const Color(0xFF334155))),
+                    selected: has,
+                    selectedColor: const Color(0xFF0D9488).withOpacity(0.15),
+                    checkmarkColor: const Color(0xFF0D9488),
+                    side: BorderSide(color: has ? const Color(0xFF0D9488) : const Color(0xFFCBD5E1)),
+                    onSelected: (val) {
+                      setSheetState(() {
+                        if (val) selectedInclusions.add(inc);
+                        else selectedInclusions.remove(inc);
+                      });
+                    },
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: customInclusionCtrl,
+                      decoration: InputDecoration(
+                        hintText: 'Add custom inclusion...',
+                        hintStyle: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF0D9488),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    ),
+                    onPressed: () {
+                      final text = customInclusionCtrl.text.trim();
+                      if (text.isNotEmpty) {
+                        setSheetState(() {
+                          selectedInclusions.add(text);
+                          customInclusionCtrl.clear();
+                        });
+                      }
+                    },
+                    child: const Text('Add', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                  ),
+                ],
+              ),
+              if (selectedInclusions.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: selectedInclusions.map((inc) => Chip(
+                    label: Text(inc, style: const TextStyle(fontSize: 11, color: Color(0xFF0F766E), fontWeight: FontWeight.w600)),
+                    backgroundColor: const Color(0xFFCCFBF1),
+                    deleteIcon: const Icon(LucideIcons.x, size: 14, color: Color(0xFF0F766E)),
+                    onDeleted: () => setSheetState(() => selectedInclusions.remove(inc)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  )).toList(),
+                ),
+              ],
+
+              const SizedBox(height: 20),
+              // Size Pricing & Durations Section
+              const Text('Vehicle Size Pricing & Durations', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF1E293B))),
+              const SizedBox(height: 4),
+              const Text('Set custom prices and durations for each size category:', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+              const SizedBox(height: 10),
+
+              _buildSizeInputCard(
+                title: 'Small',
+                subtitle: 'Hatchbacks, compact passenger cars',
+                color: const Color(0xFF0284C7),
+                priceCtrl: priceSmallCtrl,
+                durationCtrl: durSmallCtrl,
+              ),
+              _buildSizeInputCard(
+                title: 'Medium',
+                subtitle: 'Sedans, crossovers, mid-size SUVs',
+                color: const Color(0xFF0D9488),
+                priceCtrl: priceMedCtrl,
+                durationCtrl: durMedCtrl,
+              ),
+              _buildSizeInputCard(
+                title: 'Big',
+                subtitle: 'Large SUVs, pickup trucks, vans',
+                color: const Color(0xFF8B5CF6),
+                priceCtrl: priceBigCtrl,
+                durationCtrl: durBigCtrl,
+              ),
+
               const SizedBox(height: 12),
               TextField(controller: pointsCtrl, decoration: _inputDecor('Reward Points to Grant'), keyboardType: TextInputType.number),
               const SizedBox(height: 12),
@@ -284,25 +626,210 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
               SizedBox(width: double.infinity, height: 50, child: ElevatedButton(
                 style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D9488), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
                 onPressed: () async {
-                  if (nameCtrl.text.trim().isEmpty || priceCtrl.text.trim().isEmpty) return;
+                  final name = nameCtrl.text.trim();
+                  if (name.isEmpty) {
+                    ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('Service name is required')));
+                    return;
+                  }
+                  final pMed = double.tryParse(priceMedCtrl.text.trim()) ?? 0;
+                  final pSmall = double.tryParse(priceSmallCtrl.text.trim()) ?? (pMed > 0 ? (pMed * 0.85).roundToDouble() : 0);
+                  final pBig = double.tryParse(priceBigCtrl.text.trim()) ?? (pMed > 0 ? (pMed * 1.3).roundToDouble() : 0);
+
+                  final dMed = int.tryParse(durMedCtrl.text.trim()) ?? 30;
+                  final dSmall = int.tryParse(durSmallCtrl.text.trim()) ?? (dMed > 0 ? (dMed * 0.8).round() : 20);
+                  final dBig = int.tryParse(durBigCtrl.text.trim()) ?? (dMed > 0 ? (dMed * 1.3).round() : 45);
+
+                  final basePrice = pMed > 0 ? pMed : (pSmall > 0 ? pSmall : pBig);
+
                   final result = await _service.updateService(service['service_id'], {
-                    'service_name': nameCtrl.text.trim(),
+                    'service_name': name,
                     'service_description': descCtrl.text.trim(),
-                    'price': double.tryParse(priceCtrl.text.trim()) ?? 0,
-                    'estimated_duration_minutes': int.tryParse(durationCtrl.text.trim()),
+                    'price': basePrice,
+                    'estimated_duration_minutes': dMed,
                     'reward_points': int.tryParse(pointsCtrl.text.trim()) ?? 10,
                     'is_active': isActive,
+                    'inclusions': selectedInclusions.toList(),
+                    'price_small': pSmall > 0 ? pSmall : basePrice,
+                    'duration_small': dSmall,
+                    'price_medium': pMed > 0 ? pMed : basePrice,
+                    'duration_medium': dMed,
+                    'price_big': pBig > 0 ? pBig : basePrice,
+                    'duration_big': dBig,
                   });
                   if (!mounted) return;
                   Navigator.pop(ctx);
                   if (result['status'] == 'success') {
                     _loadProfile();
                     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Service updated!'), backgroundColor: Color(0xFF10B981)));
+                  } else {
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(result['message'] ?? 'Failed to update'), backgroundColor: Colors.red));
                   }
                 },
                 child: const Text('Update Service', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
               )),
             ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCateredVehicleBadge(String type) {
+    IconData icon;
+    final lower = type.toLowerCase();
+    if (lower.contains('motor') || lower.contains('bike') || lower.contains('2 wheeler')) {
+      icon = LucideIcons.bike;
+    } else if (lower.contains('suv') || lower.contains('cuv')) {
+      icon = LucideIcons.car;
+    } else if (lower.contains('van') || lower.contains('mpv')) {
+      icon = LucideIcons.truck;
+    } else if (lower.contains('pickup') || lower.contains('truck')) {
+      icon = LucideIcons.truck;
+    } else {
+      icon = LucideIcons.car;
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF0FDFA),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFF0D9488).withOpacity(0.3), width: 1.1),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: const Color(0xFF0D9488)),
+          const SizedBox(width: 6),
+          Text(
+            type,
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF0F172A),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showEditCateredVehiclesDialog() {
+    const allOptions = ['Sedan', 'SUV', 'Motorcycle', 'Van', 'Pickup'];
+    final selected = Set<String>.from(_cateredVehicles);
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => Container(
+          padding: EdgeInsets.only(
+            left: 24,
+            right: 24,
+            top: 24,
+            bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
+          ),
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE2E8F0),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'Edit Vehicles Catered To',
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Select the types of vehicles your shop accepts and services:',
+                style: TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+              ),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: allOptions.map((v) {
+                  final isChecked = selected.contains(v);
+                  return FilterChip(
+                    label: Text(v),
+                    selected: isChecked,
+                    selectedColor: const Color(0xFF0D9488).withOpacity(0.18),
+                    checkmarkColor: const Color(0xFF0D9488),
+                    labelStyle: TextStyle(
+                      color: isChecked ? const Color(0xFF0D9488) : const Color(0xFF334155),
+                      fontWeight: isChecked ? FontWeight.bold : FontWeight.w600,
+                    ),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    side: BorderSide(
+                      color: isChecked ? const Color(0xFF0D9488) : const Color(0xFFCBD5E1),
+                    ),
+                    onSelected: (val) {
+                      setSheetState(() {
+                        if (val) {
+                          selected.add(v);
+                        } else {
+                          if (selected.length > 1) {
+                            selected.remove(v);
+                          }
+                        }
+                      });
+                    },
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 24),
+              SizedBox(
+                width: double.infinity,
+                height: 50,
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF0D9488),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
+                  onPressed: () async {
+                    Navigator.pop(ctx);
+                    final result = await _service.updateShopProfile({
+                      'catered_vehicles': selected.toList(),
+                    });
+                    if (!mounted) return;
+                    if (result['status'] == 'success') {
+                      _loadProfile();
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Vehicles catered to updated!'),
+                          backgroundColor: Color(0xFF10B981),
+                        ),
+                      );
+                    } else {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(result['message'] ?? 'Failed to update'),
+                          backgroundColor: Colors.red,
+                        ),
+                      );
+                    }
+                  },
+                  child: const Text(
+                    'Save Changes',
+                    style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -412,6 +939,7 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
                               .toList() ??
                           const [],
                       allowUpload: true,
+                      onPhotosChanged: _loadProfile,
                     ),
                     const SizedBox(height: 20),
                   ],
@@ -491,6 +1019,35 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
 
                   const SizedBox(height: 20),
 
+                  // Vehicles Catered To
+                  Row(children: [
+                    Expanded(child: _sectionHeader('Vehicles Catered To', LucideIcons.car)),
+                    TextButton.icon(
+                      onPressed: _showEditCateredVehiclesDialog,
+                      icon: const Icon(LucideIcons.edit2, size: 16, color: Color(0xFF0D9488)),
+                      label: const Text('Edit', style: TextStyle(color: Color(0xFF0D9488))),
+                    ),
+                  ]),
+                  const SizedBox(height: 8),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(16),
+                      boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 10, offset: const Offset(0, 2))],
+                    ),
+                    child: _cateredVehicles.isEmpty
+                        ? const Text('No vehicle types configured', style: TextStyle(color: Color(0xFF94A3B8)))
+                        : Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: _cateredVehicles.map((type) => _buildCateredVehicleBadge(type)).toList(),
+                          ),
+                  ),
+
+                  const SizedBox(height: 20),
+
                   // Services
                   Row(children: [
                     Expanded(child: _sectionHeader('Services', LucideIcons.sparkles)),
@@ -556,85 +1113,157 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
                       child: const Center(child: Text('No services yet', style: TextStyle(color: Color(0xFF94A3B8)))),
                     )
                   else
-                    ..._services.where((s) => s['is_active'] == true || s['is_active'] == 1).map((s) => InkWell(
-                      onTap: () => _showEditServiceDialog(s),
-                      borderRadius: BorderRadius.circular(14),
-                      child: Container(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: s['is_active'] == true ? const Color(0xFFE2E8F0) : const Color(0xFFFEE2E2)),
-                        ),
-                        child: Row(children: [
-                          Container(
-                            width: 40, height: 40,
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF0D9488).withOpacity(0.1),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: const Icon(LucideIcons.droplets, color: Color(0xFF0D9488), size: 20),
+                    ..._services.where((s) => s['is_active'] == true || s['is_active'] == 1).map((s) {
+                      final inclusions = (s['inclusions'] is List) ? List<String>.from(s['inclusions']) : <String>[];
+                      final tiers = (s['tiers'] is Map) ? (s['tiers'] as Map) : null;
+                      final smallTier = tiers?['Small'] ?? s['size_pricing']?['small'];
+                      final medTier = tiers?['Medium'] ?? s['size_pricing']?['medium'];
+                      final bigTier = tiers?['Big'] ?? s['size_pricing']?['big'];
+
+                      return InkWell(
+                        onTap: () => _showEditServiceDialog(s),
+                        borderRadius: BorderRadius.circular(14),
+                        child: Container(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: s['is_active'] == true ? const Color(0xFFE2E8F0) : const Color(0xFFFEE2E2)),
+                            boxShadow: [
+                              BoxShadow(color: Colors.black.withOpacity(0.02), blurRadius: 4, offset: const Offset(0, 1)),
+                            ],
                           ),
-                          const SizedBox(width: 12),
-                          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                            Text(s['service_name'] ?? '', style: const TextStyle(fontWeight: FontWeight.bold)),
-                            Row(children: [
-                              if (s['estimated_duration_minutes'] != null)
-                                Text('~${s['estimated_duration_minutes']} min', style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8))),
-                              if (s['estimated_duration_minutes'] != null)
-                                const Text(' • ', style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8))),
-                              _loyaltyPointsLabel(s),
-                            ]),
-                          ])),
-                          Text('₱${s['price'] ?? 0}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0D9488))),
-                          const SizedBox(width: 8),
-                          if (s['is_active'] != true)
-                            Container(
-                              margin: const EdgeInsets.only(left: 8),
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(color: const Color(0xFFFEE2E2), borderRadius: BorderRadius.circular(4)),
-                              child: const Text('OFF', style: TextStyle(fontSize: 9, color: Color(0xFFEF4444), fontWeight: FontWeight.bold)),
-                            ),
-                          // Direct Delete Button
-                          IconButton(
-                            icon: const Icon(LucideIcons.trash2, size: 18, color: Colors.redAccent),
-                            onPressed: () async {
-                              final confirm = await showDialog<bool>(
-                                context: context,
-                                builder: (c) => AlertDialog(
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                                  title: const Text('Delete Service'),
-                                  content: Text('Are you sure you want to permanently remove "${s['service_name']}"?'),
-                                  actions: [
-                                    TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel', style: TextStyle(color: Color(0xFF94A3B8)))),
-                                    TextButton(
-                                      onPressed: () => Navigator.pop(c, true),
-                                      child: const Text('Delete', style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
-                                    ),
-                                  ],
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(children: [
+                                Container(
+                                  width: 40, height: 40,
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF0D9488).withOpacity(0.1),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: const Icon(LucideIcons.droplets, color: Color(0xFF0D9488), size: 20),
                                 ),
-                              );
-                              if (confirm == true) {
-                                final result = await _service.deleteService(s['service_id']);
-                                if (result['status'] == 'success') {
-                                  setState(() {
-                                    _services.removeWhere((item) => item['service_id'] == s['service_id']);
-                                  });
-                                  _loadProfile();
-                                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Service deleted successfully'), backgroundColor: Color(0xFF10B981)));
-                                }
-                              }
-                            },
+                                const SizedBox(width: 12),
+                                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                  Text(s['service_name'] ?? '', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                                  const SizedBox(height: 2),
+                                  Row(children: [
+                                    if (s['estimated_duration_minutes'] != null)
+                                      Text('~${s['estimated_duration_minutes']} min', style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8))),
+                                    if (s['estimated_duration_minutes'] != null)
+                                      const Text(' • ', style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8))),
+                                    _loyaltyPointsLabel(s),
+                                  ]),
+                                ])),
+                                Text('₱${s['price'] ?? 0}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0D9488))),
+                                const SizedBox(width: 4),
+                                if (s['is_active'] != true)
+                                  Container(
+                                    margin: const EdgeInsets.only(left: 6),
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(color: const Color(0xFFFEE2E2), borderRadius: BorderRadius.circular(4)),
+                                    child: const Text('OFF', style: TextStyle(fontSize: 9, color: Color(0xFFEF4444), fontWeight: FontWeight.bold)),
+                                  ),
+                                IconButton(
+                                  icon: const Icon(LucideIcons.trash2, size: 18, color: Colors.redAccent),
+                                  onPressed: () async {
+                                    final confirm = await showDialog<bool>(
+                                      context: context,
+                                      builder: (c) => AlertDialog(
+                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                                        title: const Text('Delete Service'),
+                                        content: Text('Are you sure you want to permanently remove "${s['service_name']}"?'),
+                                        actions: [
+                                          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel', style: TextStyle(color: Color(0xFF94A3B8)))),
+                                          TextButton(
+                                            onPressed: () => Navigator.pop(c, true),
+                                            child: const Text('Delete', style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                    if (confirm == true) {
+                                      final result = await _service.deleteService(s['service_id']);
+                                      if (result['status'] == 'success') {
+                                        setState(() {
+                                          _services.removeWhere((item) => item['service_id'] == s['service_id']);
+                                        });
+                                        _loadProfile();
+                                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Service deleted successfully'), backgroundColor: Color(0xFF10B981)));
+                                      }
+                                    }
+                                  },
+                                ),
+                              ]),
+
+                              if (inclusions.isNotEmpty) ...[
+                                const SizedBox(height: 8),
+                                Wrap(
+                                  spacing: 4,
+                                  runSpacing: 4,
+                                  children: inclusions.map((inc) => Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFF1F5F9),
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(LucideIcons.check, size: 10, color: Color(0xFF0D9488)),
+                                        const SizedBox(width: 4),
+                                        Text(inc, style: const TextStyle(fontSize: 10, color: Color(0xFF475569), fontWeight: FontWeight.w600)),
+                                      ],
+                                    ),
+                                  )).toList(),
+                                ),
+                              ],
+
+                              const SizedBox(height: 10),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                children: [
+                                  _buildTierBadge('Small', smallTier, const Color(0xFF0284C7), s['price'], s['estimated_duration_minutes']),
+                                  _buildTierBadge('Medium', medTier, const Color(0xFF0D9488), s['price'], s['estimated_duration_minutes']),
+                                  _buildTierBadge('Big', bigTier, const Color(0xFF8B5CF6), s['price'], s['estimated_duration_minutes']),
+                                ],
+                              ),
+                            ],
                           ),
-                        ]),
-                      ),
-                    )),
+                        ),
+                      );
+                    }),
 
                   const SizedBox(height: 80),
                 ],
               ),
             ),
+    );
+  }
+
+  Widget _buildTierBadge(String label, dynamic tier, Color color, dynamic fallbackPrice, dynamic fallbackDur) {
+    final price = (tier is Map) ? tier['price'] : fallbackPrice;
+    final dur = (tier is Map) ? tier['duration_minutes'] : fallbackDur;
+    if (price == null) return const SizedBox.shrink();
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.08),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: color.withOpacity(0.25)),
+      ),
+      child: Text(
+        '$label: ₱$price${dur != null ? " (~${dur}m)" : ""}',
+        style: TextStyle(
+          color: color,
+          fontSize: 10,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
     );
   }
 

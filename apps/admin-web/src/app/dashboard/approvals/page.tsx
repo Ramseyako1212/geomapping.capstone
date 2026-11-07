@@ -11,6 +11,7 @@ import type { LucideIcon } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { apiFetch } from "@/lib/api";
 import DashboardSelect from "@/components/DashboardSelect";
+import PinnedLocationMap from "@/components/PinnedLocationMap";
 import {
   getOwnerShopZoneName,
   isOwnerShopLocationAllowed,
@@ -40,17 +41,31 @@ const REJECTION_FIELD_OPTIONS = [
   { code: "other", label: "Other issue", fix: "Review the admin note and correct the remaining details." },
 ] as const;
 
+type RejectionRecord = {
+  id: string;
+  rejection_date: string;
+  rejection_reason: string;
+  notes?: string;
+  shop_name?: string;
+  reviewed_by_name?: string | null;
+  source?: string;
+};
+
 type ApprovalItem = {
   pending_id: string;
   status: string;
   review_notes: string | null;
   submitted_at: string;
+  rejection_count?: number;
+  rejections?: RejectionRecord[];
   owner: {
     owner_id: string | null;
     user_id: string | null;
     full_name: string;
     contact_number: string | null;
     email: string | null;
+    rejection_count?: number;
+    rejections?: RejectionRecord[];
   };
   shop: {
     shop_name: string;
@@ -103,9 +118,39 @@ const formatDate = (iso: string | null) => {
 const getErrorMessage = (err: unknown, fallback: string): string =>
   err instanceof Error && err.message ? err.message : fallback;
 
+const formatRejectionReason = (raw: any): string => {
+  if (!raw) return "No reason specified";
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        if (parsed.message) return parsed.message;
+        if (Array.isArray(parsed.required_fixes) && parsed.required_fixes.length > 0) {
+          return parsed.required_fixes.join("; ");
+        }
+        if (Array.isArray(parsed.fields) && parsed.fields.length > 0) {
+          return `Flagged items: ${parsed.fields.join(", ")}`;
+        }
+      }
+    } catch {
+      return raw;
+    }
+    return raw;
+  }
+  return String(raw);
+};
+
 export default function ApprovalsPage() {
   const { token } = useAuth();
-  const [activeTab, setActiveTab] = useState<"pending" | "history">("pending");
+  const [activeTab, setActiveTab] = useState<"pending" | "rejections" | "history">("pending");
+  const [expandedCardRejections, setExpandedCardRejections] = useState<Record<string, boolean>>({});
+
+  const toggleCardRejections = (pendingId: string) => {
+    setExpandedCardRejections((prev) => ({
+      ...prev,
+      [pendingId]: !prev[pendingId],
+    }));
+  };
 
   // Pending tab
   const [isLoading, setIsLoading] = useState(true);
@@ -119,7 +164,6 @@ export default function ApprovalsPage() {
   const [reviewKind, setReviewKind] = useState<"return" | "reject">("reject");
   const [rejectFields, setRejectFields] = useState<string[]>([]);
   const [rejectNote, setRejectNote] = useState("");
-  const [rejectFixes, setRejectFixes] = useState("");
 
   // History tab
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -132,6 +176,8 @@ export default function ApprovalsPage() {
   const [historyPage, setHistoryPage] = useState(0);
   const [historyPageSize, setHistoryPageSize] = useState(25);
   const [expandedRow, setExpandedRow] = useState<string | null>(null);
+  const [rejectionSearch, setRejectionSearch] = useState("");
+  const [actionFeedback, setActionFeedback] = useState<string | null>(null);
 
   const fetchApprovals = useCallback(async () => {
     if (!token) return;
@@ -183,7 +229,11 @@ export default function ApprovalsPage() {
   }, [token, historyStatus, historySearch, historyDateFrom, historyDateTo, historyPage, historyPageSize]);
 
   useEffect(() => { fetchApprovals(); }, [fetchApprovals]);
-  useEffect(() => { if (activeTab === "history") fetchHistory(); }, [activeTab, fetchHistory]);
+  useEffect(() => {
+    if (activeTab === "history" || activeTab === "rejections") {
+      void fetchHistory();
+    }
+  }, [activeTab, fetchHistory]);
 
   const pendingApprovals = useMemo(
     () => (payload?.approvals || []).filter(item => item.status === "pending"),
@@ -209,7 +259,6 @@ export default function ApprovalsPage() {
     setRejectTarget(item);
     setRejectFields([]);
     setRejectNote("");
-    setRejectFixes("");
   };
 
   const closeApproveModal = () => {
@@ -222,7 +271,6 @@ export default function ApprovalsPage() {
     setRejectTarget(null);
     setRejectFields([]);
     setRejectNote("");
-    setRejectFixes("");
   };
 
   const submitApprove = async () => {
@@ -255,23 +303,23 @@ export default function ApprovalsPage() {
 
   const submitReviewDecision = async () => {
     if (!rejectTarget) return;
-    if (rejectFields.length === 0 && !rejectNote.trim() && !rejectFixes.trim()) {
+    if (rejectFields.length === 0 && !rejectNote.trim()) {
       setError(reviewKind === "return"
-        ? "Select at least one return reason or provide a note."
-        : "Select at least one rejection reason or provide a note.");
+        ? "Please select at least one return reason or enter a note."
+        : "Please select at least one rejection reason or enter a rejection reason.");
       return;
     }
     try {
       setIsMutating(true);
       setError(null);
-      const fieldFixes = rejectFields
-        .map((code) => REJECTION_FIELD_OPTIONS.find((opt) => opt.code === code)?.fix)
-        .filter((line) => Boolean(line));
-      const extraFixes = rejectFixes
-        .split("\n")
-        .map((line) => line.trim())
-        .filter(Boolean);
-      const requiredFixes = [...fieldFixes, ...extraFixes];
+      const fieldFixes: string[] = [];
+      for (const code of rejectFields) {
+        const match = REJECTION_FIELD_OPTIONS.find((opt) => opt.code === code);
+        if (match?.fix) {
+          fieldFixes.push(match.fix);
+        }
+      }
+      const requiredFixes = [...fieldFixes];
       const endpoint = reviewKind === "return" ? "return" : "reject";
       const response = await apiFetch(`/admin/approvals/${rejectTarget.pending_id}/${endpoint}`, {
         method: "POST",
@@ -288,12 +336,17 @@ export default function ApprovalsPage() {
       if (!response.ok) {
         throw new Error(body.error || (reviewKind === "return" ? "Return request failed" : "Reject request failed"));
       }
+      const targetShopName = rejectTarget.shop.shop_name;
       setRejectTarget(null);
       setRejectFields([]);
       setRejectNote("");
-      setRejectFixes("");
+      setActionFeedback(
+        reviewKind === "return"
+          ? `Application for "${targetShopName}" was returned to the owner for corrections.`
+          : `Application for "${targetShopName}" was rejected. It is permanently retained in the system Rejections & Reviews archive.`
+      );
       await fetchApprovals();
-      if (activeTab === "history") void fetchHistory();
+      if (activeTab === "history" || activeTab === "rejections") void fetchHistory();
     } catch (err: unknown) {
       setError(getErrorMessage(err, reviewKind === "return" ? "Return request failed" : "Reject request failed"));
     } finally {
@@ -315,6 +368,52 @@ export default function ApprovalsPage() {
   ];
 
   const totalHistoryPages = history ? Math.max(1, Math.ceil(history.total / historyPageSize)) : 1;
+
+  const repeatRejectionApprovals = useMemo(() => {
+    return (pendingApprovals || []).filter(
+      (a) => (a.rejection_count ?? a.owner.rejection_count ?? 0) > 0
+    );
+  }, [pendingApprovals]);
+
+  const allRejectedApplications = useMemo(() => {
+    const map = new Map<string, ApprovalItem>();
+
+    // 1. From payload approvals (direct rejected registrations from pending_shop_registrations)
+    for (const a of payload?.approvals || []) {
+      if (a.status === "rejected") {
+        map.set(a.pending_id, a);
+      }
+    }
+
+    // 2. From history items (status=rejected)
+    for (const h of history?.items || []) {
+      if (h.status === "rejected") {
+        if (!map.has(h.pending_id)) {
+          map.set(h.pending_id, h);
+        }
+      }
+    }
+
+    const list = Array.from(map.values());
+    list.sort((a, b) => {
+      const dateA = (a as any).decided_at || a.submitted_at;
+      const dateB = (b as any).decided_at || b.submitted_at;
+      return new Date(dateB).getTime() - new Date(dateA).getTime();
+    });
+    return list;
+  }, [payload, history]);
+
+  const filteredRejectedApplications = useMemo(() => {
+    if (!rejectionSearch.trim()) return allRejectedApplications;
+    const q = rejectionSearch.toLowerCase().trim();
+    return allRejectedApplications.filter((item) => {
+      const matchShop = item.shop?.shop_name?.toLowerCase().includes(q);
+      const matchOwner = item.owner?.full_name?.toLowerCase().includes(q);
+      const matchEmail = item.owner?.email?.toLowerCase().includes(q);
+      const matchId = item.pending_id?.toLowerCase().includes(q);
+      return matchShop || matchOwner || matchEmail || matchId;
+    });
+  }, [allRejectedApplications, rejectionSearch]);
 
   const clearHistoryFilters = () => {
     setHistoryStatus("all");
@@ -340,21 +439,38 @@ export default function ApprovalsPage() {
         </div>
       </div>
 
+      {actionFeedback && (
+        <div className="p-4 rounded-xl bg-slate-900 border border-teal-500/30 text-teal-300 text-xs flex items-center justify-between gap-3 shadow-lg animate-in fade-in">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 size={16} className="text-teal-400 shrink-0" />
+            <span className="font-medium">{actionFeedback}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActionFeedback(null)}
+            className="text-slate-400 hover:text-white text-xs font-bold px-2 py-1 transition-colors"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
       {/* Tabs */}
-      <div className="flex items-center gap-2 border-b border-white/5">
+      <div className="flex items-center gap-2 border-b border-slate-200">
         <button
           type="button"
           onClick={() => setActiveTab("pending")}
-          className={`px-6 py-3 -mb-px border-b-2 text-[11px] font-black tracking-[0.25em] uppercase transition-all ${
+          className={`px-5 py-3 -mb-px border-b-2 text-[11px] font-extrabold tracking-[0.18em] uppercase transition-all rounded-t-xl focus:outline-none ${
             activeTab === "pending"
-              ? "border-teal-400 text-teal-300"
-              : "border-transparent text-white/40 hover:text-white/70"
+              ? "border-teal-600 text-teal-800 bg-teal-50/70"
+              : "border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-100/60"
           }`}
         >
           <span className="inline-flex items-center gap-2">
-            <Activity size={14} /> Pending Queue
+            <Activity size={14} className={activeTab === "pending" ? "text-teal-600" : "text-slate-400"} />
+            Pending Queue
             {pendingApprovals.length > 0 && (
-              <span className="ml-1 px-2 py-0.5 rounded-full bg-teal-500 text-teal-950 text-[10px]">
+              <span className="ml-1 px-2 py-0.5 rounded-full bg-teal-600 text-white text-[10px] font-bold">
                 {pendingApprovals.length}
               </span>
             )}
@@ -362,15 +478,35 @@ export default function ApprovalsPage() {
         </button>
         <button
           type="button"
-          onClick={() => setActiveTab("history")}
-          className={`px-6 py-3 -mb-px border-b-2 text-[11px] font-black tracking-[0.25em] uppercase transition-all ${
-            activeTab === "history"
-              ? "border-teal-400 text-teal-300"
-              : "border-transparent text-white/40 hover:text-white/70"
+          onClick={() => setActiveTab("rejections")}
+          className={`px-5 py-3 -mb-px border-b-2 text-[11px] font-extrabold tracking-[0.18em] uppercase transition-all rounded-t-xl focus:outline-none ${
+            activeTab === "rejections"
+              ? "border-teal-600 text-teal-800 bg-teal-50/70"
+              : "border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-100/60"
           }`}
         >
           <span className="inline-flex items-center gap-2">
-            <HistoryIcon size={14} /> Decision History
+            <XCircle size={14} className={activeTab === "rejections" ? "text-teal-600" : "text-slate-400"} />
+            Rejections & Reviews
+            {(allRejectedApplications.length > 0 || repeatRejectionApprovals.length > 0) && (
+              <span className="ml-1 px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold">
+                {allRejectedApplications.length > 0 ? allRejectedApplications.length : repeatRejectionApprovals.length}
+              </span>
+            )}
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("history")}
+          className={`px-5 py-3 -mb-px border-b-2 text-[11px] font-extrabold tracking-[0.18em] uppercase transition-all rounded-t-xl focus:outline-none ${
+            activeTab === "history"
+              ? "border-teal-600 text-teal-800 bg-teal-50/70"
+              : "border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-100/60"
+          }`}
+        >
+          <span className="inline-flex items-center gap-2">
+            <HistoryIcon size={14} className={activeTab === "history" ? "text-teal-600" : "text-slate-400"} />
+            Decision History
           </span>
         </button>
       </div>
@@ -460,6 +596,18 @@ export default function ApprovalsPage() {
                                   Outside service area
                                 </span>
                               )}
+                              {(() => {
+                                const rejCount = req.rejection_count ?? req.owner.rejection_count ?? 0;
+                                return (
+                                  <span className={`px-3 py-1 rounded-lg text-[9px] font-black tracking-widest uppercase border ${
+                                    rejCount > 0
+                                      ? "bg-red-500/20 border-red-400/40 text-red-300"
+                                      : "bg-white/5 border-white/10 text-white/40"
+                                  }`}>
+                                    Total Rejections: {rejCount}
+                                  </span>
+                                );
+                              })()}
                             </div>
                           </div>
                           <div className="shrink-0 text-left sm:text-right">
@@ -476,6 +624,96 @@ export default function ApprovalsPage() {
                             Approval is blocked until the owner updates the location.
                           </p>
                         )}
+
+                        {/* Dedicated Rejection & Approval Review Record UI */}
+                        {(() => {
+                          const rejCount = req.rejection_count ?? req.owner.rejection_count ?? 0;
+                          const rejections = req.rejections || req.owner.rejections || [];
+                          const isExpanded = !!expandedCardRejections[req.pending_id];
+
+                          return (
+                            <div className={`rounded-xl border p-3.5 space-y-2.5 transition-all ${
+                              rejCount > 0
+                                ? "bg-red-500/[0.08] border-red-500/30"
+                                : "bg-slate-900/50 border-slate-800"
+                            }`}>
+                              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+                                <div className="flex items-center gap-2.5">
+                                  <div className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                                    rejCount > 0 ? "bg-red-500/20 text-red-400" : "bg-emerald-500/20 text-emerald-400"
+                                  }`}>
+                                    {rejCount > 0 ? <AlertTriangle size={15} /> : <CheckCircle2 size={15} />}
+                                  </div>
+                                  <div>
+                                    <div className="text-[10px] font-black uppercase tracking-wider text-slate-200">
+                                      {rejCount > 0 ? "Prior Rejection Audit Record" : "First-Time Applicant Record"}
+                                    </div>
+                                    <div className="text-[11px] text-slate-400">
+                                      {rejCount > 0 ? (
+                                        <span className="text-red-300 font-semibold">
+                                          Owner has {rejCount} recorded rejection{rejCount === 1 ? "" : "s"} on past applications
+                                        </span>
+                                      ) : (
+                                        <span className="text-emerald-300/90 font-medium">
+                                          Clean record — 0 previous rejections or return notices
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-2 self-start sm:self-auto">
+                                  <span className={`px-2.5 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider border ${
+                                    rejCount > 0
+                                      ? "bg-red-500/20 border-red-500/40 text-red-300"
+                                      : "bg-emerald-500/15 border-emerald-500/30 text-emerald-300"
+                                  }`}>
+                                    Total Rejections: {rejCount}
+                                  </span>
+                                  {rejections.length > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleCardRejections(req.pending_id)}
+                                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-bold uppercase tracking-wider transition-colors border border-slate-700"
+                                    >
+                                      <span>{isExpanded ? "Hide History" : `Inspect History (${rejections.length})`}</span>
+                                      {isExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+
+                              {/* Expandable Rejection Timeline on Card */}
+                              {isExpanded && rejections.length > 0 && (
+                                <div className="pt-2.5 border-t border-slate-800/80 space-y-2 animate-in fade-in duration-200">
+                                  <div className="text-[9px] font-black uppercase tracking-wider text-slate-400 flex items-center justify-between">
+                                    <span>Historical Rejection Timeline:</span>
+                                    <span>{rejections.length} record{rejections.length === 1 ? "" : "s"} on file</span>
+                                  </div>
+                                  <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
+                                    {rejections.map((rej, i) => (
+                                      <div key={rej.id || i} className="p-3 rounded-lg bg-slate-950/80 border border-slate-800 space-y-1.5 text-xs">
+                                        <div className="flex items-center justify-between text-[10px] text-slate-400">
+                                          <span className="font-mono text-red-400 font-bold">{formatDate(rej.rejection_date)}</span>
+                                          <span>Reviewed by: {rej.reviewed_by_name || "Admin"}</span>
+                                        </div>
+                                        {rej.shop_name && (
+                                          <div className="text-[11px] font-bold text-slate-200">
+                                            Shop: <span className="text-teal-300">{rej.shop_name}</span>
+                                          </div>
+                                        )}
+                                        <div className="text-slate-300 text-[11px] bg-slate-900/90 p-2.5 rounded border border-slate-800/80 leading-relaxed">
+                                          <span className="text-red-400 font-bold text-[9px] uppercase tracking-wider block mb-0.5">Rejection Reason / Flagged Items:</span>
+                                          {rej.rejection_reason || rej.notes || "No reason specified"}
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
 
                         <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
                           <div className="rounded-xl border border-white/10 bg-white/[0.04] p-3.5 space-y-1.5 min-w-0">
@@ -541,6 +779,298 @@ export default function ApprovalsPage() {
             </div>
           </div>
         </>
+      )}
+
+      {/* REJECTIONS & REVIEWS TAB */}
+      {activeTab === "rejections" && (
+        <div className="space-y-6">
+          {/* Header & Stats Cluster */}
+          <div className="glass-card dashboard-card space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2 text-teal-700 mb-1">
+                  <ShieldCheck size={15} />
+                  <span className="text-[10px] font-extrabold tracking-widest uppercase">Permanent Application Archive & Rejection Intelligence</span>
+                </div>
+                <h2 className="text-xl font-extrabold uppercase tracking-tight text-slate-900">
+                  Rejection Audit & Permanent Archive Center
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Inspect all rejected applications, review historical audit records, and process queued re-submissions.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  void fetchApprovals();
+                  void fetchHistory();
+                }}
+                className="flex items-center gap-2 px-4 py-2.5 bg-teal-50 hover:bg-teal-100 text-teal-800 rounded-xl text-xs font-bold uppercase tracking-wider transition-colors border border-teal-200 self-start sm:self-auto shrink-0 shadow-xs"
+              >
+                <RefreshCw size={13} className={isLoading || historyLoading ? "animate-spin" : ""} />
+                Refresh Records
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+              <div className="p-4 rounded-xl bg-slate-50/90 border border-slate-200 border-l-4 border-l-rose-500">
+                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600">Total Rejected Applications</div>
+                <div className="text-2xl font-extrabold text-rose-600 mt-1">
+                  {Math.max(allRejectedApplications.length, payload?.stats.rejected_total ?? 0)}
+                </div>
+                <div className="text-[11px] font-medium text-slate-500 mt-0.5">Permanently archived on file</div>
+              </div>
+
+              <div className="p-4 rounded-xl bg-slate-50/90 border border-slate-200 border-l-4 border-l-amber-500">
+                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600">Queued Re-Submissions</div>
+                <div className="text-2xl font-extrabold text-amber-600 mt-1">{repeatRejectionApprovals.length}</div>
+                <div className="text-[11px] font-medium text-slate-500 mt-0.5">Pending shops with prior rejections</div>
+              </div>
+
+              <div className="p-4 rounded-xl bg-slate-50/90 border border-slate-200 border-l-4 border-l-teal-600">
+                <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600">Total Pending Reviews</div>
+                <div className="text-2xl font-extrabold text-teal-700 mt-1">{payload?.stats.total_pending ?? 0}</div>
+                <div className="text-[11px] font-medium text-slate-500 mt-0.5">Awaiting admin review decision</div>
+              </div>
+            </div>
+          </div>
+
+          {/* Section 1: Archived Rejected Applications (Permanent System Records) */}
+          <div className="space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 px-1">
+              <div>
+                <h3 className="text-xs font-black uppercase tracking-widest text-slate-300 flex items-center gap-2">
+                  <XCircle size={14} className="text-red-400" />
+                  Archived Rejected Applications ({filteredRejectedApplications.length})
+                </h3>
+                <p className="text-[10px] text-slate-500 mt-0.5">
+                  Complete permanent archive of all rejected applications with original documents and review notes.
+                </p>
+              </div>
+
+              <div className="w-full sm:w-72">
+                <div className="relative">
+                  <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={rejectionSearch}
+                    onChange={(e) => setRejectionSearch(e.target.value)}
+                    placeholder="Search by shop or owner..."
+                    className="w-full pl-9 pr-3 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-slate-600 transition-colors"
+                  />
+                  {rejectionSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setRejectionSearch("")}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 text-xs"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {filteredRejectedApplications.length === 0 ? (
+              <div className="glass-card p-10 text-center space-y-3 border-slate-800">
+                <ShieldCheck size={44} className="mx-auto text-teal-500/60" />
+                <div className="text-sm font-bold text-slate-300">
+                  {allRejectedApplications.length === 0 ? "No Rejected Applications on File" : "No Matching Applications Found"}
+                </div>
+                <p className="text-xs text-slate-500 max-w-md mx-auto">
+                  {allRejectedApplications.length === 0
+                    ? "No shop registrations have been rejected yet. When an application is rejected, it is preserved here indefinitely along with all submitted documents and coordinates."
+                    : "No rejected applications match your search query. Try clearing the search filter."}
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {filteredRejectedApplications.map((item) => {
+                  const docCount = [
+                    item.shop.shop_photo_url,
+                    item.shop.business_permit_url,
+                    item.shop.personal_id_front_url,
+                    item.shop.personal_id_back_url,
+                  ].filter(Boolean).length;
+                  const decidedAt = (item as HistoryItem).decided_at || item.submitted_at;
+                  const reviewer = (item as HistoryItem).decided_by?.full_name || (item as HistoryItem).decided_by?.email || "System Admin";
+
+                  return (
+                    <div
+                      key={item.pending_id}
+                      className="glass-card p-5 border border-slate-800 hover:border-slate-700 bg-slate-900/40 rounded-2xl space-y-4 transition-all"
+                    >
+                      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 pb-3 border-b border-slate-800">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2.5 flex-wrap">
+                            <h4 className="text-xl font-black italic uppercase tracking-tight text-white">
+                              {item.shop.shop_name}
+                            </h4>
+                            <span className="px-2.5 py-0.5 rounded-md bg-red-500/20 border border-red-500/40 text-red-300 text-[10px] font-black uppercase tracking-wider">
+                              Rejected · Permanent Record
+                            </span>
+                            <span className="px-2.5 py-0.5 rounded-md bg-slate-800 text-slate-200 text-[10px] font-bold uppercase tracking-wider border border-slate-700">
+                              {item.owner.full_name}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-md bg-white/5 text-slate-400 text-[9px] font-mono border border-white/5">
+                              ID: {item.pending_id.substring(0, 8)}
+                            </span>
+                          </div>
+                          <div className="text-xs text-slate-400 mt-1.5 flex flex-wrap items-center gap-3">
+                            <span>Email: <strong className="text-slate-200">{item.owner.email || "—"}</strong></span>
+                            <span>·</span>
+                            <span>Phone: <strong className="text-slate-200">{item.owner.contact_number || item.shop.contact_number || "—"}</strong></span>
+                            <span>·</span>
+                            <span>Decision: <strong className="text-slate-300 font-mono">{formatDate(decidedAt)}</strong></span>
+                            <span>·</span>
+                            <span>Reviewed by: <strong className="text-slate-300">{reviewer}</strong></span>
+                          </div>
+                        </div>
+
+                        <div className="shrink-0 flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setDetailsTarget(item)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-teal-400/40 bg-teal-500/10 text-teal-200 text-xs font-bold uppercase tracking-wider hover:bg-teal-500/20 transition-colors"
+                          >
+                            <Eye size={13} />
+                            <span>Inspect Full Application ({docCount}/4 Docs)</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Location & Rejection Details Grid */}
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                        <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5 space-y-1.5">
+                          <div className="text-[9px] font-black uppercase tracking-wider text-slate-500">Shop Location</div>
+                          <div className="text-xs font-bold text-slate-200 line-clamp-2">{item.shop.shop_address}</div>
+                          <a
+                            href={`https://www.google.com/maps?q=${item.shop.latitude},${item.shop.longitude}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-[10px] font-black text-teal-400 hover:text-teal-300 transition-colors uppercase tracking-wider"
+                          >
+                            <MapPin size={11} />
+                            View Coordinates
+                            <ExternalLink size={10} />
+                          </a>
+                        </div>
+
+                        <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5 space-y-1.5">
+                          <div className="text-[9px] font-black uppercase tracking-wider text-slate-500">Submitted Documents</div>
+                          <div className="text-xs font-bold text-slate-200">{docCount}/4 Uploaded Documents on File</div>
+                          <div className="text-[10px] text-slate-400">
+                            {item.shop.personal_id_type || "ID"} · Business Permit · Shop Photo
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl border border-red-500/20 bg-red-500/[0.05] p-3.5 space-y-1.5">
+                          <div className="text-[9px] font-black uppercase tracking-wider text-red-300">Rejection Reason</div>
+                          <div className="text-xs text-slate-200 leading-relaxed max-h-20 overflow-y-auto">
+                            {formatRejectionReason(item.review_notes)}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Section 2: Queued Re-submissions with Prior Rejections */}
+          {repeatRejectionApprovals.length > 0 && (
+            <div className="space-y-3 pt-4 border-t border-slate-800">
+              <div className="flex items-center justify-between px-1">
+                <h3 className="text-xs font-black uppercase tracking-widest text-slate-300 flex items-center gap-2">
+                  <AlertTriangle size={14} className="text-amber-400" />
+                  Pending Queued Applications With Prior Rejections ({repeatRejectionApprovals.length})
+                </h3>
+                <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">
+                  Re-submitted applications currently awaiting review
+                </span>
+              </div>
+
+              <div className="space-y-4">
+                {repeatRejectionApprovals.map((req) => {
+                  const rejCount = req.rejection_count ?? req.owner.rejection_count ?? 0;
+                  const rejections = req.rejections || req.owner.rejections || [];
+                  const insideZone = isOwnerShopLocationAllowed(
+                    Number(req.shop.latitude),
+                    Number(req.shop.longitude)
+                  );
+
+                  return (
+                    <div
+                      key={req.pending_id}
+                      className="glass-card p-5 border border-amber-500/25 bg-amber-500/[0.03] rounded-2xl space-y-4 hover:border-amber-500/40 transition-colors"
+                    >
+                      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 pb-3 border-b border-amber-500/20">
+                        <div>
+                          <div className="flex items-center gap-2.5 flex-wrap">
+                            <h4 className="text-xl font-black italic uppercase tracking-tight text-white">
+                              {req.shop.shop_name}
+                            </h4>
+                            <span className="px-3 py-1 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-300 text-[10px] font-black uppercase tracking-wider">
+                              Prior Rejections: {rejCount}
+                            </span>
+                            <span className="px-3 py-1 rounded-lg bg-teal-500 text-white text-[10px] font-black uppercase tracking-wider">
+                              {req.owner.full_name}
+                            </span>
+                          </div>
+                          <div className="text-xs text-slate-400 mt-1 flex items-center gap-2">
+                            <span>Email: <strong className="text-slate-200">{req.owner.email || "—"}</strong></span>
+                            <span>·</span>
+                            <span>Phone: <strong className="text-slate-200">{req.owner.contact_number || req.shop.contact_number || "—"}</strong></span>
+                          </div>
+                        </div>
+
+                        <div className="shrink-0 flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setDetailsTarget(req)}
+                            className="px-3 py-1.5 rounded-lg border border-teal-400/35 bg-teal-500/10 text-teal-200 text-xs font-bold uppercase tracking-wider hover:bg-teal-500/20 transition-colors"
+                          >
+                            View Docs
+                          </button>
+                          <DecisionActions
+                            disabled={isMutating}
+                            acceptDisabled={!insideZone}
+                            onAccept={() => applyDecision(req, "accept")}
+                            onReturn={() => applyDecision(req, "return")}
+                            onReject={() => applyDecision(req, "reject")}
+                          />
+                        </div>
+                      </div>
+
+                      {/* Detailed Prior Rejection Breakdown */}
+                      <div className="space-y-2">
+                        <div className="text-[10px] font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                          <AlertTriangle size={12} />
+                          Prior Recorded Rejections:
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                          {rejections.map((rej, idx) => (
+                            <div key={rej.id || idx} className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 space-y-1 text-xs">
+                              <div className="flex items-center justify-between text-[10px] text-slate-400">
+                                <span className="font-mono text-red-400 font-bold">{formatDate(rej.rejection_date)}</span>
+                                <span>Reviewed by: {rej.reviewed_by_name || "Admin"}</span>
+                              </div>
+                              <div className="text-slate-200 text-[11px] leading-relaxed pt-0.5">
+                                <span className="text-red-400 font-bold text-[9px] uppercase tracking-wider block mb-0.5">Note:</span>
+                                {rej.rejection_reason || rej.notes || "No reason specified"}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
       )}
 
       {/* HISTORY TAB */}
@@ -763,9 +1293,14 @@ export default function ApprovalsPage() {
                     Owner
                   </div>
                   <div className="space-y-2.5">
+                    <DetailField label="Owner ID" value={detailsTarget.owner.owner_id || "—"} />
                     <DetailField label="Name" value={detailsTarget.owner.full_name} />
                     <DetailField label="Email" value={detailsTarget.owner.email || "—"} />
                     <DetailField label="Contact" value={detailsTarget.owner.contact_number || "—"} />
+                    <DetailField
+                      label="Total Rejections"
+                      value={String(detailsTarget.rejection_count ?? detailsTarget.owner.rejection_count ?? 0)}
+                    />
                   </div>
                 </div>
                 <div className="rounded-xl border border-white/10 bg-white/[0.04] p-3">
@@ -773,6 +1308,7 @@ export default function ApprovalsPage() {
                     Shop
                   </div>
                   <div className="space-y-2.5">
+                    <DetailField label="Application ID" value={detailsTarget.pending_id} />
                     <DetailField label="Shop name" value={detailsTarget.shop.shop_name} />
                     <DetailField label="Address" value={detailsTarget.shop.shop_address} />
                     <DetailField label="Shop contact" value={detailsTarget.shop.contact_number || "—"} />
@@ -793,8 +1329,61 @@ export default function ApprovalsPage() {
                       })()}
                     />
                   </div>
+                  <div className="mt-3 pt-3 border-t border-white/5">
+                    <PinnedLocationMap
+                      latitude={detailsTarget.shop.latitude}
+                      longitude={detailsTarget.shop.longitude}
+                      shopName={detailsTarget.shop.shop_name}
+                      height="150px"
+                    />
+                  </div>
                 </div>
               </div>
+
+              {(() => {
+                const rejections = detailsTarget.rejections || detailsTarget.owner.rejections || [];
+                const rejCount = detailsTarget.rejection_count ?? detailsTarget.owner.rejection_count ?? rejections.length;
+                if (rejCount === 0 && rejections.length === 0) return null;
+
+                return (
+                  <div className="rounded-xl border border-red-500/25 bg-red-500/10 p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2 border-b border-red-500/20 pb-2">
+                      <div className="flex items-center gap-2 text-[9px] font-black text-red-400 uppercase tracking-widest">
+                        <AlertTriangle size={12} />
+                        Rejection History (Total Rejections: {rejCount})
+                      </div>
+                      <span className="text-[8px] font-bold text-red-300 tracking-wider">
+                        {rejCount} record{rejCount === 1 ? "" : "s"}
+                      </span>
+                    </div>
+                    {rejections.length > 0 ? (
+                      <div className="space-y-2 pt-1 max-h-48 overflow-y-auto">
+                        {rejections.map((rej, idx) => (
+                          <div key={rej.id || idx} className="rounded-lg bg-black/40 border border-red-500/15 p-2.5 text-[11px] space-y-1">
+                            <div className="flex items-center justify-between gap-2 text-[9px] text-white/50">
+                              <span className="font-mono text-red-300 font-bold">{formatDate(rej.rejection_date)}</span>
+                              <span>Reviewer: {rej.reviewed_by_name || "Admin"}</span>
+                            </div>
+                            {rej.shop_name && (
+                              <div className="font-bold text-white/90 text-[10px]">
+                                Shop: <span className="text-white">{rej.shop_name}</span>
+                              </div>
+                            )}
+                            <div className="text-white/80 text-[11px] leading-relaxed bg-white/5 p-2 rounded">
+                              <span className="text-red-400 font-bold uppercase text-[9px] tracking-wider block mb-0.5">Reason:</span>
+                              {rej.rejection_reason || rej.notes || "No reason specified"}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="text-[11px] text-white/70 italic p-1">
+                        Owner has {rejCount} recorded rejection{rejCount === 1 ? "" : "s"} in the system.
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               <div className="rounded-xl border border-white/10 bg-white/[0.04] p-3">
                 <div className="flex items-center justify-between gap-2 mb-2">
@@ -915,69 +1504,94 @@ export default function ApprovalsPage() {
           onClick={closeRejectModal}
         >
           <div
-            className="w-full max-w-2xl rounded-2xl border border-white/10 bg-[#0b1220] p-5"
+            className="w-full max-w-2xl rounded-2xl border border-slate-800 bg-[#0f172a] p-6 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-start justify-between gap-3 mb-4">
+            <div className="flex items-start justify-between gap-3 mb-5 pb-4 border-b border-slate-800">
               <div>
-                <h3 className="text-lg font-black text-white">
+                <h3 className="text-xl font-bold text-white tracking-tight">
                   {reviewKind === "return" ? "Return Application" : "Reject Application"}
                 </h3>
-                <p className="text-xs text-white/50 mt-1">
-                  {rejectTarget.shop.shop_name} — {rejectTarget.owner.full_name}
+                <p className="text-sm font-semibold text-slate-300 mt-1">
+                  {rejectTarget.shop.shop_name} <span className="text-slate-500 font-normal">({rejectTarget.owner.full_name})</span>
                 </p>
-                <p className="text-xs text-white/40 mt-2">
+                <p className="text-xs text-slate-400 mt-2">
                   {reviewKind === "return"
-                    ? "The owner can fix the flagged items and resubmit. This is not a final rejection."
-                    : "This is final. The owner cannot edit or resubmit this application."}
+                    ? "The shop owner will be notified to correct the flagged items and resubmit. This is not a final rejection."
+                    : "This rejection is final. The shop owner cannot edit or resubmit this specific application."}
                 </p>
+                <div className="mt-2.5 flex items-center gap-2">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">Total Rejections:</span>
+                  <span className={`px-2.5 py-0.5 rounded text-[11px] font-bold ${
+                    (rejectTarget.rejection_count ?? rejectTarget.owner.rejection_count ?? 0) > 0
+                      ? "bg-red-500/20 text-red-300 border border-red-500/30"
+                      : "bg-slate-800 text-slate-300"
+                  }`}>
+                    {rejectTarget.rejection_count ?? rejectTarget.owner.rejection_count ?? 0}
+                  </span>
+                  {(rejectTarget.rejection_count ?? rejectTarget.owner.rejection_count ?? 0) > 0 && (
+                    <span className="text-[11px] text-red-400 font-medium">
+                      (Owner has prior rejections)
+                    </span>
+                  )}
+                </div>
               </div>
               <button
                 type="button"
                 disabled={isMutating}
-                className="text-white/40 hover:text-white"
+                className="text-slate-400 hover:text-white transition-colors p-1"
                 onClick={closeRejectModal}
+                aria-label="Close modal"
               >
-                <XCircle size={24} />
+                <XCircle size={22} />
               </button>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 mb-4">
-              {REJECTION_FIELD_OPTIONS.map((opt) => (
-                <label
-                  key={opt.code}
-                  className="flex items-center gap-2 rounded-lg border border-white/10 px-3 py-2 text-sm text-white/80 cursor-pointer"
-                >
-                  <input
-                    type="checkbox"
-                    checked={rejectFields.includes(opt.code)}
-                    onChange={() => toggleRejectField(opt.code)}
-                  />
-                  <span>{opt.label}</span>
-                </label>
-              ))}
+            <div className="mb-5">
+              <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2.5">
+                Flag Specific Issues (Optional)
+              </label>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                {REJECTION_FIELD_OPTIONS.map((opt) => (
+                  <label
+                    key={opt.code}
+                    className="flex items-center gap-2.5 rounded-lg border border-slate-800 bg-slate-900/60 hover:bg-slate-800/80 px-3 py-2.5 text-xs font-medium text-slate-200 cursor-pointer transition-colors"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={rejectFields.includes(opt.code)}
+                      onChange={() => toggleRejectField(opt.code)}
+                      className="rounded border-slate-700 bg-slate-950 text-red-500 focus:ring-0"
+                    />
+                    <span>{opt.label}</span>
+                  </label>
+                ))}
+              </div>
             </div>
 
-            <textarea
-              value={rejectNote}
-              onChange={(e) => setRejectNote(e.target.value)}
-              placeholder="Optional admin note shown to the owner..."
-              className="dashboard-input w-full rounded-xl p-3 text-sm font-medium min-h-[90px]"
-            />
+            <div className="mb-4">
+              <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">
+                {reviewKind === "return" ? "Reason for Return & Instructions" : "Rejection Reason"}
+              </label>
+              <textarea
+                value={rejectNote}
+                onChange={(e) => setRejectNote(e.target.value)}
+                placeholder={
+                  reviewKind === "return"
+                    ? "Enter the reasons and instructions for the shop owner detailing what needs to be updated before resubmission..."
+                    : "Enter the detailed reason for rejecting this application..."
+                }
+                rows={6}
+                className="dashboard-input w-full rounded-xl p-3.5 text-sm font-normal text-slate-100 placeholder:text-slate-500 min-h-[150px] resize-y leading-relaxed"
+              />
+            </div>
 
-            <textarea
-              value={rejectFixes}
-              onChange={(e) => setRejectFixes(e.target.value)}
-              placeholder="Optional extra required fixes (one per line). Selected reasons already include a fix instruction."
-              className="dashboard-input w-full rounded-xl p-3 text-sm font-medium min-h-[80px] mt-3"
-            />
-
-            <div className="mt-4 flex justify-end gap-2">
+            <div className="mt-6 flex justify-end gap-3 pt-4 border-t border-slate-800">
               <button
                 type="button"
                 disabled={isMutating}
                 onClick={closeRejectModal}
-                className="px-4 py-2 rounded-lg bg-white/5 text-white/70 text-xs font-black tracking-widest uppercase"
+                className="px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white text-xs font-bold tracking-wider uppercase transition-colors"
               >
                 Cancel
               </button>
@@ -985,10 +1599,10 @@ export default function ApprovalsPage() {
                 type="button"
                 disabled={isMutating}
                 onClick={submitReviewDecision}
-                className={`px-4 py-2 rounded-lg text-white text-xs font-black tracking-widest uppercase ${
+                className={`px-5 py-2.5 rounded-lg text-white text-xs font-bold tracking-wider uppercase transition-colors ${
                   reviewKind === "return"
-                    ? "bg-amber-500 hover:bg-amber-400 text-amber-950"
-                    : "bg-red-500/80 hover:bg-red-500"
+                    ? "bg-amber-600 hover:bg-amber-500 text-white font-black"
+                    : "bg-red-600 hover:bg-red-500 text-white font-black"
                 }`}
               >
                 {isMutating
@@ -1024,7 +1638,7 @@ function DecisionActions({
 }) {
   return (
     <div
-      className={`inline-flex w-auto rounded-md overflow-hidden border border-white/10 bg-black/25 p-0.5 gap-0.5 ${className}`}
+      className={`inline-flex items-center gap-2 ${className}`}
       role="group"
       aria-label="Application decision"
     >
@@ -1033,9 +1647,9 @@ function DecisionActions({
         disabled={disabled || acceptDisabled}
         onClick={onAccept}
         title={acceptDisabled ? "Blocked — outside service area" : "Accept application"}
-        className="inline-flex h-6 min-w-[72px] items-center justify-center gap-1 rounded px-2 text-[8px] font-black uppercase tracking-[0.08em] text-emerald-950 bg-emerald-400 hover:bg-emerald-300 disabled:opacity-35 disabled:hover:bg-emerald-400 disabled:cursor-not-allowed transition-colors"
+        className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:hover:bg-emerald-600 disabled:cursor-not-allowed transition-colors"
       >
-        <CheckCircle2 size={10} />
+        <CheckCircle2 size={14} />
         Accept
       </button>
       <button
@@ -1043,9 +1657,9 @@ function DecisionActions({
         disabled={disabled}
         onClick={onReturn}
         title="Return for owner fixes"
-        className="inline-flex h-6 min-w-[72px] items-center justify-center gap-1 rounded px-2 text-[8px] font-black uppercase tracking-[0.08em] text-amber-950 bg-amber-400 hover:bg-amber-300 disabled:opacity-40 transition-colors"
+        className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold text-white bg-amber-600 hover:bg-amber-500 disabled:opacity-40 transition-colors"
       >
-        <Undo2 size={10} />
+        <Undo2 size={14} />
         Return
       </button>
       <button
@@ -1053,9 +1667,9 @@ function DecisionActions({
         disabled={disabled}
         onClick={onReject}
         title="Reject application"
-        className="inline-flex h-6 min-w-[72px] items-center justify-center gap-1 rounded px-2 text-[8px] font-black uppercase tracking-[0.08em] text-white bg-red-500 hover:bg-red-400 disabled:opacity-40 transition-colors"
+        className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold text-white bg-red-600 hover:bg-red-500 disabled:opacity-40 transition-colors"
       >
-        <XCircle size={10} />
+        <XCircle size={14} />
         Reject
       </button>
     </div>
@@ -1136,11 +1750,20 @@ function HistoryRow({
                   Decision context
                 </div>
                 <Kv label="Pending ID" value={item.pending_id} mono />
+                <Kv label="Total Rejections" value={String(item.rejection_count ?? item.owner.rejection_count ?? 0)} />
                 <Kv label="Owner contact" value={item.owner.contact_number || "—"} />
                 <Kv label="Owner email" value={item.owner.email || "—"} />
                 <Kv label="Coordinates"
                     value={`${item.shop.latitude}, ${item.shop.longitude}`}
                     href={`https://www.google.com/maps?q=${item.shop.latitude},${item.shop.longitude}`} />
+                <div className="pt-2">
+                  <PinnedLocationMap
+                    latitude={item.shop.latitude}
+                    longitude={item.shop.longitude}
+                    shopName={item.shop.shop_name}
+                    height="140px"
+                  />
+                </div>
                 <Kv label="Notes" value={item.review_notes || "—"} multiline />
               </div>
               <div className="bg-white/5 rounded-2xl p-5 border border-white/5">

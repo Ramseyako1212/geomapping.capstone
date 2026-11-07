@@ -35,22 +35,34 @@ export declare function validatePassword(password: string): {
     error?: string;
 };
 /**
- * Generate email verification token (random hex, stored in DB and used in verify links)
+ * Generate email verification token (random 6-digit OTP code)
  */
 export declare function generateVerificationToken(_email: string): string;
+/**
+ * Generate 6-digit numeric OTP code
+ */
+export declare function generateOtpCode(): string;
 /**
  * Verify email verification token
  */
 export declare function verifyVerificationToken(token: string): {
     email: string;
 } | null;
+export type PasswordResetClaims = {
+    email: string;
+    userId?: string;
+    pwdFp?: string;
+};
+/** Short fingerprint so a used reset JWT dies after the password changes. */
+export declare function passwordHashFingerprint(hash: string | null | undefined): string;
 /**
  * Generate password reset token
  */
-export declare function generateResetToken(email: string): string;
+export declare function generateResetToken(email: string, extra?: {
+    userId?: string;
+    pwdFp?: string;
+}): string;
 /**
  * Verify password reset token
  */
-export declare function verifyResetToken(token: string): {
-    email: string;
-} | null;
+export declare function verifyResetToken(token: string): PasswordResetClaims | null;

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../services/owner_dashboard_service.dart';
@@ -24,11 +25,21 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
   bool _isLoading = true;
   Map<String, dynamic> _stats = {};
   Map<String, dynamic>? _shopProfile;
+  Timer? _countdownTimer;
 
   @override
   void initState() {
     super.initState();
     _loadData();
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _countdownTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> _loadData() async {
@@ -273,7 +284,10 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
   static const int _maxStaffPerService = 5;
 
   /// Multi-select up to [_maxStaffPerService] active employees. Returns `null` if cancelled.
-  Future<List<String>?> _showMultiStaffAssignmentDialog({List<String>? initialIds}) async {
+  Future<List<String>?> _showMultiStaffAssignmentDialog({
+    List<String>? initialIds,
+    String? currentQueueId,
+  }) async {
     final staffRes = await _service.getStaff(activeOnly: true);
     if (!mounted) return null;
 
@@ -306,12 +320,12 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
               backgroundColor: Colors.white,
               surfaceTintColor: Colors.white,
               title: const Text(
-                'Assign staff',
+                'Assign Staff',
                 style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: Color(0xFF0F172A)),
               ),
               content: SizedBox(
                 width: double.maxFinite,
-                height: 360,
+                height: 400,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -328,36 +342,134 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                           final id = s['employee_id']?.toString() ?? '';
                           if (id.isEmpty) return const SizedBox.shrink();
                           final on = selected.contains(id);
-                          return CheckboxListTile(
-                            value: on,
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-                            activeColor: const Color(0xFF0D9488),
-                            title: Text(
-                              s['full_name']?.toString() ?? 'Unknown',
-                              style: const TextStyle(fontWeight: FontWeight.w700, color: Color(0xFF1E293B)),
+
+                          final availStatus = (s['availability_status'] ?? 'available').toString().toLowerCase();
+                          final activeAssignment = s['active_assignment'] is Map
+                              ? Map<String, dynamic>.from(s['active_assignment'] as Map)
+                              : null;
+
+                          // Conflict detection: Is this staff member busy with ANOTHER car?
+                          final isBusyOnOther = (availStatus == 'busy' || availStatus == 'overdue') &&
+                              activeAssignment != null &&
+                              (currentQueueId == null || activeAssignment['queue_id']?.toString() != currentQueueId);
+
+                          final isAssignedToThisCar = activeAssignment != null &&
+                              currentQueueId != null &&
+                              activeAssignment['queue_id']?.toString() == currentQueueId;
+
+                          final conflictingPlate = activeAssignment?['vehicle_plate']?.toString() ?? 'another vehicle';
+
+                          return Container(
+                            margin: const EdgeInsets.only(bottom: 6),
+                            decoration: BoxDecoration(
+                              color: isBusyOnOther ? const Color(0xFFFEF2F2) : Colors.transparent,
+                              borderRadius: BorderRadius.circular(10),
+                              border: isBusyOnOther ? Border.all(color: const Color(0xFFFECACA)) : null,
                             ),
-                            subtitle: Text(
-                              (s['position']?.toString() ?? 'STAFF').toUpperCase(),
-                              style: const TextStyle(fontSize: 10, color: Color(0xFF64748B), fontWeight: FontWeight.bold),
-                            ),
-                            onChanged: (v) {
-                              setLocal(() {
-                                if (v == true) {
-                                  if (selected.length >= _maxStaffPerService) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text('You can assign at most $_maxStaffPerService staff per service.'),
-                                        behavior: SnackBarBehavior.floating,
+                            child: CheckboxListTile(
+                              value: on,
+                              enabled: !isBusyOnOther,
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              activeColor: const Color(0xFF0D9488),
+                              title: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      s['full_name']?.toString() ?? 'Unknown',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        color: isBusyOnOther ? const Color(0xFF991B1B) : const Color(0xFF1E293B),
                                       ),
-                                    );
-                                    return;
-                                  }
-                                  selected.add(id);
-                                } else {
-                                  selected.remove(id);
-                                }
-                              });
-                            },
+                                    ),
+                                  ),
+                                  if (isBusyOnOther)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFEF4444),
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: Text(
+                                        availStatus == 'overdue' ? 'OVERDUE' : 'BUSY',
+                                        style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w900, color: Colors.white),
+                                      ),
+                                    )
+                                  else if (isAssignedToThisCar)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFF8B5CF6).withOpacity(0.12),
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: const Text(
+                                        'THIS CAR',
+                                        style: TextStyle(fontSize: 9, fontWeight: FontWeight.w900, color: Color(0xFF8B5CF6)),
+                                      ),
+                                    )
+                                  else if (availStatus == 'available')
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFF10B981).withOpacity(0.12),
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: const Text(
+                                        'AVAILABLE',
+                                        style: TextStyle(fontSize: 9, fontWeight: FontWeight.w900, color: Color(0xFF10B981)),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              subtitle: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    (s['position']?.toString() ?? 'STAFF').toUpperCase(),
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      color: isBusyOnOther ? const Color(0xFFB91C1C) : const Color(0xFF64748B),
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                  if (isBusyOnOther)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 2),
+                                      child: Text(
+                                        '⚠️ Busy on vehicle $conflictingPlate (cannot assign)',
+                                        style: const TextStyle(fontSize: 10, color: Color(0xFFDC2626), fontWeight: FontWeight.w600),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              onChanged: isBusyOnOther
+                                  ? (v) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          content: Text('Cannot assign ${s['full_name']}: Currently busy on vehicle $conflictingPlate. Finish that service first.'),
+                                          backgroundColor: Colors.red,
+                                          behavior: SnackBarBehavior.floating,
+                                        ),
+                                      );
+                                    }
+                                  : (v) {
+                                      setLocal(() {
+                                        if (v == true) {
+                                          if (selected.length >= _maxStaffPerService) {
+                                            ScaffoldMessenger.of(context).showSnackBar(
+                                              SnackBar(
+                                                content: Text('You can assign at most $_maxStaffPerService staff per service.'),
+                                                behavior: SnackBarBehavior.floating,
+                                              ),
+                                            );
+                                            return;
+                                          }
+                                          selected.add(id);
+                                        } else {
+                                          selected.remove(id);
+                                        }
+                                      });
+                                    },
+                            ),
                           );
                         },
                       ),
@@ -388,17 +500,27 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
   }
 
   Future<void> _openAssignStaffForEntry(Map<String, dynamic> entry) async {
-    final chosen = await _showMultiStaffAssignmentDialog(initialIds: _staffIdsFromEntry(entry));
+    final chosen = await _showMultiStaffAssignmentDialog(
+      initialIds: _staffIdsFromEntry(entry),
+      currentQueueId: entry['queue_id']?.toString(),
+    );
     if (chosen == null || !mounted) return;
     final result = await _service.updateAssignedStaff(entry['queue_id'].toString(), chosen);
     if (!mounted) return;
     if (result['status'] == 'success') {
       await _loadData();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Staff assignments updated successfully!'),
+          backgroundColor: Color(0xFF10B981),
+        ),
+      );
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(result['message'] ?? 'Failed to update staff'),
+          content: Text(result['message'] ?? result['error'] ?? 'Failed to update staff'),
           backgroundColor: Colors.red,
+          duration: const Duration(seconds: 4),
         ),
       );
     }
@@ -570,6 +692,7 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
     final plateCtrl = TextEditingController();
     final vehicleCtrl = TextEditingController();
     final notesCtrl = TextEditingController();
+    String selectedVehicleSize = 'Medium';
     String? selectedServiceId;
     String? selectedBayId;
     List<dynamic> availableBays = [];
@@ -664,6 +787,53 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                   ),
                 ),
                 const SizedBox(height: 12),
+
+                // Vehicle Size Category
+                const Text('Vehicle Size Category', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF475569))),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: ChoiceChip(
+                        label: const Center(child: Text('Small', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold))),
+                        selected: selectedVehicleSize == 'Small',
+                        selectedColor: const Color(0xFF0284C7).withOpacity(0.18),
+                        side: BorderSide(color: selectedVehicleSize == 'Small' ? const Color(0xFF0284C7) : const Color(0xFFCBD5E1)),
+                        labelStyle: TextStyle(color: selectedVehicleSize == 'Small' ? const Color(0xFF0284C7) : const Color(0xFF475569)),
+                        onSelected: (val) {
+                          if (val) setSheetState(() => selectedVehicleSize = 'Small');
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: ChoiceChip(
+                        label: const Center(child: Text('Medium', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold))),
+                        selected: selectedVehicleSize == 'Medium',
+                        selectedColor: const Color(0xFF0D9488).withOpacity(0.18),
+                        side: BorderSide(color: selectedVehicleSize == 'Medium' ? const Color(0xFF0D9488) : const Color(0xFFCBD5E1)),
+                        labelStyle: TextStyle(color: selectedVehicleSize == 'Medium' ? const Color(0xFF0D9488) : const Color(0xFF475569)),
+                        onSelected: (val) {
+                          if (val) setSheetState(() => selectedVehicleSize = 'Medium');
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: ChoiceChip(
+                        label: const Center(child: Text('Big', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold))),
+                        selected: selectedVehicleSize == 'Big',
+                        selectedColor: const Color(0xFF8B5CF6).withOpacity(0.18),
+                        side: BorderSide(color: selectedVehicleSize == 'Big' ? const Color(0xFF8B5CF6) : const Color(0xFFCBD5E1)),
+                        labelStyle: TextStyle(color: selectedVehicleSize == 'Big' ? const Color(0xFF8B5CF6) : const Color(0xFF475569)),
+                        onSelected: (val) {
+                          if (val) setSheetState(() => selectedVehicleSize = 'Big');
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
                 if (selectedServiceId != null) ...[
                   const Text('Assign Bay', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF475569))),
                   const SizedBox(height: 8),
@@ -738,6 +908,7 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                         'scheduled_start': DateTime.now().toUtc().toIso8601String(),
                         if (selectedBayId != null) 'bay_id': selectedBayId,
                         if (formattedContact != null) 'customer_contact': formattedContact,
+                        'vehicle_size': selectedVehicleSize,
                         if (plateCtrl.text.trim().isNotEmpty) 'plate_number': plateCtrl.text.trim(),
                         if (vehicleCtrl.text.trim().isNotEmpty) 'vehicle_type': vehicleCtrl.text.trim(),
                         if (notesCtrl.text.trim().isNotEmpty) 'notes': notesCtrl.text.trim(),
@@ -1019,6 +1190,7 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
               onRefresh: _loadData,
               color: const Color(0xFF0D9488),
               child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
                 children: [
                   // ── DASHBOARD STATS ──
@@ -1053,7 +1225,7 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                       ),
                     ),
                   
-                  const SizedBox(height: 100), // More space for professional feel
+                  const SizedBox(height: 180), // Clear the + WALK-IN FAB comfortably
                 ],
               ),
             ),
@@ -1273,7 +1445,6 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
     final canReorder = ['waiting', 'called', 'in_service', 'drying'].contains(status);
     final canMoveUp = canReorder && listIndex > 0;
     final canMoveDown = canReorder && listIndex < listLength - 1;
-    final nextAction = _nextAction(status);
 
     String name = 'Unknown';
     String phone = 'No Contact';
@@ -1294,8 +1465,17 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
           ? nationalFromStored(rawContact)
           : 'No Contact';
       final svc = entry['appointments']['services'];
-      if (svc != null) serviceInfo = '${svc['service_name']}';
-      vehicleInfo = 'Appointment • ${entry['appointments']['plate_number'] ?? 'No Plate'}';
+      if (entry['appointments']['services_list'] is List && (entry['appointments']['services_list'] as List).isNotEmpty) {
+        final list = entry['appointments']['services_list'] as List;
+        final names = list.map((s) => s['service_name']?.toString() ?? 'Service').toList();
+        serviceInfo = names.length == 1 ? names[0] : '${names[0]} (+${names.length - 1} more)';
+      } else if (svc != null) {
+        serviceInfo = '${svc['service_name']}';
+      }
+      final plate = entry['appointments']['plate_number'] ?? 'No Plate';
+      final model = entry['appointments']['vehicle_model'];
+      final sz = entry['appointments']['vehicle_size'];
+      vehicleInfo = 'Appointment • $plate${model != null ? ' ($model)' : ''}${sz != null ? ' · $sz' : ''}';
     }
 
     final bayLabel = _bayLabelFromEntry(entry);
@@ -1466,17 +1646,19 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                         ],
                       ),
                       
-                      // On Site: assign up to 5 staff from shop records
-                      if (status == 'called') ...[
+                      // On Site / In Service / Drying: assign or reassign up to 5 staff from shop records
+                      if (status == 'called' || status == 'in_service' || status == 'drying') ...[
                         const SizedBox(height: 16),
                         SizedBox(
                           width: double.infinity,
                           child: OutlinedButton.icon(
                             onPressed: () => _openAssignStaffForEntry(entry),
                             icon: const Icon(LucideIcons.users, size: 18, color: Color(0xFF0D9488)),
-                            label: const Text(
-                              'ASSIGN STAFF',
-                              style: TextStyle(
+                            label: Text(
+                              (entry['assigned_staff'] is List && (entry['assigned_staff'] as List).isNotEmpty)
+                                  ? 'MANAGE / REASSIGN STAFF'
+                                  : 'ASSIGN STAFF',
+                              style: const TextStyle(
                                 fontWeight: FontWeight.w900,
                                 letterSpacing: 0.6,
                                 color: Color(0xFF0D9488),
@@ -1515,6 +1697,12 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                             ),
                           ),
                         ],
+                      ],
+
+                      // Live Service Timing & Countdown Tracker (ticks live every second)
+                      if (status == 'in_service' || status == 'drying') ...[
+                        const SizedBox(height: 14),
+                        _buildLiveServiceTrackingCard(entry),
                       ],
 
                       // Show assigned worker if in_service (primary + optional team)
@@ -1602,99 +1790,100 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                       
                       Row(
                         children: [
-                          if (nextAction.isNotEmpty)
-                            Expanded(
-                              flex: 3,
-                              child: Material(
-                                color: Colors.transparent,
-                                child: InkWell(
-                                  onTap: () => _advanceStatus(entry),
+                          // 1. Compact Status Dropdown Menu (Direct popover, no bottom sheet)
+                          Expanded(
+                            child: Theme(
+                              data: Theme.of(context).copyWith(
+                                hoverColor: const Color(0xFFF1F5F9),
+                                splashColor: const Color(0xFFE2E8F0),
+                              ),
+                              child: PopupMenuButton<String>(
+                                tooltip: 'Update Status',
+                                position: PopupMenuPosition.under,
+                                offset: const Offset(0, 8),
+                                elevation: 8,
+                                shadowColor: Colors.black.withOpacity(0.2),
+                                color: Colors.white,
+                                surfaceTintColor: Colors.white,
+                                shape: RoundedRectangleBorder(
                                   borderRadius: BorderRadius.circular(16),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(vertical: 16),
-                                    decoration: BoxDecoration(
-                                      gradient: LinearGradient(
-                                        colors: [color, color.withOpacity(0.8)],
-                                        begin: Alignment.topLeft,
-                                        end: Alignment.bottomRight,
-                                      ),
-                                      borderRadius: BorderRadius.circular(16),
-                                      boxShadow: [
-                                        BoxShadow(color: color.withOpacity(0.3), blurRadius: 12, offset: const Offset(0, 6)),
-                                      ],
-                                    ),
-                                    child: Row(
-                                      mainAxisAlignment: MainAxisAlignment.center,
-                                      children: [
-                                        Icon(_statusIcon(_nextStatus(status)), color: Colors.white, size: 18),
-                                        const SizedBox(width: 10),
-                                        Flexible(
-                                          child: Text(
-                                            nextAction.toUpperCase(),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              color: Colors.white,
-                                              fontWeight: FontWeight.w900,
-                                              fontSize: 13,
-                                              letterSpacing: 0.5,
-                                            ),
+                                  side: const BorderSide(color: Color(0xFFE2E8F0)),
+                                ),
+                                onSelected: (val) {
+                                  if (val == 'remove') {
+                                    _removeEntry(entry['queue_id']);
+                                  } else {
+                                    _updateStatus(entry, val);
+                                  }
+                                },
+                                itemBuilder: (context) => _buildStatusDropdownItems(status),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                                  decoration: BoxDecoration(
+                                    color: color.withOpacity(0.08),
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(color: color.withOpacity(0.35), width: 1.2),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Icon(_statusIcon(status == 'drying' ? 'in_service' : status), color: color, size: 16),
+                                      const SizedBox(width: 8),
+                                      Flexible(
+                                        child: Text(
+                                          'Update Status',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: color,
+                                            fontWeight: FontWeight.w800,
+                                            fontSize: 13,
+                                            letterSpacing: 0.2,
                                           ),
                                         ),
-                                      ],
-                                    ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Icon(LucideIcons.chevronDown, color: color, size: 14),
+                                    ],
                                   ),
                                 ),
                               ),
                             ),
-                          if (nextAction.isNotEmpty) const SizedBox(width: 8),
-                          PopupMenuButton<String>(
-                            offset: const Offset(0, 50),
-                            elevation: 8,
-                            color: Colors.white,
-                            surfaceTintColor: Colors.white,
-                            onSelected: (val) {
-                              if (val == 'remove') {
-                                _removeEntry(entry['queue_id']);
-                              } else {
-                                _updateStatus(entry, val);
-                              }
-                            },
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                            itemBuilder: (context) => [
-                              if (status == 'waiting') ...[
-                                const PopupMenuItem(value: 'called', child: _ActionItem(LucideIcons.mapPin, 'On Site')),
-                                const PopupMenuItem(value: 'in_service', child: _ActionItem(LucideIcons.wrench, 'In Service')),
-                              ],
-                              if (status == 'called') ...[
-                                const PopupMenuItem(value: 'in_service', child: _ActionItem(LucideIcons.wrench, 'In Service')),
-                                const PopupMenuItem(value: 'drying', child: _ActionItem(LucideIcons.wind, 'Drying & Detailing')),
-                                const PopupMenuItem(value: 'served', child: _ActionItem(LucideIcons.checkCircle, 'Service Complete')),
-                                const PopupMenuItem(value: 'waiting', child: _ActionItem(LucideIcons.clock, 'Back to Waiting')),
-                              ],
-                              if (status == 'in_service') ...[
-                                const PopupMenuItem(value: 'drying', child: _ActionItem(LucideIcons.wind, 'Drying & Detailing')),
-                                const PopupMenuItem(value: 'served', child: _ActionItem(LucideIcons.checkCircle, 'Service Complete')),
-                                const PopupMenuItem(value: 'called', child: _ActionItem(LucideIcons.mapPin, 'Back to On Site')),
-                              ],
-                              if (status == 'drying') ...[
-                                const PopupMenuItem(value: 'served', child: _ActionItem(LucideIcons.checkCircle, 'Service Complete')),
-                                const PopupMenuItem(value: 'in_service', child: _ActionItem(LucideIcons.wrench, 'Back to In Service')),
-                              ],
-                              const PopupMenuDivider(),
-                              const PopupMenuItem(
-                                value: 'remove',
-                                child: _ActionItem(LucideIcons.trash2, 'Remove from Queue', color: Colors.red),
+                          ),
+
+                          const SizedBox(width: 10),
+
+                          // 2. 3-Dots More Options Button (Guaranteed 44x44px touch target on Mobile, Tablet & Desktop)
+                          SizedBox(
+                            width: 44,
+                            height: 44,
+                            child: Material(
+                              color: const Color(0xFFF8FAFC),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                side: const BorderSide(color: Color(0xFFE2E8F0)),
                               ),
-                            ],
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFF8FAFC),
-                                borderRadius: BorderRadius.circular(16),
-                                border: Border.all(color: const Color(0xFFE2E8F0)),
+                              clipBehavior: Clip.antiAlias,
+                              child: InkWell(
+                                onTap: () => _showMoreOptionsSheet(
+                                  entry: entry,
+                                  name: name,
+                                  phone: phone,
+                                  status: status,
+                                  isWalkin: isWalkin,
+                                  canReorder: canReorder,
+                                  canMoveUp: canMoveUp,
+                                  canMoveDown: canMoveDown,
+                                ),
+                                child: const Center(
+                                  child: Icon(
+                                    LucideIcons.moreVertical,
+                                    color: Color(0xFF64748B),
+                                    size: 20,
+                                  ),
+                                ),
                               ),
-                              child: const Icon(LucideIcons.moreVertical, color: Color(0xFF64748B), size: 20),
                             ),
                           ),
                         ],
@@ -1726,6 +1915,151 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildLiveServiceTrackingCard(Map<String, dynamic> entry) {
+    final status = entry['queue_status']?.toString() ?? 'in_service';
+    final estDuration = (entry['estimated_duration_minutes'] as num?)?.toInt() ?? 30;
+    final startedAtStr = entry['service_started_at']?.toString() ?? entry['joined_at']?.toString();
+
+    DateTime? startedAt;
+    DateTime? estFinish;
+    int remainingSeconds = estDuration * 60;
+    bool isOverdue = false;
+    String startedTimeFmt = '—';
+    String estFinishFmt = '—';
+
+    if (startedAtStr != null) {
+      try {
+        startedAt = DateTime.parse(startedAtStr).toLocal();
+        estFinish = startedAt.add(Duration(minutes: estDuration));
+        final now = DateTime.now();
+        remainingSeconds = estFinish.difference(now).inSeconds;
+        isOverdue = remainingSeconds <= 0;
+
+        final startHour = startedAt.hour > 12 ? startedAt.hour - 12 : (startedAt.hour == 0 ? 12 : startedAt.hour);
+        final startAmPm = startedAt.hour >= 12 ? 'PM' : 'AM';
+        startedTimeFmt = '$startHour:${startedAt.minute.toString().padLeft(2, '0')} $startAmPm';
+
+        final finishHour = estFinish.hour > 12 ? estFinish.hour - 12 : (estFinish.hour == 0 ? 12 : estFinish.hour);
+        final finishAmPm = estFinish.hour >= 12 ? 'PM' : 'AM';
+        estFinishFmt = '$finishHour:${estFinish.minute.toString().padLeft(2, '0')} $finishAmPm';
+      } catch (_) {}
+    }
+
+    final countdownMins = isOverdue ? (remainingSeconds.abs() ~/ 60) : (remainingSeconds ~/ 60);
+    final countdownSecs = isOverdue ? (remainingSeconds.abs() % 60) : (remainingSeconds % 60);
+    final countdownStr = isOverdue
+        ? '⚠️ OVERDUE by ${countdownMins}m ${countdownSecs.toString().padLeft(2, '0')}s — Estimated time reached'
+        : '⏱️ ${countdownMins}m ${countdownSecs.toString().padLeft(2, '0')}s remaining';
+
+    final themeColor = status == 'drying' ? const Color(0xFF0EA5E9) : const Color(0xFF8B5CF6);
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: isOverdue ? const Color(0xFFFEF2F2) : (status == 'drying' ? const Color(0xFFF0F9FF) : const Color(0xFFF5F3FF)),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: isOverdue ? const Color(0xFFF87171) : themeColor.withOpacity(0.3),
+          width: 1.5,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                isOverdue ? LucideIcons.alertTriangle : LucideIcons.timer,
+                size: 16,
+                color: isOverdue ? const Color(0xFFDC2626) : themeColor,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  isOverdue ? 'SERVICE OVERDUE' : (status == 'drying' ? 'DRYING & DETAILING' : 'SERVICE IN PROGRESS'),
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.6,
+                    color: isOverdue ? const Color(0xFF991B1B) : themeColor,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: isOverdue ? const Color(0xFFEF4444) : themeColor,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  isOverdue ? 'OVERDUE' : '$estDuration MIN EST',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w900,
+                    fontSize: 9,
+                    letterSpacing: 0.4,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Started At', style: TextStyle(fontSize: 10, color: Color(0xFF64748B), fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 2),
+                  Text(startedTimeFmt, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Color(0xFF1E293B))),
+                ],
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  const Text('Est. Duration', style: TextStyle(fontSize: 10, color: Color(0xFF64748B), fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 2),
+                  Text('$estDuration mins', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Color(0xFF1E293B))),
+                ],
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  const Text('Est. Finish', style: TextStyle(fontSize: 10, color: Color(0xFF64748B), fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 2),
+                  Text(estFinishFmt, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: isOverdue ? const Color(0xFFDC2626) : const Color(0xFF1E293B))),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
+            decoration: BoxDecoration(
+              color: isOverdue ? const Color(0xFFFEE2E2) : Colors.white,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: isOverdue ? const Color(0xFFFCA5A5) : themeColor.withOpacity(0.2),
+              ),
+            ),
+            child: Text(
+              countdownStr,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w900,
+                color: isOverdue ? const Color(0xFFB91C1C) : themeColor,
+                letterSpacing: 0.3,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1953,6 +2287,280 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
     );
   }
 
+  List<PopupMenuEntry<String>> _buildStatusDropdownItems(String status) {
+    final items = <PopupMenuEntry<String>>[];
+
+    PopupMenuItem<String> createItem({
+      required String value,
+      required IconData icon,
+      required String label,
+      required Color color,
+      bool isDestructive = false,
+    }) {
+      return PopupMenuItem<String>(
+        value: value,
+        height: 44,
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                color: color.withOpacity(0.12),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Icon(icon, size: 16, color: color),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: isDestructive ? Colors.red : const Color(0xFF1E293B),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Icon(
+              LucideIcons.chevronRight,
+              size: 14,
+              color: isDestructive ? const Color(0xFFFCA5A5) : const Color(0xFF94A3B8),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (status == 'waiting') {
+      items.add(createItem(
+        value: 'called',
+        icon: LucideIcons.mapPin,
+        label: 'Mark On Site',
+        color: const Color(0xFF3B82F6),
+      ));
+      items.add(createItem(
+        value: 'in_service',
+        icon: LucideIcons.wrench,
+        label: 'Start Service (In Service)',
+        color: const Color(0xFF8B5CF6),
+      ));
+    } else if (status == 'called') {
+      items.add(createItem(
+        value: 'in_service',
+        icon: LucideIcons.wrench,
+        label: 'Start Service (In Service)',
+        color: const Color(0xFF8B5CF6),
+      ));
+      items.add(createItem(
+        value: 'waiting',
+        icon: LucideIcons.clock,
+        label: 'Back to Waiting',
+        color: const Color(0xFFF59E0B),
+      ));
+    } else if (status == 'in_service' || status == 'drying') {
+      items.add(createItem(
+        value: 'served',
+        icon: LucideIcons.checkCircle,
+        label: 'Complete Service',
+        color: const Color(0xFF10B981),
+      ));
+      items.add(createItem(
+        value: 'called',
+        icon: LucideIcons.mapPin,
+        label: 'Back to On Site',
+        color: const Color(0xFF3B82F6),
+      ));
+    }
+
+    items.add(const PopupMenuDivider(height: 8));
+    items.add(createItem(
+      value: 'remove',
+      icon: LucideIcons.trash2,
+      label: 'Remove from Queue',
+      color: Colors.red,
+      isDestructive: true,
+    ));
+
+    return items;
+  }
+
+  void _showMoreOptionsSheet({
+    required Map<String, dynamic> entry,
+    required String name,
+    required String phone,
+    required String status,
+    required bool isWalkin,
+    required bool canReorder,
+    required bool canMoveUp,
+    required bool canMoveDown,
+  }) {
+    final canTrack = !isWalkin &&
+        (status == 'waiting' ||
+            status == 'called' ||
+            status == 'in_service' ||
+            status == 'drying');
+    final assignedStaffList = entry['assigned_staff'];
+    final hasStaff = assignedStaffList is List && assignedStaffList.isNotEmpty;
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (ctx) {
+        return Container(
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+          child: SafeArea(
+            top: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 16),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFCBD5E1),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                Text(
+                  name.isNotEmpty && name != 'Unknown' ? name : 'Queue Options',
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF0F172A),
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 16),
+                _sheetActionTile(
+                  icon: LucideIcons.fileText,
+                  label: 'View Details',
+                  color: const Color(0xFF475569),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _showCustomerDetailsSheet(entry);
+                  },
+                ),
+                _sheetActionTile(
+                  icon: LucideIcons.users,
+                  label: hasStaff ? 'Manage Staff' : 'Assign Staff',
+                  color: const Color(0xFF0D9488),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _openAssignStaffForEntry(entry);
+                  },
+                ),
+                if (canTrack)
+                  _sheetActionTile(
+                    icon: LucideIcons.locate,
+                    label: 'Track Live Location',
+                    color: const Color(0xFF3B82F6),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => CustomerLocationMapScreen(
+                            queueId: entry['queue_id'].toString(),
+                            customerName: name,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                if (canReorder && canMoveUp)
+                  _sheetActionTile(
+                    icon: LucideIcons.arrowUp,
+                    label: 'Move Up in Line',
+                    color: const Color(0xFF475569),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _reorderEntry(entry, -1);
+                    },
+                  ),
+                if (canReorder && canMoveDown)
+                  _sheetActionTile(
+                    icon: LucideIcons.arrowDown,
+                    label: 'Move Down in Line',
+                    color: const Color(0xFF475569),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _reorderEntry(entry, 1);
+                    },
+                  ),
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 8),
+                  child: Divider(height: 1, color: Color(0xFFF1F5F9)),
+                ),
+                _sheetActionTile(
+                  icon: LucideIcons.trash2,
+                  label: 'Remove from Queue',
+                  color: Colors.red,
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _removeEntry(entry['queue_id']);
+                  },
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _sheetActionTile({
+    required IconData icon,
+    required String label,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: color.withOpacity(0.1),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(icon, size: 20, color: color),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: color == Colors.red ? Colors.red : const Color(0xFF1E293B),
+                  ),
+                ),
+              ),
+              const Icon(LucideIcons.chevronRight, size: 16, color: Color(0xFF94A3B8)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   // ══════════════════════════════════════════════════════════════════════
   //  Customer Details Sheet
   //
@@ -1983,7 +2591,10 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
     final status = (entry['queue_status'] ?? 'waiting').toString();
     final position = entry['queue_position']?.toString() ?? '?';
 
-    final price = double.tryParse(service?['price']?.toString() ?? '0') ?? 0.0;
+    final multiPrice = appt?['multi_service_total_price'];
+    final price = multiPrice != null
+        ? (multiPrice as num).toDouble()
+        : (double.tryParse(service?['price']?.toString() ?? '0') ?? 0.0);
     final duration = service?['estimated_duration_minutes'] ?? 60;
     // Mirror backend behavior: services.reward_points defaults to 1, and the
     // served handler also coerces 0/null to 1 (services schema default). So
@@ -2130,9 +2741,15 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                       title: 'SERVICE',
                       icon: LucideIcons.settings,
                       rows: [
-                        _detailKv('Service', service?['service_name']?.toString() ?? '—'),
-                        _detailKv('Base Price', '₱${price.toStringAsFixed(2)}'),
-                        _detailKv('Duration', '$duration min'),
+                        if (appt != null && appt['services_list'] is List && (appt['services_list'] as List).isNotEmpty) ...[
+                          for (final s in (appt['services_list'] as List))
+                            _detailKv('• ${s['service_name']}', '₱${((s['price'] as num?) ?? 0).toStringAsFixed(0)} (~${s['duration_minutes']}m)'),
+                          _detailKv('Total Service Price', '₱${price.toStringAsFixed(2)}'),
+                        ] else ...[
+                          _detailKv('Service', service?['service_name']?.toString() ?? '—'),
+                          _detailKv('Base Price', '₱${price.toStringAsFixed(2)}'),
+                          _detailKv('Duration', '$duration min'),
+                        ],
                         _detailKv(
                           'Earns on Completion',
                           '+$rewardPoints ${rewardPoints == 1 ? 'pt' : 'pts'}',
@@ -2425,39 +3042,5 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
       case 'abandoned': return 'MISSED / NO-SHOW';
       default: return s.toUpperCase();
     }
-  }
-}
-
-class _ActionItem extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final Color? color;
-
-  const _ActionItem(this.icon, this.label, {this.color});
-
-  @override
-  Widget build(BuildContext context) {
-    // Force a high-contrast color if none provided to ensure it is never "invisible" or black-on-black
-    final textColor = color ?? const Color(0xFF1E293B);
-    final iconColor = color ?? const Color(0xFF64748B);
-
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        children: [
-          Icon(icon, size: 20, color: iconColor),
-          const SizedBox(width: 14),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w600,
-              color: textColor,
-              letterSpacing: 0.2,
-            ),
-          ),
-        ],
-      ),
-    );
   }
 }

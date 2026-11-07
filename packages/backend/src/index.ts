@@ -79,7 +79,9 @@ function resolveGoogleAuthPublicFile(filename: GoogleAuthPublicFile): string | n
 function resolveApkDownloadPath(): string | null {
   const candidates = [
     path.resolve(__dirname, '../public/WashQueue-release.apk'),
+    path.resolve(__dirname, '../public/WashQueue.apk'),
     path.resolve(__dirname, '../../../WashQueue-release.apk'),
+    path.resolve(__dirname, '../../../WashQueue.apk'),
     path.resolve(__dirname, '../../../apps/mobile-app/build/app/outputs/flutter-apk/app-release.apk'),
   ];
   return candidates.find((filePath) => fs.existsSync(filePath)) || null;
@@ -267,7 +269,15 @@ app.get('/download/start.js', (_req, res) => {
   res.type('application/javascript');
   return res.sendFile(path.resolve(__dirname, '../public/download.js'));
 });
-app.get(['/download/WashQueue.apk', '/download/app'], (_req, res) => {
+app.get(
+  [
+    '/download/WashQueue.apk',
+    '/download/WashQueue-release.apk',
+    '/download/app',
+    '/WashQueue.apk',
+    '/WashQueue-release.apk',
+  ],
+  (_req, res) => {
   const apk = resolveApkDownloadPath();
   if (!apk) {
     return res.status(404).json({
@@ -341,6 +351,15 @@ if (pwaEnabled) {
   app.get('/reset-password', (req, res) => {
     const token = typeof req.query.token === 'string' ? req.query.token : '';
     res.redirect(302, pwaPasswordResetRedirect('/reset-password', token || null));
+  });
+  app.get('/verify-email', (req, res) => {
+    const token = typeof req.query.token === 'string' ? req.query.token : '';
+    const email = typeof req.query.email === 'string' ? req.query.email : '';
+    const params = new URLSearchParams();
+    if (token) params.set('token', token);
+    if (email) params.set('email', email);
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    res.redirect(302, `/#/otp-verification${qs}`);
   });
 
   app.use(

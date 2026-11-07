@@ -17,6 +17,7 @@ export interface AnalysisOutput {
   detected_themes: Record<string, number>;
   complaint_themes: Record<string, number>;
   compliment_themes: Record<string, number>;
+  is_conflict_overridden?: boolean;
 }
 
 /**
@@ -40,13 +41,49 @@ function tokenize(text: string): string[] {
     .filter(w => w.length > 0);
 }
 
-function buildNgrams(tokens: string[]): string[] {
-  const unigrams = [...tokens];
-  const bigrams: string[] = [];
-  for (let i = 0; i < tokens.length - 1; i++) {
-    bigrams.push(`${tokens[i]} ${tokens[i + 1]}`);
+interface LexiconMatch<T> {
+  phrase: string;
+  value: T;
+  startIndex: number;
+  endIndex: number;
+}
+
+/**
+ * Longest-match / phrase-priority tokenizer.
+ * Scans tokens with a sliding window (from maxWindow down to 1).
+ * When a multi-word phrase matches, it consumes all tokens in the phrase
+ * so sub-words are not double-counted (e.g. "ka hinay" does not also match "hinay",
+ * and "higko sang place" does not also match "higko").
+ */
+function matchLongestPhrases<T>(
+  tokens: string[],
+  lexicon: Map<string, T>,
+  maxWindow: number = 6
+): LexiconMatch<T>[] {
+  const matches: LexiconMatch<T>[] = [];
+  let i = 0;
+  while (i < tokens.length) {
+    let matched = false;
+    const maxLen = Math.min(maxWindow, tokens.length - i);
+    for (let len = maxLen; len >= 1; len--) {
+      const phrase = tokens.slice(i, i + len).join(' ');
+      if (lexicon.has(phrase)) {
+        matches.push({
+          phrase,
+          value: lexicon.get(phrase)!,
+          startIndex: i,
+          endIndex: i + len,
+        });
+        i += len; // Jump past the entire matched phrase to prevent double-counting
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) {
+      i++;
+    }
   }
-  return [...bigrams, ...unigrams];
+  return matches;
 }
 
 function runVader(text: string): number {
@@ -89,31 +126,48 @@ function inferPaymentComplaint(text: string): boolean {
 function applyEmojiBlend(
   textScore: number,
   emojiPrior: number,
-  emojiLabel: string | null | undefined
+  emojiLabel: string | null | undefined,
+  isClearlyNegative: boolean,
+  isClearlyPositive: boolean
 ): number {
-  const textPositive = textScore > 0.05;
-  const textNegative = textScore < -0.05;
-  const emojiPositive = emojiPrior > 0;
-  const emojiNegative = emojiPrior < 0;
+  const label = emojiLabel?.trim();
 
-  let wEmoji = 0.32;
-  if (emojiPositive && textNegative) {
-    // Customer picked happy emoji but English-centric text scored negative — trust emoji more
-    wEmoji = 0.78;
-  } else if (emojiNegative && textPositive) {
-    wEmoji = 0.65;
-  } else if (Math.abs(textScore - emojiPrior) > 0.4) {
-    wEmoji = 0.55;
+  // If text is clearly negative, do NOT let emoji override it
+  if (isClearlyNegative) {
+    if (emojiPrior >= 0) {
+      // User selected Neutral (0) or Positive (>0) emoji, but text has clear negative complaint:
+      // CONTRADICTION NOISE SUPPRESSION: Discard emoji (0% weight). 100% Text Score (guaranteed negative).
+      return Math.min(-0.25, textScore);
+    }
+    // Negative emoji + negative text reinforce
+    return Math.min(textScore, textScore * 0.70 + emojiPrior * 0.30);
   }
 
+  // If text is clearly positive, do NOT let emoji override it
+  if (isClearlyPositive) {
+    if (emojiPrior <= 0) {
+      // User selected Neutral (0) or Negative (<0) emoji, but text has clear positive praise:
+      // CONTRADICTION NOISE SUPPRESSION: Discard emoji (0% weight). 100% Text Score (guaranteed positive).
+      return Math.max(0.25, textScore);
+    }
+    // Positive emoji + positive text reinforce
+    return Math.max(textScore, textScore * 0.70 + emojiPrior * 0.30);
+  }
+
+  // When text is neutral/ambiguous (e.g. "nag pa carwash ako diri kaina" or "asdf qwer"):
+  let wEmoji = 0.40;
   let blended = (1 - wEmoji) * textScore + wEmoji * emojiPrior;
 
-  // Hard floors: Excellent/Good emoji should not classify as negative after blend
-  const label = emojiLabel?.trim();
-  if (label === 'Excellent' && blended < 0.08) blended = 0.35;
-  if (label === 'Good' && blended < -0.02) blended = 0.12;
-  if (label === 'Very Poor' && blended > -0.08) blended = -0.35;
-  if (label === 'Poor' && blended > 0.02) blended = -0.12;
+  // IMPORTANT: For neutral text + Very Poor emoji, clamp so it is 'negative', NOT 'very_negative'
+  if (label === 'Very Poor') {
+    blended = Math.max(-0.30, Math.min(-0.18, blended));
+  } else if (label === 'Poor') {
+    blended = Math.max(-0.20, Math.min(-0.10, blended));
+  } else if (label === 'Excellent') {
+    if (blended < 0.35) blended = 0.40;
+  } else if (label === 'Good') {
+    if (blended < 0.10) blended = 0.20;
+  }
 
   return Math.max(-1, Math.min(1, blended));
 }
@@ -123,9 +177,9 @@ export class AnalysisService {
    * Hybrid Sentiment Analysis: VADER + CSV Lexicon + optional emoji prior
    *
    * STEP 1 — VADER (English), with local false-positive scrub when CSV matches exist
-   * STEP 2 — sentiment_lexicon.csv (Hiligaynon / Tagalog / English phrases)
+   * STEP 2 — sentiment_lexicon.csv (Hiligaynon / Tagalog / English phrases) with longest-match phrase priority
    * STEP 3 — descriptive_lexicon.csv (themes: Service Quality, Speed, …)
-   * STEP 4 — Blend customer emoji when it disagrees with text (code-switched reviews)
+   * STEP 4 — Comment text takes primary priority; emoji blended secondary
    */
   static analyzeFeedback(
     text: string,
@@ -135,79 +189,105 @@ export class AnalysisService {
     const descriptiveLex = getDescriptiveLexicon();
 
     const tokens = tokenize(text);
-    const ngrams = buildNgrams(tokens);
 
-    // ── STEP 2 first (needed to know if we should scrub VADER) ───────────────
+    // ── STEP 2 first: Longest-match phrase detection (prevents double-counting) ─
+    const sentimentMatches = matchLongestPhrases(tokens, sentimentLex);
+
     let csvRawScore = 0;
-    let csvMatchCount = 0;
     const positiveWords: string[] = [];
     const negativeWords: string[] = [];
     const matchedKeywords: string[] = [];
 
-    for (const ngram of ngrams) {
-      if (sentimentLex.has(ngram)) {
-        const score = sentimentLex.get(ngram)!;
-        csvRawScore += score;
-        csvMatchCount++;
-        matchedKeywords.push(ngram);
-
-        if (score > 0) positiveWords.push(ngram);
-        else if (score < 0) negativeWords.push(ngram);
-      }
+    for (const match of sentimentMatches) {
+      csvRawScore += match.value;
+      matchedKeywords.push(match.phrase);
+      if (match.value > 0) positiveWords.push(match.phrase);
+      else if (match.value < 0) negativeWords.push(match.phrase);
     }
 
+    const csvMatchCount = sentimentMatches.length;
     const tokenCount = Math.max(1, tokens.length);
     const csvNormalized = Math.max(-1, Math.min(1, csvRawScore / tokenCount));
 
     // ── STEP 1: VADER ────────────────────────────────────────────────────────
     const vaderRaw = runVader(text);
-    const vaderCompound =
-      csvMatchCount > 0 ? vaderWithLocalScrub(text, tokens) : vaderRaw;
+    const vaderCompound = vaderWithLocalScrub(text, tokens);
 
     // ── Blend VADER + CSV ────────────────────────────────────────────────────
-    let finalScore: number;
+    // Dialect custom lexicon takes priority over VADER for Hiligaynon / local text
+    let textScore: number;
 
     if (csvMatchCount === 0) {
-      finalScore = vaderCompound;
-    } else if (Math.abs(vaderCompound) < 0.01) {
-      finalScore = csvNormalized;
+      textScore = vaderCompound;
+    } else if (Math.abs(vaderCompound) < 0.05) {
+      // VADER detected nothing (Hiligaynon text) -> CSV lexicon has 100% priority
+      textScore = csvNormalized;
     } else {
       const csvRatio = Math.min(1, csvMatchCount / tokenCount);
-      const csvWeight = 0.35 + csvRatio * 0.45; // 0.35 – 0.80
+      const csvWeight = Math.max(0.70, 0.45 + csvRatio * 0.45);
       const vaderWeight = 1 - csvWeight;
-      finalScore = vaderCompound * vaderWeight + csvNormalized * csvWeight;
 
-      // Local praise + VADER false negative → do not let English noise win
-      if (csvNormalized > 0.12 && vaderCompound < -0.08 && csvRawScore >= 2) {
-        finalScore = Math.max(finalScore, csvNormalized * 0.9);
+      // If CSV and VADER conflict (e.g. Hiligaynon complaint misread by English VADER):
+      if ((csvRawScore < 0 && vaderCompound > 0) || (csvRawScore > 0 && vaderCompound < 0)) {
+        textScore = csvNormalized * 0.85 + vaderCompound * 0.15;
+      } else {
+        textScore = vaderCompound * vaderWeight + csvNormalized * csvWeight;
       }
     }
 
-    finalScore = Math.max(-1, Math.min(1, finalScore));
+    textScore = Math.max(-1, Math.min(1, textScore));
+
+    // Identify clear sentiment signals
+    const hasStrongNegative = sentimentMatches.some(m => m.value <= -2) || vaderCompound <= -0.45;
+    const hasStrongPositive = sentimentMatches.some(m => m.value >= 2) || vaderCompound >= 0.45;
+    const isClearlyNegative =
+      hasStrongNegative ||
+      (negativeWords.length > 0 && positiveWords.length === 0 && (csvRawScore <= -1 || textScore < -0.05)) ||
+      (textScore <= -0.10 && negativeWords.length > 0 && positiveWords.length === 0) ||
+      (csvRawScore <= -2 && positiveWords.length === 0);
+    const isClearlyPositive =
+      hasStrongPositive ||
+      (positiveWords.length > 0 && negativeWords.length === 0 && (csvRawScore >= 1 || textScore > 0.05)) ||
+      (textScore >= 0.10 && positiveWords.length > 0 && negativeWords.length === 0) ||
+      (csvRawScore >= 2 && negativeWords.length === 0);
 
     // ── STEP 4: Emoji prior ────────────────────────────────────────────────────
+    let finalScore = textScore;
     const emojiPrior = emojiRatingToPrior(opts?.emojiRating);
-    if (emojiPrior !== null && emojiPrior !== 0) {
-      finalScore = applyEmojiBlend(finalScore, emojiPrior, opts?.emojiRating);
+    if (emojiPrior !== null) {
+      finalScore = applyEmojiBlend(
+        textScore,
+        emojiPrior,
+        opts?.emojiRating,
+        isClearlyNegative,
+        isClearlyPositive
+      );
     }
 
     const sentimentCategory = this.classifySentiment(
       finalScore,
       csvRawScore,
       vaderCompound,
-      opts?.emojiRating
+      opts?.emojiRating,
+      {
+        isClearlyNegative,
+        isClearlyPositive,
+        hasStrongNegative,
+        hasStrongPositive,
+        negativeWordsCount: negativeWords.length,
+        positiveWordsCount: positiveWords.length,
+      }
     );
 
     // ── STEP 3: Themes ─────────────────────────────────────────────────────────
     const detectedThemes: Record<string, number> = {};
     const descriptiveMatched: string[] = [];
+    const descriptiveMatches = matchLongestPhrases(tokens, descriptiveLex);
 
-    for (const ngram of ngrams) {
-      if (descriptiveLex.has(ngram)) {
-        const category = descriptiveLex.get(ngram)!;
-        detectedThemes[category] = (detectedThemes[category] || 0) + 1;
-        descriptiveMatched.push(ngram);
-      }
+    for (const match of descriptiveMatches) {
+      const category = match.value;
+      detectedThemes[category] = (detectedThemes[category] || 0) + 1;
+      descriptiveMatched.push(match.phrase);
     }
 
     const allKeywords = [...new Set([...matchedKeywords, ...descriptiveMatched])];
@@ -223,7 +303,12 @@ export class AnalysisService {
 
     const complaintThemes: Record<string, number> = {};
     const complimentThemes: Record<string, number> = {};
-    const tone = AnalysisService.themeToneFromSentiment(sentimentCategory, opts?.emojiRating);
+    const tone = AnalysisService.themeToneFromSentiment(
+      sentimentCategory,
+      opts?.emojiRating,
+      negativeWords.length > 0,
+      positiveWords.length > 0
+    );
 
     // Map descriptive themes (e.g. "staff") to complaint/compliment buckets using overall review tone.
     // Previously only sentiment-lexicon hits counted, so "staff" alone never reached Staff Behavior.
@@ -264,6 +349,10 @@ export class AnalysisService {
       complimentThemes['Customer Experience'] = 1;
     }
 
+    const isConflictOverridden =
+      (isClearlyNegative && emojiPrior !== null && emojiPrior >= 0) ||
+      (isClearlyPositive && emojiPrior !== null && emojiPrior <= 0);
+
     return {
       sentiment_score: parseFloat(finalScore.toFixed(4)),
       sentiment_category: sentimentCategory,
@@ -273,6 +362,7 @@ export class AnalysisService {
       detected_themes: detectedThemes,
       complaint_themes: complaintThemes,
       compliment_themes: complimentThemes,
+      is_conflict_overridden: isConflictOverridden,
     };
   }
 
@@ -306,10 +396,17 @@ export class AnalysisService {
   /** Whether detected themes should count as complaints or compliments on category cards. */
   static themeToneFromSentiment(
     sentimentCategory: AnalysisOutput['sentiment_category'],
-    emojiRating?: string | null
+    emojiRating?: string | null,
+    hasNegativeComplaintWords: boolean = false,
+    hasPositiveWords: boolean = false
   ): 'complaint' | 'compliment' | 'neutral' {
     if (sentimentCategory === 'very_negative' || sentimentCategory === 'negative') return 'complaint';
     if (sentimentCategory === 'very_positive' || sentimentCategory === 'positive') return 'compliment';
+
+    // If text specifically contains negative complaint keywords with no praise,
+    // ensure topics route to complaints even if overall rating is ambiguous.
+    if (hasNegativeComplaintWords && !hasPositiveWords) return 'complaint';
+    if (hasPositiveWords && !hasNegativeComplaintWords) return 'compliment';
 
     const emoji = emojiRating?.trim();
     if (emoji === 'Very Poor' || emoji === 'Poor') return 'complaint';
@@ -356,14 +453,52 @@ export class AnalysisService {
     finalScore: number,
     csvRawScore: number,
     vaderCompound: number,
-    emojiRating?: string | null
+    emojiRating?: string | null,
+    context?: {
+      isClearlyNegative?: boolean;
+      isClearlyPositive?: boolean;
+      hasStrongNegative?: boolean;
+      hasStrongPositive?: boolean;
+      negativeWordsCount?: number;
+      positiveWordsCount?: number;
+    }
   ): AnalysisOutput['sentiment_category'] {
     const emoji = emojiRating?.trim();
 
-    // Mixed/neutral emoji: trust the customer unless text is strongly one-sided.
+    // 1. Clearly negative text (text priority over emoji):
+    // If the comment contains clearly negative sentiment, classify as Negative/Very Negative,
+    // even if user selected Neutral (😐) or positive emoji.
+    if (context?.isClearlyNegative) {
+      if (
+        finalScore <= -0.35 ||
+        csvRawScore <= -3 ||
+        (context.hasStrongNegative && (context.negativeWordsCount ?? 0) >= 2)
+      ) {
+        return 'very_negative';
+      }
+      return 'negative';
+    }
+
+    // 2. Clearly positive text (text priority over emoji):
+    // If the comment contains clearly positive sentiment, classify as Positive/Very Positive,
+    // even if user selected Neutral (😐) or negative emoji.
+    if (context?.isClearlyPositive) {
+      if (
+        finalScore >= 0.35 ||
+        csvRawScore >= 3 ||
+        (context.hasStrongPositive && (context.positiveWordsCount ?? 0) >= 2)
+      ) {
+        return 'very_positive';
+      }
+      return 'positive';
+    }
+
+    // 3. User selected Neutral emoji and text is not clearly one-sided:
     if (emoji === 'Neutral') {
       if (finalScore >= 0.35) return 'very_positive';
+      if (finalScore >= 0.12) return 'positive';
       if (finalScore <= -0.35) return 'very_negative';
+      if (finalScore <= -0.12) return 'negative';
       return 'neutral';
     }
 
@@ -372,9 +507,13 @@ export class AnalysisService {
     if (finalScore <= -0.35) return 'very_negative';
     if (finalScore <= -0.05) return 'negative';
 
-    if (emoji === 'Excellent' || emoji === 'Good') return 'positive';
-    if (emoji === 'Very Poor' || emoji === 'Poor') return 'negative';
+    // 5. Fallback to emoji when text is neutral / empty:
+    if (emoji === 'Excellent') return 'very_positive';
+    if (emoji === 'Good') return 'positive';
+    if (emoji === 'Poor') return 'negative';
+    if (emoji === 'Very Poor') return 'negative'; // Neutral comment + Very Poor -> negative, not very_negative
 
+    // 6. Secondary text signals
     if (vaderCompound > 0.05) return 'positive';
     if (vaderCompound < -0.05) return 'negative';
     if (csvRawScore > 0) return 'positive';

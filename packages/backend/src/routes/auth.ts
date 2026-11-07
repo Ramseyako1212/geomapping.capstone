@@ -127,16 +127,49 @@ async function saveEmailVerificationToken(
     ]);
     if (error) {
       if (isMissingRelationError(error)) {
-        console.warn('[auth] email_verification_tokens table missing; using in-memory token fallback. Run packages/backend/sql/add_email_verification_tokens.sql');
+        // Fallback: persist in system_settings so tokens survive server restarts and multi-instance setups
+        try {
+          await supabase.from('system_settings').upsert({
+            key: `otp_token_${trimmed}`,
+            value: record,
+          });
+        } catch {}
       } else {
         console.warn('[auth] Could not persist email verification token to database:', error.message);
       }
     }
   } catch (err: any) {
     if (isMissingRelationError(err)) {
-      console.warn('[auth] email_verification_tokens table missing; using in-memory token fallback');
+      try {
+        await supabase.from('system_settings').upsert({
+          key: `otp_token_${trimmed}`,
+          value: record,
+        });
+      } catch {}
     }
   }
+}
+
+async function findFallbackEmailToken(token: string, email?: string): Promise<EmailVerificationTokenRecord | null> {
+  const mem = findMemoryEmailToken(token, email);
+  if (mem) return mem;
+
+  try {
+    const { data } = await supabase
+      .from('system_settings')
+      .select('value')
+      .eq('key', `otp_token_${token.trim()}`)
+      .maybeSingle();
+
+    if (data && data.value) {
+      const rec = data.value as EmailVerificationTokenRecord;
+      if (email && email.trim() && rec.email.toLowerCase() !== email.toLowerCase().trim()) {
+        return null;
+      }
+      return rec;
+    }
+  } catch {}
+  return null;
 }
 
 async function findEmailVerificationToken(token: string, email?: string): Promise<EmailVerificationTokenRecord | null> {
@@ -150,7 +183,7 @@ async function findEmailVerificationToken(token: string, email?: string): Promis
 
     if (error && error.code !== 'PGRST116') {
       if (isMissingRelationError(error)) {
-        return findMemoryEmailToken(trimmed, email);
+        return findFallbackEmailToken(trimmed, email);
       }
       throw error;
     }
@@ -158,12 +191,12 @@ async function findEmailVerificationToken(token: string, email?: string): Promis
     if (data) return data;
   } catch (err: any) {
     if (isMissingRelationError(err)) {
-      return findMemoryEmailToken(trimmed, email);
+      return findFallbackEmailToken(trimmed, email);
     }
     throw err;
   }
 
-  return findMemoryEmailToken(trimmed, email);
+  return findFallbackEmailToken(trimmed, email);
 }
 
 async function completeEmailVerification(tokenRecord: EmailVerificationTokenRecord) {
@@ -184,6 +217,10 @@ async function completeEmailVerification(tokenRecord: EmailVerificationTokenReco
 
   tokenRecord.verified_at = new Date().toISOString();
   inMemoryEmailTokens.set(tokenRecord.token, tokenRecord);
+
+  try {
+    await supabase.from('system_settings').delete().eq('key', `otp_token_${tokenRecord.token}`);
+  } catch {}
 
   try {
     const { error: tokenUpdateError } = await supabase
@@ -228,8 +265,10 @@ async function ensureRoleProfile(
   userId: string,
   email: string,
   role: 'customer' | 'owner',
+  fallbackName?: string,
 ): Promise<{ needsProfileSetup: boolean }> {
-  const displayName = email.split('@')[0];
+  const emailPrefix = email.split('@')[0];
+  const displayName = fallbackName?.trim() || emailPrefix;
   let needsProfileSetup = false;
 
   if (role === 'customer') {
@@ -250,7 +289,7 @@ async function ensureRoleProfile(
       const ownerHasValidName = !!(
         ownerProf?.full_name &&
         ownerProf.full_name.trim().length > 0 &&
-        ownerProf.full_name.trim().toLowerCase() !== displayName.toLowerCase()
+        ownerProf.full_name.trim().toLowerCase() !== emailPrefix.toLowerCase()
       );
       const adaptedName = (ownerProf?.full_name && ownerProf.full_name.trim().length > 0)
         ? ownerProf.full_name.trim()
@@ -270,7 +309,7 @@ async function ensureRoleProfile(
       const hasValidName = !!(
         profile.full_name &&
         profile.full_name.trim().length > 0 &&
-        profile.full_name.trim().toLowerCase() !== displayName.toLowerCase()
+        profile.full_name.trim().toLowerCase() !== emailPrefix.toLowerCase()
       );
       needsProfileSetup = !hasValidName && (!profile.contact_number || profile.contact_number.trim() === '');
     }
@@ -292,7 +331,7 @@ async function ensureRoleProfile(
       const customerHasValidName = !!(
         customerProf?.full_name &&
         customerProf.full_name.trim().length > 0 &&
-        customerProf.full_name.trim().toLowerCase() !== displayName.toLowerCase()
+        customerProf.full_name.trim().toLowerCase() !== emailPrefix.toLowerCase()
       );
       const adaptedName = (customerProf?.full_name && customerProf.full_name.trim().length > 0)
         ? customerProf.full_name.trim()
@@ -312,7 +351,7 @@ async function ensureRoleProfile(
       const hasValidName = !!(
         profile.full_name &&
         profile.full_name.trim().length > 0 &&
-        profile.full_name.trim().toLowerCase() !== displayName.toLowerCase()
+        profile.full_name.trim().toLowerCase() !== emailPrefix.toLowerCase()
       );
       needsProfileSetup = !hasValidName && (!profile.contact_number || profile.contact_number.trim() === '');
     }
@@ -655,24 +694,59 @@ router.post('/google-login', rateLimitGoogleLogin, async (req: Request, res: Res
         }
       }
 
-      // Resolve role without creating unwanted profiles
-      const applied = await applyRequestedLoginRole(
-        existingUser.user_id,
-        existingUser.email,
-        existingUser.role,
-        role,
-      );
+      // Role resolution for Google login:
+      // When a user explicitly chooses a role on mobile or PWA ('customer' or 'owner'):
+      // Honor their choice! If they don't have that profile yet (e.g. an owner signing in as a customer),
+      // auto-create that role profile on their existing account so they have dual access under the same email.
+      let linked_profiles = await getLinkedProfiles(existingUser.user_id);
+      let finalRole = existingUser.role;
+      let needsProfileSetup = false;
 
-      if (applied.roleMismatch) {
-        return res.status(403).json({
-          error: `No ${role} profile found for this account. Please register your shop first.`,
-          message: `No ${role} profile found for this account. Please register your shop first.`,
-          roleMismatch: true,
-          actualRole: applied.finalRole,
-        });
+      if (role && ['customer', 'owner'].includes(role)) {
+        if (role === 'customer') {
+          if (!linked_profiles.has_customer) {
+            console.log(`[Google Login] Auto-creating customer profile for existing user ${existingUser.email}`);
+            const ensured = await ensureRoleProfile(
+              existingUser.user_id,
+              existingUser.email,
+              'customer',
+              full_name,
+            );
+            needsProfileSetup = ensured.needsProfileSetup;
+            linked_profiles = await getLinkedProfiles(existingUser.user_id);
+          }
+          finalRole = 'customer';
+          if (existingUser.role !== 'customer' && existingUser.role !== 'admin') {
+            await setActiveRole(existingUser.user_id, 'customer');
+          }
+        } else if (role === 'owner') {
+          if (!linked_profiles.has_owner) {
+            console.log(`[Google Login] Auto-creating owner profile for existing user ${existingUser.email}`);
+            const ensured = await ensureRoleProfile(
+              existingUser.user_id,
+              existingUser.email,
+              'owner',
+              full_name,
+            );
+            needsProfileSetup = ensured.needsProfileSetup;
+            linked_profiles = await getLinkedProfiles(existingUser.user_id);
+          }
+          finalRole = 'owner';
+          if (existingUser.role !== 'owner' && existingUser.role !== 'admin') {
+            await setActiveRole(existingUser.user_id, 'owner');
+          }
+        }
+      } else {
+        // No role explicitly requested (generic web login without prior role selection):
+        const applied = await applyRequestedLoginRole(
+          existingUser.user_id,
+          existingUser.email,
+          existingUser.role,
+        );
+        finalRole = applied.finalRole;
+        needsProfileSetup = applied.needsProfileSetup;
+        linked_profiles = applied.linked_profiles;
       }
-
-      const { finalRole, needsProfileSetup, linked_profiles } = applied;
       
       // Generate tokens for existing user
       const { token, refreshToken } = await issueAuthTokens(
@@ -681,7 +755,7 @@ router.post('/google-login', rateLimitGoogleLogin, async (req: Request, res: Res
       );
 
       void AuditService.logActivity(existingUser.user_id, finalRole, 'LOGIN_SUCCESS', {
-        details: { email: existingUser.email, method: 'google' },
+        details: { email: existingUser.email, method: 'google', active_role: finalRole },
         ip: clientIp(req),
       });
 
@@ -820,7 +894,7 @@ router.post('/email-register', rateLimitRegister, validateRequest(RegisterEmailS
     // Check if email already exists
     const { data: existingUser, error: selectError } = await supabase
       .from('users')
-      .select('user_id')
+      .select('user_id, password_hash, google_id, is_active')
       .eq('email', emailLower)
       .maybeSingle();
 
@@ -829,6 +903,40 @@ router.post('/email-register', rateLimitRegister, validateRequest(RegisterEmailS
     }
 
     if (existingUser) {
+      const linked = await getLinkedProfiles(existingUser.user_id);
+      if (!linked.has_customer) {
+        let passMatches = false;
+        if (existingUser.password_hash) {
+          passMatches = await verifyPassword(password, existingUser.password_hash);
+        } else if (existingUser.google_id) {
+          passMatches = true;
+          const password_hash = await hashPassword(password);
+          await supabase.from('users').update({ password_hash }).eq('user_id', existingUser.user_id);
+        }
+        if (passMatches) {
+          await ensureRoleProfile(existingUser.user_id, emailLower, 'customer', full_name);
+          await setActiveRole(existingUser.user_id, 'customer');
+          const { token, refreshToken } = await issueAuthTokens(
+            { user_id: existingUser.user_id, email: emailLower },
+            'customer',
+          );
+          const linked_profiles = await getLinkedProfiles(existingUser.user_id);
+          return res.status(200).json({
+            success: true,
+            message: 'Customer profile added to your existing account!',
+            user: {
+              user_id: existingUser.user_id,
+              email: emailLower,
+              role: 'customer',
+            },
+            token,
+            refreshToken,
+            linked_profiles,
+            active_role: 'customer',
+            clearance: deriveClearance(linked_profiles),
+          });
+        }
+      }
       recordRegisterRateLimitFailure(res);
       return res.status(409).json({ error: 'Email already registered. Please log in.' });
     }
@@ -897,11 +1005,13 @@ router.post('/email-register', rateLimitRegister, validateRequest(RegisterEmailS
 
     res.status(201).json({
       success: true,
-      message: 'Registration successful. Please check your email to verify your account.',
+      message: emailSent
+        ? 'Registration successful. Please check your email for your 6-digit OTP code.'
+        : 'Registration successful. Email delivery failed, please click Resend Code to try again.',
       user_id: newUser.user_id,
       email: emailLower,
+      emailSent,
       requiresEmailVerification: true,
-      verification_code: verificationToken,
     });
   } catch (error: any) {
     console.error('Email register error:', error);
@@ -977,10 +1087,24 @@ router.post('/email-login', rateLimitLogin, validateRequest(LoginEmailSchema), a
 
     // Check if email is verified
     if (!user.is_email_verified) {
+      const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
+      const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+      try {
+        await supabase.from('email_verification_tokens').delete().eq('user_id', user.user_id);
+      } catch {}
+      await saveEmailVerificationToken(user.user_id, otpCode, emailLower, expiresAt);
+      const verificationLink = `${emailConfig.frontendUrl}/verify-email?token=${otpCode}&email=${encodeURIComponent(emailLower)}`;
+      const emailTemplate = emailTemplates.verificationEmail(verificationLink, otpCode);
+      const emailSent = await sendEmail(emailLower, emailTemplate.subject, emailTemplate.html, emailTemplate.text);
+
       return res.status(403).json({
         error: 'Please verify your email first',
+        message: emailSent
+          ? 'Please verify your email first. A 6-digit OTP verification code has been sent to your email.'
+          : 'Please verify your email first. Email delivery failed, please click Resend Code to try again.',
         needsVerification: true,
         email: emailLower,
+        emailSent,
       });
     }
 
@@ -1141,10 +1265,54 @@ router.post('/register', rateLimitRegister, async (req: Request, res: Response) 
     }
 
     if (existingUser) {
-      recordRegisterRateLimitFailure(res);
       if (!existingUser.is_active) {
+        recordRegisterRateLimitFailure(res);
         return res.status(403).json({ message: 'Account has been deactivated' });
       }
+
+      // Check if user is adding the other role to an existing account (e.g. existing owner registering as customer)
+      const linked = await getLinkedProfiles(existingUser.user_id);
+      const isAddingCustomer = selectedRole === 'customer' && !linked.has_customer;
+      const isAddingOwner = selectedRole === 'owner' && !linked.has_owner;
+
+      if (isAddingCustomer || isAddingOwner) {
+        let passwordMatches = false;
+        if (existingUser.password_hash) {
+          passwordMatches = await verifyPassword(password, existingUser.password_hash);
+        } else if (existingUser.google_id) {
+          // Google account setting a password
+          passwordMatches = true;
+          const password_hash = await hashPassword(password);
+          await supabase.from('users').update({ password_hash }).eq('user_id', existingUser.user_id);
+        }
+
+        if (passwordMatches) {
+          await ensureRoleProfile(existingUser.user_id, existingUser.email, selectedRole);
+          await setActiveRole(existingUser.user_id, selectedRole);
+          const { token, refreshToken } = await issueAuthTokens(
+            { user_id: existingUser.user_id, email: existingUser.email },
+            selectedRole,
+          );
+          const linked_profiles = await getLinkedProfiles(existingUser.user_id);
+          return res.status(200).json({
+            success: true,
+            message: `${selectedRole === 'customer' ? 'Customer' : 'Owner'} account added to your existing profile!`,
+            user: {
+              user_id: existingUser.user_id,
+              email: existingUser.email,
+              role: selectedRole,
+            },
+            token,
+            refreshToken,
+            isNewUser: false,
+            linked_profiles,
+            active_role: selectedRole,
+            clearance: deriveClearance(linked_profiles),
+          });
+        }
+      }
+
+      recordRegisterRateLimitFailure(res);
       return res.status(409).json({
         message: 'This email is already registered. Please log in instead.',
       });
@@ -1234,8 +1402,9 @@ router.post('/register', rateLimitRegister, async (req: Request, res: Response) 
       user_id: newUser.user_id,
       email: emailLower,
       emailSent,
-      message: 'Registration successful. Please enter the verification OTP code sent to your email.',
-      ...(process.env.NODE_ENV !== 'production' && !emailSent ? { dev_otp_code: otpCode } : {}),
+      message: emailSent
+        ? 'Registration successful. Please enter the verification OTP code sent to your email.'
+        : 'Registration successful. Email delivery failed, please click Resend Code to try again.',
     });
   } catch (error: any) {
     console.error('Mobile register error:', error);
@@ -1329,11 +1498,13 @@ router.post('/login', rateLimitLogin, async (req: Request, res: Response) => {
       const emailSent = await sendEmail(emailLower, emailTemplate.subject, emailTemplate.html, emailTemplate.text);
 
       return res.status(403).json({
-        message: 'Please verify your email first. A 6-digit OTP verification code has been sent to your email.',
+        message: emailSent
+          ? 'Please verify your email first. A 6-digit OTP verification code has been sent to your email.'
+          : 'Please verify your email first. Email delivery failed, please click Resend Code to try again.',
+        error: 'Please verify your email first',
         needsVerification: true,
         email: emailLower,
         emailSent,
-        ...(process.env.NODE_ENV !== 'production' && !emailSent ? { dev_otp_code: otpCode } : {}),
       });
     }
 
@@ -1438,11 +1609,11 @@ router.post('/send-otp', async (req: Request, res: Response) => {
 
     res.json({
       success: true,
-      message: 'Verification OTP code sent to your email',
+      message: emailSent
+        ? 'Verification OTP code sent to your email'
+        : 'Mail delivery failed. Please click Resend Code to try again.',
       email: emailLower,
       emailSent,
-      // For local development fallback when SMTP is not configured
-      ...(process.env.NODE_ENV !== 'production' && !emailSent ? { dev_otp_code: otpCode } : {}),
     });
   } catch (error: any) {
     console.error('Send OTP error:', error);
@@ -1705,7 +1876,6 @@ router.post('/resend-verification', async (req: Request, res: Response) => {
     res.json({
       success: true,
       message: 'Verification email resent',
-      verification_code: verificationToken,
     });
   } catch (error: any) {
     console.error('Resend verification error:', error);

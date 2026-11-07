@@ -18,6 +18,7 @@ DECLARE
     'analysis_results',
     'feedbacks',
     'point_transactions',
+    'customer_shop_rewards',
     'rewards',
     'service_records',
     'queue',

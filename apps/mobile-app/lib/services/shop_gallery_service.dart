@@ -58,7 +58,7 @@ class ShopGalleryService {
   }
 
   /// Owner CRUD: list gallery rows with ids (GET /owner/shop/gallery-photos).
-  Future<({List<GalleryPhotoRecord> photos, List<String> photoUrls})> fetchOwnerGallery() async {
+  Future<({List<GalleryPhotoRecord> photos, List<String> photoUrls, String? coverPhotoUrl})> fetchOwnerGallery() async {
     final headers = await _authHeaders();
     final response = await http.get(
       Uri.parse(BackendConfig.getApiUrl(path: '/owner/shop/gallery-photos')),
@@ -81,7 +81,8 @@ class ShopGalleryService {
             .where((u) => u.isNotEmpty)
             .toList() ??
         photos.map((p) => p.photoUrl).toList();
-    return (photos: photos, photoUrls: urls);
+    final cover = data['shop_photo_url']?.toString();
+    return (photos: photos, photoUrls: urls, coverPhotoUrl: cover);
   }
 
   Future<List<String>> fetchPhotoUrls(String shopId) async {
@@ -216,6 +217,49 @@ class ShopGalleryService {
               .where((u) => u.isNotEmpty)
               .toList() ??
           [];
+    }
+    throw Exception(_parseError(response));
+  }
+
+  Future<String> updateShopCoverPhoto(
+    String shopId,
+    Uint8List bytes,
+    String fileName,
+  ) async {
+    if (!isPhotoWithinLimit(bytes.length)) {
+      throw Exception(photoSizeErrorMessage());
+    }
+
+    final publicUrl = await _uploads.uploadOwnerDocument(
+      bytes: bytes,
+      contentType: contentTypeForFileName(fileName),
+      folder: 'shop_photos',
+      shopId: shopId,
+    );
+
+    final headers = await _authHeaders();
+    final response = await http.put(
+      Uri.parse(BackendConfig.getApiUrl(path: '/owner/shop')),
+      headers: headers,
+      body: jsonEncode({'shop_photo_url': publicUrl}),
+    );
+
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return publicUrl;
+    }
+    throw Exception(_parseError(response));
+  }
+
+  Future<void> deleteShopCoverPhoto(String shopId) async {
+    final headers = await _authHeaders();
+    final response = await http.put(
+      Uri.parse(BackendConfig.getApiUrl(path: '/owner/shop')),
+      headers: headers,
+      body: jsonEncode({'shop_photo_url': null}),
+    );
+
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return;
     }
     throw Exception(_parseError(response));
   }

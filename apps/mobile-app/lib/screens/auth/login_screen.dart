@@ -89,7 +89,22 @@ class _LoginScreenState extends State<LoginScreen> {
         navigateAfterAuth(context, '/user-dashboard');
       }
     } else {
-      setState(() => _errorMessage = result['message'] ?? 'Login failed');
+      final errorMap = result['error'] is Map ? Map<String, dynamic>.from(result['error']) : <String, dynamic>{};
+      if (errorMap['needsVerification'] == true ||
+          (result['statusCode'] == 403 &&
+              (result['message']?.toString().toLowerCase().contains('verify') ?? false))) {
+        final email = _emailController.text.trim();
+        navigateAfterAuth(
+          context,
+          '/otp-verification',
+          arguments: {
+            'email': email,
+            'role': _loginRole,
+          },
+        );
+      } else {
+        setState(() => _errorMessage = result['message'] ?? 'Login failed');
+      }
     }
 
     setState(() => _isLoading = false);

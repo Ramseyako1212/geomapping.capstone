@@ -5,6 +5,32 @@
 const String kOwnerShopGeofenceError =
     'Shop location must be inside Bacolod City or Negros Occidental 3rd District (Silay, Talisay, Victorias, E.B. Magalona, Murcia).';
 
+/// Cities and municipalities inside the owner geofence. Shop address must be one of these.
+const List<String> kThirdDistrictPlaces = [
+  'Bacolod City',
+  'Silay City',
+  'Talisay City',
+  'Victorias City',
+  'Enrique B. Magalona',
+  'Murcia',
+];
+
+/// Maps a saved address onto a 3rd District place, or null when it is outside the list.
+String? matchThirdDistrictPlace(String raw) {
+  final text = raw.trim().toLowerCase();
+  if (text.isEmpty) return null;
+  for (final place in kThirdDistrictPlaces) {
+    if (text == place.toLowerCase()) return place;
+  }
+  for (final place in kThirdDistrictPlaces) {
+    if (text.contains(place.toLowerCase())) return place;
+  }
+  if (text.contains('e.b. magalona') || text.contains('eb magalona') || text.contains('enrique b')) {
+    return 'Enrique B. Magalona';
+  }
+  return null;
+}
+
 class _ZonePoly {
   const _ZonePoly(this.name, this.ring);
   final String name;

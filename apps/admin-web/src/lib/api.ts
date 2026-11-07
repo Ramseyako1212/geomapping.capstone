@@ -1,14 +1,42 @@
-const FLY_API_URL = 'https://washqueue-api.fly.dev/api';
+const DEFAULT_REMOTE_API_URL = 'https://washqueue.online/api';
 
-function isFlyHost(host: string): boolean {
-  return host === 'fly.dev' || host.endsWith('.fly.dev');
+function isRenderHost(host: string): boolean {
+  return host === 'onrender.com' || host.endsWith('.onrender.com');
+}
+
+function isVercelHost(host: string): boolean {
+  return host === 'vercel.app' || host.endsWith('.vercel.app');
+}
+
+function isLocalHost(host: string): boolean {
+  return (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '0.0.0.0' ||
+    host === '::1'
+  );
+}
+
+function isLocalUrl(url?: string): boolean {
+  if (!url) return false;
+  const lower = url.toLowerCase();
+  return (
+    lower.includes('localhost') ||
+    lower.includes('127.0.0.1') ||
+    lower.includes('0.0.0.0')
+  );
+}
+
+function getConfiguredRemoteApiUrl(): string | null {
+  const envUrl = process.env.NEXT_PUBLIC_API_URL?.trim();
+  if (!envUrl || isLocalUrl(envUrl)) return null;
+  return envUrl.replace(/\/$/, '');
 }
 
 /**
  * Resolve API base for admin-web.
  * - localhost:3000 (Next) → localhost:3001/api
- * - API host (PWA / same Fly app) → {origin}/api
- * - Admin Fly app → washqueue-api.fly.dev/api
+ * - Vercel / Render / custom domain deployment → same-origin `/api` (rewritten by Next.js to backend)
  */
 export function getApiBaseUrl(): string {
   if (typeof window !== 'undefined') {
@@ -19,19 +47,16 @@ export function getApiBaseUrl(): string {
       return `${origin}/api`;
     }
 
-    if (isFlyHost(host)) {
-      if (host.startsWith('washqueue-api.') || host === 'washqueue-api.fly.dev') {
-        return `${origin}/api`;
-      }
-      return FLY_API_URL;
+    if (isVercelHost(host) || isRenderHost(host) || !isLocalHost(host)) {
+      return `${origin}/api`;
     }
 
-    if (port === '3000' || port === '3002') {
+    if (port === '3000') {
       return `${protocol}//${hostname}:3001/api`;
     }
   }
 
-  return (process.env.NEXT_PUBLIC_API_URL || FLY_API_URL).replace(/\/$/, '');
+  return getConfiguredRemoteApiUrl() || DEFAULT_REMOTE_API_URL;
 }
 
 /** Full URL for an API path, e.g. `/admin/users`. */

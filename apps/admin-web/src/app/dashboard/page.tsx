@@ -52,28 +52,33 @@ export default function DashboardOverview() {
       value: stats?.active_shops || "0",
       title: "ACTIVE SHOPS",
       subtitle: "Approved shops on the map",
-      color: "text-teal-400"
+      iconBox: "bg-teal-50 border-teal-200 text-teal-700",
+      badge: "bg-emerald-50 text-emerald-700 border-emerald-200",
     },
     {
       icon: Users,
       value: stats?.total_users || "0",
       title: "PLATFORM ACCOUNTS",
       subtitle: "Signed-up users",
-      color: "text-white"
+      iconBox: "bg-blue-50 border-blue-200 text-blue-700",
+      badge: "bg-blue-50 text-blue-700 border-blue-200",
     },
     {
       icon: ShieldCheck,
       value: stats?.pending_approvals || "0",
       title: "QUEUE REQUESTS",
       subtitle: "Waiting for approval",
-      color: "text-teal-500"
+      iconBox: "bg-amber-50 border-amber-200 text-amber-700",
+      badge: "bg-amber-50 text-amber-700 border-amber-200",
+      href: "/dashboard/approvals",
     },
     {
       icon: ScrollText,
       value: stats?.logs_24h ?? "0",
       title: "ACTIVITY LOGS",
       subtitle: "System logs (24h)",
-      color: "text-white/60",
+      iconBox: "bg-indigo-50 border-indigo-200 text-indigo-700",
+      badge: "bg-indigo-50 text-indigo-700 border-indigo-200",
       href: "/dashboard/logs?tab=system",
     },
     {
@@ -81,7 +86,8 @@ export default function DashboardOverview() {
       value: stats?.appointments_7d ?? "0",
       title: "BOOKINGS (7D)",
       subtitle: "Appointments this week",
-      color: "text-cyan-400",
+      iconBox: "bg-cyan-50 border-cyan-200 text-cyan-700",
+      badge: "bg-cyan-50 text-cyan-700 border-cyan-200",
       href: "/dashboard/logs?tab=bookings",
     },
   ];
@@ -89,7 +95,7 @@ export default function DashboardOverview() {
   if (isLoading) {
     return (
       <div className="flex h-full items-center justify-center">
-        <Loader2 className="w-12 h-12 animate-spin text-teal-500/50" />
+        <Loader2 className="w-10 h-10 animate-spin text-teal-600" />
       </div>
     );
   }
@@ -98,45 +104,45 @@ export default function DashboardOverview() {
     <div className="dashboard-page animate-in">
       {/* Header Section */}
       <div className="flex items-end justify-between dashboard-page-header">
-        <div className="space-y-2">
-          <div className="flex items-center gap-3 text-teal-400">
-            <Activity size={16} className="animate-pulse" />
-            <span className="text-[10px] font-black tracking-[0.4em] uppercase">All systems looking good</span>
+        <div className="space-y-1">
+          <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-teal-100/80 border border-teal-200 text-teal-800">
+            <Activity size={13} className="text-teal-700" />
+            <span className="text-[11px] font-bold tracking-wider uppercase">System Status: Operational</span>
           </div>
-          <h1 className="dashboard-title">Dashboard</h1>
-          <p className="text-white/40 text-xs font-bold tracking-widest uppercase">Negros Occidental · car wash overview</p>
+          <h1 className="dashboard-title">Dashboard Overview</h1>
+          <p className="text-slate-600 text-xs font-semibold tracking-wide">Negros Occidental · Carwash Operations</p>
         </div>
       </div>
 
       {error && (
-        <div className="glass-card bg-red-500/10 border-red-500/20 p-6 flex items-center gap-4 text-red-400">
-          <AlertCircle size={24} />
-          <div className="text-sm font-bold uppercase tracking-widest">{error}</div>
+        <div className="glass-card bg-red-50 border-red-200 p-4 flex items-center gap-3 text-red-700 rounded-xl">
+          <AlertCircle size={20} />
+          <div className="text-sm font-semibold">{error}</div>
         </div>
       )}
 
       {/* Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-2 dashboard-grid">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3.5 dashboard-grid">
         {dashboardStats.map((stat, index) => {
           const Icon = stat.icon;
-          const className = "glass-card dashboard-card group hover:bg-white/5 transition-all duration-500";
+          const className = "glass-card dashboard-card group hover:-translate-y-0.5 transition-all";
           const body = (
             <>
-              <div className="flex items-start justify-between mb-4">
-                <div className="w-11 h-11 rounded-2xl bg-white/5 flex items-center justify-center group-hover:scale-110 transition-transform duration-500">
-                  <Icon className={`w-5 h-5 ${stat.color}`} />
+              <div className="flex items-start justify-between mb-3">
+                <div className={`w-10 h-10 rounded-xl border flex items-center justify-center shadow-2xs ${stat.iconBox}`}>
+                  <Icon className="w-5 h-5" />
                 </div>
-                <div className="text-[9px] font-black text-teal-400 tracking-widest uppercase py-1 px-3 bg-teal-500/10 rounded-full border border-teal-500/20">
+                <div className={`text-[10px] font-bold tracking-wider uppercase py-0.5 px-2.5 rounded-full border ${stat.badge}`}>
                   LIVE
                 </div>
               </div>
               <div>
-                <div className="dashboard-stat-value mb-2 group-hover:translate-x-1 transition-transform">
+                <div className="dashboard-stat-value mb-1">
                   {stat.value}
                 </div>
-                <div className="space-y-1">
-                  <div className="text-[10px] font-black text-white/40 tracking-[0.2em] uppercase">{stat.title}</div>
-                  <div className="text-[10px] font-bold text-white/20 tracking-wide uppercase">{stat.subtitle}</div>
+                <div className="space-y-0.5">
+                  <div className="text-xs font-extrabold text-teal-900 tracking-wide uppercase">{stat.title}</div>
+                  <div className="text-xs text-slate-500 font-medium">{stat.subtitle}</div>
                 </div>
               </div>
             </>
@@ -158,55 +164,52 @@ export default function DashboardOverview() {
 
       <AdminOperationalAnalytics analytics={analytics} />
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-        <div className="lg:col-span-2 space-y-4">
-          <h2 className="text-[10px] font-black text-white/30 tracking-[0.4em] uppercase pl-2">Quick links</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div className="lg:col-span-2 space-y-3">
+          <h2 className="text-xs font-extrabold text-teal-800 tracking-wider uppercase pl-1">Quick Links</h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {[
-              { href: "/dashboard/approvals", icon: ShieldCheck, label: "Carwash Shops", desc: "Approve registrations", color: "bg-teal-500" },
-              { href: "/dashboard/infrastructure", icon: Layers, label: "Add-on Map Layers", desc: "Restrooms & vendo on the map", color: "bg-cyan-600" },
-              { href: "/dashboard/network", icon: MapPin, label: "Facilities", desc: "Shops, restrooms & vendo", color: "bg-blue-600" },
-              { href: "/dashboard/announcements", icon: Megaphone, label: "Announcements", desc: "App-wide notices", color: "bg-slate-700" },
-              { href: "/dashboard/logs", icon: CalendarCheck, label: "Activity Logs", desc: "Bookings & system activity", color: "bg-cyan-700" },
+              { href: "/dashboard/approvals", icon: ShieldCheck, label: "Carwash Shops", desc: "Review shop registrations" },
+              { href: "/dashboard/infrastructure", icon: Layers, label: "Map Layers", desc: "Restrooms & vendo points" },
+              { href: "/dashboard/network", icon: MapPin, label: "Facility Network", desc: "Manage all registered points" },
+              { href: "/dashboard/announcements", icon: Megaphone, label: "Announcements", desc: "Broadcast notices to users" },
+              { href: "/dashboard/logs", icon: CalendarCheck, label: "Activity Logs", desc: "Bookings and system activity" },
             ].map((link, idx) => (
-              <Link key={idx} href={link.href} className="glass-card p-4 flex items-center gap-4 hover:bg-white/10 transition-all group">
-                <div className={`w-12 h-12 rounded-[20px] ${link.color} flex items-center justify-center shadow-lg group-hover:rotate-6 transition-all`}>
-                  <link.icon className="w-6 h-6 text-white" />
+              <Link key={idx} href={link.href} className="glass-card p-4 flex items-center gap-3.5 hover:-translate-y-0.5 transition-all group">
+                <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-teal-50 to-cyan-50 border border-teal-200 flex items-center justify-center shrink-0 text-teal-700 group-hover:from-[#065f46] group-hover:to-[#0d9488] group-hover:text-white transition-all shadow-2xs">
+                  <link.icon className="w-5 h-5" />
                 </div>
-                <div className="flex-1">
-                  <div className="font-black text-lg tracking-tight group-hover:text-teal-400 transition-colors uppercase italic">{link.label}</div>
-                  <div className="text-[10px] text-white/40 font-bold uppercase tracking-widest">{link.desc}</div>
+                <div className="flex-1 min-w-0">
+                  <div className="font-bold text-sm text-slate-900 group-hover:text-teal-800 transition-colors">{link.label}</div>
+                  <div className="text-xs text-slate-500 font-medium truncate mt-0.5">{link.desc}</div>
                 </div>
-                <ChevronRight className="text-white/20 group-hover:translate-x-2 transition-transform" />
+                <ChevronRight className="text-teal-600 group-hover:translate-x-1 transition-all" size={18} />
               </Link>
             ))}
           </div>
         </div>
 
         {/* Activity Feed */}
-        <div className="space-y-4">
-          <h2 className="text-[10px] font-black text-white/30 tracking-[0.4em] uppercase pl-2">Recent activity</h2>
+        <div className="space-y-3">
+          <h2 className="text-xs font-extrabold text-teal-800 tracking-wider uppercase pl-1">Recent Accounts</h2>
           <div className="glass-card overflow-hidden">
-            <div className="p-4 border-b border-white/5 flex items-center justify-between bg-white/5">
-              <span className="text-[10px] font-black tracking-widest uppercase">New accounts</span>
-              <Zap size={14} className="text-teal-400" />
+            <div className="p-3.5 border-b border-teal-100 flex items-center justify-between bg-gradient-to-r from-teal-50/90 to-blue-50/90">
+              <span className="text-xs font-extrabold tracking-wider uppercase text-teal-900">New Sign-ups</span>
+              <Zap size={15} className="text-teal-600" />
             </div>
-            <div className="p-4 space-y-3">
+            <div className="p-3 space-y-2">
               {recentUsers.map((u, i) => (
-                <div key={i} className="flex items-center gap-3 p-3 rounded-2xl hover:bg-white/5 transition-colors group">
-                  <div className="w-10 h-10 rounded-xl bg-teal-500/10 flex items-center justify-center font-black text-teal-400 text-sm group-hover:bg-teal-500 group-hover:text-white transition-all">
+                <div key={i} className="flex items-center gap-3 p-2.5 rounded-xl hover:bg-teal-50/60 transition-colors">
+                  <div className="w-9 h-9 rounded-lg brand-gradient-surface bg-gradient-to-br from-[#0d9488] to-[#1e3a8a] flex items-center justify-center font-bold text-white text-xs shadow-2xs">
                     {u.email[0].toUpperCase()}
                   </div>
                   <div className="flex-1 min-w-0">
-                    <div className="text-xs font-black truncate text-white/80 tracking-tight">{u.email}</div>
-                    <div className="text-[9px] text-white/30 font-bold uppercase tracking-widest">{u.role} · joined</div>
+                    <div className="text-xs font-bold truncate text-slate-900">{u.email}</div>
+                    <div className="text-[11px] font-semibold text-teal-700 uppercase mt-0.5">{u.role}</div>
                   </div>
-                  <div className="text-[9px] font-black text-teal-400 opacity-0 group-hover:opacity-100 transition-opacity">OK</div>
+                  <div className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
                 </div>
               ))}
-              {recentUsers.length === 0 && (
-                <div className="dashboard-empty text-center text-[10px] font-black text-white/10 uppercase tracking-widest">No activity recorded</div>
-              )}
             </div>
           </div>
         </div>

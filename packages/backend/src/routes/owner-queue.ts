@@ -15,13 +15,18 @@ import {
   withShopBayLock,
 } from '../utils/bay-scheduling';
 import { parseShopLocalDateTime, getShopQueueCapacity } from '../utils/shop-hours';
-import { applyGlobalServiceRewards, capRedeemAmount } from '../utils/global-rewards';
+import { applyGlobalServiceRewards, capRedeemAmount, refundGlobalPoints } from '../utils/global-rewards';
 import {
   getShopWalletBalance,
   getShopLoyaltyRules,
   computeRedeemDiscount,
 } from '../utils/shop-rewards';
 import { AuditService } from '../services/audit';
+import {
+  resolveServicePricingAndDuration,
+  parseServiceCatalog,
+} from '../utils/service-catalog';
+import { enrichAppointmentWithMultiServices } from './bookings';
 
 const router = Router();
 
@@ -93,7 +98,7 @@ async function validateAssignedStaffIds(
   return { ok: true, ids: raw };
 }
 
-function parseStaffIdsFromRow(row: { assigned_staff_ids?: unknown }): string[] {
+export function parseStaffIdsFromRow(row: { assigned_staff_ids?: unknown }): string[] {
   const v = row.assigned_staff_ids;
   if (Array.isArray(v)) return v.map(String);
   if (typeof v === 'string') {
@@ -105,6 +110,224 @@ function parseStaffIdsFromRow(row: { assigned_staff_ids?: unknown }): string[] {
     }
   }
   return [];
+}
+
+/** In-memory cache for live service start timestamps keyed by queue_id. */
+export const serviceStartTimes = new Map<string, string>();
+
+/** Resolve duration, live elapsed seconds, remaining seconds, and overdue status. */
+export function resolveQueueTiming(entry: any): any {
+  if (!entry) return null;
+  const status = entry.queue_status;
+  const isOngoing = status === 'in_service' || status === 'drying';
+
+  // 1. Calculate estimated duration minutes
+  let estDuration = 30;
+  if (entry.appointments) {
+    if (Array.isArray(entry.appointments.services_list) && entry.appointments.services_list.length > 0) {
+      estDuration = entry.appointments.services_list.reduce(
+        (sum: number, s: any) => sum + (Number(s.duration_minutes || s.estimated_duration_minutes) || 30),
+        0
+      );
+    } else if (entry.appointments.services?.estimated_duration_minutes) {
+      estDuration = Number(entry.appointments.services.estimated_duration_minutes) || 30;
+    }
+  } else if (entry.walk_ins?.services?.estimated_duration_minutes) {
+    estDuration = Number(entry.walk_ins.services.estimated_duration_minutes) || 30;
+  }
+
+  // 2. Resolve service_started_at
+  let startedAt: string | null = null;
+  if (isOngoing) {
+    startedAt = serviceStartTimes.get(entry.queue_id) || null;
+    if (!startedAt) {
+      const notes = (entry.appointments?.notes || entry.walk_ins?.notes || '') as string;
+      const match = notes.match(/\[service_started_at:([^\]]+)\]/);
+      if (match && match[1]) {
+        startedAt = match[1];
+      } else if (entry.appointments?.updated_at && status === 'in_service') {
+        startedAt = entry.appointments.updated_at;
+      } else {
+        startedAt = entry.joined_at || new Date().toISOString();
+      }
+      if (startedAt) {
+        serviceStartTimes.set(entry.queue_id, startedAt);
+      }
+    }
+  }
+
+  if (startedAt && isOngoing) {
+    const startMs = new Date(startedAt).getTime();
+    const estCompletionMs = startMs + estDuration * 60 * 1000;
+    const nowMs = Date.now();
+    const elapsedSeconds = Math.max(0, Math.floor((nowMs - startMs) / 1000));
+    const remainingSeconds = Math.floor((estCompletionMs - nowMs) / 1000);
+    const isOverdue = remainingSeconds <= 0;
+    const estCompletionIso = new Date(estCompletionMs).toISOString();
+
+    entry.service_started_at = startedAt;
+    entry.estimated_duration_minutes = estDuration;
+    entry.estimated_completion_at = estCompletionIso;
+    entry.elapsed_seconds = elapsedSeconds;
+    entry.remaining_seconds = remainingSeconds;
+    entry.is_overdue = isOverdue;
+    entry.overdue_seconds = isOverdue ? Math.abs(remainingSeconds) : 0;
+    entry.timing_status = isOverdue ? 'overdue' : 'on_schedule';
+  } else {
+    entry.service_started_at = null;
+    entry.estimated_duration_minutes = estDuration;
+    entry.estimated_completion_at = null;
+    entry.elapsed_seconds = 0;
+    entry.remaining_seconds = estDuration * 60;
+    entry.is_overdue = false;
+    entry.overdue_seconds = 0;
+    entry.timing_status = 'not_started';
+  }
+
+  entry.timing = {
+    service_started_at: entry.service_started_at,
+    estimated_duration_minutes: entry.estimated_duration_minutes,
+    estimated_completion_at: entry.estimated_completion_at,
+    elapsed_seconds: entry.elapsed_seconds,
+    remaining_seconds: entry.remaining_seconds,
+    is_overdue: entry.is_overdue,
+    overdue_seconds: entry.overdue_seconds,
+    timing_status: entry.timing_status,
+  };
+
+  return entry.timing;
+}
+
+/** Check if any requested staff members are currently occupied with an ongoing service. */
+export async function checkStaffConflicts(
+  shop_id: string,
+  requested_staff_ids: string[],
+  current_queue_id?: string
+): Promise<{
+  ok: boolean;
+  conflict_staff_id?: string;
+  conflict_staff_name?: string;
+  conflict_vehicle?: string;
+  message?: string;
+}> {
+  if (!requested_staff_ids || requested_staff_ids.length === 0) {
+    return { ok: true };
+  }
+
+  const staffSet = new Set(requested_staff_ids);
+
+  // 1. Check all active queue items in shop that are in_service or drying
+  const { data: activeQueue, error } = await supabase
+    .from('queue')
+    .select(`
+      queue_id,
+      queue_status,
+      employee_id,
+      assigned_staff_ids,
+      appointments (
+        plate_number,
+        vehicle_type,
+        vehicle_model,
+        customer_profile ( full_name ),
+        services ( service_name )
+      ),
+      walk_ins (
+        plate_number,
+        vehicle_type,
+        customer_name,
+        services ( service_name )
+      )
+    `)
+    .eq('shop_id', shop_id)
+    .in('queue_status', ['in_service', 'drying']);
+
+  if (error) {
+    console.error('Error fetching active queue for conflict check:', error);
+  } else if (activeQueue && activeQueue.length > 0) {
+    for (const row of activeQueue) {
+      if (current_queue_id && row.queue_id === current_queue_id) continue;
+
+      const rowStaffIds = [
+        ...parseStaffIdsFromRow(row),
+        ...(row.employee_id ? [String(row.employee_id)] : []),
+      ];
+
+      const clashId = rowStaffIds.find((id) => staffSet.has(id));
+      if (clashId) {
+        const { data: emp } = await supabase
+          .from('employees')
+          .select('full_name')
+          .eq('employee_id', clashId)
+          .maybeSingle();
+
+        const staffName = emp?.full_name || 'Staff member';
+        const plate =
+          (row.appointments as any)?.plate_number ||
+          (row.walk_ins as any)?.plate_number ||
+          'ongoing vehicle';
+        const model =
+          (row.appointments as any)?.vehicle_model ||
+          (row.appointments as any)?.vehicle_type ||
+          (row.walk_ins as any)?.vehicle_type ||
+          '';
+        const vehicleDesc = model ? `${plate} (${model})` : plate;
+        const serviceName =
+          (row.appointments as any)?.services?.service_name ||
+          (row.walk_ins as any)?.services?.service_name ||
+          'service';
+
+        return {
+          ok: false,
+          conflict_staff_id: clashId,
+          conflict_staff_name: staffName,
+          conflict_vehicle: vehicleDesc,
+          message: `Staff member "${staffName}" is currently busy with ${serviceName} on vehicle ${vehicleDesc}. Overlapping staff assignments are not allowed.`,
+        };
+      }
+    }
+  }
+
+  // 2. Check employees table assigned_task
+  const { data: busyEmps } = await supabase
+    .from('employees')
+    .select('employee_id, full_name, assigned_task')
+    .eq('shop_id', shop_id)
+    .in('employee_id', requested_staff_ids)
+    .not('assigned_task', 'is', null);
+
+  if (busyEmps && busyEmps.length > 0) {
+    for (const be of busyEmps) {
+      if (current_queue_id && be.assigned_task === current_queue_id) continue;
+      // verify if assigned_task is still in an active queue entry
+      const { data: qTask } = await supabase
+        .from('queue')
+        .select(`
+          queue_id,
+          queue_status,
+          appointments ( plate_number ),
+          walk_ins ( plate_number )
+        `)
+        .eq('queue_id', be.assigned_task)
+        .in('queue_status', ['in_service', 'drying'])
+        .maybeSingle();
+
+      if (qTask) {
+        const plate =
+          (qTask.appointments as any)?.plate_number ||
+          (qTask.walk_ins as any)?.plate_number ||
+          'ongoing vehicle';
+        return {
+          ok: false,
+          conflict_staff_id: be.employee_id,
+          conflict_staff_name: be.full_name,
+          conflict_vehicle: plate,
+          message: `Staff member "${be.full_name}" is currently busy with an ongoing service on vehicle ${plate}. Overlapping staff assignments are not allowed.`,
+        };
+      }
+    }
+  }
+
+  return { ok: true };
 }
 
 /** Attach `assigned_staff` (id, full_name, position) in queue order for each row. */
@@ -195,7 +418,8 @@ async function cleanupExpiredQueueEntries(shop_id: string): Promise<void> {
               targetUserId,
               'Missed appointment',
               'You did not arrive on time. This appointment was marked as a no-show.',
-              'appointment'
+              'appointment',
+              'customer'
             );
           }
         }
@@ -277,6 +501,15 @@ router.get(
       const { data, error } = await query;
       if (error) throw error;
 
+      if (Array.isArray(data)) {
+        for (const row of data) {
+          if (row.appointments) {
+            enrichAppointmentWithMultiServices(row.appointments);
+          }
+          resolveQueueTiming(row);
+        }
+      }
+
       await enrichQueueAssignedStaff(shop_id, data);
 
       // ── Also fetch PENDING appointments (booked status) ──────────────────
@@ -300,6 +533,12 @@ router.get(
         .order('scheduled_datetime', { ascending: true });
 
       if (pendingErr) throw pendingErr;
+
+      if (Array.isArray(pending)) {
+        for (const appt of pending) {
+          enrichAppointmentWithMultiServices(appt);
+        }
+      }
 
       const bayBoard = await getBayStatusBoard(supabase, shop_id);
 
@@ -423,6 +662,7 @@ router.post(
         customer_contact,
         plate_number,
         vehicle_type,
+        vehicle_size,
         service_id,
         notes,
         bay_id: requestedBayId,
@@ -436,7 +676,15 @@ router.post(
 
       // ── Normalize inputs ─────────────────────────────────────────────
       const cleanName = String(customer_name).trim();
-      const cleanPlate = plate_number ? String(plate_number).trim() : '';
+      let cleanPlate = plate_number ? String(plate_number).trim().toUpperCase().replace(/\s+/g, ' ') : '';
+      if (cleanPlate) {
+        const m1 = cleanPlate.match(/^([A-Z]{3})([0-9]{3,4})$/);
+        if (m1) cleanPlate = `${m1[1]} ${m1[2]}`;
+        const m2 = cleanPlate.match(/^([0-9]{3})([A-Z]{2,3})$/);
+        if (m2) cleanPlate = `${m2[1]} ${m2[2]}`;
+        const m3 = cleanPlate.match(/^([A-Z]{2})([0-9]{4,5})$/);
+        if (m3) cleanPlate = `${m3[1]} ${m3[2]}`;
+      }
       const cleanVehicle = vehicle_type ? String(vehicle_type).trim() : '';
       const cleanNotes = notes ? String(notes).trim() : '';
 
@@ -444,7 +692,15 @@ router.post(
       // that doesn't match (including bare "+63" sent by the mobile form when
       // the field is left blank) must be stored as NULL or the insert blows up.
       const rawContact = customer_contact ? String(customer_contact).trim() : '';
-      const cleanContact = normalizePhilippinePhone(rawContact);
+      let cleanContact: string | null = null;
+      if (rawContact) {
+        cleanContact = normalizePhilippinePhone(rawContact);
+        if (!cleanContact) {
+          return res.status(400).json({
+            error: 'Invalid Philippine mobile phone format. Please enter a valid 11-digit mobile number (e.g., 09171234567 or +639171234567).',
+          });
+        }
+      }
 
       // ── Step 0.1: Recovery — only run when plate is provided (name alone
       // is not unique enough; empty plate would match every plateless row). ──
@@ -474,7 +730,7 @@ router.post(
       // ── Step 1: Fetch the selected service's duration ──
       const { data: service, error: serviceErr } = await supabase
         .from('services')
-        .select('service_id, service_name, price, estimated_duration_minutes')
+        .select('service_id, service_name, price, estimated_duration_minutes, service_description')
         .eq('service_id', service_id)
         .eq('shop_id', shop_id)
         .eq('is_active', true)
@@ -483,7 +739,11 @@ router.post(
       if (serviceErr) throw serviceErr;
       if (!service) return res.status(404).json({ error: 'Service not found or inactive' });
 
-      const serviceDuration = service.estimated_duration_minutes ?? 60;
+      const {
+        price: effectivePrice,
+        duration_minutes: serviceDuration,
+        vehicle_size: resolvedVehicleSize,
+      } = resolveServicePricingAndDuration(service, vehicle_size, vehicle_type);
 
       const walkinStart = scheduledStartRaw
         ? parseShopLocalDateTime(String(scheduledStartRaw))
@@ -494,17 +754,6 @@ router.post(
 
       const { washingBays, bufferMinutes } = await getShopBaySettings(supabase, shop_id);
 
-      const assignedBayId = await assignBayForInterval(
-        supabase,
-        shop_id,
-        walkinStart,
-        serviceDuration,
-        {
-          preferredBayId: requestedBayId ?? null,
-          requirePreferred: Boolean(requestedBayId),
-        }
-      );
-
       const bayRows = await ensureShopBaysSynced(supabase, shop_id, washingBays);
 
       const availableBays = await getAvailableBaysForWindow(
@@ -513,6 +762,10 @@ router.post(
         walkinStart,
         serviceDuration
       );
+
+      const isBayAvailable = requestedBayId
+        ? availableBays.some((b: any) => b.bay_id === requestedBayId)
+        : availableBays.length > 0;
 
       // ── Step 2: Fetch shop's washing bays (concurrency limit) ──
       const { data: shopProfile } = await supabase
@@ -572,7 +825,7 @@ router.post(
       // ── Step 6: Determine if adding this walk-in exceeds capacity ──
       const projectedOccupancy = baysOccupied + 1; // +1 for this walk-in
       const hasConflict =
-        (bayRows.length > 0 && !assignedBayId) ||
+        (bayRows.length > 0 && !isBayAvailable) ||
         projectedOccupancy > washingBaysLegacy ||
         upcomingDuringWindow.length > 0;
 
@@ -660,7 +913,9 @@ router.post(
             plate_number: cleanPlate || null,
             vehicle_type: cleanVehicle || null,
             status: 'waiting',
-            notes: cleanNotes || null,
+            notes: cleanNotes
+              ? `${cleanNotes} [Size: ${resolvedVehicleSize}]`
+              : `[Size: ${resolvedVehicleSize}]`,
             scheduled_start: walkinStart.toISOString(),
             ...(lockedBayId
               ? { bay_id: lockedBayId, bay_hold_end: bayHoldEnd.toISOString() }
@@ -745,8 +1000,8 @@ router.post(
 
 // ═══════════════════════════════════════════════════════════════════════════
 // PATCH /api/owner/queue/:queue_id/assigned-staff
-// Update on-site staff (up to 5 employees) while queue_status is 'called'.
-// Does not change queue_status.
+// Update assigned staff (up to 5 employees) while queue_status is 'called', 'in_service', or 'drying'.
+// Does not change queue_status. Enforces conflict checks to prevent double-booking.
 // ═══════════════════════════════════════════════════════════════════════════
 router.patch(
   '/:queue_id/assigned-staff',
@@ -757,36 +1012,117 @@ router.patch(
       const shop_id = await getOwnerShopId(req.user!.user_id);
       if (!shop_id) return res.status(404).json({ error: 'No approved shop found' });
 
-      const { queue_id } = req.params;
+      const queue_id = req.params.queue_id as string;
       const { assigned_staff_ids } = req.body;
 
       const { data: entry, error: fetchErr } = await supabase
         .from('queue')
-        .select('*')
+        .select(`
+          *,
+          appointments (
+            appointment_id,
+            scheduled_datetime,
+            status,
+            customer_id,
+            service_id,
+            bay_id,
+            vehicle_type,
+            plate_number,
+            notes,
+            customer_profile ( full_name, contact_number ),
+            services ( service_name, price, estimated_duration_minutes )
+          ),
+          walk_ins (
+            walkin_id,
+            customer_name,
+            customer_contact,
+            plate_number,
+            vehicle_type,
+            notes,
+            service_id,
+            services ( service_name, price, estimated_duration_minutes )
+          )
+        `)
         .eq('queue_id', queue_id)
         .eq('shop_id', shop_id)
         .maybeSingle();
 
       if (fetchErr) throw fetchErr;
       if (!entry) return res.status(404).json({ error: 'Queue entry not found' });
-      if (entry.queue_status !== 'called') {
+      if (!['called', 'in_service', 'drying'].includes(entry.queue_status)) {
         return res.status(400).json({
-          error: 'Staff can only be assigned while the customer is On Site (called)',
+          error: 'Staff can only be assigned while the customer is On Site (called), In Service, or Drying',
         });
       }
 
       const v = await validateAssignedStaffIds(shop_id, assigned_staff_ids);
       if (!v.ok) return res.status(400).json({ error: v.error });
 
+      const conflict = await checkStaffConflicts(shop_id, v.ids, queue_id);
+      if (!conflict.ok) {
+        return res.status(409).json({
+          error: conflict.message,
+          conflict: true,
+          staff_id: conflict.conflict_staff_id,
+          staff_name: conflict.conflict_staff_name,
+          conflicting_vehicle: conflict.conflict_vehicle,
+        });
+      }
+
       const { data: updated, error: updateErr } = await supabase
         .from('queue')
         .update({ assigned_staff_ids: v.ids })
         .eq('queue_id', queue_id)
-        .select()
+        .select(`
+          *,
+          appointments (
+            appointment_id,
+            scheduled_datetime,
+            status,
+            customer_id,
+            service_id,
+            bay_id,
+            vehicle_type,
+            plate_number,
+            notes,
+            customer_profile ( full_name, contact_number ),
+            services ( service_name, price, estimated_duration_minutes )
+          ),
+          walk_ins (
+            walkin_id,
+            customer_name,
+            customer_contact,
+            plate_number,
+            vehicle_type,
+            notes,
+            service_id,
+            services ( service_name, price, estimated_duration_minutes )
+          )
+        `)
         .single();
 
       if (updateErr) throw updateErr;
 
+      // If already in_service or drying, update assigned_task on employees
+      if (['in_service', 'drying'].includes(entry.queue_status)) {
+        const oldStaffIds = parseStaffIdsFromRow(entry);
+        const removedStaffIds = oldStaffIds.filter((id) => !v.ids.includes(id));
+        if (removedStaffIds.length > 0) {
+          await supabase
+            .from('employees')
+            .update({ assigned_task: null })
+            .in('employee_id', removedStaffIds)
+            .eq('assigned_task', queue_id);
+        }
+        if (v.ids.length > 0) {
+          await supabase
+            .from('employees')
+            .update({ assigned_task: queue_id })
+            .in('employee_id', v.ids);
+        }
+      }
+
+      resolveQueueTiming(updated);
       await enrichQueueAssignedStaff(shop_id, [updated]);
 
       res.json({ success: true, queue_entry: updated });
@@ -832,7 +1168,7 @@ router.patch(
       const shop_id = await getOwnerShopId(req.user!.user_id);
       if (!shop_id) return res.status(404).json({ error: 'No approved shop found' });
 
-      const { queue_id } = req.params;
+      const queue_id = req.params.queue_id as string;
       // Note: `points_to_redeem` is intentionally NOT consumed from the body.
       // The customer locks the redemption amount on the booking form, and we
       // read it from `appointments.points_to_redeem` below at the `served`
@@ -888,6 +1224,45 @@ router.patch(
           ? (employee_id || onSiteStaffIds[0] || null)
           : null;
 
+      // ── Conflict Check on 'called' if assigned_staff_ids provided ──
+      let validatedAssignedIds: string[] | undefined;
+      if (queue_status === 'called' && Object.prototype.hasOwnProperty.call(req.body, 'assigned_staff_ids')) {
+        const v = await validateAssignedStaffIds(shop_id, assigned_staff_ids);
+        if (!v.ok) return res.status(400).json({ error: v.error });
+        const conflict = await checkStaffConflicts(shop_id, v.ids, queue_id);
+        if (!conflict.ok) {
+          return res.status(409).json({
+            error: conflict.message,
+            conflict: true,
+            staff_id: conflict.conflict_staff_id,
+            staff_name: conflict.conflict_staff_name,
+            conflicting_vehicle: conflict.conflict_vehicle,
+          });
+        }
+        validatedAssignedIds = v.ids;
+      }
+
+      // ── Conflict Check on 'in_service' (prevent double-booking busy staff) ──
+      if (queue_status === 'in_service') {
+        const targetStaff = [...new Set([
+          ...onSiteStaffIds,
+          ...(effEmployeeForInService ? [effEmployeeForInService] : []),
+        ])].filter(Boolean);
+
+        if (targetStaff.length > 0) {
+          const conflict = await checkStaffConflicts(shop_id, targetStaff, queue_id);
+          if (!conflict.ok) {
+            return res.status(409).json({
+              error: conflict.message,
+              conflict: true,
+              staff_id: conflict.conflict_staff_id,
+              staff_name: conflict.conflict_staff_name,
+              conflicting_vehicle: conflict.conflict_vehicle,
+            });
+          }
+        }
+      }
+
       const updates: any = { queue_status };
 
       // Stamp left_queue_at only on terminal "Service Complete" transitions.
@@ -895,17 +1270,14 @@ router.patch(
         updates.left_queue_at = new Date().toISOString();
       }
 
-      // Persist primary washer on the same queue row update (avoids a race where
-      // "Service Complete" runs before a separate employee_id write is visible).
+      // Persist primary washer on the same queue row update
       if (queue_status === 'in_service' && effEmployeeForInService) {
         updates.employee_id = effEmployeeForInService;
       }
 
       // Persist on-site team when marking On Site, or clear when undoing to waiting.
-      if (queue_status === 'called' && Object.prototype.hasOwnProperty.call(req.body, 'assigned_staff_ids')) {
-        const v = await validateAssignedStaffIds(shop_id, assigned_staff_ids);
-        if (!v.ok) return res.status(400).json({ error: v.error });
-        updates.assigned_staff_ids = v.ids;
+      if (validatedAssignedIds !== undefined) {
+        updates.assigned_staff_ids = validatedAssignedIds;
       }
       if (queue_status === 'waiting' && entry.queue_status === 'called') {
         updates.assigned_staff_ids = [];
@@ -920,7 +1292,32 @@ router.patch(
         .from('queue')
         .update(updates)
         .eq('queue_id', queue_id)
-        .select()
+        .select(`
+          *,
+          appointments (
+            appointment_id,
+            scheduled_datetime,
+            status,
+            customer_id,
+            service_id,
+            bay_id,
+            vehicle_type,
+            plate_number,
+            notes,
+            customer_profile ( full_name, contact_number ),
+            services ( service_name, price, estimated_duration_minutes )
+          ),
+          walk_ins (
+            walkin_id,
+            customer_name,
+            customer_contact,
+            plate_number,
+            vehicle_type,
+            notes,
+            service_id,
+            services ( service_name, price, estimated_duration_minutes )
+          )
+        `)
         .single();
 
       if (updateErr) throw updateErr;
@@ -971,7 +1368,8 @@ router.patch(
               userId,
               'Checked in',
               `You've been marked as on-site at ${shopName}. Your service will begin shortly.`,
-              'queue'
+              'queue',
+              'customer'
             );
           }
 
@@ -998,7 +1396,8 @@ router.patch(
                 nextUserId,
                 'Almost up next',
                 "You're next in line. Please stay close to the shop.",
-                'queue'
+                'queue',
+                'customer'
               );
             }
           }
@@ -1019,19 +1418,44 @@ router.patch(
               userId,
               'Service started',
               `Your vehicle is now being serviced at ${shopName}. We'll notify you when it's complete.`,
-              'queue'
+              'queue',
+              'customer'
             );
           }
         }
       }
 
 
-      if (queue_status === 'in_service' && effEmployeeForInService) {
-        // Mark primary employee as busy with this task
-        await supabase
-          .from('employees')
-          .update({ assigned_task: queue_id })
-          .eq('employee_id', effEmployeeForInService);
+      if (queue_status === 'in_service') {
+        const nowIso = new Date().toISOString();
+        serviceStartTimes.set(queue_id, nowIso);
+        const tag = `[service_started_at:${nowIso}]`;
+
+        if (entry.walkin_id) {
+          const currNotes = (entry as any).walkin?.notes || '';
+          const newNotes = currNotes.includes('[service_started_at:')
+            ? currNotes.replace(/\[service_started_at:[^\]]+\]/, tag)
+            : (currNotes ? `${currNotes} ${tag}` : tag);
+          await supabase.from('walk_ins').update({ notes: newNotes }).eq('walkin_id', entry.walkin_id);
+        } else if (entry.appointment_id) {
+          const currNotes = (entry as any).appointment?.notes || '';
+          const newNotes = currNotes.includes('[service_started_at:')
+            ? currNotes.replace(/\[service_started_at:[^\]]+\]/, tag)
+            : (currNotes ? `${currNotes} ${tag}` : tag);
+          await supabase.from('appointments').update({ notes: newNotes }).eq('appointment_id', entry.appointment_id);
+        }
+
+        const allServiceStaff = [...new Set([
+          ...onSiteStaffIds,
+          ...(effEmployeeForInService ? [effEmployeeForInService] : []),
+        ])].filter(Boolean);
+
+        if (allServiceStaff.length > 0) {
+          await supabase
+            .from('employees')
+            .update({ assigned_task: queue_id })
+            .in('employee_id', allServiceStaff);
+        }
       }
 
       // If served, create a service record and grant reward points
@@ -1150,7 +1574,7 @@ router.patch(
               walkin_id: entry.walkin_id || null,
               service_id: resolvedServiceId,
               employee_id: actualEmployeeId,
-              service_start_time: entry.joined_at,
+              service_start_time: serviceStartTimes.get(queue_id) || entry.joined_at,
               service_end_time: new Date().toISOString(),
               final_status: 'completed',
               points_granted: pointsAmount,
@@ -1216,7 +1640,8 @@ router.patch(
               profile.user_id,
               'Service complete',
               completeBody,
-              'queue'
+              'queue',
+              'customer'
             );
           }
         } else if (queue_status === 'abandoned') {
@@ -1227,20 +1652,23 @@ router.patch(
                customerUserId,
                'Queue entry closed',
                'Your queue entry was marked as closed. Contact the shop if this was unintended.',
-               'queue'
+               'queue',
+               'customer'
              );
            }
         }
       }
 
-      if (queue_status === 'served' || queue_status === 'abandoned') {
-        // Free up the employee who was working on this task
+      if (['served', 'abandoned', 'waiting'].includes(queue_status) || (queue_status === 'called' && ['in_service', 'drying'].includes(entry.queue_status))) {
+        // Free up all employees who were working on this task
         await supabase
           .from('employees')
           .update({ assigned_task: null })
           .eq('assigned_task', queue_id);
+        serviceStartTimes.delete(queue_id);
       }
 
+      resolveQueueTiming(updated);
       await enrichQueueAssignedStaff(shop_id, [updated]);
 
       void AuditService.logActivity(req.user!.user_id, 'owner', 'QUEUE_STATUS_CHANGED', {
@@ -1367,26 +1795,78 @@ router.delete(
       if (fetchErr) throw fetchErr;
       if (!entry) return res.status(404).json({ error: 'Queue entry not found' });
 
-      // Mark as abandoned
-      const { error: updateErr } = await supabase
+      // If customer paid with points, refund their points upon manual removal
+      if (entry.appointment_id) {
+        const { data: appt } = await supabase
+          .from('appointments')
+          .select('customer_id, payment_method, points_spent')
+          .eq('appointment_id', entry.appointment_id)
+          .maybeSingle();
+        if (appt && appt.payment_method === 'points' && (appt.points_spent ?? 0) > 0) {
+          try {
+            await refundGlobalPoints({
+              customer_id: appt.customer_id,
+              shop_id,
+              amount: appt.points_spent,
+              notes: `Refund for manually removed appointment ${entry.appointment_id}`,
+            });
+          } catch (refundErr) {
+            console.error('Failed to refund points on queue removal:', refundErr);
+          }
+        }
+
+        // Notify customer that booking was removed by shop
+        const { data: userLink } = await supabase
+          .from('appointments')
+          .select('customer_profile(user_id)')
+          .eq('appointment_id', entry.appointment_id)
+          .maybeSingle();
+        const targetUserId = (userLink?.customer_profile as any)?.user_id;
+        if (targetUserId) {
+          await createNotification(
+            targetUserId,
+            'Queue entry removed',
+            'Your booking was removed from the live queue by the shop owner.',
+            'appointment',
+            'customer'
+          );
+        }
+      }
+
+      // 1. Delete from queue
+      const { error: delQueueErr } = await supabase
         .from('queue')
-        .update({
-          queue_status: 'abandoned',
-          left_queue_at: new Date().toISOString(),
-        })
+        .delete()
         .eq('queue_id', queue_id);
 
-      if (updateErr) throw updateErr;
+      if (delQueueErr) throw delQueueErr;
 
-      // Update underlying record
+      // 2. Delete underlying record (walk-in or appointment)
       if (entry.walkin_id) {
-        await supabase.from('walk_ins').update({ status: 'no_show' }).eq('walkin_id', entry.walkin_id);
+        await supabase.from('walk_ins').delete().eq('walkin_id', entry.walkin_id);
       }
       if (entry.appointment_id) {
-        await supabase
-          .from('appointments')
-          .update({ status: 'no_show', updated_at: new Date().toISOString() })
-          .eq('appointment_id', entry.appointment_id);
+        await supabase.from('appointments').delete().eq('appointment_id', entry.appointment_id);
+      }
+
+      // 3. Compact remaining queue positions for this shop
+      const { data: remaining } = await supabase
+        .from('queue')
+        .select('queue_id, queue_position')
+        .eq('shop_id', shop_id)
+        .in('queue_status', ['waiting', 'called', 'in_service', 'drying'])
+        .order('queue_position', { ascending: true });
+
+      if (remaining && remaining.length > 0) {
+        for (let idx = 0; idx < remaining.length; idx++) {
+          const expectedPos = idx + 1;
+          if (remaining[idx].queue_position !== expectedPos) {
+            await supabase
+              .from('queue')
+              .update({ queue_position: expectedPos })
+              .eq('queue_id', remaining[idx].queue_id);
+          }
+        }
       }
 
       void AuditService.logActivity(req.user!.user_id, 'owner', 'QUEUE_ENTRY_REMOVED', {
@@ -1397,11 +1877,12 @@ router.delete(
           previous_status: entry.queue_status,
           walkin_id: entry.walkin_id ?? null,
           appointment_id: entry.appointment_id ?? null,
+          action: 'deleted',
         },
-        severity: 'warning',
+        severity: 'info',
       });
 
-      res.json({ success: true, message: 'Queue entry removed' });
+      res.json({ success: true, message: 'Queue entry deleted' });
     } catch (error: any) {
       console.error('Delete queue entry error:', error);
       res.status(500).json({ error: error.message || 'Failed to remove queue entry' });

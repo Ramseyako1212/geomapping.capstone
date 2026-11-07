@@ -12,11 +12,12 @@ exports.verifyRefreshToken = verifyRefreshToken;
 exports.validateEmail = validateEmail;
 exports.validatePassword = validatePassword;
 exports.generateVerificationToken = generateVerificationToken;
+exports.generateOtpCode = generateOtpCode;
 exports.verifyVerificationToken = verifyVerificationToken;
+exports.passwordHashFingerprint = passwordHashFingerprint;
 exports.generateResetToken = generateResetToken;
 exports.verifyResetToken = verifyResetToken;
 const bcrypt_1 = __importDefault(require("bcrypt"));
-const crypto_1 = __importDefault(require("crypto"));
 const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
 const _raw_jwt = process.env.JWT_SECRET;
 const _raw_refresh = process.env.REFRESH_SECRET;
@@ -100,10 +101,16 @@ function validatePassword(password) {
     return { valid: true };
 }
 /**
- * Generate email verification token (random hex, stored in DB and used in verify links)
+ * Generate email verification token (random 6-digit OTP code)
  */
 function generateVerificationToken(_email) {
-    return crypto_1.default.randomBytes(8).toString('hex').toUpperCase();
+    return Math.floor(100000 + Math.random() * 900000).toString();
+}
+/**
+ * Generate 6-digit numeric OTP code
+ */
+function generateOtpCode() {
+    return Math.floor(100000 + Math.random() * 900000).toString();
 }
 /**
  * Verify email verification token
@@ -120,11 +127,24 @@ function verifyVerificationToken(token) {
         return null;
     }
 }
+/** Short fingerprint so a used reset JWT dies after the password changes. */
+function passwordHashFingerprint(hash) {
+    const value = String(hash || '');
+    if (value.length <= 12)
+        return value;
+    return value.slice(-12);
+}
 /**
  * Generate password reset token
  */
-function generateResetToken(email) {
-    return jsonwebtoken_1.default.sign({ email, type: 'password_reset', timestamp: Date.now() }, JWT_SECRET, { expiresIn: '1h' });
+function generateResetToken(email, extra = {}) {
+    return jsonwebtoken_1.default.sign({
+        email,
+        type: 'password_reset',
+        timestamp: Date.now(),
+        ...(extra.userId ? { userId: extra.userId } : {}),
+        ...(extra.pwdFp ? { pwdFp: extra.pwdFp } : {}),
+    }, JWT_SECRET, { expiresIn: '1h' });
 }
 /**
  * Verify password reset token
@@ -132,12 +152,16 @@ function generateResetToken(email) {
 function verifyResetToken(token) {
     try {
         const decoded = jsonwebtoken_1.default.verify(token, JWT_SECRET);
-        if (decoded.type === 'password_reset') {
-            return { email: decoded.email };
+        if (decoded.type === 'password_reset' && typeof decoded.email === 'string') {
+            return {
+                email: decoded.email,
+                userId: typeof decoded.userId === 'string' ? decoded.userId : undefined,
+                pwdFp: typeof decoded.pwdFp === 'string' ? decoded.pwdFp : undefined,
+            };
         }
         return null;
     }
-    catch (error) {
+    catch {
         return null;
     }
 }

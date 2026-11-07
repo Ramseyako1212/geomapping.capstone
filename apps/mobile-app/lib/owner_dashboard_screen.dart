@@ -14,6 +14,7 @@ import 'screens/owner/bookings_management_screen.dart';
 import 'screens/owner/feedback_insights_screen.dart';
 import 'screens/owner/loyalty_records_screen.dart';
 import 'screens/common/notification_screen.dart';
+import 'screens/common/notification_panel.dart';
 
 import 'services/notification_service.dart';
 import 'services/notification_alert_helper.dart';
@@ -438,7 +439,7 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome>
 
   Future<void> _fetchNotificationCount() async {
     final unread =
-        await NotificationAlertHelper.pollUnreadAndAlert(_notificationService);
+        await NotificationAlertHelper.pollUnreadAndAlert(_notificationService, role: 'owner');
     if (mounted) {
       setState(() => _unreadNotifications = unread);
     }
@@ -462,7 +463,7 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome>
       final manualStatus = (data['manual_status'] ?? 'open').toString().toLowerCase();
       final acceptingBookings = data['accepting_bookings'] is bool
           ? data['accepting_bookings'] as bool
-          : manualStatus == 'open';
+          : manualStatus != 'busy';
       final today = data['today_hours'] is Map
           ? Map<String, dynamic>.from(data['today_hours'] as Map)
           : ShopOpenStatus.todayHours(hours);
@@ -501,7 +502,7 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome>
       final updated = (data['manual_status'] ?? status).toString().toLowerCase();
       setState(() {
         _manualStatus = ['open', 'busy', 'closed'].contains(updated) ? updated : status;
-        _acceptingBookings = _manualStatus == 'open' && ShopOpenStatus.isOpen(_operatingHours);
+        _acceptingBookings = _manualStatus != 'busy';
         _shopIsOpen = _manualStatus != 'closed' && ShopOpenStatus.isOpen(_operatingHours);
       });
     } else {
@@ -682,10 +683,18 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome>
             children: [
               IconButton(
                 icon: const Icon(LucideIcons.bell, color: Color(0xFF94A3B8)),
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const NotificationScreen()),
-                ).then((_) => _fetchNotificationCount()),
+                onPressed: () async {
+                  await NotificationPanel.show(
+                    context,
+                    role: 'owner',
+                    onCountChanged: (count) {
+                      if (mounted) {
+                        setState(() => _unreadNotifications = count);
+                      }
+                    },
+                  );
+                  _fetchNotificationCount();
+                },
               ),
               if (_unreadNotifications > 0)
                 Positioned(

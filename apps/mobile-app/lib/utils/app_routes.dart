@@ -7,6 +7,8 @@ const Set<String> kKnownAppRoutes = {
   '/forgot-password',
   '/reset-password',
   '/profile-setup',
+  '/otp-verification',
+  '/verify-email',
   '/test-connection',
   '/owner-dashboard',
   '/owner-shop-registration',
@@ -26,12 +28,15 @@ String appRouteNameFromSettings(String? name) {
   final parsed = Uri.tryParse(raw);
   if (parsed == null) return '/';
   final path = parsed.path.isEmpty ? '/' : parsed.path;
-  return path.startsWith('/') ? path : '/$path';
+  final clean = path.startsWith('/') ? path : '/$path';
+  if (clean == '/verify-email') return '/otp-verification';
+  return clean;
 }
 
 /// Flutter web hash: `/#/forgot-password` or `/#/reset-password?token=...`.
 String webInitialRouteFromFragment(String fragment) {
   final path = appRouteNameFromSettings(fragment);
   if (kKnownAppRoutes.contains(path)) return path;
+  if (path == '/verify-email') return '/otp-verification';
   return '/';
 }

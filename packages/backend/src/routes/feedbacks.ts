@@ -10,6 +10,7 @@ import {
   isAppointmentIdColumnMissing,
 } from '../utils/feedback-linkage';
 import { AuditService } from '../services/audit';
+import { parseCategorizedFeedback, computeCategorizedStats } from '../utils/feedback-parser';
 
 const router = Router();
 
@@ -26,11 +27,33 @@ router.post(
     const customer_id = await getCustomerIdForUser(req.user!.user_id);
     if (!customer_id) return res.status(404).json({ error: 'Customer profile not found' });
 
-    let { service_record_id, shop_id, emoji_rating, review_text } = req.body;
-    let appointmentId: string | null = null;
+    let {
+      service_record_id,
+      shop_id,
+      emoji_rating,
+      overall_rating,
+      review_text,
+      category_ratings,
+      specific_ratings,
+      positive_tags,
+      issue_tags,
+      vehicle_id,
+      vehicle_plate,
+      appointment_id: explicitApptId,
+    } = req.body;
+    let appointmentId: string | null = explicitApptId || null;
 
     if (!service_record_id || !shop_id) {
       return res.status(400).json({ error: 'service_record_id and shop_id are required' });
+    }
+
+    if (!emoji_rating) {
+      const r = overall_rating || 5;
+      if (r >= 5) emoji_rating = 'Excellent';
+      else if (r === 4) emoji_rating = 'Good';
+      else if (r === 3) emoji_rating = 'Neutral';
+      else if (r === 2) emoji_rating = 'Poor';
+      else emoji_rating = 'Very Poor';
     }
 
     if (service_record_id.startsWith('pending_')) {
@@ -110,11 +133,50 @@ router.post(
     let fbErr: any;
     let appointmentIdUnsupported = false;
 
+    const cleanCustomerText = (review_text || '')
+      .replace(/\[CategorizedFeedback:.*?\]\s*/gs, '')
+      .trim();
+
+    let finalStoredReviewText = cleanCustomerText;
+    let categorizedBlob: any = null;
+
+    if (
+      category_ratings ||
+      specific_ratings ||
+      positive_tags ||
+      issue_tags ||
+      overall_rating ||
+      vehicle_plate ||
+      vehicle_id
+    ) {
+      const defaultOverall =
+        emoji_rating === 'Excellent'
+          ? 5
+          : emoji_rating === 'Good'
+          ? 4
+          : emoji_rating === 'Neutral'
+          ? 3
+          : emoji_rating === 'Poor'
+          ? 2
+          : 1;
+
+      categorizedBlob = {
+        overall_rating: overall_rating || defaultOverall,
+        category_ratings: category_ratings || {},
+        specific_ratings: specific_ratings || {},
+        positive_tags: positive_tags || [],
+        issue_tags: issue_tags || [],
+        vehicle_id: vehicle_id || null,
+        vehicle_plate: vehicle_plate || null,
+      };
+      finalStoredReviewText = `[CategorizedFeedback: ${JSON.stringify(categorizedBlob)}]\n${cleanCustomerText}`.trim();
+    }
+
     const feedbackPayload = {
       customer_id,
       shop_id,
       emoji_rating,
-      review_text: review_text?.trim() || '',
+      review_text: finalStoredReviewText,
       ...(appointmentId ? { appointment_id: appointmentId } : {}),
     };
 
@@ -159,13 +221,14 @@ router.post(
         shop_id,
         service_record_id,
         emoji_rating: emoji_rating ?? null,
-        has_review: Boolean(review_text?.trim()),
+        has_review: Boolean(cleanCustomerText),
+        has_categorized_ratings: Boolean(categorizedBlob),
       },
     });
 
     // 2. Run sentiment analysis (text + emoji, or emoji-only)
     let analysis: any = null;
-    const trimmedText = review_text?.trim() ?? '';
+    const trimmedText = cleanCustomerText;
     try {
       if (trimmedText.length > 0) {
         analysis = AnalysisService.analyzeFeedback(trimmedText, {
@@ -199,7 +262,12 @@ router.post(
 
     return res.status(201).json({
       status: 'success',
-      data: { ...feedback, analysis },
+      data: {
+        ...feedback,
+        review_text: cleanCustomerText,
+        categorized: categorizedBlob,
+        analysis,
+      },
       ...(appointmentIdUnsupported
         ? { setup_hint: FEEDBACK_APPOINTMENT_ID_SETUP_HINT }
         : {}),
@@ -497,17 +565,20 @@ router.get('/insights', authMiddleware, roleMiddleware(['owner']), async (req: R
       const ar = Array.isArray(r.analysis_results)
         ? r.analysis_results[0]
         : r.analysis_results;
+      const { cleanText, categorized } = parseCategorizedFeedback(r.review_text);
       return {
         feedback_id: r.feedback_id,
         customer_name: customerNameFromRow(r, nameByCustomerId),
         emoji_rating: r.emoji_rating,
-        review_text: r.review_text,
+        review_text: cleanText,
+        categorized,
         submitted_at: r.submitted_at,
         sentiment_category: ar?.sentiment_category ?? null,
       };
     });
 
     const categoryComments = buildCategoryComments(feedbackRows ?? [], nameByCustomerId);
+    const categorizedSummary = computeCategorizedStats(feedbackRows ?? []);
 
     const analyzedFeedbacks = (feedbackRows ?? []).map((r: any) => {
       const ar = Array.isArray(r.analysis_results)
@@ -624,6 +695,7 @@ router.get('/insights', authMiddleware, roleMiddleware(['owner']), async (req: R
       latest_reviews: latestFeedbacks,
       category_comments: categoryComments,
       analyzed_feedbacks: analyzedFeedbacks,
+      categorized_summary: categorizedSummary,
       total_analyzed: analyzedFeedbackCount || results.length,
       total_feedbacks: totalFeedbacks,
       coverage: {
@@ -664,13 +736,18 @@ router.get('/shop/:shop_id', async (req: Request, res: Response) => {
 
     if (error) throw error;
 
-    // Flatten sentiment_category onto each review for easy client consumption
-    const reviews = (data ?? []).map((r: any) => ({
-      ...r,
-      sentiment_category: r.analysis_results?.[0]?.sentiment_category
-        ?? r.analysis_results?.sentiment_category
-        ?? null,
-    }));
+    // Flatten sentiment_category and parse categorized feedback
+    const reviews = (data ?? []).map((r: any) => {
+      const { cleanText, categorized } = parseCategorizedFeedback(r.review_text);
+      return {
+        ...r,
+        review_text: cleanText,
+        categorized,
+        sentiment_category: r.analysis_results?.[0]?.sentiment_category
+          ?? r.analysis_results?.sentiment_category
+          ?? null,
+      };
+    });
 
     res.json({ success: true, reviews });
   } catch (error: any) {

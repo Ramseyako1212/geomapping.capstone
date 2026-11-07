@@ -13,6 +13,7 @@ import {
   Edit3,
   Loader2,
   X,
+  Clock,
   type LucideIcon,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
@@ -28,6 +29,7 @@ type InfraNode = {
   address: string;
   latitude: number;
   longitude: number;
+  operating_hours?: string | null;
   notes: string | null;
   photo_url: string | null;
   photo_urls?: string[];
@@ -178,6 +180,7 @@ export default function InfrastructureManager({ mode, showTabs, onModeChange }: 
         address: currentNode.address,
         latitude: currentNode.latitude,
         longitude: currentNode.longitude,
+        operating_hours: currentNode.operating_hours?.trim() || null,
         notes: currentNode.notes || null,
         photo_urls: galleryPhotoUrls,
         photo_url: galleryPhotoUrls[0] ?? null,
@@ -243,8 +246,9 @@ export default function InfrastructureManager({ mode, showTabs, onModeChange }: 
       is_active: true,
       name: "",
       address: "",
-      latitude: 10.69,
-      longitude: 122.95,
+      latitude: 10.6765,
+      longitude: 122.9509,
+      operating_hours: config.layerType === "peso_vendo" ? "24/7 (Always Open)" : "6:00 AM - 9:00 PM",
       notes: "",
       photo_url: null,
     });
@@ -459,6 +463,14 @@ export default function InfrastructureManager({ mode, showTabs, onModeChange }: 
                 </div>
 
                 <dl className="grid grid-cols-2 gap-x-2 gap-y-2 border-t border-white/5 pt-3 text-[9px] font-black">
+                  {node.operating_hours ? (
+                    <div className="col-span-2 bg-teal-500/10 border border-teal-500/20 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5">
+                      <Clock size={11} className="text-teal-400 shrink-0" />
+                      <span className="text-teal-300 font-mono text-[9px] truncate">
+                        Hours: {node.operating_hours}
+                      </span>
+                    </div>
+                  ) : null}
                   <div className="col-span-2">
                     <dt className="text-white/30 tracking-widest uppercase text-[8px]">Coordinates</dt>
                     <dd className="text-teal-400 font-mono text-[10px] mt-0.5 leading-tight">
@@ -556,6 +568,41 @@ export default function InfrastructureManager({ mode, showTabs, onModeChange }: 
                   onChange={(e) => setCurrentNode({ ...currentNode, address: e.target.value })}
                   className="w-full bg-white/5 border border-white/5 rounded-xl py-2.5 px-4 text-sm font-bold focus:ring-2 focus:ring-teal-500/20 outline-none"
                 />
+              </div>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-[10px] font-black text-white/30 tracking-[0.2em] uppercase flex items-center gap-1.5">
+                    <Clock className="w-3 h-3 text-teal-400" />
+                    Operating Hours
+                  </label>
+                  <span className="text-[10px] text-teal-400/80 font-mono">
+                    Shown on live map & preview
+                  </span>
+                </div>
+                <input
+                  value={currentNode.operating_hours ?? ""}
+                  onChange={(e) => setCurrentNode({ ...currentNode, operating_hours: e.target.value })}
+                  placeholder={isRestroom ? "e.g. 6:00 AM - 9:00 PM or 24/7" : "e.g. 24/7 (Always Open)"}
+                  className="w-full bg-white/5 border border-white/5 rounded-xl py-2.5 px-4 text-sm font-bold focus:ring-2 focus:ring-teal-500/20 outline-none"
+                />
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {[
+                    "24/7 (Always Open)",
+                    "6:00 AM - 9:00 PM",
+                    "6:00 AM - 10:00 PM",
+                    "7:00 AM - 8:00 PM",
+                    "8:00 AM - 6:00 PM",
+                  ].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setCurrentNode({ ...currentNode, operating_hours: preset })}
+                      className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-white/5 hover:bg-teal-500/20 text-white/60 hover:text-teal-300 border border-white/5 transition-all"
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-2">

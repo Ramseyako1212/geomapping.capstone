@@ -14,6 +14,17 @@ const inMonorepo =
   path.resolve(repoRoot) !== path.parse(__dirname).root &&
   fs.existsSync(path.join(repoRoot, "package.json"));
 
+const rawEnvApi = process.env.BACKEND_ORIGIN || process.env.NEXT_PUBLIC_API_URL || "";
+const isLocalEnvApi =
+  rawEnvApi.includes("localhost") ||
+  rawEnvApi.includes("127.0.0.1") ||
+  rawEnvApi.includes("0.0.0.0");
+
+const remoteBackendOrigin =
+  rawEnvApi && !isLocalEnvApi
+    ? rawEnvApi.replace(/\/api\/?$/, "")
+    : "https://washqueue.online";
+
 const nextConfig: NextConfig = {
   output: "standalone",
   outputFileTracingRoot: inMonorepo ? repoRoot : __dirname,
@@ -25,6 +36,22 @@ const nextConfig: NextConfig = {
       {
         source: "/(.*)",
         headers: securityHeaders,
+      },
+    ];
+  },
+  async rewrites() {
+    return [
+      {
+        source: "/api/:path*",
+        destination: `${remoteBackendOrigin}/api/:path*`,
+      },
+      {
+        source: "/health",
+        destination: `${remoteBackendOrigin}/health`,
+      },
+      {
+        source: "/download/:path*",
+        destination: `${remoteBackendOrigin}/download/:path*`,
       },
     ];
   },

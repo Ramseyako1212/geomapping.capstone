@@ -9,8 +9,16 @@ class FeedbackService {
   Future<Map<String, dynamic>> submitFeedback({
     required String serviceRecordId,
     required String shopId,
-    required String emojiRating,
+    String? emojiRating,
+    int? overallRating,
     String? reviewText,
+    Map<String, int>? categoryRatings,
+    Map<String, int>? specificRatings,
+    List<String>? positiveTags,
+    List<String>? issueTags,
+    String? vehiclePlate,
+    String? vehicleId,
+    String? appointmentId,
   }) async {
     try {
       final token = await _authService.getAuthToken();
@@ -23,8 +31,16 @@ class FeedbackService {
         body: jsonEncode({
           'service_record_id': serviceRecordId,
           'shop_id': shopId,
-          'emoji_rating': emojiRating,
-          'review_text': reviewText,
+          if (emojiRating != null && emojiRating.isNotEmpty) 'emoji_rating': emojiRating,
+          if (overallRating != null && overallRating > 0) 'overall_rating': overallRating,
+          if (reviewText != null && reviewText.isNotEmpty) 'review_text': reviewText,
+          if (categoryRatings != null && categoryRatings.isNotEmpty) 'category_ratings': categoryRatings,
+          if (specificRatings != null && specificRatings.isNotEmpty) 'specific_ratings': specificRatings,
+          if (positiveTags != null && positiveTags.isNotEmpty) 'positive_tags': positiveTags,
+          if (issueTags != null && issueTags.isNotEmpty) 'issue_tags': issueTags,
+          if (vehiclePlate != null && vehiclePlate.isNotEmpty) 'vehicle_plate': vehiclePlate,
+          if (vehicleId != null && vehicleId.isNotEmpty) 'vehicle_id': vehicleId,
+          if (appointmentId != null && appointmentId.isNotEmpty) 'appointment_id': appointmentId,
         }),
       );
 

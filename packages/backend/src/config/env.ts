@@ -69,9 +69,10 @@ export function getCorsOrigins(): string[] {
   const extras = [
     originFromUrl(process.env.FRONTEND_URL),
     originFromUrl(process.env.BACKEND_URL),
-    process.env.FLY_APP_NAME
-      ? `https://${process.env.FLY_APP_NAME}.fly.dev`
-      : null,
+    originFromUrl(process.env.ADMIN_URL),
+    process.env.RENDER_EXTERNAL_URL ? originFromUrl(process.env.RENDER_EXTERNAL_URL) : null,
+    process.env.VERCEL_URL ? originFromUrl(process.env.VERCEL_URL.startsWith("http") ? process.env.VERCEL_URL : `https://${process.env.VERCEL_URL}`) : null,
+    process.env.FLY_APP_NAME ? `https://${process.env.FLY_APP_NAME}.fly.dev` : null,
   ].filter((value): value is string => !!value);
 
   return [...new Set([...configured, ...extras])];

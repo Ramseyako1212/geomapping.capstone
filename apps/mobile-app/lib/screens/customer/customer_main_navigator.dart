@@ -63,7 +63,7 @@ class _CustomerMainNavigatorState extends State<CustomerMainNavigator> {
   }
 
   List<Widget> get _screens => [
-        const ExploreMapScreen(),
+        ExploreMapScreen(onOpenProfile: () => _onItemTapped(3)),
         _bookingsMounted
             ? BookingsScreen(reloadNonce: _bookingsReload)
             : const SizedBox.shrink(),

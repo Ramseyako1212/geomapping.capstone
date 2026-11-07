@@ -93,10 +93,17 @@ export function validatePassword(password: string): { valid: boolean; error?: st
 }
 
 /**
- * Generate email verification token (random hex, stored in DB and used in verify links)
+ * Generate email verification token (random 6-digit OTP code)
  */
 export function generateVerificationToken(_email: string): string {
-  return crypto.randomBytes(8).toString('hex').toUpperCase();
+  return Math.floor(100000 + Math.random() * 900000).toString();
+}
+
+/**
+ * Generate 6-digit numeric OTP code
+ */
+export function generateOtpCode(): string {
+  return Math.floor(100000 + Math.random() * 900000).toString();
 }
 
 /**

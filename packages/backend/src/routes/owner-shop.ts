@@ -22,6 +22,11 @@ import {
   OWNER_SHOP_GEOFENCE_ERROR,
 } from '../utils/shop-geofence';
 import { AuditService } from '../services/audit';
+import { resolveCateredVehicles } from '../utils/map-public';
+import {
+  parseServiceCatalog,
+  serializeServiceCatalog,
+} from '../utils/service-catalog';
 
 const router = Router();
 
@@ -113,14 +118,21 @@ router.get(
       const { dayOfWeek } = getShopLocalDayAndTime();
       const todayHours = hoursList.find((h: any) => Number(h.day_of_week) === dayOfWeek) ?? null;
 
+      const parsedServices = (services ?? []).map(parseServiceCatalog);
+      const cateredVehicles = resolveCateredVehicles(
+        ctx.shop,
+        parsedServices.map((s: any) => s.service_name),
+      );
+
       res.json({
         owner: ctx.ownerProfile,
         shop: enrichedShop,
         operating_hours: hoursList,
-        services: services ?? [],
+        services: parsedServices,
+        catered_vehicles: cateredVehicles,
         is_open: isOpen,
         manual_status: ['open', 'busy', 'closed'].includes(manualStatus) ? manualStatus : 'open',
-        accepting_bookings: manualStatus === 'open' && hoursOpen,
+        accepting_bookings: manualStatus !== 'busy',
         today_hours: todayHours,
       });
     } catch (error: any) {
@@ -151,6 +163,8 @@ router.put(
         contact_number,
         queue_capacity,
         rules_description,
+        shop_photo_url,
+        catered_vehicles,
       } = req.body;
 
       const updates: any = { updated_at: new Date().toISOString() };
@@ -158,6 +172,7 @@ router.put(
       if (shop_name !== undefined) updates.shop_name = shop_name.trim();
       if (shop_description !== undefined) updates.shop_description = shop_description?.trim() || null;
       if (shop_address !== undefined) updates.shop_address = shop_address.trim();
+      if (shop_photo_url !== undefined) updates.shop_photo_url = shop_photo_url ? String(shop_photo_url).trim() : null;
       if (latitude !== undefined) updates.latitude = Number(latitude);
       if (longitude !== undefined) updates.longitude = Number(longitude);
       if (
@@ -179,7 +194,21 @@ router.put(
         updates.contact_number = normalized;
       }
       if (queue_capacity !== undefined) updates.queue_capacity = queue_capacity === null ? null : Number(queue_capacity);
-      if (rules_description !== undefined) updates.rules_description = rules_description?.trim() || null;
+      if (catered_vehicles !== undefined && Array.isArray(catered_vehicles)) {
+        let existingRulesObj: any = {};
+        const rawRules = rules_description !== undefined ? rules_description : ctx.shop.rules_description;
+        if (rawRules) {
+          try {
+            existingRulesObj = JSON.parse(rawRules);
+          } catch {
+            existingRulesObj = { text: rawRules };
+          }
+        }
+        existingRulesObj.catered_vehicles = catered_vehicles;
+        updates.rules_description = JSON.stringify(existingRulesObj);
+      } else if (rules_description !== undefined) {
+        updates.rules_description = rules_description?.trim() || null;
+      }
 
       const { data, error } = await supabase
         .from('shop_profiles')
@@ -197,7 +226,11 @@ router.put(
         details: { shop_id: ctx.shop.shop_id, shop_name: data.shop_name, changed_fields },
       });
 
-      res.json({ success: true, shop: data });
+      res.json({
+        success: true,
+        shop: data,
+        catered_vehicles: resolveCateredVehicles(data),
+      });
     } catch (error: any) {
       console.error('Update shop profile error:', error);
       res.status(500).json({ error: error.message || 'Failed to update shop profile' });
@@ -326,13 +359,16 @@ router.get(
 
       const { data, error } = await supabase
         .from('services')
-        .select('service_id, shop_id, service_name, service_description, price, estimated_duration_minutes, is_active')
+        .select('*')
         .eq('shop_id', ctx.shop.shop_id)
         .order('service_name', { ascending: true });
 
       if (error) throw error;
 
-      res.json({ shop_id: ctx.shop.shop_id, services: data ?? [] });
+      res.json({
+        shop_id: ctx.shop.shop_id,
+        services: (data ?? []).map(parseServiceCatalog),
+      });
     } catch (error: any) {
       console.error('Get services error:', error);
       res.status(500).json({ error: error.message || 'Failed to fetch services' });
@@ -352,20 +388,55 @@ router.post(
       const ctx = await getOwnerShopData(req.user!.user_id);
       if (!ctx) return res.status(404).json({ error: 'No approved shop found' });
 
-      const { service_name, service_description, price, estimated_duration_minutes, reward_points } = req.body;
+      const {
+        service_name,
+        service_description,
+        description,
+        inclusions,
+        tiers,
+        size_pricing,
+        price_small,
+        price_medium,
+        price_big,
+        duration_small,
+        duration_medium,
+        duration_big,
+        price,
+        estimated_duration_minutes,
+        reward_points,
+      } = req.body;
 
-      if (!service_name || price === undefined) {
-        return res.status(400).json({ error: 'service_name and price are required' });
+      if (!service_name) {
+        return res.status(400).json({ error: 'service_name is required' });
       }
+
+      const effectiveMediumPrice = price_medium ?? price;
+      if (effectiveMediumPrice === undefined && price === undefined && price_small === undefined && price_big === undefined) {
+        return res.status(400).json({ error: 'Service price is required' });
+      }
+
+      const catalog = serializeServiceCatalog({
+        description: description || service_description,
+        inclusions,
+        tiers: tiers || size_pricing,
+        price_small,
+        price_medium: effectiveMediumPrice,
+        price_big,
+        duration_small,
+        duration_medium: duration_medium ?? estimated_duration_minutes,
+        duration_big,
+        base_price: price ? Number(price) : undefined,
+        base_duration: estimated_duration_minutes ? Number(estimated_duration_minutes) : undefined,
+      });
 
       const { data, error } = await supabase
         .from('services')
         .insert({
           shop_id: ctx.shop.shop_id,
           service_name: service_name.trim(),
-          service_description: service_description?.trim() || null,
-          price: Number(price),
-          estimated_duration_minutes: estimated_duration_minutes ? Number(estimated_duration_minutes) : null,
+          service_description: catalog.serialized,
+          price: catalog.base_price,
+          estimated_duration_minutes: catalog.base_duration,
           reward_points: reward_points ? Number(reward_points) : 10,
           is_active: true,
         })
@@ -380,7 +451,7 @@ router.post(
         details: { shop_id: ctx.shop.shop_id, service_name: data.service_name, price: data.price },
       });
 
-      res.status(201).json({ success: true, service: data });
+      res.status(201).json({ success: true, service: parseServiceCatalog(data) });
     } catch (error: any) {
       console.error('Create service error:', error);
       res.status(500).json({ error: error.message || 'Failed to create service' });
@@ -401,15 +472,78 @@ router.put(
       if (!ctx) return res.status(404).json({ error: 'No approved shop found' });
 
       const { service_id } = req.params;
-      const { service_name, service_description, price, estimated_duration_minutes, reward_points, is_active } = req.body;
+      const {
+        service_name,
+        service_description,
+        description,
+        inclusions,
+        tiers,
+        size_pricing,
+        price_small,
+        price_medium,
+        price_big,
+        duration_small,
+        duration_medium,
+        duration_big,
+        price,
+        estimated_duration_minutes,
+        reward_points,
+        is_active,
+      } = req.body;
 
+      const { data: existingService } = await supabase
+        .from('services')
+        .select('*')
+        .eq('service_id', service_id)
+        .eq('shop_id', ctx.shop.shop_id)
+        .maybeSingle();
+
+      if (!existingService) return res.status(404).json({ error: 'Service not found' });
+
+      const parsedExisting = parseServiceCatalog(existingService);
       const updates: any = {};
+
       if (service_name !== undefined) updates.service_name = service_name.trim();
-      if (service_description !== undefined) updates.service_description = service_description?.trim() || null;
-      if (price !== undefined) updates.price = Number(price);
       if (reward_points !== undefined) updates.reward_points = Number(reward_points);
-      if (estimated_duration_minutes !== undefined) updates.estimated_duration_minutes = estimated_duration_minutes ? Number(estimated_duration_minutes) : null;
       if (is_active !== undefined) updates.is_active = Boolean(is_active);
+
+      const hasCatalogFields =
+        description !== undefined ||
+        service_description !== undefined ||
+        inclusions !== undefined ||
+        tiers !== undefined ||
+        size_pricing !== undefined ||
+        price_small !== undefined ||
+        price_medium !== undefined ||
+        price_big !== undefined ||
+        duration_small !== undefined ||
+        duration_medium !== undefined ||
+        duration_big !== undefined ||
+        price !== undefined ||
+        estimated_duration_minutes !== undefined;
+
+      if (hasCatalogFields) {
+        const mergedInclusions = inclusions !== undefined ? inclusions : parsedExisting.inclusions;
+        const mergedDesc = description !== undefined
+          ? description
+          : (service_description !== undefined ? service_description : parsedExisting.description);
+
+        const catalog = serializeServiceCatalog({
+          description: mergedDesc,
+          inclusions: mergedInclusions,
+          tiers: tiers || size_pricing || parsedExisting.tiers,
+          price_small: price_small ?? parsedExisting.price_small,
+          price_medium: price_medium ?? (price !== undefined ? Number(price) : parsedExisting.price_medium),
+          price_big: price_big ?? parsedExisting.price_big,
+          duration_small: duration_small ?? parsedExisting.duration_small,
+          duration_medium: duration_medium ?? (estimated_duration_minutes !== undefined ? Number(estimated_duration_minutes) : parsedExisting.duration_medium),
+          duration_big: duration_big ?? parsedExisting.duration_big,
+        });
+
+        updates.service_description = catalog.serialized;
+        updates.price = catalog.base_price;
+        updates.estimated_duration_minutes = catalog.base_duration;
+      }
 
       if (Object.keys(updates).length === 0) {
         return res.status(400).json({ error: 'No fields to update' });
@@ -436,7 +570,7 @@ router.put(
         },
       });
 
-      res.json({ success: true, service: data });
+      res.json({ success: true, service: parseServiceCatalog(data) });
     } catch (error: any) {
       console.error('Update service error:', error);
       res.status(500).json({ error: error.message || 'Failed to update service' });
@@ -546,7 +680,7 @@ router.get(
         reward_type: ctx.shop.reward_type ?? 'points',
         reward_value: ctx.shop.reward_value ?? 10,
         manual_status: ['open', 'busy', 'closed'].includes(manualStatus) ? manualStatus : 'open',
-        accepting_bookings: manualStatus === 'open',
+        accepting_bookings: manualStatus !== 'busy',
       };
 
       res.json({ settings });
@@ -820,7 +954,8 @@ router.post(
               uid as string,
               'Shop announcement',
               `${ctx.shop.shop_name}: ${title}. ${body}`.trim(),
-              'announcement'
+              'announcement',
+              'customer'
             );
           }
         }
@@ -1143,6 +1278,7 @@ router.get(
       res.json({
         photos: data ?? [],
         photo_urls: enriched.photo_urls ?? [],
+        shop_photo_url: ctx.shop.shop_photo_url || null,
         max_photos: GALLERY_MAX_PHOTOS,
       });
     } catch (error: any) {

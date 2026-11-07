@@ -12,7 +12,14 @@ import {
   InfrastructureNodeUpdateSchema,
   InfrastructurePhotoUploadSchema,
 } from '../validators/schemas';
-import { enrichLayersWithGallery, syncInfrastructureGallery } from '../utils/infrastructure-gallery';
+import {
+  enrichLayersWithGallery,
+  syncInfrastructureGallery,
+  composeNotesWithHours,
+  cleanNotesWithoutHours,
+  extractOperatingHours,
+  hasOperatingHoursColumn,
+} from '../utils/infrastructure-gallery';
 import { enrichShopsWithGallery, pendingShopPhotoUrls } from '../utils/shop-gallery';
 import { filterShopProfilesToActiveOwners, getActiveOwnerProfileIds } from '../utils/shop-visibility';
 import {
@@ -21,6 +28,12 @@ import {
 } from '../utils/shop-geofence';
 import { createNotification } from './notifications';
 import { purgeOwnerBusinessData } from '../utils/admin-user-purge';
+import {
+  getOwnerRejectionHistory,
+  getBatchOwnerRejections,
+  formatRejectionReason,
+} from '../utils/rejection-history';
+import { parseServiceCatalog } from '../utils/service-catalog';
 
 const router = Router();
 const infrastructureUploadParser = express.json({ limit: '28mb' });
@@ -111,7 +124,7 @@ async function notifyOwnerOfRegistrationDecision(
   }
   if (!ownerRow?.user_id) return;
 
-  await createNotification(ownerRow.user_id, title, body, 'system');
+  await createNotification(ownerRow.user_id, title, body, 'system', 'owner');
 }
 
 /** PostgREST when a table was never created in Supabase. */
@@ -279,21 +292,54 @@ router.get('/approvals', authMiddleware, roleMiddleware(['admin']), async (req: 
     const ownersById = new Map((ownerRows || []).map((row: any) => [row.owner_id, row]));
     const usersById = new Map((userRows || []).map((row: any) => [row.user_id, row]));
 
+    // Check approved_business_records and shop_profiles / shop_photos for live photos
+    const pendingIds = (pendingRows || []).map((r: any) => r.pending_id);
+    const { data: appRecords } = pendingIds.length > 0
+      ? await supabase.from('approved_business_records').select('pending_id, business_id').in('pending_id', pendingIds)
+      : { data: [] };
+    const businessIdByPending = new Map((appRecords || []).map((a: any) => [a.pending_id, a.business_id]));
+    const bIds = Array.from(new Set(Array.from(businessIdByPending.values()).filter(Boolean)));
+
+    const { data: sProfiles } = bIds.length > 0
+      ? await supabase.from('shop_profiles').select('shop_id, business_id, shop_photo_url').in('business_id', bIds)
+      : { data: [] };
+    const profileByBiz = new Map((sProfiles || []).map((p: any) => [p.business_id, p]));
+    const sIds = (sProfiles || []).map((p: any) => p.shop_id).filter(Boolean);
+
+    const { data: sPhotos } = sIds.length > 0
+      ? await supabase.from('shop_photos').select('shop_id, photo_url').in('shop_id', sIds).order('is_primary', { ascending: false })
+      : { data: [] };
+    const photoBySId = new Map<string, string>();
+    for (const ph of (sPhotos || [])) {
+      if (!photoBySId.has(ph.shop_id) && ph.photo_url) photoBySId.set(ph.shop_id, ph.photo_url);
+    }
+
+    const rejectionsByOwner = await getBatchOwnerRejections(ownerIds);
+
     const approvals = (pendingRows || []).map((pending: any) => {
       const owner = ownersById.get(pending.owner_id);
       const ownerUser = owner ? usersById.get(owner.user_id) : null;
+      const bizId = businessIdByPending.get(pending.pending_id);
+      const prof = bizId ? profileByBiz.get(bizId) : null;
+      const livePhoto = prof?.shop_photo_url || (prof?.shop_id ? photoBySId.get(prof.shop_id) : null);
+      const effectivePhoto = pending.shop_photo_url || livePhoto || null;
+      const rejSummary = rejectionsByOwner.get(pending.owner_id) || { rejection_count: 0, rejections: [] };
 
       return {
         pending_id: pending.pending_id,
         status: pending.status,
         review_notes: pending.review_notes,
         submitted_at: pending.submission_date,
+        rejection_count: rejSummary.rejection_count,
+        rejections: rejSummary.rejections,
         owner: {
           owner_id: owner?.owner_id || null,
           user_id: owner?.user_id || null,
           full_name: owner?.full_name || 'Unknown Owner',
           contact_number: owner?.contact_number || null,
           email: ownerUser?.email || null,
+          rejection_count: rejSummary.rejection_count,
+          rejections: rejSummary.rejections,
         },
         shop: {
           shop_name: pending.shop_name,
@@ -305,7 +351,7 @@ router.get('/approvals', authMiddleware, roleMiddleware(['admin']), async (req: 
           personal_id_type: pending.personal_id_type,
           personal_id_front_url: pending.personal_id_front_url,
           personal_id_back_url: pending.personal_id_back_url,
-          shop_photo_url: pending.shop_photo_url,
+          shop_photo_url: effectivePhoto,
         },
       };
     });
@@ -316,7 +362,15 @@ router.get('/approvals', authMiddleware, roleMiddleware(['admin']), async (req: 
         item.status === 'approved' &&
         new Date(item.submitted_at).toDateString() === new Date().toDateString()
     ).length;
-    const rejectedCount = approvals.filter((item: any) => item.status === 'rejected').length;
+    const { count: systemLogRejectionCount } = await supabase
+      .from('system_logs')
+      .select('*', { count: 'exact', head: true })
+      .eq('action_type', 'SHOP_REJECTED');
+
+    const rejectedCount = Math.max(
+      approvals.filter((item: any) => item.status === 'rejected').length,
+      systemLogRejectionCount ?? 0
+    );
     const approvedTotalCount = approvals.filter((item: any) => item.status === 'approved').length;
 
     const { count: liveShopsCount, error: liveShopsError } = await supabase
@@ -487,10 +541,28 @@ router.get('/approvals/history', authMiddleware, roleMiddleware(['admin']), asyn
       if (!rejectionByPending.has(r.target_id)) rejectionByPending.set(r.target_id, r);
     }
 
+    const businessIds = Array.from(new Set(approvalRows.map((a: any) => a.business_id).filter(Boolean)));
+    const { data: sProfilesHist } = businessIds.length > 0
+      ? await supabase.from('shop_profiles').select('shop_id, business_id, shop_photo_url').in('business_id', businessIds)
+      : { data: [] as any[] };
+    const profileByBizHist = new Map((sProfilesHist || []).map((p: any) => [p.business_id, p]));
+    const sIdsHist = (sProfilesHist || []).map((p: any) => p.shop_id).filter(Boolean);
+
+    const { data: sPhotosHist } = sIdsHist.length > 0
+      ? await supabase.from('shop_photos').select('shop_id, photo_url').in('shop_id', sIdsHist).order('is_primary', { ascending: false })
+      : { data: [] as any[] };
+    const photoBySIdHist = new Map<string, string>();
+    for (const ph of (sPhotosHist || [])) {
+      if (!photoBySIdHist.has(ph.shop_id) && ph.photo_url) photoBySIdHist.set(ph.shop_id, ph.photo_url);
+    }
+
+    const rejectionsByOwnerHist = await getBatchOwnerRejections(ownerIds);
+
     const items = list.map(row => {
       const owner = ownerById.get(row.owner_id);
       const ownerUserId = owner?.user_id ?? null;
       const ownerEmail = ownerUserId ? emailByUserId.get(ownerUserId) ?? null : null;
+      const rejSummary = rejectionsByOwnerHist.get(row.owner_id) || { rejection_count: 0, rejections: [] };
 
       let decidedAt: string | null = null;
       let decidedByName: string | null = null;
@@ -517,6 +589,11 @@ router.get('/approvals/history', authMiddleware, roleMiddleware(['admin']), asyn
         }
       }
 
+      const ap = approvalByPending.get(row.pending_id);
+      const prof = ap?.business_id ? profileByBizHist.get(ap.business_id) : null;
+      const livePhoto = prof?.shop_photo_url || (prof?.shop_id ? photoBySIdHist.get(prof.shop_id) : null);
+      const effectivePhoto = row.shop_photo_url || livePhoto || null;
+
       return {
         pending_id: row.pending_id,
         status: row.status,
@@ -526,12 +603,16 @@ router.get('/approvals/history', authMiddleware, roleMiddleware(['admin']), asyn
         decided_by: decidedByUserId
           ? { user_id: decidedByUserId, full_name: decidedByName, email: decidedByEmail }
           : null,
+        rejection_count: rejSummary.rejection_count,
+        rejections: rejSummary.rejections,
         owner: {
           owner_id: owner?.owner_id ?? null,
           user_id: ownerUserId,
           full_name: owner?.full_name || 'Unknown Owner',
           contact_number: owner?.contact_number ?? null,
           email: ownerEmail,
+          rejection_count: rejSummary.rejection_count,
+          rejections: rejSummary.rejections,
         },
         shop: {
           shop_name: row.shop_name,
@@ -543,7 +624,7 @@ router.get('/approvals/history', authMiddleware, roleMiddleware(['admin']), asyn
           personal_id_type: row.personal_id_type,
           personal_id_front_url: row.personal_id_front_url,
           personal_id_back_url: row.personal_id_back_url,
-          shop_photo_url: row.shop_photo_url,
+          shop_photo_url: effectivePhoto,
         },
       };
     });
@@ -802,15 +883,27 @@ router.post('/approvals/:pendingId/reject', authMiddleware, roleMiddleware(['adm
     });
 
     const shopLabel = pendingRegistration.shop_name || 'your shop';
+    const priorRejections = await getOwnerRejectionHistory(pendingRegistration.owner_id);
+    const totalRejectionCount = (priorRejections?.rejection_count ?? 0) + 1;
+    const MAX_REJECTIONS = 3;
+    const isFinal = totalRejectionCount >= MAX_REJECTIONS;
+    const noteSummary = summarizeReviewNotes(normalizedReviewNotes);
+    const decisionMessage = isFinal
+      ? `${shopLabel} was rejected (${totalRejectionCount}/${MAX_REJECTIONS}). Maximum rejection attempts reached (3 times). This registration cannot be resubmitted. ${noteSummary}`
+      : `${shopLabel} was rejected (attempt ${totalRejectionCount} of ${MAX_REJECTIONS}). You have ${MAX_REJECTIONS - totalRejectionCount} attempt(s) remaining. You may update your details and resubmit. ${noteSummary}`;
     await notifyOwnerOfRegistrationDecision(
       pendingRegistration.owner_id,
-      'Shop registration not approved',
-      `${shopLabel} was rejected. This decision is final — you cannot edit or resubmit this application. ${summarizeReviewNotes(normalizedReviewNotes)}`
+      isFinal ? 'Shop registration rejected (final)' : 'Shop registration needs updates',
+      decisionMessage
     );
 
     res.json({
       success: true,
       message: 'Registration rejected',
+      rejection_count: totalRejectionCount,
+      max_rejections: MAX_REJECTIONS,
+      is_final: isFinal,
+      can_resubmit: !isFinal,
     });
   } catch (error: any) {
     console.error('Reject registration error:', error);
@@ -861,6 +954,14 @@ router.post('/approvals/:pendingId/return', authMiddleware, roleMiddleware(['adm
     });
 
     const shopLabel = pendingRegistration.shop_name || 'your shop';
+    const priorRejections = await getOwnerRejectionHistory(pendingRegistration.owner_id);
+    const totalRejectionCount = (priorRejections?.rejection_count ?? 0) + 1;
+    const MAX_REJECTIONS = 3;
+    const isFinal = totalRejectionCount >= MAX_REJECTIONS;
+    const noteSummary = summarizeReviewNotes(normalizedReviewNotes);
+    const decisionMessage = isFinal
+      ? `${shopLabel} was rejected (${totalRejectionCount}/${MAX_REJECTIONS}). Maximum rejection attempts reached (3 times). This registration cannot be resubmitted. ${noteSummary}`
+      : `${shopLabel} was rejected (attempt ${totalRejectionCount} of ${MAX_REJECTIONS}). You have ${MAX_REJECTIONS - totalRejectionCount} attempt(s) remaining. You may update your details and resubmit. ${noteSummary}`;
     await notifyOwnerOfRegistrationDecision(
       pendingRegistration.owner_id,
       'Shop registration returned',
@@ -952,15 +1053,98 @@ router.get('/maps/shops', authMiddleware, roleMiddleware(['admin']), async (_req
       approvedVisible as { shop_id: string; shop_photo_url?: string | null }[],
     );
 
-    const pending = pendingFiltered.map((row: any) => ({
-      ...row,
-      photo_urls: pendingShopPhotoUrls(row.shop_photo_url),
-    }));
+    // Collect all business_ids from approved shops to find their owner_id
+    const businessIds = [
+      ...new Set(
+        (approvedEnriched || [])
+          .map((s: any) => s.business_id)
+          .filter((id: any): id is string => Boolean(id)),
+      ),
+    ];
+
+    let bizRecords: any[] = [];
+    if (businessIds.length > 0) {
+      const { data: bData, error: bErr } = await supabase
+        .from('approved_business_records')
+        .select('business_id, owner_id')
+        .in('business_id', businessIds);
+      if (bErr) throw bErr;
+      bizRecords = bData || [];
+    }
+
+    const bizToOwnerId = new Map(bizRecords.map((b: any) => [b.business_id, b.owner_id]));
+
+    const allOwnerIds = [
+      ...new Set([
+        ...bizRecords.map((b: any) => b.owner_id),
+        ...(pendingFiltered || []).map((p: any) => p.owner_id),
+      ].filter((id: any): id is string => Boolean(id))),
+    ];
+
+    let ownerProfiles: any[] = [];
+    if (allOwnerIds.length > 0) {
+      const { data: oData, error: oErr } = await supabase
+        .from('owner_profile')
+        .select('owner_id, user_id, full_name, contact_number')
+        .in('owner_id', allOwnerIds);
+      if (oErr) throw oErr;
+      ownerProfiles = oData || [];
+    }
+
+    const allUserIds = [
+      ...new Set(ownerProfiles.map((o: any) => o.user_id).filter((id: any): id is string => Boolean(id))),
+    ];
+
+    let userRecords: any[] = [];
+    if (allUserIds.length > 0) {
+      const { data: uData, error: uErr } = await supabase
+        .from('users')
+        .select('user_id, email')
+        .in('user_id', allUserIds);
+      if (uErr) throw uErr;
+      userRecords = uData || [];
+    }
+
+    const userEmailMap = new Map(userRecords.map((u: any) => [u.user_id, u.email]));
+    const ownerInfoMap = new Map(
+      ownerProfiles.map((o: any) => [
+        o.owner_id,
+        {
+          owner_id: o.owner_id,
+          owner_name: o.full_name,
+          owner_email: userEmailMap.get(o.user_id) || null,
+          contact_number: o.contact_number,
+        },
+      ]),
+    );
+
+    const approvedWithOwners = (approvedEnriched || []).map((shop: any) => {
+      const ownerId = bizToOwnerId.get(shop.business_id) || null;
+      const ownerInfo = ownerId ? ownerInfoMap.get(ownerId) : null;
+      return {
+        ...shop,
+        owner_id: ownerId,
+        owner_name: ownerInfo?.owner_name || null,
+        owner_email: ownerInfo?.owner_email || null,
+        shop_email: ownerInfo?.owner_email || null,
+      };
+    });
+
+    const pending = pendingFiltered.map((row: any) => {
+      const ownerInfo = row.owner_id ? ownerInfoMap.get(row.owner_id) : null;
+      return {
+        ...row,
+        owner_name: ownerInfo?.owner_name || null,
+        owner_email: ownerInfo?.owner_email || null,
+        shop_email: ownerInfo?.owner_email || null,
+        photo_urls: pendingShopPhotoUrls(row.shop_photo_url),
+      };
+    });
 
     res.json({
       success: true,
       pending,
-      approved: approvedEnriched,
+      approved: approvedWithOwners,
     });
   } catch (error: any) {
     console.error('Admin map shops fetch error:', error);
@@ -1337,7 +1521,7 @@ router.post(
   validateRequest(InfrastructureNodeSchema),
   async (req: Request, res: Response) => {
     try {
-      const { name, layer_type, address, latitude, longitude, notes, photo_url, photo_urls, is_active, admin_user_id } =
+      const { name, layer_type, address, latitude, longitude, operating_hours, notes, photo_url, photo_urls, is_active, admin_user_id } =
         req.body;
 
       const adminId = await getAdminId(admin_user_id);
@@ -1348,21 +1532,25 @@ router.post(
             ? [photo_url]
             : [];
 
+      const insertRecord: Record<string, unknown> = {
+        admin_id: adminId,
+        name,
+        layer_type,
+        address,
+        latitude,
+        longitude,
+        notes: composeNotesWithHours(notes, operating_hours),
+        photo_url: urls[0] ?? null,
+        is_active: is_active ?? true,
+      };
+
+      if ((await hasOperatingHoursColumn()) && operating_hours !== undefined) {
+        insertRecord.operating_hours = operating_hours ?? null;
+      }
+
       const { data, error } = await supabase
         .from('add_on_map_layers')
-        .insert([
-          {
-            admin_id: adminId,
-            name,
-            layer_type,
-            address,
-            latitude,
-            longitude,
-            notes: notes ?? null,
-            photo_url: urls[0] ?? null,
-            is_active: is_active ?? true,
-          },
-        ])
+        .insert([insertRecord])
         .select()
         .single();
 
@@ -1408,7 +1596,7 @@ router.patch(
   async (req: Request, res: Response) => {
     try {
       const layerId = String(req.params.id);
-      const { name, layer_type, address, latitude, longitude, notes, photo_url, photo_urls, is_active } =
+      const { name, layer_type, address, latitude, longitude, operating_hours, notes, photo_url, photo_urls, is_active } =
         req.body;
 
       const patch: Record<string, unknown> = {};
@@ -1417,7 +1605,25 @@ router.patch(
       if (address !== undefined) patch.address = address;
       if (latitude !== undefined) patch.latitude = latitude;
       if (longitude !== undefined) patch.longitude = longitude;
-      if (notes !== undefined) patch.notes = notes;
+      if (notes !== undefined || operating_hours !== undefined) {
+        let effNotes = notes;
+        let effHours = operating_hours;
+        if (effNotes === undefined || effHours === undefined) {
+          const { data: existing } = await supabase
+            .from('add_on_map_layers')
+            .select('*')
+            .eq('layer_id', layerId)
+            .maybeSingle();
+          if (existing) {
+            if (effNotes === undefined) effNotes = cleanNotesWithoutHours(existing.notes) ?? '';
+            if (effHours === undefined) effHours = extractOperatingHours(existing) ?? undefined;
+          }
+        }
+        patch.notes = composeNotesWithHours(effNotes, effHours);
+        if ((await hasOperatingHoursColumn()) && operating_hours !== undefined) {
+          patch.operating_hours = operating_hours ?? null;
+        }
+      }
       if (is_active !== undefined) patch.is_active = is_active;
 
       const galleryUpdate = Array.isArray(photo_urls);
@@ -1493,9 +1699,10 @@ router.delete('/infrastructure/:id', authMiddleware, roleMiddleware(['admin']), 
 
     if (fetchErr) throw fetchErr;
 
+    // Soft delete so records are not permanently removed from the system
     const { error } = await supabase
       .from('add_on_map_layers')
-      .delete()
+      .update({ is_active: false })
       .eq('layer_id', layerId);
 
     if (error) throw error;
@@ -1543,17 +1750,18 @@ router.get('/users', authMiddleware, roleMiddleware(['admin']), async (req: Requ
 
     if (usersError) throw usersError;
 
-    // Fetch profiles in parallel (include profile photos where available)
+    // Fetch profiles in parallel (include profile photos and IDs where available)
     const [customerRes, ownerRichRes, adminRes] = await Promise.all([
-      supabase.from('customer_profile').select('user_id, full_name, contact_number, profile_image_url'),
-      supabase.from('owner_profile').select('user_id, full_name, contact_number, profile_picture'),
-      supabase.from('admin_profile').select('user_id, full_name, contact_number'),
+      supabase.from('customer_profile').select('customer_id, user_id, full_name, contact_number, profile_image_url'),
+      supabase.from('owner_profile').select('owner_id, user_id, full_name, contact_number, profile_picture'),
+      supabase.from('admin_profile').select('admin_id, user_id, full_name, contact_number'),
     ]);
 
     if (customerRes.error) throw customerRes.error;
     if (adminRes.error) throw adminRes.error;
 
     type OwnerProfileRow = {
+      owner_id?: string;
       user_id: string;
       full_name: string;
       contact_number: string | null;
@@ -1564,7 +1772,7 @@ router.get('/users', authMiddleware, roleMiddleware(['admin']), async (req: Requ
       if (ownerRichRes.error.code === '42703') {
         const ownerFallback = await supabase
           .from('owner_profile')
-          .select('user_id, full_name, contact_number');
+          .select('owner_id, user_id, full_name, contact_number');
         if (ownerFallback.error) throw ownerFallback.error;
         ownerProfiles = ownerFallback.data || [];
       } else {
@@ -1575,6 +1783,8 @@ router.get('/users', authMiddleware, roleMiddleware(['admin']), async (req: Requ
     const customerMap = new Map((customerRes.data || []).map((p) => [p.user_id, p]));
     const ownerMap = new Map(ownerProfiles.map((p) => [p.user_id, p]));
     const adminMap = new Map((adminRes.data || []).map((p) => [p.user_id, p]));
+    const allOwnerIds = ownerProfiles.map((p) => p.owner_id).filter(Boolean) as string[];
+    const rejectionsByOwnerUsers = await getBatchOwnerRejections(allOwnerIds);
 
     const enrichedUsers = users.map((u) => {
       const profile =
@@ -1593,6 +1803,9 @@ router.get('/users', authMiddleware, roleMiddleware(['admin']), async (req: Requ
         has_owner: ownerMap.has(u.user_id),
       };
 
+      const ownerProf = ownerMap.get(u.user_id);
+      const rejSummary = ownerProf?.owner_id ? rejectionsByOwnerUsers.get(ownerProf.owner_id) : null;
+
       let clearance: string;
       if (u.role === 'admin') {
         clearance = 'admin';
@@ -1608,11 +1821,14 @@ router.get('/users', authMiddleware, roleMiddleware(['admin']), async (req: Requ
 
       return {
         ...u,
+        owner_id: ownerProf?.owner_id || null,
+        customer_id: customerMap.get(u.user_id)?.customer_id || null,
         full_name: profile?.full_name || 'Unknown User',
         contact_number: profile?.contact_number || null,
         profile_image_url: profile_image_url || null,
         linked_profiles,
         clearance,
+        rejection_count: rejSummary?.rejection_count ?? 0,
       };
     });
 
@@ -1709,7 +1925,8 @@ router.patch('/users/:id/status', authMiddleware, roleMiddleware(['admin']), asy
           ? 'Your customer account is active again. You can book and use the app as usual.'
           : 'Your customer account was suspended by an administrator. You cannot sign in until your account is reactivated.';
 
-    await createNotification(id, notifyTitle, notifyBody, 'system');
+    const targetRole = targetUser.role === 'owner' ? 'owner' : targetUser.role === 'customer' ? 'customer' : 'all';
+    await createNotification(id, notifyTitle, notifyBody, 'system', targetRole);
 
     await AuditService.logAdminAction(req.user!.user_id, 'USER_STATUS_TOGGLE', String(id), {
       is_active,
@@ -1795,23 +2012,36 @@ router.delete('/users/:id', authMiddleware, roleMiddleware(['admin']), async (re
       }
     }
 
-    if (ownerProfile?.owner_id) {
-      await purgeOwnerBusinessData(supabase, ownerProfile.owner_id);
-    }
-
+    // Soft-deactivate user rather than hard-deleting so audit logs, queue and appointments remain preserved
     await supabase.from('refresh_tokens').delete().eq('user_id', id);
 
-    const { error: deleteErr } = await supabase.from('users').delete().eq('user_id', id);
-    if (deleteErr) throw deleteErr;
+    const { error: deactivateErr } = await supabase
+      .from('users')
+      .update({ is_active: false })
+      .eq('user_id', id);
+    if (deactivateErr) throw deactivateErr;
 
-    await AuditService.logAdminAction(req.user!.user_id, 'USER_DELETED', id, {
+    if (ownerProfile?.owner_id) {
+      await supabase
+        .from('owner_profile')
+        .update({ registration_status: 'deactivated' })
+        .eq('owner_id', ownerProfile.owner_id);
+
+      await supabase
+        .from('shop_profiles')
+        .update({ manual_status: 'closed', accepting_bookings: false })
+        .eq('owner_id', ownerProfile.owner_id);
+    }
+
+    await AuditService.logAdminAction(req.user!.user_id, 'USER_DEACTIVATED', id, {
       email: userRow.email,
       role: userRow.role,
+      soft_deleted: true,
       had_owner_profile: !!ownerProfile,
       had_customer_profile: !!customerProfile,
     });
 
-    res.json({ success: true, message: 'User permanently removed' });
+    res.json({ success: true, message: 'User record deactivated and archived. System history preserved.' });
   } catch (error: any) {
     console.error('Admin delete user error:', error);
     res.status(500).json({ error: error.message || 'Failed to delete user' });
@@ -1856,6 +2086,11 @@ router.get('/users/:id', authMiddleware, roleMiddleware(['admin']), async (req: 
     type Detail = {
       user: typeof user;
       profile: any | null;
+      owner_profile?: any | null;
+      customer_profile?: any | null;
+      admin_profile?: any | null;
+      owner_id?: string | null;
+      customer_id?: string | null;
       shops?: any[];
       pending_shops?: any[];
       rewards?: any | null;
@@ -1864,22 +2099,27 @@ router.get('/users/:id', authMiddleware, roleMiddleware(['admin']), async (req: 
     };
     const detail: Detail = { user, profile: null };
 
-    const [{ data: linkedOwnerProfile }, { data: linkedCustomerProfile }] = await Promise.all([
-      supabase.from('owner_profile').select('owner_id, registration_status').eq('user_id', id).maybeSingle(),
-      supabase.from('customer_profile').select('customer_id').eq('user_id', id).maybeSingle(),
+    const [{ data: linkedOwnerProfile }, { data: linkedCustomerProfile }, { data: linkedAdminProfile }] = await Promise.all([
+      supabase.from('owner_profile').select('owner_id, registration_status, full_name').eq('user_id', id).maybeSingle(),
+      supabase.from('customer_profile').select('customer_id, full_name').eq('user_id', id).maybeSingle(),
+      supabase.from('admin_profile').select('admin_id, full_name').eq('user_id', id).maybeSingle(),
     ]);
     detail.linked_profiles = {
       has_owner: !!linkedOwnerProfile,
       has_customer: !!linkedCustomerProfile,
     };
 
-    if (userRow.role === 'owner') {
+    let ownerProfile: any = null;
+    let customerProfile: any = null;
+    let adminProfile: any = null;
+
+    // 1. Fetch Owner Profile & Shop details if owner profile exists or user role is owner
+    if (userRow.role === 'owner' || linkedOwnerProfile) {
       const ownerFullSelect =
         'owner_id, full_name, contact_number, government_id_type, government_id_number, registration_status, date_registered, profile_picture';
       const ownerSafeSelect =
         'owner_id, full_name, contact_number, government_id_type, government_id_number, registration_status, date_registered';
 
-      let ownerProfile: any = null;
       const ownerRich = await supabase
         .from('owner_profile')
         .select(ownerFullSelect)
@@ -1900,13 +2140,7 @@ router.get('/users/:id', authMiddleware, roleMiddleware(['admin']), async (req: 
         ownerProfile = ownerRich.data;
       }
 
-      detail.profile = ownerProfile || null;
-
       if (ownerProfile?.owner_id) {
-        // Defensive read: live DBs sometimes drift from supabase_schema.sql.
-        // If `queue_capacity` (or any other newer column) is missing on
-        // `pending_shop_registrations`, fall back to the minimal-safe column
-        // list so the owner drawer still renders instead of crashing.
         const pendingFullSelect =
           'pending_id, shop_name, shop_address, contact_number, status, submission_date, review_notes, queue_capacity, business_permit_url, personal_id_type, personal_id_front_url, personal_id_back_url, shop_photo_url, latitude, longitude';
         const pendingSafeSelect =
@@ -1928,7 +2162,7 @@ router.get('/users/:id', authMiddleware, roleMiddleware(['admin']), async (req: 
 
         let pendingRows: any[] = [];
         if (pendingRichRes.error && pendingRichRes.error.code === '42703') {
-          console.warn('[Admin] pending_shop_registrations missing newer columns; retrying with safe select. Live DB schema is behind supabase_schema.sql.');
+          console.warn('[Admin] pending_shop_registrations missing newer columns; retrying with safe select.');
           const fallback = await supabase
             .from('pending_shop_registrations')
             .select(pendingSafeSelect)
@@ -1952,14 +2186,20 @@ router.get('/users/:id', authMiddleware, roleMiddleware(['admin']), async (req: 
           pendingRows = pendingRichRes.data || [];
         }
 
-        detail.pending_shops = pendingRows;
+        detail.pending_shops = pendingRows.map(p => ({
+          ...p,
+          owner_id: ownerProfile.owner_id,
+          owner_name: ownerProfile.full_name,
+          owner_email: userRow.email,
+          shop_email: userRow.email,
+        }));
 
-        if (detail.profile && pendingRows.length > 0) {
+        if (ownerProfile && pendingRows.length > 0) {
           const idType =
             pendingRows.find((r: { personal_id_type?: string | null }) => r.personal_id_type)
               ?.personal_id_type ?? pendingRows[0]?.personal_id_type;
-          if (idType && !detail.profile.government_id_type) {
-            detail.profile = { ...detail.profile, government_id_type: idType };
+          if (idType && !ownerProfile.government_id_type) {
+            ownerProfile.government_id_type = idType;
           }
         }
 
@@ -1985,7 +2225,6 @@ router.get('/users/:id', authMiddleware, roleMiddleware(['admin']), async (req: 
             .order('created_at', { ascending: false });
 
           if (shopsRich.error && shopsRich.error.code === '42703') {
-            console.warn('[Admin] shop_profiles missing loyalty/reward columns; retrying with safe select. Run a migration to align live DB with supabase_schema.sql.');
             const shopsFallback = await supabase
               .from('shop_profiles')
               .select(shopSafeSelect)
@@ -2045,25 +2284,33 @@ router.get('/users/:id', authMiddleware, roleMiddleware(['admin']), async (req: 
 
           detail.shops = (shops || []).map(s => ({
             ...s,
+            owner_id: ownerProfile.owner_id,
+            owner_name: ownerProfile.full_name,
+            owner_email: userRow.email,
+            shop_email: userRow.email,
             approval_date: approvalByBusinessId.get(s.business_id) || null,
             service_count: serviceCountByShop.get(s.shop_id) || 0,
             staff_count: staffCountByShop.get(s.shop_id) || 0,
-            services: servicesByShop.get(s.shop_id) || [],
           }));
+
+          if (detail.pending_shops && detail.shops) {
+            for (const ps of detail.pending_shops) {
+              if (!ps.shop_photo_url) {
+                const match = detail.shops.find((s: any) => s.shop_name === ps.shop_name || s.business_id === ps.business_id);
+                if (match?.shop_photo_url) ps.shop_photo_url = match.shop_photo_url;
+              }
+            }
+          }
         }
-      } else {
-        detail.shops = [];
-        detail.pending_shops = [];
       }
-    } else if (userRow.role === 'customer') {
-      // Defensive read: if `location_updated_at` is missing on the live DB
-      // (PostgreSQL error 42703 — undefined column), fall back to the
-      // minimal known-safe column list so the rest of the customer drawer
-      // (rewards, booking activity, etc.) still renders.
+    }
+
+    // 2. Fetch Customer Profile & Rewards/Bookings if customer profile exists or user role is customer
+    if (userRow.role === 'customer' || linkedCustomerProfile) {
       const fullSelect = 'customer_id, full_name, contact_number, profile_image_url, current_latitude, current_longitude, location_updated_at, date_registered';
       const safeSelect = 'customer_id, full_name, contact_number, profile_image_url, current_latitude, current_longitude, date_registered';
 
-      let customerProfile: any = null;
+      let custProf: any = null;
       const firstAttempt = await supabase
         .from('customer_profile')
         .select(fullSelect)
@@ -2071,21 +2318,20 @@ router.get('/users/:id', authMiddleware, roleMiddleware(['admin']), async (req: 
         .maybeSingle();
 
       if (firstAttempt.error && firstAttempt.error.code === '42703') {
-        console.warn('[Admin] customer_profile.location_updated_at missing on live DB; retrying without it. Run packages/backend/sql/add_customer_location_updated_at.sql to fix.');
         const fallback = await supabase
           .from('customer_profile')
           .select(safeSelect)
           .eq('user_id', id)
           .maybeSingle();
         if (fallback.error) throw fallback.error;
-        customerProfile = fallback.data ? { ...fallback.data, location_updated_at: null } : null;
+        custProf = fallback.data ? { ...fallback.data, location_updated_at: null } : null;
       } else if (firstAttempt.error) {
         throw firstAttempt.error;
       } else {
-        customerProfile = firstAttempt.data;
+        custProf = firstAttempt.data;
       }
 
-      detail.profile = customerProfile || null;
+      customerProfile = custProf;
 
       if (customerProfile?.customer_id) {
         const [rewardsRes, apptsRes] = await Promise.all([
@@ -2116,20 +2362,228 @@ router.get('/users/:id', authMiddleware, roleMiddleware(['admin']), async (req: 
         detail.rewards = null;
         detail.appointment_stats = { total: 0, booked: 0, confirmed: 0, in_progress: 0, completed: 0, cancelled: 0, no_show: 0 };
       }
-    } else if (userRow.role === 'admin') {
-      const { data: adminProfile, error: adminErr } = await supabase
+    }
+
+    // 3. Fetch Admin profile if admin
+    if (userRow.role === 'admin' || linkedAdminProfile) {
+      const { data: adminP, error: adminErr } = await supabase
         .from('admin_profile')
         .select('admin_id, full_name, contact_number, date_assigned')
         .eq('user_id', id)
         .maybeSingle();
       if (adminErr) throw adminErr;
-      detail.profile = adminProfile || null;
+      adminProfile = adminP || null;
+    }
+
+    const resolvedOwnerId = ownerProfile?.owner_id || linkedOwnerProfile?.owner_id || null;
+    const resolvedCustomerId = customerProfile?.customer_id || linkedCustomerProfile?.customer_id || null;
+
+    (detail as any).owner_profile = ownerProfile || null;
+    (detail as any).customer_profile = customerProfile || null;
+    (detail as any).admin_profile = adminProfile || null;
+    (detail as any).owner_id = resolvedOwnerId;
+    (detail as any).customer_id = resolvedCustomerId;
+    (detail.user as any).owner_id = resolvedOwnerId;
+    (detail.user as any).customer_id = resolvedCustomerId;
+
+    let rejectionSummary = { rejection_count: 0, rejections: [] as any[] };
+    if (resolvedOwnerId) {
+      rejectionSummary = await getOwnerRejectionHistory(resolvedOwnerId);
+    }
+    (detail as any).rejection_count = rejectionSummary.rejection_count;
+    (detail as any).rejections = rejectionSummary.rejections;
+    if (ownerProfile) {
+      ownerProfile.rejection_count = rejectionSummary.rejection_count;
+      ownerProfile.rejections = rejectionSummary.rejections;
+    }
+
+    if (userRow.role === 'owner') {
+      detail.profile = ownerProfile || customerProfile || adminProfile;
+    } else if (userRow.role === 'customer') {
+      detail.profile = customerProfile || ownerProfile || adminProfile;
+    } else if (userRow.role === 'admin') {
+      detail.profile = adminProfile || ownerProfile || customerProfile;
+    } else {
+      detail.profile = ownerProfile || customerProfile || adminProfile;
     }
 
     res.json({ success: true, data: detail });
   } catch (error: any) {
     console.error('Admin fetch user detail error:', error);
     res.status(500).json({ error: error.message || 'Failed to fetch user detail' });
+  }
+});
+
+/**
+ * GET /api/admin/users/check-rejections
+ * Allows the Admin to preview previous rejections for an email or owner_id.
+ */
+router.get('/users/check-rejections', authMiddleware, roleMiddleware(['admin']), async (req: Request, res: Response) => {
+  try {
+    const email = typeof req.query.email === 'string' ? req.query.email.trim().toLowerCase() : '';
+    const ownerIdParam = typeof req.query.owner_id === 'string' ? req.query.owner_id.trim() : '';
+
+    let targetOwnerId: string | null = ownerIdParam || null;
+    let userRow: any = null;
+
+    if (!targetOwnerId && email) {
+      const { data: u } = await supabase.from('users').select('user_id, email').eq('email', email).maybeSingle();
+      if (u) {
+        userRow = u;
+        const { data: op } = await supabase.from('owner_profile').select('owner_id').eq('user_id', u.user_id).maybeSingle();
+        if (op) {
+          targetOwnerId = op.owner_id;
+        }
+      }
+    }
+
+    if (!targetOwnerId) {
+      return res.json({
+        success: true,
+        rejection_count: 0,
+        rejections: [],
+        owner_id: null,
+      });
+    }
+
+    const summary = await getOwnerRejectionHistory(targetOwnerId);
+    res.json({
+      success: true,
+      owner_id: targetOwnerId,
+      user_id: userRow?.user_id || null,
+      rejection_count: summary.rejection_count,
+      rejections: summary.rejections,
+    });
+  } catch (error: any) {
+    console.error('Check rejections error:', error);
+    res.status(500).json({ error: error.message || 'Failed to check rejection history' });
+  }
+});
+
+/**
+ * POST /api/admin/users/create-owner
+ * Allows the Admin to provision an owner account directly while inspecting/preserving rejection history.
+ */
+router.post('/users/create-owner', authMiddleware, roleMiddleware(['admin']), async (req: Request, res: Response) => {
+  try {
+    const { full_name, email, contact_number, password } = req.body;
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanName = String(full_name || '').trim();
+    const cleanPhone = String(contact_number || '').trim();
+    const cleanPassword = String(password || '').trim();
+
+    if (!cleanEmail || !cleanName) {
+      return res.status(400).json({ error: 'Full name and email are required' });
+    }
+    if (!cleanPassword || cleanPassword.length < 6) {
+      return res.status(400).json({ error: 'Password must be at least 6 characters' });
+    }
+
+    // Check if user already exists
+    const { data: existingUser } = await supabase
+      .from('users')
+      .select('user_id, email, role')
+      .eq('email', cleanEmail)
+      .maybeSingle();
+
+    if (existingUser) {
+      const { data: existingOwner } = await supabase
+        .from('owner_profile')
+        .select('owner_id')
+        .eq('user_id', existingUser.user_id)
+        .maybeSingle();
+
+      if (existingOwner) {
+        const history = await getOwnerRejectionHistory(existingOwner.owner_id);
+        return res.status(409).json({
+          error: 'An owner account already exists with this email.',
+          rejection_count: history.rejection_count,
+          rejections: history.rejections,
+          owner_id: existingOwner.owner_id,
+        });
+      }
+
+      // Upgrade existing customer to dual-role owner
+      const { data: newOwnerProfile, error: ownerProfErr } = await supabase
+        .from('owner_profile')
+        .insert([{
+          user_id: existingUser.user_id,
+          full_name: cleanName,
+          contact_number: cleanPhone || null,
+          registration_status: 'pending',
+          date_registered: new Date().toISOString(),
+        }])
+        .select()
+        .single();
+
+      if (ownerProfErr) throw ownerProfErr;
+
+      await AuditService.logAdminAction(req.user!.user_id, 'OWNER_ACCOUNT_CREATED', existingUser.user_id, {
+        email: cleanEmail,
+        upgraded_from_customer: true,
+        owner_id: newOwnerProfile.owner_id,
+      });
+
+      const history = await getOwnerRejectionHistory(newOwnerProfile.owner_id);
+      return res.json({
+        success: true,
+        message: 'Owner profile added to existing user account.',
+        user_id: existingUser.user_id,
+        owner_id: newOwnerProfile.owner_id,
+        rejection_count: history.rejection_count,
+        rejections: history.rejections,
+      });
+    }
+
+    // Create brand new user
+    const password_hash = await hashPassword(cleanPassword);
+    const { data: newUser, error: userErr } = await supabase
+      .from('users')
+      .insert([{
+        email: cleanEmail,
+        password_hash,
+        role: 'owner',
+        is_active: true,
+        is_email_verified: true,
+        created_at: new Date().toISOString(),
+      }])
+      .select('user_id, email, role, is_active, created_at')
+      .single();
+
+    if (userErr) throw userErr;
+
+    const { data: newOwnerProfile, error: ownerErr } = await supabase
+      .from('owner_profile')
+      .insert([{
+        user_id: newUser.user_id,
+        full_name: cleanName,
+        contact_number: cleanPhone || null,
+        registration_status: 'pending',
+        date_registered: new Date().toISOString(),
+      }])
+      .select()
+      .single();
+
+    if (ownerErr) throw ownerErr;
+
+    await AuditService.logAdminAction(req.user!.user_id, 'OWNER_ACCOUNT_CREATED', newUser.user_id, {
+      email: cleanEmail,
+      owner_id: newOwnerProfile.owner_id,
+    });
+
+    const history = await getOwnerRejectionHistory(newOwnerProfile.owner_id);
+
+    res.json({
+      success: true,
+      message: 'Owner account created successfully.',
+      user: newUser,
+      owner_id: newOwnerProfile.owner_id,
+      rejection_count: history.rejection_count,
+      rejections: history.rejections,
+    });
+  } catch (error: any) {
+    console.error('Create owner error:', error);
+    res.status(500).json({ error: error.message || 'Failed to create owner account' });
   }
 });
 
@@ -2996,6 +3450,73 @@ router.get('/bookings/stats', authMiddleware, roleMiddleware(['admin']), async (
   } catch (error: any) {
     console.error('Admin booking stats error:', error);
     res.status(500).json({ error: error.message || 'Failed to fetch booking stats' });
+  }
+});
+
+/**
+ * GET /api/admin/shops
+ * Returns all active shops with their profile details and service catalogs for Admin Review
+ */
+router.get('/shops', authMiddleware, roleMiddleware(['admin']), async (_req: Request, res: Response) => {
+  try {
+    const { data: shops, error: shopsErr } = await supabase
+      .from('shop_profiles')
+      .select('shop_id, shop_name, shop_address, contact_number, rules_description, created_at')
+      .order('shop_name', { ascending: true });
+
+    if (shopsErr) throw shopsErr;
+
+    const shopIds = (shops || []).map((s: any) => s.shop_id);
+    const { data: allServices, error: servErr } = await supabase
+      .from('services')
+      .select('*')
+      .in('shop_id', shopIds.length > 0 ? shopIds : ['00000000-0000-0000-0000-000000000000'])
+      .order('service_name', { ascending: true });
+
+    if (servErr) throw servErr;
+
+    const servicesByShop = new Map<string, any[]>();
+    for (const svc of (allServices || [])) {
+      const list = servicesByShop.get(svc.shop_id) || [];
+      list.push(parseServiceCatalog(svc));
+      servicesByShop.set(svc.shop_id, list);
+    }
+
+    const payload = (shops || []).map((s: any) => ({
+      ...s,
+      services: servicesByShop.get(s.shop_id) || [],
+    }));
+
+    res.json({ success: true, shops: payload });
+  } catch (error: any) {
+    console.error('Admin get shops error:', error);
+    res.status(500).json({ error: error.message || 'Failed to fetch shops' });
+  }
+});
+
+/**
+ * GET /api/admin/shops/:shop_id/services
+ * Returns service catalog with vehicle size categories and inclusions for a specific shop
+ */
+router.get('/shops/:shop_id/services', authMiddleware, roleMiddleware(['admin']), async (req: Request, res: Response) => {
+  try {
+    const { shop_id } = req.params;
+    const { data: services, error } = await supabase
+      .from('services')
+      .select('*')
+      .eq('shop_id', shop_id)
+      .order('service_name', { ascending: true });
+
+    if (error) throw error;
+
+    res.json({
+      success: true,
+      shop_id,
+      services: (services || []).map(parseServiceCatalog),
+    });
+  } catch (error: any) {
+    console.error('Admin get shop services error:', error);
+    res.status(500).json({ error: error.message || 'Failed to fetch shop services' });
   }
 });
 

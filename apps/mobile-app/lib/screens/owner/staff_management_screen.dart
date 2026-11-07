@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../services/owner_dashboard_service.dart';
@@ -16,11 +17,21 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
   List<dynamic> _employees = [];
   bool _isLoading = true;
   bool _showActiveOnly = false;
+  Timer? _countdownTimer;
 
   @override
   void initState() {
     super.initState();
     _loadStaff();
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _countdownTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> _loadStaff() async {
@@ -43,7 +54,6 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
       text: nationalFromStored((employee?['contact_number'] ?? '').toString()),
     );
     final positionCtrl = TextEditingController(text: employee?['position'] ?? '');
-    final taskCtrl = TextEditingController(text: employee?['assigned_task'] ?? '');
 
     showModalBottomSheet(
       context: context,
@@ -82,8 +92,6 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
               ),
               const SizedBox(height: 12),
               TextField(controller: positionCtrl, decoration: _inputDecor('Position (e.g. Washer, Detailer)')),
-              const SizedBox(height: 12),
-              TextField(controller: taskCtrl, decoration: _inputDecor('Assigned Task')),
               const SizedBox(height: 20),
               SizedBox(
                 width: double.infinity, height: 50,
@@ -118,7 +126,6 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
                     final data = <String, dynamic>{
                       'full_name': nameCtrl.text.trim(),
                       'position': positionCtrl.text.trim(),
-                      'assigned_task': taskCtrl.text.trim(),
                       // Only include contact when valid; backend treats null
                       // as "no contact" instead of choking on a regex mismatch.
                       if (formattedContact != null) 'contact_number': formattedContact,
@@ -459,17 +466,231 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
     );
   }
 
+  Widget _buildAvailabilityBadge(String status) {
+    Color bg;
+    Color fg;
+    IconData icon;
+    String label;
+
+    switch (status.toLowerCase()) {
+      case 'available':
+        bg = const Color(0xFFDCFCE7);
+        fg = const Color(0xFF15803D);
+        icon = LucideIcons.checkCircle;
+        label = 'Available';
+        break;
+      case 'assigned':
+        bg = const Color(0xFFEEF2FF);
+        fg = const Color(0xFF4338CA);
+        icon = LucideIcons.calendar;
+        label = 'Assigned';
+        break;
+      case 'busy':
+        bg = const Color(0xFFFEF3C7);
+        fg = const Color(0xFFB45309);
+        icon = LucideIcons.loader;
+        label = 'Busy';
+        break;
+      case 'overdue':
+        bg = const Color(0xFFFEE2E2);
+        fg = const Color(0xFFB91C1C);
+        icon = LucideIcons.alertTriangle;
+        label = 'Overdue';
+        break;
+      case 'unavailable':
+      default:
+        bg = const Color(0xFFF1F5F9);
+        fg = const Color(0xFF64748B);
+        icon = LucideIcons.ban;
+        label = 'Unavailable';
+        break;
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 11, color: fg),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w800,
+              color: fg,
+              letterSpacing: 0.3,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStaffOngoingServiceCard(Map<String, dynamic> active) {
+    final vehiclePlate = active['vehicle_plate']?.toString() ?? 'N/A';
+    final vehicleModel = active['vehicle_model']?.toString() ?? '';
+    final serviceName = active['service_name']?.toString() ?? 'Car Wash';
+    final customerName = active['customer_name']?.toString() ?? 'Customer';
+    final customerType = active['customer_type']?.toString() ?? 'Service';
+    final estDuration = (active['estimated_duration_minutes'] as num?)?.toInt() ?? 30;
+    final startedAtStr = active['service_started_at']?.toString();
+
+    DateTime? startedAt;
+    DateTime? estFinish;
+    int remainingSeconds = estDuration * 60;
+    bool isOverdue = false;
+    String startedTimeFmt = '—';
+    String estFinishFmt = '—';
+
+    if (startedAtStr != null) {
+      try {
+        startedAt = DateTime.parse(startedAtStr).toLocal();
+        estFinish = startedAt.add(Duration(minutes: estDuration));
+        final now = DateTime.now();
+        remainingSeconds = estFinish.difference(now).inSeconds;
+        isOverdue = remainingSeconds <= 0;
+
+        final startHour = startedAt.hour > 12 ? startedAt.hour - 12 : (startedAt.hour == 0 ? 12 : startedAt.hour);
+        final startAmPm = startedAt.hour >= 12 ? 'PM' : 'AM';
+        startedTimeFmt = '$startHour:${startedAt.minute.toString().padLeft(2, '0')} $startAmPm';
+
+        final finishHour = estFinish.hour > 12 ? estFinish.hour - 12 : (estFinish.hour == 0 ? 12 : estFinish.hour);
+        final finishAmPm = estFinish.hour >= 12 ? 'PM' : 'AM';
+        estFinishFmt = '$finishHour:${estFinish.minute.toString().padLeft(2, '0')} $finishAmPm';
+      } catch (_) {}
+    }
+
+    final countdownMins = isOverdue ? (remainingSeconds.abs() ~/ 60) : (remainingSeconds ~/ 60);
+    final countdownSecs = isOverdue ? (remainingSeconds.abs() % 60) : (remainingSeconds % 60);
+    final countdownStr = isOverdue
+        ? '⚠️ OVERDUE by ${countdownMins}m ${countdownSecs.toString().padLeft(2, '0')}s (Est. time reached)'
+        : '⏱️ ${countdownMins}m ${countdownSecs.toString().padLeft(2, '0')}s remaining';
+
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: isOverdue ? const Color(0xFFFEF2F2) : const Color(0xFFFFFBEB),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: isOverdue ? const Color(0xFFFCA5A5) : const Color(0xFFFDE68A),
+          width: 1.5,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                isOverdue ? LucideIcons.alertTriangle : LucideIcons.wrench,
+                size: 14,
+                color: isOverdue ? const Color(0xFFDC2626) : const Color(0xFFD97706),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  '$vehiclePlate ${vehicleModel.isNotEmpty ? '• $vehicleModel' : ''}',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w900,
+                    fontSize: 12,
+                    color: isOverdue ? const Color(0xFF991B1B) : const Color(0xFF92400E),
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: isOverdue ? const Color(0xFFEF4444) : const Color(0xFFD97706),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  isOverdue ? 'OVERDUE' : 'IN PROGRESS',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w900,
+                    fontSize: 9,
+                    letterSpacing: 0.5,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '$serviceName • $customerName ($customerType)',
+            style: const TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: Color(0xFF475569),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              Text(
+                'Started: $startedTimeFmt',
+                style: const TextStyle(fontSize: 10, color: Color(0xFF64748B)),
+              ),
+              const SizedBox(width: 6),
+              const Text('•', style: TextStyle(color: Color(0xFF94A3B8))),
+              const SizedBox(width: 6),
+              Text(
+                'Est. finish: $estFinishFmt ($estDuration m)',
+                style: const TextStyle(fontSize: 10, color: Color(0xFF64748B)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+            decoration: BoxDecoration(
+              color: isOverdue ? const Color(0xFFFEE2E2) : const Color(0xFFFEF3C7),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(
+              countdownStr,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: 10,
+                color: isOverdue ? const Color(0xFFB91C1C) : const Color(0xFFB45309),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildEmployeeCard(Map<String, dynamic> emp) {
     final isActive = emp['is_active'] == true;
-    final score = (emp['productivity_score'] ?? 0).toDouble();
-    final scorePercent = (score * 100).toInt();
+    final availStatus = (emp['availability_status'] ?? (isActive ? 'available' : 'unavailable')).toString();
+    final activeAssignment = emp['active_assignment'] is Map<String, dynamic>
+        ? emp['active_assignment'] as Map<String, dynamic>
+        : (emp['active_assignment'] is Map ? Map<String, dynamic>.from(emp['active_assignment'] as Map) : null);
+    final upcomingAssignment = emp['upcoming_assignment'] is Map<String, dynamic>
+        ? emp['upcoming_assignment'] as Map<String, dynamic>
+        : (emp['upcoming_assignment'] is Map ? Map<String, dynamic>.from(emp['upcoming_assignment'] as Map) : null);
+    final isOverdue = availStatus.toLowerCase() == 'overdue';
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: Colors.white, borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: isActive ? const Color(0xFFE2E8F0) : const Color(0xFFFEE2E2)),
+        border: Border.all(
+          color: isOverdue
+              ? const Color(0xFFEF4444)
+              : (isActive ? const Color(0xFFE2E8F0) : const Color(0xFFFEE2E2)),
+          width: isOverdue ? 1.5 : 1.0,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -490,35 +711,53 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
                 Text(emp['position'] ?? 'No position set', style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
               ],
             )),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                color: isActive ? const Color(0xFF10B981).withOpacity(0.1) : const Color(0xFFEF4444).withOpacity(0.1),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Text(
-                isActive ? 'Active' : 'Inactive',
-                style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: isActive ? const Color(0xFF10B981) : const Color(0xFFEF4444)),
-              ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                _buildAvailabilityBadge(availStatus),
+                const SizedBox(height: 4),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: isActive ? const Color(0xFF10B981).withOpacity(0.08) : const Color(0xFFEF4444).withOpacity(0.08),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    isActive ? 'Active' : 'Inactive',
+                    style: TextStyle(
+                      fontSize: 9,
+                      fontWeight: FontWeight.w700,
+                      color: isActive ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ]),
-          if (emp['assigned_task'] != null && emp['assigned_task'].toString().isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Row(children: [
-              const Icon(LucideIcons.clipboardList, size: 14, color: Color(0xFF64748B)),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  'Task: ${emp['assigned_task']}',
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
-                ),
+          if (activeAssignment != null)
+            _buildStaffOngoingServiceCard(activeAssignment)
+          else if (upcomingAssignment != null)
+            Container(
+              margin: const EdgeInsets.only(top: 10),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
               ),
-            ]),
-          ],
-          const SizedBox(height: 12),
-          const SizedBox(height: 12),
+              child: Row(
+                children: [
+                  const Icon(LucideIcons.calendar, size: 14, color: Color(0xFF6366F1)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Next up: ${upcomingAssignment['service_name']} for ${upcomingAssignment['vehicle_plate']}',
+                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF475569)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           const SizedBox(height: 12),
           Row(children: [
             if (emp['contact_number'] != null) ...[

@@ -15,17 +15,44 @@ class ProfileSetupScreen extends StatefulWidget {
 
 class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
   final _firstNameController = TextEditingController();
-  final _secondNameController = TextEditingController();
+  final _lastNameController = TextEditingController();
   final _phoneController = TextEditingController();
   final _authService = AuthService();
   final _formKey = GlobalKey<FormState>();
   bool _isLoading = false;
   String? _errorMessage;
 
+  bool _initialized = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_initialized) {
+      _initialized = true;
+      final args = ModalRoute.of(context)?.settings.arguments as Map<String, dynamic>?;
+      final user = args?['user'] as Map<String, dynamic>?;
+      final rawName = user?['full_name']?.toString() ?? user?['name']?.toString() ?? '';
+      final rawPhone = user?['phone']?.toString() ?? user?['contact_number']?.toString() ?? user?['phone_number']?.toString() ?? '';
+      
+      if (rawName.isNotEmpty && _firstNameController.text.isEmpty) {
+        final parts = rawName.trim().split(RegExp(r'\s+'));
+        if (parts.isNotEmpty) {
+          _firstNameController.text = parts.first;
+          if (parts.length > 1) {
+            _lastNameController.text = parts.sublist(1).join(' ');
+          }
+        }
+      }
+      if (rawPhone.isNotEmpty && _phoneController.text.isEmpty) {
+        _phoneController.text = nationalFromStored(rawPhone);
+      }
+    }
+  }
+
   @override
   void dispose() {
     _firstNameController.dispose();
-    _secondNameController.dispose();
+    _lastNameController.dispose();
     _phoneController.dispose();
     super.dispose();
   }
@@ -46,7 +73,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     final token = args?['token'] ?? '';
     final role = args?['role'] ?? 'customer';
 
-    final fullName = '${_firstNameController.text.trim()} ${_secondNameController.text.trim()}';
+    final fullName = '${_firstNameController.text.trim()} ${_lastNameController.text.trim()}';
 
     final phone = normalizePhilippinePhone(_phoneController.text.trim());
     if (phone == null) {
@@ -166,12 +193,12 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
               ),
               const SizedBox(height: 24),
 
-              // Second Name Field
+              // Last Name Field
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    'SECOND NAME',
+                    'LAST NAME',
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.bold,
@@ -181,7 +208,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                   ),
                   const SizedBox(height: 8),
                   TextFormField(
-                    controller: _secondNameController,
+                    controller: _lastNameController,
                     validator: AppValidators.validateName,
                     decoration: InputDecoration(
                       hintText: 'Doe',

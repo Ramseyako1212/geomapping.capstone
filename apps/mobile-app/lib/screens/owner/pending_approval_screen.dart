@@ -19,6 +19,7 @@ class _PendingApprovalScreenState extends State<PendingApprovalScreen> {
   String? _errorMessage;
   String? _adminMessage;
   String _status = 'pending';
+  int _rejectionCount = 0;
   List<String> _rejectionFields = [];
   List<String> _requiredFixes = [];
 
@@ -58,8 +59,14 @@ class _PendingApprovalScreenState extends State<PendingApprovalScreen> {
         return;
       }
 
+      if (latest == null || latestStatus.isEmpty) {
+        Navigator.pushReplacementNamed(context, '/owner-shop-registration');
+        return;
+      }
+
       setState(() {
         _isLoading = false;
+        _rejectionCount = (data['rejection_count'] as num?)?.toInt() ?? 0;
         final parsed = _service.parseReviewNotes(latest?['review_notes']);
         _rejectionFields = (parsed['fields'] as List).map((e) => e.toString()).toList();
         _requiredFixes = (parsed['required_fixes'] as List).map((e) => e.toString()).toList();
@@ -163,6 +170,30 @@ class _PendingApprovalScreenState extends State<PendingApprovalScreen> {
                 ),
               ],
               if (_isRejected) ...[
+                if (_rejectionCount > 0) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFEF2F2),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFFCA5A5)),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(LucideIcons.alertTriangle, size: 16, color: Color(0xFFDC2626)),
+                        const SizedBox(width: 8),
+                        Text(
+                          _rejectionCount >= 3
+                              ? 'Total Times Application Rejected: $_rejectionCount of 3 (Maximum Reached — Application Closed)'
+                              : 'Total Times Application Rejected: $_rejectionCount of 3 (${3 - _rejectionCount} attempts remaining)',
+                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF991B1B)),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 if (_adminMessage != null && _adminMessage!.trim().isNotEmpty) ...[
                   const SizedBox(height: 16),
                   _InfoCard(
@@ -179,8 +210,9 @@ class _PendingApprovalScreenState extends State<PendingApprovalScreen> {
                 const _InfoCard(
                   title: 'What this means',
                   items: [
-                    'Rejection is final — you cannot edit or resubmit this application',
-                    'Contact support if you believe this was an error',
+                    'You may resume your application, update your shop details, and resubmit for approval',
+                    'Account creation is allowed one time — update your existing application instead of creating a new account',
+                    'Carefully review the admin note above before resubmitting',
                   ],
                   background: Color(0xFFF8FAFC),
                   border: Color(0xFFE2E8F0),
@@ -188,11 +220,25 @@ class _PendingApprovalScreenState extends State<PendingApprovalScreen> {
                   textColor: Color(0xFF475569),
                 ),
                 const SizedBox(height: 20),
+                if (_rejectionCount < 3) ...[
+                  WebCtaButton(
+                    label: 'RESUME APPLICATION / EDIT DETAILS',
+                    onPressed: () =>
+                        Navigator.pushReplacementNamed(context, '/owner-shop-registration'),
+                    backgroundColor: const Color(0xFF0D9488),
+                    textColor: Colors.white,
+                    icon: LucideIcons.pencil,
+                    wrapLabel: true,
+                    fontSize: 13,
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 WebCtaButton(
                   label: 'CHECK APPROVAL STATUS',
                   onPressed: _isLoading ? null : _refreshStatus,
-                  backgroundColor: const Color(0xFF0D9488),
-                  textColor: Colors.white,
+                  backgroundColor: Colors.white,
+                  textColor: const Color(0xFF0D9488),
+                  borderColor: const Color(0xFF0D9488),
                   icon: LucideIcons.refreshCw,
                   isLoading: _isLoading,
                   wrapLabel: true,

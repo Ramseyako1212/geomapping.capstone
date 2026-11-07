@@ -68,27 +68,80 @@ export async function fetchGalleryByLayerIds(
   return map;
 }
 
-export function layerWithGallery<T extends { layer_id: string; photo_url?: string | null }>(
+/**
+ * Probe whether add_on_map_layers table has operating_hours column.
+ * Cached once to avoid repeated failing queries.
+ */
+let hasOperatingHoursCol: boolean | null = null;
+
+export async function hasOperatingHoursColumn(): Promise<boolean> {
+  if (hasOperatingHoursCol !== null) return hasOperatingHoursCol;
+  try {
+    const { error } = await supabase.from('add_on_map_layers').select('operating_hours').limit(1);
+    hasOperatingHoursCol = !error;
+  } catch {
+    hasOperatingHoursCol = false;
+  }
+  return hasOperatingHoursCol;
+}
+
+/** Extract operating hours from row.operating_hours or embedded in row.notes */
+export function extractOperatingHours(row: { operating_hours?: string | null; notes?: string | null }): string | null {
+  if (row.operating_hours && typeof row.operating_hours === 'string' && row.operating_hours.trim()) {
+    return row.operating_hours.trim();
+  }
+  if (!row.notes || typeof row.notes !== 'string') return null;
+  const match = row.notes.match(/(?:Operating Hours|Hours|Schedule):\s*([^\n\r]+)/i);
+  if (match && match[1]) {
+    return match[1].trim();
+  }
+  return null;
+}
+
+/** Cleans operating hours text out of notes when displaying notes separately */
+export function cleanNotesWithoutHours(notes: string | null | undefined): string | null {
+  if (!notes) return null;
+  const cleaned = notes.replace(/(?:Operating Hours|Hours|Schedule):\s*[^\n\r]+/gi, '').trim();
+  return cleaned.length > 0 ? cleaned : null;
+}
+
+/** Combines notes and operating hours to ensure persistence even before column migration */
+export function composeNotesWithHours(notes: string | null | undefined, operatingHours: string | null | undefined): string | null {
+  const clean = cleanNotesWithoutHours(notes);
+  const hours = operatingHours?.trim();
+  if (hours && clean) {
+    return `Operating Hours: ${hours}\n${clean}`;
+  } else if (hours) {
+    return `Operating Hours: ${hours}`;
+  }
+  return clean || null;
+}
+
+export function layerWithGallery<T extends { layer_id: string; photo_url?: string | null; notes?: string | null; operating_hours?: string | null }>(
   layer: T,
   gallery: InfraGalleryPhoto[]
-): T & { photos: InfraGalleryPhoto[]; photo_urls: string[] } {
+): T & { photos: InfraGalleryPhoto[]; photo_urls: string[]; operating_hours: string | null; notes: string | null } {
   const photo_urls =
     gallery.length > 0
       ? gallery.map((p) => p.photo_url)
       : layer.photo_url
         ? [layer.photo_url]
         : [];
+  const hours = extractOperatingHours(layer);
+  const cleanedNotes = cleanNotesWithoutHours(layer.notes);
   return {
     ...layer,
+    operating_hours: hours,
+    notes: cleanedNotes,
     photos: gallery,
     photo_urls,
     photo_url: photo_urls[0] ?? layer.photo_url ?? null,
   };
 }
 
-export async function enrichLayersWithGallery<T extends { layer_id: string; photo_url?: string | null }>(
+export async function enrichLayersWithGallery<T extends { layer_id: string; photo_url?: string | null; notes?: string | null; operating_hours?: string | null }>(
   layers: T[]
-): Promise<Array<T & { photos: InfraGalleryPhoto[]; photo_urls: string[] }>> {
+): Promise<Array<T & { photos: InfraGalleryPhoto[]; photo_urls: string[]; operating_hours: string | null; notes: string | null }>> {
   const ids = layers.map((l) => l.layer_id);
   const byLayer = await fetchGalleryByLayerIds(ids);
   return layers.map((l) => layerWithGallery(l, byLayer.get(l.layer_id) || []));

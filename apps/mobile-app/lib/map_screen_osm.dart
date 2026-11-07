@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart'
     show kIsWeb, defaultTargetPlatform, TargetPlatform;
 import 'utils/map_geo.dart';
+import 'utils/map_place_search.dart';
 import 'utils/unique_labels.dart';
 import 'package:flutter/material.dart';
 import 'dart:math' as math;
@@ -23,9 +24,11 @@ import 'utils/map_navigation.dart';
 import 'utils/web_typography.dart';
 import 'package:flutter_compass/flutter_compass.dart';
 import 'screens/common/notification_screen.dart';
+import 'screens/common/notification_panel.dart';
 import 'services/notification_service.dart';
 import 'services/notification_alert_helper.dart';
 import 'services/auth_service.dart';
+import 'services/location_broadcast_service.dart';
 import 'services/map_route_service.dart';
 import 'services/navigation_route_service.dart';
 import 'widgets/auth_required_sheet.dart';
@@ -33,6 +36,9 @@ import 'widgets/washqueue_brand.dart';
 import 'widgets/shop_gallery_carousel.dart';
 import 'widgets/infra_photo_carousel.dart';
 import 'widgets/map/map_pin_marker.dart';
+import 'widgets/checklist_filter_dialog.dart';
+import 'utils/map_search_filter_engine.dart';
+import 'screens/customer/user_dashboard_screen.dart';
 class _BackendShopMarker {
   final String shopName;
   final String shopAddress;
@@ -43,15 +49,17 @@ class _BackendShopMarker {
   final String shopId;
   final int queueCount;
   final int queueCapacity;
+  final int washingBays;
   final String? shopPhotoUrl;
   final List<String> photoUrls;
   final String avgRating;
   final bool isOpen;
-  /// False when outside hours, Busy, or Closed — Book Now must stay disabled.
+  /// False only when the shop is Busy. Closed/outside hours still allow early booking.
   final bool acceptingBookings;
   final DateTime createdAt;
   final bool isSaved;
   final List<String> serviceNames;
+  final List<String> cateredVehicles;
 
   const _BackendShopMarker({
     required this.shopName,
@@ -63,6 +71,7 @@ class _BackendShopMarker {
     this.shopId = '',
     this.queueCount = 0,
     this.queueCapacity = 0,
+    this.washingBays = 1,
     this.shopPhotoUrl,
     this.photoUrls = const [],
     this.avgRating = 'Good',
@@ -71,7 +80,14 @@ class _BackendShopMarker {
     required this.createdAt,
     this.isSaved = false,
     this.serviceNames = const [],
+    this.cateredVehicles = const ['Sedan', 'SUV', 'Motorcycle', 'Van', 'Pickup'],
   });
+
+  String get city => resolveLocationCity(latitude, longitude, shopAddress);
+  String get municipality => city;
+  String get category => 'carwash';
+  bool get hasPesoVendo => false;
+  bool get hasComfortRoom => false;
 
   double get queueLoad => queueCapacity > 0 ? queueCount / queueCapacity : 0.0;
 
@@ -90,6 +106,7 @@ class _AddOnLayerMarker {
   final String address;
   final double latitude;
   final double longitude;
+  final String operatingHours;
   final String notes;
   final List<String> photoUrls;
 
@@ -100,9 +117,27 @@ class _AddOnLayerMarker {
     required this.address,
     required this.latitude,
     required this.longitude,
+    this.operatingHours = '',
     this.notes = '',
     this.photoUrls = const [],
   });
+
+  String get city => resolveLocationCity(latitude, longitude, address);
+  String get municipality => city;
+  String get category => type;
+  bool get hasPesoVendo => type == 'peso_vendo';
+  bool get hasComfortRoom => type == 'public_restroom';
+
+  String get categoryLabel {
+    switch (type) {
+      case 'public_restroom':
+        return 'Pee Station';
+      case 'peso_vendo':
+        return 'Peso Vendo Carwash';
+      default:
+        return 'Place';
+    }
+  }
 
   IconData get iconData {
     switch (type) {
@@ -127,9 +162,50 @@ class _AddOnLayerMarker {
   }
 }
 
+class _MapSearchHit {
+  final _BackendShopMarker? shop;
+  final _AddOnLayerMarker? layer;
+  final int score;
+  final String? matchedService;
+
+  const _MapSearchHit.shop(this.shop, this.score, {this.matchedService}) : layer = null;
+
+  const _MapSearchHit.layer(this.layer, this.score)
+      : shop = null,
+        matchedService = null;
+
+  bool get isShop => shop != null;
+
+  String get title {
+    if (isShop) return shop!.shopName;
+    final name = layer!.name.trim();
+    return name.isEmpty ? layer!.categoryLabel : name;
+  }
+
+  String get address => isShop ? shop!.shopAddress : layer!.address;
+
+  double get latitude => isShop ? shop!.latitude : layer!.latitude;
+
+  double get longitude => isShop ? shop!.longitude : layer!.longitude;
+
+  IconData get icon => isShop ? LucideIcons.store : layer!.iconData;
+
+  Color get accent => isShop ? shop!.loadColor : layer!.color;
+
+  String get categoryLabel => isShop ? 'Car Wash' : layer!.categoryLabel;
+
+  String get city => isShop ? shop!.city : layer!.city;
+  String get municipality => city;
+  String get category => isShop ? 'carwash' : layer!.type;
+  String get operatingHours => isShop ? '' : (layer?.operatingHours ?? '');
+  bool get hasPesoVendo => !isShop && layer!.hasPesoVendo;
+  bool get hasComfortRoom => !isShop && layer!.hasComfortRoom;
+}
+
 
 class ExploreMapScreen extends StatefulWidget {
-  const ExploreMapScreen({super.key});
+  final VoidCallback? onOpenProfile;
+  const ExploreMapScreen({super.key, this.onOpenProfile});
 
   @override
   State<ExploreMapScreen> createState() => _ExploreMapScreenState();
@@ -194,6 +270,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
   // Used to snap-on-first-fix only; subsequent location updates just refresh
   // the marker without yanking the camera around.
   bool _didInitialSnap = false;
+  bool _didInitialFitShops = false;
   // Throttle for camera-event setStates so panning/zooming doesn't rebuild
   // the screen 60 times per second.
   Timer? _camThrottle;
@@ -206,30 +283,40 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
   // The center used by FlutterMap on first build. Filled synchronously in
   // initState from prefs (if available) so the map opens already framed on
   // the user's previous location instead of a hard-coded default.
-  LatLng _initialCenter = const LatLng(10.3157, 122.9922);
-  double _initialZoom = 9.0;
-  LatLng _lastValidCenter = const LatLng(10.3157, 122.9922);
-  double _lastValidZoom = 14.0;
+  LatLng _initialCenter = const LatLng(10.6765, 122.9509);
+  double _initialZoom = 12.5;
+  LatLng _lastValidCenter = const LatLng(10.6765, 122.9509);
+  double _lastValidZoom = 12.5;
   AnimationController? _mapMoveAnimController;
   final NotificationService _notificationService = NotificationService();
   final AuthService _authService = AuthService();
   String? _userPhotoUrl;
   bool _hasUnreadNotifications = false;
+  int _unreadNotificationCount = 0;
 
   Future<void> _checkNotifications() async {
     if (!mounted) return;
     if (await _authService.isGuestMode()) {
-      setState(() => _hasUnreadNotifications = false);
+      setState(() {
+        _hasUnreadNotifications = false;
+        _unreadNotificationCount = 0;
+      });
       return;
     }
     if (!await _authService.isAuthenticated()) {
-      setState(() => _hasUnreadNotifications = false);
+      setState(() {
+        _hasUnreadNotifications = false;
+        _unreadNotificationCount = 0;
+      });
       return;
     }
     final unread =
-        await NotificationAlertHelper.pollUnreadAndAlert(_notificationService);
+        await NotificationAlertHelper.pollUnreadAndAlert(_notificationService, role: 'customer');
     if (!mounted) return;
-    setState(() => _hasUnreadNotifications = unread > 0);
+    setState(() {
+      _unreadNotificationCount = unread;
+      _hasUnreadNotifications = unread > 0;
+    });
   }
 
   Future<void> _loadUserPhoto() async {
@@ -245,6 +332,28 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
     }
   }
 
+  Future<void> _navigateToProfile() async {
+    if (await _authService.isGuestMode()) {
+      if (!mounted) return;
+      await AuthRequiredSheet.show(
+        context,
+        title: 'Sign in for Profile',
+        message: 'Sign in to manage your profile, saved shops, and account settings.',
+      );
+      return;
+    }
+    if (widget.onOpenProfile != null) {
+      widget.onOpenProfile!();
+      return;
+    }
+    if (!mounted) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const UserDashboardScreen()),
+    );
+    _loadUserPhoto();
+  }
+
   bool _appInForeground = true;
 
   @override
@@ -256,10 +365,12 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
     // first frame; if it's already initialized in another part of the app
     // the value lands before the user can perceive a jump.
     _restoreLastLocation();
+    _loadChecklistPreferences();
     _loadUserPhoto();
     _fetchMapData();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (mounted) await _checkNotifications();
+      if (mounted) await _checkAndShowInitialFilterChecklist();
     });
 
     // Search field: rebuild on every keystroke so the suggestion list filters
@@ -271,6 +382,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
       setState(() {
         _searchQuery = text;
         _searchDropdownOpen = text.trim().isNotEmpty;
+        _rebuildVisibleMarkers();
       });
     });
     _searchFocus.addListener(() {
@@ -278,7 +390,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
       final focused = _searchFocus.hasFocus;
       setState(() {
         _searchFocused = focused;
-        if (focused && _searchQuery.trim().isNotEmpty) {
+        if (focused) {
           _searchDropdownOpen = true;
         }
       });
@@ -314,10 +426,10 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
       // to the cached location so the user opens the screen already framed
       // on the area they last saw, with no animation.
       final restored = LatLng(lat, lng);
-      _safeMapMove(restored, 15.5);
+      _safeMapMove(restored, 12.0);
       setState(() {
         _initialCenter = restored;
-        _initialZoom = 15.5;
+        _initialZoom = 12.0;
         // Map center only — blue dot waits for a fresh GPS fix (see _tryApplyPosition).
       });
     } catch (_) {
@@ -508,6 +620,15 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
           final List<String> serviceNames = rawServices is List
               ? rawServices.map((e) => e.toString()).where((n) => n.isNotEmpty).toList()
               : const [];
+          final rawCatered = s['catered_vehicles'];
+          final List<String> cateredVehicles = rawCatered is List && rawCatered.isNotEmpty
+              ? rawCatered.map((e) => e.toString()).where((n) => n.isNotEmpty).toList()
+              : const ['Sedan', 'SUV', 'Motorcycle', 'Van', 'Pickup'];
+          final manualStatus = (s['manual_status']?.toString() ?? 'open').toLowerCase();
+          final acceptingBookings = s['accepting_bookings'] == true ||
+              (s['accepting_bookings'] == null && manualStatus != 'busy');
+          final isOpen = (s['is_open'] == true || manualStatus == 'open') &&
+              manualStatus != 'closed';
           shops.add(_BackendShopMarker(
             shopName: s['shop_name'] ?? 'Carwash',
             shopAddress: s['shop_address'] ?? '',
@@ -518,15 +639,16 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
             shopId: s['shop_id'] ?? '',
             queueCount: s['queue_count'] ?? 0,
             queueCapacity: s['queue_capacity'] ?? 0,
+            washingBays: (s['washing_bays'] as num?)?.toInt() ?? 1,
             shopPhotoUrl: s['shop_photo_url'],
             photoUrls: shopPhotoUrls,
             avgRating: s['avg_rating'] ?? 'Good',
-            isOpen: s['is_open'] == true,
-            acceptingBookings: s['accepting_bookings'] == true ||
-                (s['accepting_bookings'] == null && s['is_open'] == true),
+            isOpen: isOpen,
+            acceptingBookings: acceptingBookings,
             createdAt: s['created_at'] != null ? DateTime.parse(s['created_at']) : DateTime.now(),
             isSaved: s['is_saved'] ?? false,
             serviceNames: serviceNames,
+            cateredVehicles: cateredVehicles,
           ));
         }
 
@@ -556,6 +678,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
             address: item['address']?.toString() ?? '',
             latitude: lat,
             longitude: lng,
+            operatingHours: item['operating_hours']?.toString() ?? '',
             notes: item['notes']?.toString() ?? '',
             photoUrls: photoUrls,
           ));
@@ -580,6 +703,13 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
         }
         if (shops.isNotEmpty) _showCarWash = true;
       });
+      if (!_didInitialFitShops && shops.isNotEmpty && mounted) {
+        _didInitialFitShops = true;
+        final shopHits = _getFilteredLocations().where((h) => h.isShop).toList();
+        if (shopHits.isNotEmpty) {
+          _fitSearchHitsOnMap(shopHits);
+        }
+      }
     } catch (e) {
       _failCount++;
       debugPrint('[Map] ❌ Sync error: $e');
@@ -594,7 +724,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
   /// Re-derives `_visibleMarkers` from the source lists + the current
   /// filter / toggle state. Called only when something that affects
   /// marker membership changes — NOT on every camera pan.
-  void _rebuildVisibleMarkers() {
+  void _rebuildVisibleMarkers({List<_MapSearchHit>? explicitHits}) {
     final List<Marker> next = [];
 
     // While choosing a route or actively navigating, hide clutter
@@ -668,42 +798,14 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
       return;
     }
 
-    if (_showCarWash) {
-      for (final m in _shopMarkers) {
-        if (!MapGeo.isValidCoord(m.latitude, m.longitude)) continue;
-        if (_activeFilter == 'Open now' && !m.isOpen) continue;
-        if (_activeFilter == 'New') {
-          final sevenDaysAgo = DateTime.now().subtract(const Duration(days: 7));
-          if (!m.createdAt.isAfter(sevenDaysAgo)) continue;
-        }
-        if (_activeFilter == 'Saved' && !m.isSaved) continue;
-        if (_activeFilter != 'All' &&
-            _activeFilter != 'Open now' &&
-            _activeFilter != 'New' &&
-            _activeFilter != 'Saved') {
-          final filterLower = _activeFilter.toLowerCase();
-          final matchesService = m.serviceNames.any(
-            (name) => name.toLowerCase().contains(filterLower),
-          );
-          if (!matchesService) continue;
-        }
-        next.add(_buildShopMarker(m));
-      }
-    }
-
-    if (_showPeeStations) {
-      for (final l in _layerMarkers) {
-        if (l.type != 'public_restroom') continue;
-        if (!MapGeo.isValidCoord(l.latitude, l.longitude)) continue;
-        next.add(_buildLayerMarker(l));
-      }
-    }
-
-    if (_showPisonet) {
-      for (final l in _layerMarkers) {
-        if (l.type != 'peso_vendo') continue;
-        if (!MapGeo.isValidCoord(l.latitude, l.longitude)) continue;
-        next.add(_buildLayerMarker(l));
+    final filteredHits = explicitHits ?? _getFilteredLocations();
+    for (final hit in filteredHits) {
+      if (hit.isShop) {
+        if (!MapGeo.isValidCoord(hit.shop!.latitude, hit.shop!.longitude)) continue;
+        next.add(_buildShopMarker(hit.shop!));
+      } else if (hit.layer != null) {
+        if (!MapGeo.isValidCoord(hit.layer!.latitude, hit.layer!.longitude)) continue;
+        next.add(_buildLayerMarker(hit.layer!));
       }
     }
 
@@ -1025,18 +1127,18 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
       color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(12),
         child: Container(
-          width: 118,
-          padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+          width: 100,
+          padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
           decoration: BoxDecoration(
             color: isSelected
                 ? const Color(0xFF0D9488).withOpacity(0.32)
                 : Colors.white.withOpacity(0.07),
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(12),
             border: Border.all(
               color: isSelected ? const Color(0xFF0D9488) : Colors.white12,
-              width: isSelected ? 2 : 1,
+              width: isSelected ? 1.5 : 1,
             ),
           ),
           child: Column(
@@ -1045,18 +1147,18 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
             children: [
               if (isRecommended)
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
                   decoration: BoxDecoration(
                     color: const Color(0xFF0D9488),
-                    borderRadius: BorderRadius.circular(5),
+                    borderRadius: BorderRadius.circular(4),
                   ),
                   child: const Text(
                     'FASTEST',
                     style: TextStyle(
                       color: Colors.white,
-                      fontSize: 8,
+                      fontSize: 7,
                       fontWeight: FontWeight.w900,
-                      letterSpacing: 0.5,
+                      letterSpacing: 0.4,
                     ),
                   ),
                 )
@@ -1065,17 +1167,17 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                   'Other route',
                   style: TextStyle(
                     color: Colors.white54,
-                    fontSize: 10,
+                    fontSize: 9,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 4),
               Text(
                 route.durationLabel,
                 style: const TextStyle(
                   color: Colors.white,
                   fontWeight: FontWeight.w800,
-                  fontSize: 14,
+                  fontSize: 12,
                   height: 1.1,
                 ),
               ),
@@ -1083,7 +1185,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                 route.distanceLabel,
                 style: const TextStyle(
                   color: Colors.white54,
-                  fontSize: 10,
+                  fontSize: 9,
                   fontWeight: FontWeight.w600,
                   height: 1.2,
                 ),
@@ -1107,29 +1209,29 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
       child: SafeArea(
         top: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
           child: Material(
             color: Colors.transparent,
             elevation: 16,
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(16),
             child: Container(
               decoration: BoxDecoration(
                 color: const Color(0xFF0F172A).withOpacity(0.96),
-                borderRadius: BorderRadius.circular(20),
+                borderRadius: BorderRadius.circular(16),
                 border: Border.all(color: Colors.white12),
                 boxShadow: const [
-                  BoxShadow(color: Colors.black45, blurRadius: 18, offset: Offset(0, -3)),
+                  BoxShadow(color: Colors.black45, blurRadius: 14, offset: Offset(0, -2)),
                 ],
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 6),
                   Center(
                     child: Container(
-                      width: 36,
-                      height: 4,
+                      width: 28,
+                      height: 3,
                       decoration: BoxDecoration(
                         color: Colors.white24,
                         borderRadius: BorderRadius.circular(99),
@@ -1137,7 +1239,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                     ),
                   ),
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 8, 8, 0),
+                    padding: const EdgeInsets.fromLTRB(12, 6, 4, 0),
                     child: Row(
                       children: [
                         Expanded(
@@ -1148,21 +1250,21 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                                 'ROUTE SUGGESTIONS',
                                 style: TextStyle(
                                   color: Colors.tealAccent,
-                                  fontSize: 10,
+                                  fontSize: 9,
                                   fontWeight: FontWeight.w900,
-                                  letterSpacing: 1.4,
+                                  letterSpacing: 1.2,
                                 ),
                               ),
-                              const SizedBox(height: 2),
+                              const SizedBox(height: 1),
                               Text(
                                 _routeOptions.length >= 3
                                     ? '3 routes to $_navDestinationName'
                                     : '${_routeOptions.length} route${_routeOptions.length == 1 ? '' : 's'} to $_navDestinationName',
-                                maxLines: 2,
+                                maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
                                   color: Colors.white,
-                                  fontSize: 13,
+                                  fontSize: 12,
                                   fontWeight: FontWeight.w800,
                                 ),
                               ),
@@ -1172,19 +1274,21 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                         IconButton(
                           onPressed: _cancelRoutePicker,
                           visualDensity: VisualDensity.compact,
-                          icon: const Icon(LucideIcons.x, color: Colors.white38, size: 18),
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                          icon: const Icon(LucideIcons.x, color: Colors.white38, size: 16),
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 6),
                   SizedBox(
-                    height: 96,
+                    height: 72,
                     child: ListView.separated(
                       scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
                       itemCount: _routeOptions.length,
-                      separatorBuilder: (_, __) => const SizedBox(width: 8),
+                      separatorBuilder: (_, __) => const SizedBox(width: 6),
                       itemBuilder: (_, i) {
                         final route = _routeOptions[i];
                         return _buildRouteChip(
@@ -1197,9 +1301,9 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                     ),
                   ),
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
                     child: SizedBox(
-                      height: 44,
+                      height: 36,
                       width: double.infinity,
                       child: ElevatedButton(
                         onPressed: _routeOptions.isEmpty
@@ -1212,7 +1316,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                           elevation: 0,
                           padding: EdgeInsets.zero,
                           shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
+                            borderRadius: BorderRadius.circular(10),
                           ),
                         ),
                         child: Text(
@@ -1221,8 +1325,8 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                               : 'USE THIS ROUTE',
                           style: const TextStyle(
                             fontWeight: FontWeight.w900,
-                            letterSpacing: 0.7,
-                            fontSize: 12,
+                            letterSpacing: 0.6,
+                            fontSize: 11,
                           ),
                         ),
                       ),
@@ -1440,7 +1544,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'No shops matched "$query"',
+                      'No places matched "$query"',
                       style: WebTypography.roboto(
                         color: const Color(0xFFCBD5E1),
                         fontWeight: FontWeight.w600,
@@ -1456,12 +1560,12 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
               children: [
                 for (int i = 0; i < preview.length; i++)
                   _SearchSuggestionTile(
-                    shop: preview[i],
+                    hit: preview[i],
                     isLast: i == preview.length - 1 && !hasMore,
-                    currentLocation: _currentLocation,
+                    currentLocation: _effectiveDistanceOrigin,
+                    showDistance: _prefShowDistance,
                     query: query,
-                    matchedService: _matchedServiceName(preview[i], query),
-                    onTap: () => _focusOnShop(preview[i]),
+                    onTap: () => _focusOnSearchHit(preview[i]),
                   ),
                 if (hasMore)
                   Material(
@@ -1512,8 +1616,8 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
     const pinColor = MapPinColors.carwash;
 
     // Keep original facility circle during navigation (never swap to a map-pin icon).
-    // Dot-only at far zoom when not navigating.
-    if (!navigationFocus && zoom < 11.5) {
+    // Dot-only at very far country zoom (< 8.5) when not navigating.
+    if (!navigationFocus && zoom < 8.5) {
       return Marker(
         point: LatLng(m.latitude, m.longitude),
         width: _dotMarkerSize,
@@ -1527,6 +1631,11 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
         ),
       );
     }
+
+    final distBadge = _prefShowDistance ? _formatDistanceBadge(m.latitude, m.longitude) : '';
+    final String? badgeText = showQueueBadge
+        ? (distBadge.isNotEmpty ? '$distBadge · Q:${m.queueCount}' : 'Q: ${m.queueCount}')
+        : (distBadge.isNotEmpty ? distBadge : null);
 
     return Marker(
       point: LatLng(m.latitude, m.longitude),
@@ -1544,7 +1653,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
             boxHeight: _shopMarkerBaseH,
             label: showLabel ? m.shopName.toUpperCase() : null,
             showLabel: showLabel,
-            badgeText: showQueueBadge ? '${m.queueCount}/${m.queueCapacity}' : null,
+            badgeText: badgeText,
             badgeColor: m.loadColor,
           ),
         ),
@@ -1739,9 +1848,10 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
   }
 
   int _markerZoomBucket(double zoom) {
-    if (zoom < 11.5) return 0;
-    if (zoom < 14.5) return 1;
-    return 2;
+    if (zoom < 8.5) return 0;
+    if (zoom < 11.5) return 1;
+    if (zoom < 14.5) return 2;
+    return 3;
   }
 
   static const double _shopMarkerBaseW = 140;
@@ -1948,6 +2058,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
     setState(() {
       _currentLocation = fix;
       _userHeading = _displayHeadingFromSensors();
+      _rebuildVisibleMarkers();
     });
     await _persistLastLocation(fix);
     _syncLocationToBackend(fix.latitude, fix.longitude, force: true);
@@ -1959,14 +2070,22 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
     bool snap = false,
   }) async {
     if (!mounted) return;
-    setState(() => _currentLocation = fix);
+    setState(() {
+      _currentLocation = fix;
+      _rebuildVisibleMarkers();
+    });
     await _persistLastLocation(fix);
     // Camera only on first good fix or explicit locate — never chase GPS noise.
     if (snap) {
       _snapToLocation(fix, 15.5);
     } else if (snapIfFirst && !_didInitialSnap) {
       _didInitialSnap = true;
-      _snapToLocation(fix, 15.5);
+      final shopHits = _getFilteredLocations().where((h) => h.isShop).toList();
+      if (shopHits.isNotEmpty) {
+        _fitSearchHitsOnMap(shopHits);
+      } else {
+        _snapToLocation(fix, 12.5);
+      }
     }
   }
 
@@ -2097,6 +2216,9 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
   }
 
   Future<void> _syncLocationToBackend(double lat, double lng, {bool force = false}) async {
+    if (!LocationBroadcastService().hasCustomerConsent) {
+      return;
+    }
     final next = LatLng(lat, lng);
     if (!force && _lastSyncedLocation != null) {
       final moved = LiveLocationFilter.distanceMeters(
@@ -2120,7 +2242,121 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
   bool _showPisonet = true;
   String _activeFilter = 'All';
 
-  static const List<String> _staticMapFilters = ['All', 'Open now', 'New', 'Saved'];
+  // One-time / saved checklist filter preferences
+  bool _prefUseCurrentLocation = true;
+  bool _prefLimit5Nearest = false;
+  bool _prefSortNearestToFarthest = false;
+  bool _prefShowDistance = true;
+  bool _prefDisplayOnMap = true;
+  bool _prefShowOnlyOpen = false;
+
+  LatLng? get _effectiveDistanceOrigin => _currentLocation ?? _lastSyncedLocation;
+
+  String _formatDistanceBadge(double lat, double lng) {
+    final origin = _effectiveDistanceOrigin;
+    if (origin == null) return '';
+    final meters = const Distance().as(LengthUnit.Meter, origin, LatLng(lat, lng));
+    if (meters < 1000) {
+      return '${meters.round()}m';
+    }
+    return '${(meters / 1000).toStringAsFixed(1)}km';
+  }
+
+  Future<void> _loadChecklistPreferences() async {
+    try {
+      final prefs = await CarWashFilterPreferences.load();
+      if (!mounted) return;
+      setState(() {
+        _prefUseCurrentLocation = prefs.useCurrentLocation;
+        _prefLimit5Nearest = prefs.limit5Nearest;
+        _prefSortNearestToFarthest = prefs.sortNearestToFarthest;
+        _prefShowDistance = prefs.showDistance;
+        _prefDisplayOnMap = prefs.displayOnMap;
+        _prefShowOnlyOpen = prefs.showOnlyOpen;
+      });
+      _rebuildVisibleMarkers();
+    } catch (e) {
+      debugPrint('[Map] Error loading filter preferences: $e');
+    }
+  }
+
+  Future<void> _checkAndShowInitialFilterChecklist() async {
+    try {
+      final seen = await CarWashFilterPreferences.hasSeenChecklist();
+      if (!seen && mounted) {
+        await Future.delayed(const Duration(milliseconds: 350));
+        if (!mounted) return;
+        final applied = await showDialog<CarWashFilterPreferences?>(
+          context: context,
+          barrierDismissible: false,
+          builder: (ctx) => const ChecklistFilterDialog(isFirstTime: true),
+        );
+        if (applied != null && mounted) {
+          _applyChecklistPreferences(applied);
+        }
+      }
+    } catch (e) {
+      debugPrint('[Map] Initial checklist filter error: $e');
+    }
+  }
+
+  Future<void> _openFilterChecklistPreferences() async {
+    final current = CarWashFilterPreferences(
+      useCurrentLocation: _prefUseCurrentLocation,
+      limit5Nearest: _prefLimit5Nearest,
+      sortNearestToFarthest: _prefSortNearestToFarthest,
+      showDistance: _prefShowDistance,
+      displayOnMap: _prefDisplayOnMap,
+      showOnlyOpen: _prefShowOnlyOpen,
+    );
+    final updated = await showDialog<CarWashFilterPreferences?>(
+      context: context,
+      barrierDismissible: true,
+      builder: (ctx) => ChecklistFilterDialog(
+        initialPreferences: current,
+        isFirstTime: false,
+      ),
+    );
+    if (updated != null && mounted) {
+      _applyChecklistPreferences(updated);
+    }
+  }
+
+  void _applyChecklistPreferences(CarWashFilterPreferences prefs) {
+    setState(() {
+      _prefUseCurrentLocation = prefs.useCurrentLocation;
+      _prefLimit5Nearest = prefs.limit5Nearest;
+      _prefSortNearestToFarthest = prefs.sortNearestToFarthest;
+      _prefShowDistance = prefs.showDistance;
+      _prefDisplayOnMap = true;
+      _prefShowOnlyOpen = prefs.showOnlyOpen;
+      _showCarWash = true;
+      if (!prefs.showOnlyOpen && _activeFilter == 'Open now') {
+        _activeFilter = 'All';
+      }
+    });
+
+    if (prefs.useCurrentLocation && _positionSubscription == null) {
+      unawaited(_startLocationTracking());
+    }
+
+    _rebuildVisibleMarkers();
+
+    final filteredShops = _getFilteredLocations().where((h) => h.isShop).toList();
+    if (filteredShops.isNotEmpty) {
+      _fitSearchHitsOnMap(filteredShops);
+    }
+  }
+
+  static const List<String> _staticMapFilters = [
+    'All',
+    'Car Wash',
+    'Peso Vendo',
+    'Comfort Room',
+    'Open now',
+    'New',
+    'Saved',
+  ];
 
   List<String> get _serviceFilterChips {
     final names = uniqueLabelsCaseInsensitive(
@@ -2131,9 +2367,20 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
   }
 
   void _setActiveFilter(String filter) {
-    if (_activeFilter == filter) return;
-    setState(() => _activeFilter = filter);
+    final next = (_activeFilter == filter && filter != 'All') ? 'All' : filter;
+    setState(() {
+      _activeFilter = next;
+      if (next == 'All' || next == 'Car Wash') {
+        _showCarWash = true;
+        _prefDisplayOnMap = true;
+      }
+    });
     _rebuildVisibleMarkers();
+    final matching = _getFilteredLocations();
+    if (matching.isNotEmpty) {
+      final shopsOnly = matching.where((h) => h.isShop).toList();
+      _fitSearchHitsOnMap(shopsOnly.isNotEmpty ? shopsOnly : matching);
+    }
   }
 
   Widget _buildMapFilterChip(String label) {
@@ -2162,90 +2409,219 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
     );
   }
 
-  /// Returns all shop suggestions for the current `_searchQuery`. Matches
-  /// shop name, address, owner, and active service names.
-  List<_BackendShopMarker> _searchAllResults() {
+  /// Single Source of Truth for filtered places (consumed by map markers,
+  /// suggestions dropdown, and full search results bottom sheet).
+  List<_MapSearchHit> _getFilteredLocations() {
     final raw = _searchQuery.trim().toLowerCase();
-    if (raw.isEmpty) return const [];
+    final hits = <_MapSearchHit>[];
 
-    final terms = raw
-        .split(RegExp(r'\s+'))
-        .where((t) => t.isNotEmpty)
-        .toList(growable: false);
+    // When actively searching, if activeFilter is 'All', search across all
+    // amenities (Car Wash, Pee Stations, Peso Vendo) so list and map markers stay 100% in sync!
+    final isSearching = raw.isNotEmpty;
+    final allowCarWash = isSearching
+        ? (_activeFilter == 'All' || _activeFilter == 'Car Wash')
+        : _showCarWash;
+    final allowPee = isSearching
+        ? (_activeFilter == 'All' ||
+            _activeFilter == 'Comfort Room' ||
+            _activeFilter == 'Pee Station' ||
+            _activeFilter == 'Pee Stations')
+        : _showPeeStations;
+    final allowVendo = isSearching
+        ? (_activeFilter == 'All' ||
+            _activeFilter == 'Peso Vendo' ||
+            _activeFilter == 'Pisonet')
+        : _showPisonet;
 
-    bool haystackMatches(String haystack) {
-      final h = haystack.toLowerCase();
-      for (final t in terms) {
-        if (!h.contains(t)) return false;
-      }
-      return true;
-    }
+    // 1. Process Shops (Car Wash)
+    if (allowCarWash) {
+      for (final m in _shopMarkers) {
+        if (!MapGeo.isValidCoord(m.latitude, m.longitude)) continue;
 
-    final scored = <MapEntry<_BackendShopMarker, int>>[];
-    for (final m in _shopMarkers) {
-      final servicesHay = m.serviceNames.join(' ');
-      final hay = '${m.shopName} ${m.shopAddress} ${m.ownerName} $servicesHay';
-      if (!haystackMatches(hay)) continue;
+        // Saved checklist filter: Show only currently open car washes
+        if (_prefShowOnlyOpen && !m.isOpen) continue;
 
-      int score = 0;
-      final lowerName = m.shopName.toLowerCase();
-      if (lowerName.startsWith(raw)) {
-        score += 100;
-      } else if (lowerName.contains(raw)) {
-        score += 60;
-      } else if (m.shopAddress.toLowerCase().contains(raw)) {
-        score += 30;
-      } else {
-        score += 10;
-      }
+        final passesFilter = checkCategoryAndChipFilter(
+          locationCategory: 'carwash',
+          activeFilter: _activeFilter,
+          showCarWash: allowCarWash,
+          showPeeStations: allowPee,
+          showPisonet: allowVendo,
+          isOpen: m.isOpen,
+          isSaved: m.isSaved,
+          createdAt: m.createdAt,
+          serviceNames: m.serviceNames,
+        );
+        if (!passesFilter) continue;
 
-      for (final service in m.serviceNames) {
-        final lowerService = service.toLowerCase();
-        if (lowerService.startsWith(raw)) {
-          score += 80;
-        } else if (lowerService.contains(raw)) {
-          score += 45;
-        } else if (terms.every((t) => lowerService.contains(t))) {
-          score += 35;
+        if (raw.isNotEmpty) {
+          final matches = matchesLocationQuery(
+            rawQuery: raw,
+            lat: m.latitude,
+            lng: m.longitude,
+            name: m.shopName,
+            address: m.shopAddress,
+            extraText: '${m.ownerName} ${m.shopAddress}',
+            category: 'carwash',
+            serviceNames: m.serviceNames,
+          );
+          if (!matches) continue;
         }
-      }
 
-      if (m.isOpen) score += 5;
+        final score = raw.isEmpty
+            ? 0
+            : scoreLocationMatch(
+                rawQuery: raw,
+                lat: m.latitude,
+                lng: m.longitude,
+                name: m.shopName,
+                address: m.shopAddress,
+                serviceNames: m.serviceNames,
+                isOpen: m.isOpen,
+                isCategoryMatch: raw.contains('car') || raw.contains('wash'),
+              );
 
-      scored.add(MapEntry(m, score));
-    }
+        String? matchedService;
+        if (raw.isNotEmpty) {
+          for (final s in m.serviceNames) {
+            if (s.toLowerCase().contains(raw)) {
+              matchedService = s;
+              break;
+            }
+          }
+        }
 
-    scored.sort((a, b) => b.value.compareTo(a.value));
-    return scored.map((e) => e.key).toList(growable: false);
-  }
-
-  String? _matchedServiceName(_BackendShopMarker shop, String query) {
-    final raw = query.trim().toLowerCase();
-    if (raw.isEmpty || shop.serviceNames.isEmpty) return null;
-
-    final terms = raw
-        .split(RegExp(r'\s+'))
-        .where((t) => t.isNotEmpty)
-        .toList(growable: false);
-
-    String? best;
-    int bestScore = 0;
-    for (final service in shop.serviceNames) {
-      final lower = service.toLowerCase();
-      if (!terms.every((t) => lower.contains(t))) continue;
-      int score = lower.startsWith(raw) ? 3 : lower.contains(raw) ? 2 : 1;
-      if (score > bestScore) {
-        bestScore = score;
-        best = service;
+        hits.add(_MapSearchHit.shop(m, score, matchedService: matchedService));
       }
     }
-    return best;
+
+    // 2. Process Layer Markers (Comfort Room / Pee Stations, Peso Vendo)
+    for (final layer in _layerMarkers) {
+      if (!MapGeo.isValidCoord(layer.latitude, layer.longitude)) continue;
+
+      final isRestroom = layer.type == 'public_restroom';
+      final isVendo = layer.type == 'peso_vendo';
+
+      if (isRestroom && !allowPee) continue;
+      if (isVendo && !allowVendo) continue;
+
+      final passesFilter = checkCategoryAndChipFilter(
+        locationCategory: layer.type,
+        activeFilter: _activeFilter,
+        showCarWash: allowCarWash,
+        showPeeStations: allowPee,
+        showPisonet: allowVendo,
+      );
+      if (!passesFilter) continue;
+
+      if (raw.isNotEmpty) {
+        final matches = matchesLocationQuery(
+          rawQuery: raw,
+          lat: layer.latitude,
+          lng: layer.longitude,
+          name: layer.name,
+          address: layer.address,
+          extraText: '${layer.notes} ${layer.address}',
+          category: layer.type,
+        );
+        if (!matches) continue;
+      }
+
+      final isCategoryHit = (layer.type == 'public_restroom' &&
+              MapPlaceSearch.matchesPeeStation(raw)) ||
+          (layer.type == 'peso_vendo' && MapPlaceSearch.matchesPesoVendo(raw));
+
+      final score = raw.isEmpty
+          ? 0
+          : scoreLocationMatch(
+              rawQuery: raw,
+              lat: layer.latitude,
+              lng: layer.longitude,
+              name: layer.name,
+              address: layer.address,
+              isCategoryMatch: isCategoryHit,
+            );
+
+      hits.add(_MapSearchHit.layer(layer, score));
+    }
+
+    // Separate shop hits and other layer hits for 5-nearest limiting
+    final shopHits = hits.where((h) => h.isShop).toList();
+    final otherHits = hits.where((h) => !h.isShop).toList();
+
+    // 1. Sort shops by distance if 5 nearest or sort nearest to farthest is requested
+    if (_prefLimit5Nearest || _prefSortNearestToFarthest) {
+      shopHits.sort((a, b) {
+        final distA = _distanceKm(a.latitude, a.longitude);
+        final distB = _distanceKm(b.latitude, b.longitude);
+        return distA.compareTo(distB);
+      });
+    }
+
+    // 2. Limit to 5 nearest car washes when at least 5 are available
+    List<_MapSearchHit> effectiveShopHits = shopHits;
+    if (_prefLimit5Nearest) {
+      effectiveShopHits = shopHits.length > 5 ? shopHits.sublist(0, 5) : shopHits;
+    }
+
+    hits.clear();
+    hits.addAll(effectiveShopHits);
+    hits.addAll(otherHits);
+
+    // 3. Final sorting
+    if (_prefSortNearestToFarthest) {
+      hits.sort((a, b) {
+        final distA = _distanceKm(a.latitude, a.longitude);
+        final distB = _distanceKm(b.latitude, b.longitude);
+        return distA.compareTo(distB);
+      });
+    } else if (raw.isNotEmpty) {
+      hits.sort((a, b) {
+        final byScore = b.score.compareTo(a.score);
+        if (byScore != 0) return byScore;
+        return _distanceKm(a.latitude, a.longitude)
+            .compareTo(_distanceKm(b.latitude, b.longitude));
+      });
+    }
+
+    return hits;
   }
 
-  void _fitShopsOnMap(List<_BackendShopMarker> shops) {
-    if (shops.isEmpty) return;
-    final points = shops
-        .map((s) => LatLng(s.latitude, s.longitude))
+  /// Shop, pee station, and peso vendo suggestions for `_searchQuery`.
+  List<_MapSearchHit> _searchAllResults() {
+    return _getFilteredLocations();
+  }
+
+  double _distanceKm(double lat, double lng) {
+    if (_currentLocation == null) return double.infinity;
+    if (!_currentLocation!.latitude.isFinite || !_currentLocation!.longitude.isFinite) {
+      return double.infinity;
+    }
+    if (!lat.isFinite || !lng.isFinite) return double.infinity;
+    return const Distance().as(
+      LengthUnit.Kilometer,
+      _currentLocation!,
+      LatLng(lat, lng),
+    );
+  }
+
+  String _searchResultsHeadline(List<_MapSearchHit> results) {
+    if (results.isEmpty) return 'No results';
+    final shops = results.where((hit) => hit.isShop).length;
+    final pee = results.where((hit) => hit.layer?.type == 'public_restroom').length;
+    final vendo = results.where((hit) => hit.layer?.type == 'peso_vendo').length;
+    final parts = <String>[];
+    if (shops > 0) parts.add('$shops car wash${shops == 1 ? '' : 'es'}');
+    if (pee > 0) parts.add('$pee pee station${pee == 1 ? '' : 's'}');
+    if (vendo > 0) parts.add('$vendo peso vendo');
+    if (parts.isEmpty) return '${results.length} place${results.length == 1 ? '' : 's'} found';
+    return parts.join(' · ');
+  }
+
+  void _fitSearchHitsOnMap(List<_MapSearchHit> hits) {
+    if (hits.isEmpty) return;
+    final points = hits
+        .map((hit) => LatLng(hit.latitude, hit.longitude))
         .where((p) => MapGeo.isValidCoord(p.latitude, p.longitude))
         .toList();
     if (points.isEmpty) return;
@@ -2327,8 +2703,10 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(
-                                    results.isEmpty ? 'No results' : '${results.length} shop${results.length == 1 ? '' : 's'} found',
+                                   Text(
+                                    results.isEmpty
+                                        ? 'No locations found'
+                                        : _searchResultsHeadline(results),
                                     style: WebTypography.roboto(
                                       color: const Color(0xFF0F172A),
                                       fontWeight: FontWeight.w800,
@@ -2360,7 +2738,13 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                           child: OutlinedButton.icon(
                             onPressed: () {
                               Navigator.pop(sheetContext);
-                              _fitShopsOnMap(results);
+                              setState(() {
+                                if (results.any((h) => h.isShop)) _showCarWash = true;
+                                if (results.any((h) => h.layer?.type == 'public_restroom')) _showPeeStations = true;
+                                if (results.any((h) => h.layer?.type == 'peso_vendo')) _showPisonet = true;
+                                _rebuildVisibleMarkers(explicitHits: results);
+                              });
+                              _fitSearchHitsOnMap(results);
                             },
                             icon: const Icon(LucideIcons.map, size: 16),
                             label: const Text('Show all on map'),
@@ -2378,14 +2762,31 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                             ? Center(
                                 child: Padding(
                                   padding: const EdgeInsets.all(24),
-                                  child: Text(
-                                    'Try a shop name, address, or service like "car wash" or "vacuum".',
-                                    textAlign: TextAlign.center,
-                                    style: WebTypography.roboto(
-                                      color: const Color(0xFF64748B),
-                                      fontWeight: FontWeight.w600,
-                                      fontSize: 14,
-                                    ),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(LucideIcons.searchX, size: 36, color: Color(0xFF94A3B8)),
+                                      const SizedBox(height: 12),
+                                      Text(
+                                        'No locations found in "$query"',
+                                        textAlign: TextAlign.center,
+                                        style: WebTypography.roboto(
+                                          color: const Color(0xFF0F172A),
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 15,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        'Try another city, barangay, or check your active category filters.',
+                                        textAlign: TextAlign.center,
+                                        style: WebTypography.roboto(
+                                          color: const Color(0xFF64748B),
+                                          fontWeight: FontWeight.w500,
+                                          fontSize: 13,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               )
@@ -2395,15 +2796,14 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                                 itemCount: results.length,
                                 separatorBuilder: (_, __) => const SizedBox(height: 4),
                                 itemBuilder: (context, index) {
-                                  final shop = results[index];
+                                  final hit = results[index];
                                   return _SearchResultListTile(
-                                    shop: shop,
-                                    query: query,
-                                    matchedService: _matchedServiceName(shop, query),
+                                    hit: hit,
                                     currentLocation: _currentLocation,
+                                    showDistance: _prefShowDistance,
                                     onTap: () {
                                       Navigator.pop(sheetContext);
-                                      _focusOnShop(shop);
+                                      _focusOnSearchHit(hit);
                                     },
                                   );
                                 },
@@ -2418,6 +2818,55 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
         );
       },
     );
+  }
+
+  void _focusOnSearchHit(_MapSearchHit hit) {
+    if (hit.isShop) {
+      _focusOnShop(hit.shop!);
+      return;
+    }
+    final layer = hit.layer;
+    if (layer == null) return;
+    _focusOnLayer(layer);
+  }
+
+  void _focusOnLayer(_AddOnLayerMarker layer) {
+    if (_focusShopInFlight) return;
+    if (!MapGeo.isValidCoord(layer.latitude, layer.longitude)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('This place has no map location yet.'),
+          backgroundColor: Color(0xFFEF4444),
+        ),
+      );
+      return;
+    }
+
+    _focusShopInFlight = true;
+    final target = LatLng(layer.latitude, layer.longitude);
+    _searchFocus.unfocus();
+    setState(() {
+      _searchFocused = false;
+      _searchDropdownOpen = false;
+      _searchController.clear();
+      _searchQuery = '';
+      if (layer.type == 'public_restroom') _showPeeStations = true;
+      if (layer.type == 'peso_vendo') _showPisonet = true;
+      _rebuildVisibleMarkers();
+    });
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        _focusShopInFlight = false;
+        return;
+      }
+      _safeMapMove(target, 16.5);
+      Future.delayed(const Duration(milliseconds: 280), () {
+        _focusShopInFlight = false;
+        if (!mounted) return;
+        _showLayerPreview(context, layer);
+      });
+    });
   }
 
   void _focusOnShop(_BackendShopMarker shop) {
@@ -2442,6 +2891,8 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
       _searchDropdownOpen = false;
       _searchController.clear();
       _searchQuery = '';
+      _showCarWash = true;
+      _rebuildVisibleMarkers();
     });
 
     // Move after the dropdown rebuild so FlutterMap isn't mid-layout.
@@ -2624,7 +3075,11 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                                           borderRadius: BorderRadius.circular(20),
                                         ),
                                         child: Text(
-                                          'Queue: ${marker.queueCount}/${marker.queueCapacity}',
+                                          marker.queueCount == 0
+                                              ? 'No one in queue'
+                                              : marker.queueCount == 1
+                                                  ? '1 person in queue'
+                                                  : '${marker.queueCount} people in queue',
                                           style: TextStyle(
                                             color: marker.loadColor,
                                             fontSize: 12,
@@ -2637,11 +3092,11 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                                   const SizedBox(height: 16),
                                   const Text('RATING DISTRIBUTION', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF94A3B8), letterSpacing: 1.2)),
                                   const SizedBox(height: 12),
-                                  _buildRatingBar('🤩', 'Excellent', reviews.where((r) => r['emoji_rating'] == 'Excellent').length, reviews.length, const Color(0xFF0D9488)),
-                                  _buildRatingBar('😊', 'Good', reviews.where((r) => r['emoji_rating'] == 'Good').length, reviews.length, const Color(0xFF10B981)),
-                                  _buildRatingBar('😐', 'Fair', reviews.where((r) => r['emoji_rating'] == 'Fair').length, reviews.length, const Color(0xFFF59E0B)),
-                                  _buildRatingBar('☹️', 'Poor', reviews.where((r) => r['emoji_rating'] == 'Poor').length, reviews.length, const Color(0xFFF97316)),
-                                  _buildRatingBar('😡', 'Very Poor', reviews.where((r) => r['emoji_rating'] == 'Very Poor').length, reviews.length, const Color(0xFFEF4444)),
+                                  _buildRatingBar('🤩', 'Excellent', reviews.where((r) => _effectiveRating(r) == 'Excellent').length, reviews.length, const Color(0xFF0D9488)),
+                                  _buildRatingBar('😊', 'Good', reviews.where((r) => _effectiveRating(r) == 'Good').length, reviews.length, const Color(0xFF10B981)),
+                                  _buildRatingBar('😐', 'Fair', reviews.where((r) => _effectiveRating(r) == 'Fair').length, reviews.length, const Color(0xFFF59E0B)),
+                                  _buildRatingBar('☹️', 'Poor', reviews.where((r) => _effectiveRating(r) == 'Poor').length, reviews.length, const Color(0xFFF97316)),
+                                  _buildRatingBar('😡', 'Very Poor', reviews.where((r) => _effectiveRating(r) == 'Very Poor').length, reviews.length, const Color(0xFFEF4444)),
 
                                   if (reviews.isNotEmpty) ...[
                                     const SizedBox(height: 20),
@@ -2652,10 +3107,52 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                                     const Text('RECENT REVIEWS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF94A3B8), letterSpacing: 1.2)),
                                     const SizedBox(height: 12),
                                     ...reviews.take(5).map((r) => _buildReviewItem(r)),
+                                    if (reviews.length > 5) ...[
+                                      const SizedBox(height: 6),
+                                      SizedBox(
+                                        width: double.infinity,
+                                        child: OutlinedButton.icon(
+                                          style: OutlinedButton.styleFrom(
+                                            foregroundColor: const Color(0xFF0D9488),
+                                            side: const BorderSide(color: Color(0xFF0D9488), width: 1.2),
+                                            padding: const EdgeInsets.symmetric(vertical: 12),
+                                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                          ),
+                                          icon: const Icon(LucideIcons.messageSquare, size: 15),
+                                          label: Text(
+                                            'View all ${reviews.length} reviews',
+                                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                          ),
+                                          onPressed: () {
+                                            _showAllReviewsModal(sheetContext, marker.shopName, reviews);
+                                          },
+                                        ),
+                                      ),
+                                    ],
                                   ],
                                 ],
                               );
                             },
+                          ),
+                          const SizedBox(height: 24),
+
+                          // Vehicles Catered To Section
+                          const Text(
+                            'VEHICLES CATERED TO',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w900,
+                              color: Color(0xFF94A3B8),
+                              letterSpacing: 1.2,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: marker.cateredVehicles
+                                .map((v) => _buildCateredVehicleCard(v))
+                                .toList(),
                           ),
                           const SizedBox(height: 24),
 
@@ -2676,30 +3173,107 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                                 );
                               }
                               return Column(
-                                children: services.map((s) => Container(
-                                  margin: const EdgeInsets.only(bottom: 8),
-                                  padding: const EdgeInsets.all(12),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFF1F5F9),
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      const Icon(LucideIcons.checkCircle2, size: 16, color: Color(0xFF0D9488)),
-                                      const SizedBox(width: 10),
-                                      Expanded(
-                                        child: Text(
-                                          s['service_name'] ?? 'Service',
-                                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1E293B)),
+                                children: services.map((s) {
+                                  final inclusions = (s['inclusions'] is List)
+                                      ? List<String>.from(s['inclusions'])
+                                      : <String>[];
+                                  final tiers = (s['tiers'] is Map) ? (s['tiers'] as Map) : null;
+                                  final smallTier = tiers?['Small'] ?? s['size_pricing']?['small'];
+                                  final medTier = tiers?['Medium'] ?? s['size_pricing']?['medium'];
+                                  final bigTier = tiers?['Big'] ?? s['size_pricing']?['big'];
+
+                                  return Container(
+                                    margin: const EdgeInsets.only(bottom: 8),
+                                    padding: const EdgeInsets.all(12),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFF1F5F9),
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            const Icon(LucideIcons.checkCircle2, size: 16, color: Color(0xFF0D9488)),
+                                            const SizedBox(width: 10),
+                                            Expanded(
+                                              child: Text(
+                                                s['service_name'] ?? 'Service',
+                                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1E293B)),
+                                              ),
+                                            ),
+                                            Text(
+                                              '₱${s['price']}',
+                                              style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: Color(0xFF0D9488)),
+                                            ),
+                                          ],
                                         ),
-                                      ),
-                                      Text(
-                                        '₱${s['price']}',
-                                        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: Color(0xFF0D9488)),
-                                      ),
-                                    ],
-                                  ),
-                                )).toList(),
+                                        if (inclusions.isNotEmpty) ...[
+                                          const SizedBox(height: 6),
+                                          Wrap(
+                                            spacing: 4,
+                                            runSpacing: 4,
+                                            children: inclusions.map((inc) => Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                              decoration: BoxDecoration(
+                                                color: Colors.white,
+                                                borderRadius: BorderRadius.circular(4),
+                                                border: Border.all(color: const Color(0xFFCBD5E1)),
+                                              ),
+                                              child: Text(
+                                                '• $inc',
+                                                style: const TextStyle(fontSize: 10, color: Color(0xFF475569), fontWeight: FontWeight.w500),
+                                              ),
+                                            )).toList(),
+                                          ),
+                                        ],
+                                        const SizedBox(height: 6),
+                                        Wrap(
+                                          spacing: 6,
+                                          runSpacing: 4,
+                                          children: [
+                                            if (smallTier != null && smallTier['price'] != null)
+                                              Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                decoration: BoxDecoration(
+                                                  color: const Color(0xFFE0F2FE),
+                                                  borderRadius: BorderRadius.circular(4),
+                                                ),
+                                                child: Text(
+                                                  'Small: ₱${smallTier['price']}${smallTier['duration_minutes'] != null ? " (~${smallTier['duration_minutes']}m)" : ""}',
+                                                  style: const TextStyle(fontSize: 10, color: Color(0xFF0284C7), fontWeight: FontWeight.bold),
+                                                ),
+                                              ),
+                                            if (medTier != null && medTier['price'] != null)
+                                              Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                decoration: BoxDecoration(
+                                                  color: const Color(0xFFCCFBF1),
+                                                  borderRadius: BorderRadius.circular(4),
+                                                ),
+                                                child: Text(
+                                                  'Med: ₱${medTier['price']}${medTier['duration_minutes'] != null ? " (~${medTier['duration_minutes']}m)" : ""}',
+                                                  style: const TextStyle(fontSize: 10, color: Color(0xFF0F766E), fontWeight: FontWeight.bold),
+                                                ),
+                                              ),
+                                            if (bigTier != null && bigTier['price'] != null)
+                                              Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                decoration: BoxDecoration(
+                                                  color: const Color(0xFFF3E8FF),
+                                                  borderRadius: BorderRadius.circular(4),
+                                                ),
+                                                child: Text(
+                                                  'Big: ₱${bigTier['price']}${bigTier['duration_minutes'] != null ? " (~${bigTier['duration_minutes']}m)" : ""}',
+                                                  style: const TextStyle(fontSize: 10, color: Color(0xFF7E22CE), fontWeight: FontWeight.bold),
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                }).toList(),
                               );
                             },
                           ),
@@ -2896,8 +3470,13 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                                     builder: (_) => BookingFormScreen(
                                       shopId: marker.shopId,
                                       shopName: marker.shopName,
+                                      shopAddress: marker.shopAddress,
+                                      washingBays: marker.washingBays,
                                       services: services,
                                       acceptingBookings: marker.acceptingBookings,
+                                      cateredVehicles: marker.cateredVehicles,
+                                      initialLat: _lastSyncedLocation?.latitude,
+                                      initialLng: _lastSyncedLocation?.longitude,
                                     ),
                                   ),
                                 );
@@ -2917,9 +3496,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                                 padding: const EdgeInsets.symmetric(horizontal: 10),
                               ),
                               child: Text(
-                                marker.acceptingBookings
-                                    ? 'Book Now'
-                                    : (marker.isOpen ? 'Busy' : 'Closed'),
+                                marker.acceptingBookings ? 'Book Now' : 'Busy',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
@@ -2993,12 +3570,12 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                             Container(
                               padding: const EdgeInsets.all(12),
                               decoration: BoxDecoration(
-                                color: (layer.type == 'public_restroom' ? Colors.blue : Colors.indigo).withOpacity(0.1),
+                                color: layer.color.withOpacity(0.1),
                                 shape: BoxShape.circle,
                               ),
                               child: Icon(
-                                layer.type == 'public_restroom' ? LucideIcons.droplets : LucideIcons.coins,
-                                color: layer.type == 'public_restroom' ? Colors.blue : Colors.indigo,
+                                layer.iconData,
+                                color: layer.color,
                                 size: 24,
                               ),
                             ),
@@ -3012,7 +3589,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                                     style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
                                   ),
                                   Text(
-                                    layer.type == 'public_restroom' ? 'Public Restroom' : 'Pisonet / Self-Service',
+                                    layer.categoryLabel,
                                     style: TextStyle(color: layer.color, fontWeight: FontWeight.w600),
                                   ),
                                 ],
@@ -3037,6 +3614,35 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                               ),
                             ],
                           ),
+                        if (layer.operatingHours.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF0D9488).withOpacity(0.08),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: const Color(0xFF0D9488).withOpacity(0.2),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(LucideIcons.clock, size: 15, color: Color(0xFF0D9488)),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Hours: ${layer.operatingHours}',
+                                    style: const TextStyle(
+                                      color: Color(0xFF0F766E),
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                         if (layer.notes.isNotEmpty) ...[
                           const SizedBox(height: 8),
                           Row(
@@ -3187,9 +3793,23 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
     }
   }
 
+  String _effectiveRating(dynamic review) {
+    if (review is! Map) return 'Fair';
+    final raw = review['emoji_rating']?.toString() ?? 'Fair';
+    final cat = review['sentiment_category']?.toString();
+    if (cat == null) return raw;
+    if ((cat == 'positive' || cat == 'very_positive') && (raw == 'Poor' || raw == 'Very Poor')) {
+      return cat == 'very_positive' ? 'Excellent' : 'Good';
+    }
+    if ((cat == 'negative' || cat == 'very_negative') && (raw == 'Good' || raw == 'Excellent')) {
+      return cat == 'very_negative' ? 'Very Poor' : 'Poor';
+    }
+    return raw;
+  }
+
   Map<String, String> _calculateAverageRating(List reviews) {
     if (reviews.isEmpty) return {'emoji': '✨', 'label': 'New Shop'};
-    final ratings = reviews.map((r) => r['emoji_rating']?.toString() ?? 'Fair').toList();
+    final ratings = reviews.map((r) => _effectiveRating(r)).toList();
     final counts = <String, int>{};
     for (var r in ratings) {
       counts[r] = (counts[r] ?? 0) + 1;
@@ -3271,8 +3891,11 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
   }
 
   Widget _buildReviewItem(Map<String, dynamic> review) {
+    final effective = _effectiveRating(review);
+    final rawRating = review['emoji_rating']?.toString() ?? '';
+    final isOverridden = effective != rawRating && rawRating.isNotEmpty;
     String emoji = '⭐';
-    switch (review['emoji_rating']) {
+    switch (effective) {
       case 'Excellent': emoji = '🤩'; break;
       case 'Good': emoji = '😊'; break;
       case 'Fair': emoji = '😐'; break;
@@ -3291,6 +3914,17 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
               Text(emoji, style: const TextStyle(fontSize: 14)),
               const SizedBox(width: 8),
               const Text('Customer', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF334155))),
+              if (isOverridden) ...[
+                const SizedBox(width: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE0F2FE),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: const Text('Text Verified', style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Color(0xFF0369A1))),
+                ),
+              ],
               const Spacer(),
               Text(dateStr, style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8))),
             ],
@@ -3300,6 +3934,75 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
             Text(review['review_text'], style: const TextStyle(fontSize: 13, color: Color(0xFF94A3B8), height: 1.4)),
           const SizedBox(height: 8),
           const Divider(height: 1),
+        ],
+      ),
+    );
+  }
+
+  void _showAllReviewsModal(BuildContext context, String shopName, List<dynamic> rawReviews) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (modalContext) {
+        return _AllReviewsSheet(
+          shopName: shopName,
+          reviews: rawReviews.map((r) => Map<String, dynamic>.from(r as Map)).toList(),
+        );
+      },
+    );
+  }
+
+  Widget _buildCateredVehicleCard(String type) {
+    IconData icon;
+    String displayType = type;
+    final lower = type.toLowerCase();
+    if (lower.contains('motor') || lower.contains('bike') || lower.contains('2 wheeler')) {
+      icon = LucideIcons.bike;
+      displayType = 'Motorcycle';
+    } else if (lower.contains('suv') || lower.contains('cuv')) {
+      icon = LucideIcons.car;
+      displayType = 'SUV / CUV';
+    } else if (lower.contains('van') || lower.contains('mpv')) {
+      icon = LucideIcons.truck;
+      displayType = 'Van / MPV';
+    } else if (lower.contains('pickup') || lower.contains('truck')) {
+      icon = LucideIcons.truck;
+      displayType = 'Pickup / Truck';
+    } else {
+      icon = LucideIcons.car;
+      displayType = 'Sedan / Hatchback';
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF0FDFA),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFF0D9488).withOpacity(0.28), width: 1.1),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(5),
+            decoration: BoxDecoration(
+              color: const Color(0xFF0D9488).withOpacity(0.12),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Icon(icon, size: 14, color: const Color(0xFF0D9488)),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            displayType,
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF0F172A),
+            ),
+          ),
+          const SizedBox(width: 6),
+          const Icon(LucideIcons.check, size: 12, color: Color(0xFF0D9488)),
         ],
       ),
     );
@@ -3379,8 +4082,8 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                 // when a previous fix exists. On first-ever launch this falls
                 // back to the regional default.
                 initialCenter:
-                    MapGeo.sanitizeLatLng(_initialCenter) ?? const LatLng(10.3157, 122.9922),
-                initialZoom: MapGeo.sanitizeZoom(_initialZoom) ?? 9.0,
+                    MapGeo.sanitizeLatLng(_initialCenter) ?? const LatLng(10.6765, 122.9509),
+                initialZoom: MapGeo.sanitizeZoom(_initialZoom) ?? 12.5,
                 minZoom: MapGeo.minZoom,
                 maxZoom: MapGeo.maxZoom,
                 onMapEvent: _handleMapEvent,
@@ -3552,10 +4255,19 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                             return;
                           }
                           if (!context.mounted) return;
-                          Navigator.push(
+                          await NotificationPanel.show(
                             context,
-                            MaterialPageRoute(builder: (_) => const NotificationScreen()),
-                          ).then((_) => _checkNotifications());
+                            role: 'customer',
+                            onCountChanged: (count) {
+                              if (mounted) {
+                                setState(() {
+                                  _unreadNotificationCount = count;
+                                  _hasUnreadNotifications = count > 0;
+                                });
+                              }
+                            },
+                          );
+                          _checkNotifications();
                         },
                         child: Container(
                           padding: const EdgeInsets.all(12),
@@ -3573,15 +4285,29 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                               const Icon(LucideIcons.bell, size: 20, color: Color(0xFF0D9488)),
                               if (_hasUnreadNotifications)
                                 Positioned(
-                                  top: -2,
-                                  right: -2,
+                                  top: -3,
+                                  right: -3,
                                   child: Container(
-                                    width: 10,
-                                    height: 10,
+                                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
                                     decoration: BoxDecoration(
-                                      color: Colors.red,
-                                      shape: BoxShape.circle,
-                                      border: Border.all(color: const Color(0xFF0F172A), width: 2),
+                                      color: const Color(0xFFEF4444),
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(color: const Color(0xFF0F172A), width: 1.5),
+                                    ),
+                                    constraints: const BoxConstraints(minWidth: 14, minHeight: 14),
+                                    child: Center(
+                                      child: Text(
+                                        _unreadNotificationCount > 0
+                                            ? (_unreadNotificationCount > 99 ? '99+' : '$_unreadNotificationCount')
+                                            : '',
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 8.5,
+                                          fontWeight: FontWeight.bold,
+                                          height: 1,
+                                        ),
+                                        textAlign: TextAlign.center,
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -3592,21 +4318,24 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                       const Expanded(
                         child: Center(child: WashQueueMapHeaderBrand()),
                       ),
-                      Container(
-                        key: ValueKey(_userPhotoUrl),
-                        width: 44,
-                        height: 44,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          border: Border.all(color: const Color(0xFF0D9488), width: 2),
-                          boxShadow: [
-                            BoxShadow(color: const Color(0xFF0D9488).withOpacity(0.35), blurRadius: 12, offset: const Offset(0, 6)),
-                          ],
-                          image: DecorationImage(
-                            image: (_userPhotoUrl != null && _userPhotoUrl!.isNotEmpty)
-                                ? NetworkImage(_userPhotoUrl!)
-                                : const NetworkImage('https://i.pravatar.cc/150?u=placeholder'),
-                            fit: BoxFit.cover,
+                      GestureDetector(
+                        onTap: _navigateToProfile,
+                        child: Container(
+                          key: ValueKey(_userPhotoUrl),
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(color: const Color(0xFF0D9488), width: 2),
+                            boxShadow: [
+                              BoxShadow(color: const Color(0xFF0D9488).withOpacity(0.35), blurRadius: 12, offset: const Offset(0, 6)),
+                            ],
+                            image: DecorationImage(
+                              image: (_userPhotoUrl != null && _userPhotoUrl!.isNotEmpty)
+                                  ? NetworkImage(_userPhotoUrl!)
+                                  : const NetworkImage('https://i.pravatar.cc/150?u=placeholder'),
+                              fit: BoxFit.cover,
+                            ),
                           ),
                         ),
                       ),
@@ -3639,7 +4368,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                               decoration: InputDecoration(
                                 filled: true,
                                 fillColor: Colors.white,
-                                hintText: 'Search shops or services...',
+                                hintText: 'Search shops, pee stations, peso vendo...',
                                 hintStyle: WebTypography.roboto(
                                   color: const Color(0xFF94A3B8),
                                   fontSize: 15,
@@ -3726,11 +4455,54 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                         child: ListView(
                           scrollDirection: Axis.horizontal,
                           children: [
+                            Padding(
+                              padding: const EdgeInsets.only(right: 8),
+                              child: ActionChip(
+                                avatar: const Icon(LucideIcons.slidersHorizontal, size: 13, color: Color(0xFF0D9488)),
+                                label: const Text('Preferences', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF0F172A))),
+                                backgroundColor: Colors.white,
+                                side: BorderSide(color: (_prefLimit5Nearest || _prefSortNearestToFarthest || _prefShowOnlyOpen) ? const Color(0xFF0D9488) : const Color(0xFFCBD5E1)),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+                                onPressed: _openFilterChecklistPreferences,
+                              ),
+                            ),
                             ..._staticMapFilters.map(_buildMapFilterChip),
                             ..._serviceFilterChips.map(_buildMapFilterChip),
                           ],
                         ),
                       ),
+                      if (_searchQuery.trim().isNotEmpty && _visibleMarkers.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Center(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF0F172A).withOpacity(0.92),
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(color: Colors.white12),
+                                boxShadow: const [
+                                  BoxShadow(color: Color(0x33000000), blurRadius: 10, offset: Offset(0, 4)),
+                                ],
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(LucideIcons.searchX, size: 15, color: Color(0xFFF87171)),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    'No locations found for "${_searchQuery.trim()}"',
+                                    style: WebTypography.roboto(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -3911,7 +4683,61 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
               ),
             ),
 
-
+          // Smart Match & Book Floating Action Button
+          Positioned(
+            top: MediaQuery.of(context).padding.top + 70,
+            right: 16,
+            child: Material(
+              color: Colors.transparent,
+              elevation: 4,
+              borderRadius: BorderRadius.circular(24),
+              child: InkWell(
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => BookingFormScreen(
+                        initialLat: _lastSyncedLocation?.latitude,
+                        initialLng: _lastSyncedLocation?.longitude,
+                        initialMode: 'vehicleFirst',
+                      ),
+                    ),
+                  );
+                },
+                borderRadius: BorderRadius.circular(24),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF0D9488),
+                    borderRadius: BorderRadius.circular(24),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFF0D9488).withOpacity(0.35),
+                        blurRadius: 8,
+                        offset: const Offset(0, 3),
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: const [
+                      Icon(LucideIcons.sparkles, size: 15, color: Colors.white),
+                      SizedBox(width: 6),
+                      Text(
+                        'Smart Match & Book',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w900,
+                          fontSize: 12,
+                          letterSpacing: 0.3,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -4066,33 +4892,34 @@ class _LayerToggle extends StatelessWidget {
 }
 
 /// One row inside the search auto-suggest dropdown. Renders a small icon,
-/// the shop name with highlighted query span, an address subtitle, queue load
-/// pill, and distance from the user (when available).
+/// the place name with highlighted query span, an address subtitle, and
+/// distance from the user (when available).
 class _SearchSuggestionTile extends StatelessWidget {
-  final _BackendShopMarker shop;
+  final _MapSearchHit hit;
   final bool isLast;
   final LatLng? currentLocation;
+  final bool showDistance;
   final String query;
-  final String? matchedService;
   final VoidCallback onTap;
 
   const _SearchSuggestionTile({
-    required this.shop,
+    required this.hit,
     required this.isLast,
     required this.currentLocation,
+    this.showDistance = true,
     required this.query,
-    this.matchedService,
     required this.onTap,
   });
 
   String _distanceLabel() {
+    if (!showDistance) return '';
     if (currentLocation == null) return '';
     if (!currentLocation!.latitude.isFinite || !currentLocation!.longitude.isFinite) return '';
-    if (!shop.latitude.isFinite || !shop.longitude.isFinite) return '';
+    if (!hit.latitude.isFinite || !hit.longitude.isFinite) return '';
     final km = const Distance().as(
       LengthUnit.Kilometer,
       currentLocation!,
-      LatLng(shop.latitude, shop.longitude),
+      LatLng(hit.latitude, hit.longitude),
     );
     if (km < 1) return '${(km * 1000).round()} m';
     return '${km.toStringAsFixed(km < 10 ? 1 : 0)} km';
@@ -4118,7 +4945,9 @@ class _SearchSuggestionTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dist = _distanceLabel();
-    final loadPillColor = shop.loadColor;
+    final accent = hit.accent;
+    final shop = hit.shop;
+    final matchedService = hit.matchedService;
 
     return Material(
       color: Colors.transparent,
@@ -4142,11 +4971,11 @@ class _SearchSuggestionTile extends StatelessWidget {
                 width: 36,
                 height: 36,
                 decoration: BoxDecoration(
-                  color: loadPillColor.withOpacity(0.18),
+                  color: accent.withOpacity(0.18),
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: loadPillColor.withOpacity(0.4), width: 1),
+                  border: Border.all(color: accent.withOpacity(0.4), width: 1),
                 ),
-                child: Icon(LucideIcons.store, size: 18, color: loadPillColor),
+                child: Icon(hit.icon, size: 18, color: accent),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -4157,7 +4986,7 @@ class _SearchSuggestionTile extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       text: _highlight(
-                        shop.shopName,
+                        hit.title,
                         query,
                         const TextStyle(
                           color: Colors.white,
@@ -4179,9 +5008,21 @@ class _SearchSuggestionTile extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 2),
+                    ] else if (!hit.isShop) ...[
+                      Text(
+                        hit.categoryLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: accent,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 10,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
                     ],
                     Text(
-                      shop.shopAddress.isEmpty ? 'No address' : shop.shopAddress,
+                      hit.address.isEmpty ? 'No address' : hit.address,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -4197,15 +5038,15 @@ class _SearchSuggestionTile extends StatelessWidget {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  if (shop.isOpen)
+                  if (shop != null && shop.isOpen)
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                       decoration: BoxDecoration(
-                        color: loadPillColor,
+                        color: accent,
                         borderRadius: BorderRadius.circular(999),
                       ),
                       child: Text(
-                        '${shop.queueCount}/${shop.queueCapacity == 0 ? '∞' : shop.queueCapacity}',
+                        'Q: ${shop.queueCount}',
                         style: const TextStyle(
                           color: Colors.white,
                           fontWeight: FontWeight.w800,
@@ -4236,28 +5077,27 @@ class _SearchSuggestionTile extends StatelessWidget {
 
 /// Light-theme list row for the full search results bottom sheet.
 class _SearchResultListTile extends StatelessWidget {
-  final _BackendShopMarker shop;
-  final String query;
-  final String? matchedService;
+  final _MapSearchHit hit;
   final LatLng? currentLocation;
+  final bool showDistance;
   final VoidCallback onTap;
 
   const _SearchResultListTile({
-    required this.shop,
-    required this.query,
-    this.matchedService,
+    required this.hit,
     required this.currentLocation,
+    this.showDistance = true,
     required this.onTap,
   });
 
   String _distanceLabel() {
+    if (!showDistance) return '';
     if (currentLocation == null) return '';
     if (!currentLocation!.latitude.isFinite || !currentLocation!.longitude.isFinite) return '';
-    if (!shop.latitude.isFinite || !shop.longitude.isFinite) return '';
+    if (!hit.latitude.isFinite || !hit.longitude.isFinite) return '';
     final km = const Distance().as(
       LengthUnit.Kilometer,
       currentLocation!,
-      LatLng(shop.latitude, shop.longitude),
+      LatLng(hit.latitude, hit.longitude),
     );
     if (km < 1) return '${(km * 1000).round()} m away';
     return '${km.toStringAsFixed(km < 10 ? 1 : 0)} km away';
@@ -4266,7 +5106,9 @@ class _SearchResultListTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dist = _distanceLabel();
-    final loadPillColor = shop.loadColor;
+    final accent = hit.accent;
+    final shop = hit.shop;
+    final matchedService = hit.matchedService;
 
     return Material(
       color: const Color(0xFFF8FAFC),
@@ -4283,10 +5125,10 @@ class _SearchResultListTile extends StatelessWidget {
                 width: 40,
                 height: 40,
                 decoration: BoxDecoration(
-                  color: loadPillColor.withOpacity(0.15),
+                  color: accent.withOpacity(0.15),
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: Icon(LucideIcons.store, size: 20, color: loadPillColor),
+                child: Icon(hit.icon, size: 20, color: accent),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -4294,7 +5136,7 @@ class _SearchResultListTile extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      shop.shopName,
+                      hit.title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: WebTypography.roboto(
@@ -4303,22 +5145,20 @@ class _SearchResultListTile extends StatelessWidget {
                         fontSize: 15,
                       ),
                     ),
-                    if (matchedService != null) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        'Offers: $matchedService',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: WebTypography.roboto(
-                          color: const Color(0xFF0D9488),
-                          fontWeight: FontWeight.w600,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ],
                     const SizedBox(height: 2),
                     Text(
-                      shop.shopAddress.isEmpty ? 'No address' : shop.shopAddress,
+                      matchedService != null ? 'Offers: $matchedService' : hit.categoryLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: WebTypography.roboto(
+                        color: hit.isShop ? const Color(0xFF0D9488) : accent,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 12,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      hit.address.isEmpty ? 'No address' : hit.address,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: WebTypography.roboto(
@@ -4327,6 +5167,48 @@ class _SearchResultListTile extends StatelessWidget {
                         fontSize: 12,
                       ),
                     ),
+                    if (hit.isShop && hit.shop != null && hit.shop!.cateredVehicles.isNotEmpty) ...[
+                      const SizedBox(height: 3),
+                      Row(
+                        children: [
+                          const Icon(LucideIcons.car, size: 12, color: Color(0xFF0D9488)),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: Text(
+                              'Caters to: ${hit.shop!.cateredVehicles.join(', ')}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: WebTypography.roboto(
+                                color: const Color(0xFF0D9488),
+                                fontWeight: FontWeight.w600,
+                                fontSize: 11,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                    if (!hit.isShop && hit.operatingHours.isNotEmpty) ...[
+                      const SizedBox(height: 3),
+                      Row(
+                        children: [
+                          const Icon(LucideIcons.clock, size: 12, color: Color(0xFF0D9488)),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: Text(
+                              hit.operatingHours,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: WebTypography.roboto(
+                                color: const Color(0xFF0D9488),
+                                fontWeight: FontWeight.w600,
+                                fontSize: 11,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                     if (dist.isNotEmpty) ...[
                       const SizedBox(height: 4),
                       Text(
@@ -4343,9 +5225,13 @@ class _SearchResultListTile extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               Icon(
-                shop.isOpen ? LucideIcons.checkCircle2 : LucideIcons.clock,
+                shop == null
+                    ? hit.icon
+                    : (shop.isOpen ? LucideIcons.checkCircle2 : LucideIcons.clock),
                 size: 16,
-                color: shop.isOpen ? const Color(0xFF0D9488) : const Color(0xFF94A3B8),
+                color: shop == null
+                    ? accent
+                    : (shop.isOpen ? const Color(0xFF0D9488) : const Color(0xFF94A3B8)),
               ),
             ],
           ),
@@ -4603,4 +5489,368 @@ class _ShopDetailHoursSkeleton extends StatelessWidget {
     );
   }
 }
+
+class _AllReviewsSheet extends StatefulWidget {
+  final String shopName;
+  final List<Map<String, dynamic>> reviews;
+
+  const _AllReviewsSheet({
+    required this.shopName,
+    required this.reviews,
+  });
+
+  @override
+  State<_AllReviewsSheet> createState() => _AllReviewsSheetState();
+}
+
+class _AllReviewsSheetState extends State<_AllReviewsSheet> {
+  String _selectedRating = 'All';
+
+  String _effectiveRating(Map<String, dynamic> r) {
+    final raw = r['emoji_rating']?.toString() ?? 'Fair';
+    final cat = r['sentiment_category']?.toString();
+    if (cat == null) return raw;
+    if ((cat == 'positive' || cat == 'very_positive') && (raw == 'Poor' || raw == 'Very Poor')) {
+      return cat == 'very_positive' ? 'Excellent' : 'Good';
+    }
+    if ((cat == 'negative' || cat == 'very_negative') && (raw == 'Good' || raw == 'Excellent')) {
+      return cat == 'very_negative' ? 'Very Poor' : 'Poor';
+    }
+    return raw;
+  }
+
+  List<Map<String, dynamic>> get _filteredReviews {
+    if (_selectedRating == 'All') return widget.reviews;
+    return widget.reviews.where((r) {
+      final rating = _effectiveRating(r);
+      if (_selectedRating == 'Excellent') return rating == 'Excellent';
+      if (_selectedRating == 'Good') return rating == 'Good';
+      if (_selectedRating == 'Fair') return rating == 'Fair';
+      if (_selectedRating == 'Poor') return rating == 'Poor';
+      if (_selectedRating == 'Very Poor') return rating == 'Very Poor';
+      return true;
+    }).toList();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final filters = [
+      {'label': 'All', 'badge': '${widget.reviews.length}'},
+      {'label': 'Excellent', 'emoji': '🤩', 'badge': '${widget.reviews.where((r) => _effectiveRating(r) == 'Excellent').length}'},
+      {'label': 'Good', 'emoji': '😊', 'badge': '${widget.reviews.where((r) => _effectiveRating(r) == 'Good').length}'},
+      {'label': 'Fair', 'emoji': '😐', 'badge': '${widget.reviews.where((r) => _effectiveRating(r) == 'Fair').length}'},
+      {'label': 'Poor', 'emoji': '☹️', 'badge': '${widget.reviews.where((r) => _effectiveRating(r) == 'Poor').length}'},
+      {'label': 'Very Poor', 'emoji': '😡', 'badge': '${widget.reviews.where((r) => _effectiveRating(r) == 'Very Poor').length}'},
+    ];
+
+    return DraggableScrollableSheet(
+      initialChildSize: 0.85,
+      minChildSize: 0.5,
+      maxChildSize: 0.95,
+      builder: (context, scrollController) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: Container(
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(24),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withOpacity(0.15),
+                    blurRadius: 24,
+                    offset: const Offset(0, 8),
+                  ),
+                ],
+              ),
+              child: Column(
+                children: [
+                  // Drag Handle & Header
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 14, 12, 10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Center(
+                          child: Container(
+                            width: 38,
+                            height: 4,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFCBD5E1),
+                              borderRadius: BorderRadius.circular(2),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      const Icon(LucideIcons.messageSquare, size: 18, color: Color(0xFF0D9488)),
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        'All Reviews (${widget.reviews.length})',
+                                        style: const TextStyle(
+                                          fontSize: 18,
+                                          fontWeight: FontWeight.bold,
+                                          color: Color(0xFF0F172A),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    widget.shopName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      color: Color(0xFF64748B),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.close, color: Color(0xFF64748B)),
+                              onPressed: () => Navigator.pop(context),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  // Rating Filter Chips
+                  SizedBox(
+                    height: 38,
+                    child: ListView.separated(
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      scrollDirection: Axis.horizontal,
+                      itemCount: filters.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 8),
+                      itemBuilder: (context, idx) {
+                        final f = filters[idx];
+                        final label = f['label']!;
+                        final isSelected = _selectedRating == label;
+                        final emoji = f['emoji'];
+                        final badge = f['badge'] ?? '0';
+
+                        return GestureDetector(
+                          onTap: () => setState(() => _selectedRating = label),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: isSelected ? const Color(0xFF0D9488) : const Color(0xFFF1F5F9),
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(
+                                color: isSelected ? const Color(0xFF0D9488) : const Color(0xFFE2E8F0),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (emoji != null) ...[
+                                  Text(emoji, style: const TextStyle(fontSize: 12)),
+                                  const SizedBox(width: 4),
+                                ],
+                                Text(
+                                  label == 'All' ? 'All ($badge)' : '$label ($badge)',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+                                    color: isSelected ? Colors.white : const Color(0xFF475569),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+
+                  const SizedBox(height: 12),
+                  const Divider(height: 1, color: Color(0xFFF1F5F9)),
+
+                  // Scrollable Review List
+                  Expanded(
+                    child: _filteredReviews.isEmpty
+                        ? Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(24.0),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(LucideIcons.messageCircle, size: 40, color: Color(0xFFCBD5E1)),
+                                  const SizedBox(height: 10),
+                                  Text(
+                                    'No ${_selectedRating == "All" ? "" : "${_selectedRating.toLowerCase()} "}reviews found.',
+                                    style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          )
+                        : ListView.separated(
+                            controller: scrollController,
+                            padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+                            itemCount: _filteredReviews.length,
+                            separatorBuilder: (_, __) => const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 12),
+                              child: Divider(height: 1, color: Color(0xFFF1F5F9)),
+                            ),
+                            itemBuilder: (context, index) {
+                              final review = _filteredReviews[index];
+                              return _buildFullReviewCard(review);
+                            },
+                          ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildFullReviewCard(Map<String, dynamic> review) {
+    String emoji = '⭐';
+    Color ratingColor = const Color(0xFF0D9488);
+    final rawRating = review['emoji_rating']?.toString() ?? '';
+    final effective = _effectiveRating(review);
+    final isOverridden = effective != rawRating && rawRating.isNotEmpty;
+    switch (effective) {
+      case 'Excellent':
+        emoji = '🤩';
+        ratingColor = const Color(0xFF0D9488);
+        break;
+      case 'Good':
+        emoji = '😊';
+        ratingColor = const Color(0xFF10B981);
+        break;
+      case 'Fair':
+        emoji = '😐';
+        ratingColor = const Color(0xFFF59E0B);
+        break;
+      case 'Poor':
+        emoji = '☹️';
+        ratingColor = const Color(0xFFF97316);
+        break;
+      case 'Very Poor':
+        emoji = '😡';
+        ratingColor = const Color(0xFFEF4444);
+        break;
+    }
+
+    final date = DateTime.tryParse(review['submitted_at']?.toString() ?? '') ?? DateTime.now();
+    final dateStr = '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
+    final text = review['review_text']?.toString().trim() ?? '';
+    final sentiment = review['sentiment_category']?.toString();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            CircleAvatar(
+              radius: 16,
+              backgroundColor: ratingColor.withOpacity(0.12),
+              child: Text(emoji, style: const TextStyle(fontSize: 16)),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Text(
+                        'Customer',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1E293B)),
+                      ),
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                        decoration: BoxDecoration(
+                          color: ratingColor.withOpacity(0.1),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          effective.isNotEmpty ? effective : 'Rating',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                            color: ratingColor,
+                          ),
+                        ),
+                      ),
+                      if (isOverridden) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFE0F2FE),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: const Text('Text Verified', style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Color(0xFF0369A1))),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    dateStr,
+                    style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+                  ),
+                ],
+              ),
+            ),
+            if (sentiment != null && sentiment.isNotEmpty)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: (sentiment.contains('positive'))
+                      ? const Color(0xFFDCFCE7)
+                      : (sentiment.contains('negative'))
+                          ? const Color(0xFFFEE2E2)
+                          : const Color(0xFFF1F5F9),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  sentiment.replaceAll('_', ' '),
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                    color: (sentiment.contains('positive'))
+                        ? const Color(0xFF15803D)
+                        : (sentiment.contains('negative'))
+                            ? const Color(0xFFDC2626)
+                            : const Color(0xFF64748B),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        if (text.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Text(
+            text,
+            style: const TextStyle(
+              fontSize: 13,
+              color: Color(0xFF334155),
+              height: 1.45,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
 

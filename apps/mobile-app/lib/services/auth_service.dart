@@ -7,6 +7,7 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/secure_storage.dart';
 import 'google_auth_platform.dart';
+import 'notification_alert_helper.dart';
 
 class AuthService {
   /// Web OAuth client ID — required on Android for `idToken` (not the Android client ID).
@@ -59,6 +60,7 @@ class AuthService {
     await prefs.remove('user_email');
     await prefs.remove('user_name');
     await prefs.setBool(_guestModeKey, true);
+    NotificationAlertHelper.resetSession();
   }
 
   Future<void> exitGuestMode() async {
@@ -79,6 +81,7 @@ class AuthService {
     await prefs.remove('user_id');
     await prefs.remove('user_email');
     await prefs.remove('user_name');
+    NotificationAlertHelper.resetSession();
   }
 
   /// Result of checking the stored JWT against the server.
@@ -406,12 +409,20 @@ class AuthService {
       if (response.statusCode == 201 || response.statusCode == 200) {
         final data = jsonDecode(response.body);
         final token = data['token']?.toString() ?? '';
-        if (token.isEmpty) {
+
+        // If email verification is required or no session token is returned yet,
+        // registration was successful; navigate to /otp-verification.
+        if (data['requiresEmailVerification'] == true || token.isEmpty) {
           return {
-            'status': 'error',
-            'message': 'Registration succeeded but no session token was returned.',
+            'status': 'success',
+            'requiresEmailVerification': true,
+            'email': data['email'] ?? email,
+            'dev_otp_code': data['dev_otp_code'],
+            'message': data['message']?.toString() ?? 'Registration successful. Please verify your email.',
+            'user': data['user'],
           };
         }
+
         await _saveSession(
           token: token,
           user: (data['user'] ?? {}) as Map<String, dynamic>,
@@ -500,6 +511,87 @@ class AuthService {
     }
   }
 
+  /// Verify 6-digit OTP code for email verification
+  Future<Map<String, dynamic>> verifyOtp({
+    required String email,
+    required String otp,
+  }) async {
+    try {
+      final response = await http.post(
+        Uri.parse(BackendConfig.getApiUrl(path: '/auth/verify-otp')),
+        headers: BackendConfig.jsonApiHeaders,
+        body: jsonEncode({
+          'email': email,
+          'otp': otp,
+        }),
+      ).timeout(const Duration(seconds: 30));
+
+      final data = _tryParseJsonMap(response.body) ?? {};
+      if (response.statusCode == 200 && data['success'] == true) {
+        final token = data['token']?.toString() ?? '';
+        if (token.isNotEmpty) {
+          await _saveSession(
+            token: token,
+            user: (data['user'] ?? {}) as Map<String, dynamic>,
+          );
+        }
+        return {
+          'status': 'success',
+          'user': data['user'],
+          'token': token,
+          'needsProfileSetup': data['needsProfileSetup'] == true,
+          'message': data['message']?.toString() ?? 'Email verified successfully',
+        };
+      } else {
+        return {
+          'status': 'error',
+          'message': data['error']?.toString() ?? data['message']?.toString() ?? 'OTP verification failed',
+        };
+      }
+    } catch (e) {
+      return {
+        'status': 'error',
+        'message': _loginNetworkErrorMessage(e),
+      };
+    }
+  }
+
+  /// Resend 6-digit OTP verification code to email
+  Future<Map<String, dynamic>> resendOtp({
+    required String email,
+  }) async {
+    try {
+      final response = await http.post(
+        Uri.parse(BackendConfig.getApiUrl(path: '/auth/send-otp')),
+        headers: BackendConfig.jsonApiHeaders,
+        body: jsonEncode({
+          'email': email,
+        }),
+      ).timeout(const Duration(seconds: 30));
+
+      final data = _tryParseJsonMap(response.body) ?? {};
+      if (response.statusCode == 200 && data['success'] == true) {
+        return {
+          'status': 'success',
+          'dev_otp_code': data['dev_otp_code'],
+          'verification_code': data['verification_code'],
+          'message': data['message']?.toString() ?? 'OTP code sent',
+        };
+      } else {
+        return {
+          'status': 'error',
+          'message': data['error']?.toString() ?? data['message']?.toString() ?? 'Failed to send OTP code',
+        };
+      }
+    } catch (e) {
+      return {
+        'status': 'error',
+        'message': _loginNetworkErrorMessage(e),
+      };
+    }
+  }
+
+
   /// Create profile after registration
   Future<Map<String, dynamic>> createProfile({
     required String userId,
@@ -507,11 +599,12 @@ class AuthService {
     required String phone,
     required String token,
     required String role,
+    String? address,
   }) async {
     try {
       final apiUrl = BackendConfig.getApiUrl(path: '/auth/profile');
       print('createProfile -> PUT $apiUrl');
-      print('createProfile payload: full_name=$fullName, phone=$phone, role=$role, user_id=$userId');
+      print('createProfile payload: full_name=$fullName, phone=$phone, address=$address, role=$role, user_id=$userId');
       final response = await http.put(
         // Use unified profile endpoint to avoid role-specific table mismatch issues
         Uri.parse(apiUrl),
@@ -524,12 +617,20 @@ class AuthService {
           'full_name': fullName,
           'phone': phone,
           'contact_number': phone,
+          if (address != null && address.trim().isNotEmpty) 'address': address.trim(),
         }),
       ).timeout(const Duration(seconds: 15));
       print('createProfile response status: ${response.statusCode}');
       print('createProfile response body: ${response.body}');
 
       if (response.statusCode == 201 || response.statusCode == 200) {
+        await _saveUserName(fullName);
+        if (address != null && address.trim().isNotEmpty) {
+          try {
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setString('user_address', address.trim());
+          } catch (_) {}
+        }
         return {
           'status': 'success',
           'message': 'Profile created successfully',

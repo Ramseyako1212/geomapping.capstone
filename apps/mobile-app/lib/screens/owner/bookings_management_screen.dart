@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../services/booking_service.dart';
 import '../../services/owner_dashboard_service.dart';
+import '../../utils/plate_number_formatter.dart';
 
 /// Owner screen to view and manage all incoming appointments.
 class BookingsManagementScreen extends StatefulWidget {
@@ -180,6 +181,257 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
     if (res['status'] == 'success') _load();
   }
 
+  Future<void> _approveLatenessException(dynamic appt) async {
+    final appointmentId = appt['appointment_id']?.toString() ?? '';
+    final lateReport = appt['late_report'] as Map<String, dynamic>?;
+    int additionalMinutes = 10;
+    final reasonCtrl = TextEditingController(text: 'Customer notified delay');
+
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+              title: const Row(
+                children: [
+                  Icon(LucideIcons.alarmClock, color: Color(0xFF0D9488)),
+                  SizedBox(width: 8),
+                  Text('Approve Grace Exception', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                ],
+              ),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (lateReport != null) ...[
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFFBEB),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: const Color(0xFFFDE68A)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Reported Delay: ${lateReport['reason'] ?? 'Not specified'}',
+                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF92400E))),
+                            if (lateReport['comments'] != null && lateReport['comments'].toString().isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Text('Customer Note: "${lateReport['comments']}"',
+                                    style: const TextStyle(fontSize: 11, fontStyle: FontStyle.italic, color: Color(0xFF78350F))),
+                              ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                    ],
+                    const Text('Additional Grace Minutes:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      children: [5, 10, 15, 20, 30].map((mins) {
+                        final isSel = additionalMinutes == mins;
+                        return ChoiceChip(
+                          label: Text('+$mins mins'),
+                          selected: isSel,
+                          selectedColor: const Color(0xFF0D9488),
+                          labelStyle: TextStyle(
+                            color: isSel ? Colors.white : const Color(0xFF0F172A),
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12,
+                          ),
+                          onSelected: (_) => setDialogState(() => additionalMinutes = mins),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 14),
+                    const Text('Reason / Operator Note:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                    const SizedBox(height: 6),
+                    TextField(
+                      controller: reasonCtrl,
+                      decoration: InputDecoration(
+                        hintText: 'e.g. Approved customer delay',
+                        hintStyle: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                        contentPadding: const EdgeInsets.all(10),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: const Text('Cancel', style: TextStyle(color: Color(0xFF64748B))),
+                ),
+                ElevatedButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF0D9488),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  child: const Text('Grant Extension', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    if (approved != true || !mounted) return;
+
+    final res = await _bookingService.approveLatenessException(
+      appointmentId: appointmentId,
+      additionalMinutes: additionalMinutes,
+      reason: reasonCtrl.text.trim(),
+    );
+
+    if (!mounted) return;
+    if (res['status'] == 'success') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('✓ Grace period extended by +$additionalMinutes mins! Customer notified.'),
+          backgroundColor: const Color(0xFF0D9488),
+        ),
+      );
+      _load();
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res['message'] ?? 'Failed to approve lateness exception'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
+  Widget _buildOwnerArrivalStatusCard(dynamic appt) {
+    final arrival = (appt['arrival_status']?.toString() ?? 'pending').toLowerCase();
+    final lateReport = appt['late_report'] as Map<String, dynamic>?;
+    final graceEx = appt['grace_exception'] as Map<String, dynamic>?;
+    final status = (appt['status']?.toString() ?? '').toLowerCase();
+    final isActionable = ['booked', 'confirmed'].contains(status);
+
+    if (arrival == 'arrived') {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: const Color(0xFFDCFCE7),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: const Color(0xFF86EFAC)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: const [
+            Icon(LucideIcons.checkCircle2, size: 14, color: Color(0xFF16A34A)),
+            SizedBox(width: 6),
+            Text('Customer Checked In (Arrived)', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF166534))),
+          ],
+        ),
+      );
+    }
+
+    if (arrival == 'on_the_way') {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: const Color(0xFFEFF6FF),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: const Color(0xFFBFDBFE)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: const [
+            Icon(LucideIcons.navigation, size: 14, color: Color(0xFF2563EB)),
+            SizedBox(width: 6),
+            Text('Customer En Route (On the Way)', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF1E40AF))),
+          ],
+        ),
+      );
+    }
+
+    if (arrival == 'running_late') {
+      return Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFFBEB),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0xFFFDE68A)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(LucideIcons.alertTriangle, size: 16, color: Color(0xFFD97706)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Customer Reported Running Late: ${lateReport?['reason'] ?? 'Delay'}',
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF92400E)),
+                  ),
+                ),
+              ],
+            ),
+            if (lateReport?['comments'] != null && lateReport!['comments'].toString().isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                'Note: "${lateReport['comments']}"',
+                style: const TextStyle(fontSize: 11, fontStyle: FontStyle.italic, color: Color(0xFF78350F)),
+              ),
+            ],
+            const SizedBox(height: 8),
+            if (graceEx != null) ...[
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFDCFCE7),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(LucideIcons.checkCheck, size: 14, color: Color(0xFF15803D)),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        'Exception Approved: +${graceEx['approved_minutes']}m extension granted',
+                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF15803D)),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ] else if (isActionable) ...[
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: () => _approveLatenessException(appt),
+                  icon: const Icon(LucideIcons.alarmClock, size: 14),
+                  label: const Text('Approve Grace Exception', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFD97706),
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    elevation: 0,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      );
+    }
+
+    return const SizedBox.shrink();
+  }
+
   // ── Helpers ───────────────────────────────────────────────────────────────
 
   String _customerName(dynamic a) {
@@ -269,6 +521,7 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
       case 'completed': return const Color(0xFF10B981); // Emerald for done
       case 'cancelled': return const Color(0xFFEF4444); // Red
       case 'no_show': return const Color(0xFF64748B); // Slate
+      case 'voided': return const Color(0xFFDC2626); // Crimson Red
       default: return const Color(0xFF94A3B8);
     }
   }
@@ -282,6 +535,7 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
       case 'completed': return 'Successful';
       case 'cancelled': return 'Cancelled';
       case 'no_show': return 'Missed / No-show';
+      case 'voided': return 'Voided (Late)';
       default: return status.toUpperCase();
     }
   }
@@ -621,6 +875,10 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
                 color: const Color(0xFF64748B),
               ),
             ],
+            if (appt['arrival_status'] != null || appt['late_report'] != null || appt['grace_exception'] != null) ...[
+              const SizedBox(height: 12),
+              _buildOwnerArrivalStatusCard(appt),
+            ],
           ]),
         ),
 
@@ -828,7 +1086,7 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
                 icon: LucideIcons.car,
                 rows: [
                   _detailKv('Type', vehicleType),
-                  _detailKv('Plate Number', plate),
+                  _detailKv('Plate Number', formatPhilippinePlate(plate)),
                 ],
               ),
 
@@ -1055,7 +1313,8 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
               textAlign: TextAlign.right,
               style: TextStyle(
                 fontSize: 13,
-                fontWeight: weight ?? FontWeight.w700,
+                fontWeight: weight ?? (label.contains('Plate') ? FontWeight.w800 : FontWeight.w700),
+                letterSpacing: label.contains('Plate') ? 1.2 : null,
                 color: valueColor ?? const Color(0xFF0F172A),
               ),
             ),

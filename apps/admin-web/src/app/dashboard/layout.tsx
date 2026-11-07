@@ -6,12 +6,9 @@ import { usePathname, useRouter } from "next/navigation";
 import { 
   Grid2x2, 
   MapPin, 
-  Users, 
   UserCog, 
   Settings as SettingsIcon, 
   LogOut, 
-  Search, 
-  User, 
   Layers,
   Megaphone,
   Loader2,
@@ -51,7 +48,6 @@ export default function DashboardLayout({
   useEffect(() => {
     if (isLoading) return;
     if (isAuthenticated) return;
-    // Only bounce when there is truly no stored session (avoids post-login race)
     const hasStoredSession =
       typeof window !== "undefined" &&
       !!localStorage.getItem("admin_token") &&
@@ -61,7 +57,6 @@ export default function DashboardLayout({
     }
   }, [isLoading, isAuthenticated, router]);
 
-  /** Only the most specific nav path is active (avoids Settings + Maintenance both lit). */
   const activeNavHref = (() => {
     let best: string | null = null;
     for (const item of NAV_ITEMS) {
@@ -78,7 +73,6 @@ export default function DashboardLayout({
   })();
 
   const isActive = (path: string) => activeNavHref === path;
-
   const isFullBleedMap = pathname.startsWith("/dashboard/network");
 
   const handleLogout = (e: React.MouseEvent) => {
@@ -94,8 +88,8 @@ export default function DashboardLayout({
 
   if (isLoading) {
     return (
-      <div className="flex h-screen w-screen items-center justify-center bg-[#0F172A]">
-        <Loader2 className="w-12 h-12 animate-spin text-teal-500" />
+      <div className="flex h-screen w-screen items-center justify-center bg-[#f0fdfa]">
+        <Loader2 className="w-10 h-10 animate-spin text-teal-600" />
       </div>
     );
   }
@@ -103,37 +97,39 @@ export default function DashboardLayout({
   if (!isAuthenticated) return null;
 
   return (
-    <div className="admin-app flex h-screen overflow-hidden text-white selection:bg-teal-500/30 relative">
+    <div className="admin-app flex h-screen overflow-hidden text-slate-900 relative">
       {/* Mobile Toggle */}
       <button 
         onClick={() => setIsSidebarOpen(!isSidebarOpen)}
-        className="lg:hidden fixed bottom-6 right-6 z-50 w-14 h-14 bg-teal-500 rounded-full flex items-center justify-center shadow-2xl shadow-teal-500/40 active:scale-95 transition-all"
+        className="lg:hidden fixed bottom-6 right-6 z-50 w-12 h-12 brand-gradient-surface bg-gradient-to-br from-[#065f46] via-[#0d9488] to-[#1e3a8a] text-white rounded-full flex items-center justify-center shadow-lg active:scale-95 transition-all"
       >
-        <LayoutGrid className="w-6 h-6 text-white" />
+        <LayoutGrid className="w-5 h-5 text-white" />
       </button>
 
-      {/* Sidebar - Glassmorphism Navigation */}
+      {/* Sidebar - Synced WashQueue Brand Identity */}
       <aside className={`
-        fixed inset-y-0 left-0 z-40 w-64 lg:w-72 glass-nav flex flex-col transition-transform duration-500 lg:static lg:translate-x-0
+        fixed inset-y-0 left-0 z-40 w-64 lg:w-72 glass-nav flex flex-col transition-transform duration-300 lg:static lg:translate-x-0 bg-white
         ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full'}
       `}>
-        {/* Brand Identity */}
-        <div className="p-4 mb-1">
-          <div className="flex items-center gap-4 group">
-            <WashQueueLogo size={44} />
+        {/* Brand Identity Banner — Synced with WashQueue Website/PWA Gradient */}
+        <div className="p-4 m-3 mb-2 rounded-2xl brand-gradient-surface bg-gradient-to-r from-[#065f46] via-[#0d9488] to-[#1e3a8a] shadow-md shadow-teal-900/15">
+          <div className="flex items-center gap-3.5">
+            <div className="p-1 bg-white/95 rounded-full shadow-xs shrink-0">
+              <WashQueueLogo size={36} />
+            </div>
             <div>
-              <div className="font-black text-2xl tracking-tighter italic">WASHQUEUE</div>
-              <div className="text-[10px] text-teal-400 font-black tracking-[0.2em] uppercase opacity-80">Car wash queues</div>
+              <div className="font-extrabold text-base tracking-tight text-white">WASHQUEUE</div>
+              <div className="text-[11px] text-teal-100 font-semibold tracking-wider uppercase">Admin Portal</div>
             </div>
           </div>
         </div>
 
         {/* Navigation */}
-        <div className="px-4 mb-1">
-          <div className="text-[10px] text-white/30 tracking-[0.3em] font-black uppercase">Admin menu</div>
+        <div className="px-5 pt-2 pb-1">
+          <div className="text-[11px] text-teal-700 tracking-wider font-extrabold uppercase">Navigation</div>
         </div>
 
-        <nav className="flex-1 px-3 space-y-1 overflow-y-auto scrollbar-hide">
+        <nav className="flex-1 px-3 space-y-1 overflow-y-auto scrollbar-hide py-1.5">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = isActive(item.href);
@@ -142,41 +138,48 @@ export default function DashboardLayout({
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex items-center gap-3 px-4 py-2 rounded-[20px] transition-all duration-300 group ${
+                onClick={() => setIsSidebarOpen(false)}
+                className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl transition-all duration-150 group ${
                   active
-                    ? "bg-white/10 text-white shadow-inner"
-                    : "text-white/50 hover:text-white hover:bg-white/5"
+                    ? "brand-gradient-surface bg-gradient-to-r from-[#065f46] via-[#0d9488] to-[#1e3a8a] text-white font-semibold shadow-md shadow-teal-600/20"
+                    : "text-slate-700 hover:text-teal-800 hover:bg-teal-50/80"
                 }`}
               >
-                <div className={`w-9 h-9 rounded-xl flex items-center justify-center transition-all ${
-                  active ? "bg-teal-500 shadow-lg shadow-teal-500/40" : "bg-white/5 group-hover:bg-white/10"
+                <div className={`w-8 h-8 rounded-lg flex items-center justify-center transition-all ${
+                  active
+                    ? "bg-white/20 text-white"
+                    : "bg-teal-50 border border-teal-100 text-teal-700 group-hover:bg-teal-100 group-hover:text-teal-800"
                 }`}>
-                  <Icon className={`w-5 h-5 ${active ? "text-white" : "text-white/70"}`} />
+                  <Icon className="w-4 h-4" />
                 </div>
-                <div className="flex-1">
-                  <div className="font-bold text-sm tracking-tight">{item.label}</div>
+                <div className="flex-1 min-w-0">
+                  <div className={`text-sm font-semibold tracking-normal truncate ${active ? "text-white" : "text-slate-800"}`}>
+                    {item.label}
+                  </div>
                   {item.sublabel && (
-                    <div className="text-[9px] text-teal-400 font-black tracking-widest uppercase mt-0.5">
+                    <div className={`text-[10px] font-bold tracking-wide uppercase mt-0.5 ${
+                      active ? "text-teal-100" : "text-teal-600/80"
+                    }`}>
                       {item.sublabel}
                     </div>
                   )}
                 </div>
-                {active && <div className="w-1 h-6 bg-teal-500 rounded-full" />}
+                {active && <div className="w-1.5 h-4 bg-white rounded-full" />}
               </Link>
             );
           })}
         </nav>
 
         {/* Account */}
-        <div className="p-3 mt-auto border-t border-white/5 bg-black/20">
+        <div className="p-3 mt-auto border-t border-teal-100 bg-gradient-to-r from-teal-50/60 to-blue-50/60">
           <button 
             onClick={handleLogout}
-            className="flex items-center gap-3 px-4 py-2.5 text-white/40 hover:text-red-400 hover:bg-red-500/10 rounded-2xl transition-all w-full text-left group"
+            className="flex items-center gap-3 px-3.5 py-2 text-slate-700 hover:text-red-700 hover:bg-red-50 rounded-xl transition-all w-full text-left group"
           >
-            <div className="w-9 h-9 rounded-xl bg-white/5 flex items-center justify-center group-hover:bg-red-500/20 group-hover:text-red-400 transition-colors">
-              <LogOut className="w-5 h-5" />
+            <div className="w-8 h-8 rounded-lg bg-white border border-teal-200/80 flex items-center justify-center text-teal-700 group-hover:bg-red-100 group-hover:border-red-200 group-hover:text-red-700 transition-colors shadow-2xs">
+              <LogOut className="w-4 h-4" />
             </div>
-            <span className="font-bold text-sm tracking-widest uppercase">Log out</span>
+            <span className="font-bold text-sm">Log out</span>
           </button>
         </div>
       </aside>
@@ -184,48 +187,44 @@ export default function DashboardLayout({
       {/* Mobile Overlay */}
       {isSidebarOpen && (
         <div 
-          className="fixed inset-0 bg-black/60 backdrop-blur-sm z-30 lg:hidden"
+          className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-30 lg:hidden"
           onClick={() => setIsSidebarOpen(false)}
         />
       )}
 
       {/* Main content */}
       <div className="flex-1 flex flex-col overflow-hidden">
-        <header className="px-4 md:px-6 py-3 flex items-center justify-between border-b border-white/5 bg-black/10 backdrop-blur-md z-10">
-          <div className="flex-1 max-w-xl hidden md:block">
-            <div className="relative group">
-              <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-white/30 group-focus-within:text-teal-400 transition-colors" />
-              <input
-                type="text"
-                placeholder="Search shops and map locations…"
-                className="w-full pl-12 pr-6 py-2.5 bg-white/5 border border-white/5 rounded-2xl focus:outline-none focus:ring-2 focus:ring-teal-500/50 focus:bg-white/10 text-sm transition-all placeholder:text-white/20"
-              />
-            </div>
-          </div>
-
+        <header className="px-5 md:px-6 py-3 flex items-center justify-between border-b border-teal-500/20 bg-white/90 backdrop-blur-md z-10 shadow-2xs">
           <div className="md:hidden flex items-center gap-3">
-            <WashQueueLogo size={40} />
-            <div className="font-black text-lg italic tracking-tighter">WASHQUEUE</div>
+            <WashQueueLogo size={32} />
+            <div className="font-extrabold text-base tracking-tight text-teal-900">WASHQUEUE</div>
           </div>
 
-          <div className="flex items-center gap-4">
+          <div className="hidden md:flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-teal-50 border border-teal-200/80">
+            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+            <span className="text-[11px] font-bold text-teal-800 tracking-wide uppercase">
+              WashQueue Control Center
+            </span>
+          </div>
+
+          <div className="flex items-center gap-4 ml-auto">
             <AdminNotificationBell />
             
-            <div className="flex items-center gap-3 md:gap-4 md:pl-6 md:border-l md:border-white/5">
+            <div className="flex items-center gap-3 md:gap-3.5 md:pl-5 md:border-l md:border-slate-200">
               <div className="text-right hidden sm:block">
-                <div className="font-black text-sm tracking-tight">{user?.full_name}</div>
-                <div className="text-[9px] text-teal-400 font-black tracking-[0.2em] uppercase opacity-60">
+                <div className="font-bold text-sm text-slate-900">{user?.full_name}</div>
+                <div className="text-[11px] text-teal-700 font-bold uppercase tracking-wider">
                   {user?.role}
                 </div>
               </div>
-              <div className="w-10 h-10 md:w-12 md:h-12 bg-white rounded-xl md:rounded-2xl flex items-center justify-center shadow-xl shadow-teal-500/20 text-[#0D9488] font-black text-lg">
+              <div className="w-9 h-9 md:w-10 md:h-10 brand-gradient-surface bg-gradient-to-br from-[#065f46] via-[#0d9488] to-[#1e3a8a] rounded-xl flex items-center justify-center text-white font-bold text-sm shadow-sm shadow-teal-700/20">
                 {user?.avatar || user?.full_name?.[0]}
               </div>
             </div>
           </div>
         </header>
 
-        {/* Dynamic Canvas — network map fills remaining height without scroll gap */}
+        {/* Dynamic Canvas */}
         <main
           className={`flex-1 min-h-0 bg-transparent animate-in ${
             isFullBleedMap
@@ -238,27 +237,27 @@ export default function DashboardLayout({
       </div>
 
       {showLogoutConfirm && (
-        <div className="fixed inset-0 z-[3000] flex items-center justify-center bg-teal-950/80 backdrop-blur-sm p-4">
-          <div className="glass-card w-full max-w-md p-6 space-y-5 border border-white/10">
-            <div className="flex items-center gap-3 text-amber-400">
+        <div className="fixed inset-0 z-[3000] flex items-center justify-center bg-slate-900/45 backdrop-blur-xs p-4">
+          <div className="glass-card w-full max-w-md p-6 space-y-4 bg-white">
+            <div className="flex items-center gap-3 text-amber-600">
               <AlertTriangle size={20} />
-              <h2 className="text-lg font-black italic uppercase tracking-tight">Log Out</h2>
+              <h2 className="text-lg font-bold text-slate-900">Log Out</h2>
             </div>
-            <p className="text-sm text-white/70">
+            <p className="text-sm text-slate-600">
               Are you sure you want to log out of the admin dashboard?
             </p>
-            <div className="flex gap-3">
+            <div className="flex gap-3 pt-2">
               <button
                 type="button"
                 onClick={() => setShowLogoutConfirm(false)}
-                className="flex-1 py-3 bg-white/10 rounded-xl text-[10px] font-black tracking-widest uppercase"
+                className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-xl text-xs font-semibold uppercase tracking-wider text-slate-700 transition-colors"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={confirmLogout}
-                className="flex-1 py-3 rounded-xl bg-red-500 text-white text-[10px] font-black tracking-widest uppercase"
+                className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold uppercase tracking-wider transition-colors"
               >
                 Log Out
               </button>

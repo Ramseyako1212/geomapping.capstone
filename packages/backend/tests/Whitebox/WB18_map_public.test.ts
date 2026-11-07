@@ -9,6 +9,8 @@ import {
   sanitizePublicAddress,
   isPlaceholderPublicShop,
   preferCompleteNearbyShops,
+  resolveCateredVehicles,
+  DEFAULT_CATERED_VEHICLES,
 } from '../../src/utils/map-public';
 import { getShopQueueCapacity } from '../../src/utils/shop-hours';
 
@@ -61,5 +63,32 @@ test('WB18 nearby duplicate shops keep the fuller listing', () => {
 
 test('WB18 zero stored queue capacity still has a positive default', () => {
   assert.equal(getShopQueueCapacity({ queue_capacity: 0, washing_bays: 0 }), 10);
-  assert.equal(getShopQueueCapacity({ queue_capacity: 0, washing_bays: 3 }), 12);
+  assert.equal(getShopQueueCapacity({ queue_capacity: 0, washing_bays: 3 }), 30);
 });
+
+test('WB18 resolveCateredVehicles returns default standard vehicles for regular car wash', () => {
+  const result = resolveCateredVehicles(
+    { shop_name: 'Francis Carwash' },
+    ['Basic Wash', 'Full Detail']
+  );
+  assert.deepEqual(result, ['Sedan', 'SUV', 'Motorcycle', 'Van', 'Pickup']);
+});
+
+test('WB18 resolveCateredVehicles parses explicit owner configuration in rules_description', () => {
+  const result = resolveCateredVehicles({
+    shop_name: 'Custom Auto Spa',
+    rules_description: JSON.stringify({
+      catered_vehicles: ['Sedan', 'SUV', 'Pickup'],
+    }),
+  });
+  assert.deepEqual(result, ['Sedan', 'SUV', 'Pickup']);
+});
+
+test('WB18 resolveCateredVehicles detects motorcycle-only providers', () => {
+  const result = resolveCateredVehicles(
+    { shop_name: 'Speedy Moto Wash' },
+    ['Motorcycle Wash', '2 Wheeler Polish']
+  );
+  assert.deepEqual(result, ['Motorcycle']);
+});
+

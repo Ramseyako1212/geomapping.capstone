@@ -8,7 +8,7 @@ import {
   Shield, Mail, Calendar, Activity, Zap,
   Store, MapPin, Phone, Award, Coins, Hash, FileBadge,
   ClipboardList, Inbox, BadgeCheck, KeyRound,
-  Trash2, Loader2, AlertTriangle
+  Trash2, Loader2, AlertTriangle, AlertCircle
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { apiFetch } from "@/lib/api";
@@ -27,6 +27,19 @@ type PlatformUser = {
   profile_image_url?: string | null;
   linked_profiles?: { has_owner: boolean; has_customer: boolean };
   clearance?: 'owner/customer' | 'owner' | 'customer' | 'admin' | 'none' | string;
+  owner_id?: string | null;
+  customer_id?: string | null;
+  rejection_count?: number;
+};
+
+type RejectionRecord = {
+  id: string;
+  rejection_date: string;
+  rejection_reason: string;
+  notes?: string;
+  shop_name?: string;
+  reviewed_by_name?: string | null;
+  source?: string;
 };
 
 type UserDetail = {
@@ -40,8 +53,17 @@ type UserDetail = {
     has_password: boolean;
     created_at: string;
     updated_at: string | null;
+    owner_id?: string | null;
+    customer_id?: string | null;
   };
+  rejection_count?: number;
+  rejections?: RejectionRecord[];
   profile: any | null;
+  owner_profile?: any | null;
+  customer_profile?: any | null;
+  admin_profile?: any | null;
+  owner_id?: string | null;
+  customer_id?: string | null;
   shops?: ShopDetail[];
   pending_shops?: PendingShopDetail[];
   rewards?: RewardsDetail | null;
@@ -80,6 +102,10 @@ type ShopDetail = {
   service_count: number;
   staff_count: number;
   services?: ShopServiceSummary[];
+  owner_id?: string | null;
+  owner_name?: string | null;
+  owner_email?: string | null;
+  shop_email?: string | null;
 };
 
 type PendingShopDetail = {
@@ -98,6 +124,10 @@ type PendingShopDetail = {
   shop_photo_url?: string | null;
   latitude?: number | null;
   longitude?: number | null;
+  owner_id?: string | null;
+  owner_name?: string | null;
+  owner_email?: string | null;
+  shop_email?: string | null;
 };
 
 type RewardsDetail = {
@@ -200,6 +230,91 @@ export default function PlatformUsersPage() {
   const [actionLoading, setActionLoading] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+
+  // Create Owner Modal state
+  const [isCreateOwnerOpen, setIsCreateOwnerOpen] = useState(false);
+  const [createOwnerForm, setCreateOwnerForm] = useState({
+    fullName: "",
+    email: "",
+    password: "",
+    contactNumber: "",
+  });
+  const [createOwnerLoading, setCreateOwnerLoading] = useState(false);
+  const [createOwnerError, setCreateOwnerError] = useState<string | null>(null);
+  const [createOwnerRejectionCheck, setCreateOwnerRejectionCheck] = useState<{
+    checking: boolean;
+    checkedEmail: string;
+    data: {
+      rejection_count: number;
+      rejections: RejectionRecord[];
+      has_prior_rejections: boolean;
+    } | null;
+  }>({
+    checking: false,
+    checkedEmail: "",
+    data: null,
+  });
+
+  const checkEmailRejections = async (emailToCheck: string) => {
+    const email = emailToCheck.trim();
+    if (!email || !email.includes('@')) {
+      setCreateOwnerRejectionCheck({ checking: false, checkedEmail: "", data: null });
+      return;
+    }
+    setCreateOwnerRejectionCheck(prev => ({ ...prev, checking: true }));
+    try {
+      const res = await apiFetch(`/admin/users/check-rejections?email=${encodeURIComponent(email)}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const result = await res.json();
+      if (result.success) {
+        setCreateOwnerRejectionCheck({
+          checking: false,
+          checkedEmail: email,
+          data: result.data,
+        });
+      } else {
+        setCreateOwnerRejectionCheck({ checking: false, checkedEmail: email, data: null });
+      }
+    } catch {
+      setCreateOwnerRejectionCheck({ checking: false, checkedEmail: email, data: null });
+    }
+  };
+
+  const handleCreateOwner = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCreateOwnerError(null);
+    setCreateOwnerLoading(true);
+    try {
+      const res = await apiFetch('/admin/users/create-owner', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          email: createOwnerForm.email.trim(),
+          password: createOwnerForm.password,
+          full_name: createOwnerForm.fullName.trim(),
+          contact_number: createOwnerForm.contactNumber.trim(),
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to create owner account');
+      }
+      setSaveNotice(`Owner account created successfully for ${createOwnerForm.email}`);
+      setTimeout(() => setSaveNotice(null), 5000);
+      setIsCreateOwnerOpen(false);
+      setCreateOwnerForm({ fullName: "", email: "", password: "", contactNumber: "" });
+      setCreateOwnerRejectionCheck({ checking: false, checkedEmail: "", data: null });
+      fetchUsers();
+    } catch (err: any) {
+      setCreateOwnerError(err.message || 'Failed to create owner account');
+    } finally {
+      setCreateOwnerLoading(false);
+    }
+  };
 
   const isSelf = useCallback(
     (userId: string) => currentUser?.user_id === userId,
@@ -456,34 +571,45 @@ export default function PlatformUsersPage() {
   return (
     <div className="dashboard-page animate-in fade-in duration-500 relative">
       {/* Header */}
-      <div className="flex items-end justify-between dashboard-page-header">
-        <div className="space-y-2">
-          <div className="flex items-center gap-3 text-teal-400">
-            <Zap size={16} className="animate-pulse" />
-            <span className="text-[10px] font-black tracking-[0.4em] uppercase">User Directory Active</span>
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 dashboard-page-header">
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-2 text-slate-400">
+            <UserCog size={15} />
+            <span className="text-xs font-semibold tracking-wider uppercase">User Directory</span>
           </div>
           <h1 className="dashboard-title">Platform Users</h1>
-          <p className="text-white/40 text-xs font-bold tracking-widest uppercase">Global Identity & Access Management</p>
+          <p className="text-slate-400 text-xs font-medium tracking-wide">Identity & Access Management</p>
         </div>
+        <button
+          type="button"
+          onClick={() => {
+            setCreateOwnerError(null);
+            setIsCreateOwnerOpen(true);
+          }}
+          className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 text-xs font-bold tracking-wider uppercase transition-all shadow-sm shrink-0"
+        >
+          <UserCog size={15} />
+          Create Owner Account
+        </button>
       </div>
 
       {saveNotice && (
-        <div className="glass-card px-5 py-3 border border-green-500/30 text-green-400 text-[10px] font-black tracking-widest uppercase flex items-center gap-2">
-          <CheckCircle2 size={14} />
+        <div className="glass-card px-4 py-3 border border-emerald-500/30 text-emerald-400 text-xs font-bold tracking-wider uppercase flex items-center gap-2">
+          <CheckCircle2 size={16} />
           {saveNotice}
         </div>
       )}
 
       {/* Telemetry Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-2 dashboard-grid">
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-3 dashboard-grid">
         {[
-          { label: "TOTAL NETWORK", value: stats.total, color: "text-white" },
+          { label: "TOTAL NETWORK", value: stats.total, color: "text-slate-100" },
           { label: "ACTIVE CUSTOMERS", value: stats.customers, color: "text-blue-400" },
           { label: "VERIFIED OWNERS", value: stats.owners, color: "text-amber-400" },
           { label: "SYSTEM ADMINS", value: stats.admins, color: "text-red-400" }
         ].map((stat, i) => (
-          <div key={i} className="glass-card dashboard-card border-l-4 border-l-teal-500/50">
-            <div className="text-[10px] font-black text-white/40 tracking-[0.2em] uppercase mb-2">{stat.label}</div>
+          <div key={i} className="glass-card dashboard-card">
+            <div className="text-xs font-semibold text-slate-400 tracking-wider uppercase mb-1.5">{stat.label}</div>
             <div className={`dashboard-stat-value ${stat.color}`}>{stat.value}</div>
           </div>
         ))}
@@ -491,29 +617,31 @@ export default function PlatformUsersPage() {
 
       {/* Filters & Search */}
       <div className="flex flex-col lg:flex-row gap-3 items-start">
-        <div className="flex gap-2 p-1.5 bg-white/5 rounded-[20px] border border-white/5 shrink-0 overflow-x-auto max-w-full">
+        <div className="flex gap-1.5 p-1 bg-white rounded-xl border border-slate-200 shadow-xs shrink-0 overflow-x-auto max-w-full">
           {tabs.map(tab => (
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
-              className={`flex items-center gap-3 px-6 py-3 rounded-2xl text-[10px] font-black tracking-widest transition-all whitespace-nowrap ${
-                activeTab === tab.id ? "bg-white text-teal-900 shadow-lg" : "text-white/40 hover:text-white hover:bg-white/5"
+              className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs font-bold tracking-wider uppercase transition-all whitespace-nowrap focus:outline-none ${
+                activeTab === tab.id
+                  ? "brand-gradient-surface bg-gradient-to-r from-[#065f46] via-[#0d9488] to-[#1e3a8a] text-white shadow-sm"
+                  : "text-slate-600 hover:text-teal-800 hover:bg-teal-50/70"
               }`}
             >
-              <tab.icon size={14} />
+              <tab.icon size={14} className={activeTab === tab.id ? "text-white" : "text-teal-700"} />
               {tab.label}
             </button>
           ))}
         </div>
 
         <div className="relative flex-1 w-full">
-          <Search className="absolute left-6 top-1/2 -translate-y-1/2 text-white/20" size={18} />
+          <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500" size={16} />
           <input 
             type="text" 
-            placeholder="Search identities..."
+            placeholder="Search users by name or email..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full bg-white/5 border border-white/5 rounded-2xl py-4 pl-16 pr-6 text-sm font-bold placeholder:text-white/10 focus:outline-none focus:ring-2 focus:ring-teal-500/20 transition-all"
+            className="w-full bg-slate-900/60 border border-slate-800 rounded-xl py-2.5 pl-11 pr-4 text-sm font-medium text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-slate-600 transition-all"
           />
         </div>
       </div>
@@ -598,7 +726,7 @@ export default function PlatformUsersPage() {
                                 setFormError(null);
                                 setConfirmAction({ type: "suspend", user });
                               }}
-                              className="px-3 py-2 bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded-xl text-[9px] font-black tracking-widest uppercase transition-all"
+                              className="px-2.5 py-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all"
                             >
                               Deactivate
                             </button>
@@ -608,7 +736,7 @@ export default function PlatformUsersPage() {
                                 setFormError(null);
                                 setConfirmAction({ type: "reactivate", user });
                               }}
-                              className="px-3 py-2 bg-green-500/10 hover:bg-green-500/20 text-green-400 rounded-xl text-[9px] font-black tracking-widest uppercase transition-all"
+                              className="px-2.5 py-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/20 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all"
                             >
                               Reactivate
                             </button>
@@ -616,7 +744,7 @@ export default function PlatformUsersPage() {
                         )}
                         <button 
                           onClick={() => openDetails(user)}
-                          className="px-4 py-2 bg-white/5 hover:bg-white text-white/50 hover:text-teal-900 rounded-xl text-[10px] font-black tracking-widest uppercase transition-all"
+                          className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg text-xs font-semibold uppercase tracking-wider transition-all"
                         >
                           Details
                         </button>
@@ -722,36 +850,130 @@ export default function PlatformUsersPage() {
                       value={formatDate(detail.user.created_at, true)} />
                     <DetailRow icon={Hash} label="User ID"
                       value={<span className="font-mono text-[10px] break-all">{detail.user.user_id}</span>} />
+                    {(() => {
+                      const ownerId = detail.owner_id || detail.owner_profile?.owner_id || detail.user.owner_id || (detail.profile && detail.profile.owner_id);
+                      if (!ownerId) return null;
+                      return (
+                        <DetailRow icon={Hash} label="Owner ID"
+                          value={<span className="font-mono text-[10px] break-all text-amber-300 font-bold">{ownerId}</span>} />
+                      );
+                    })()}
+                    {(() => {
+                      const customerId = detail.customer_id || detail.customer_profile?.customer_id || detail.user.customer_id || (detail.profile && detail.profile.customer_id);
+                      if (!customerId) return null;
+                      return (
+                        <DetailRow icon={Hash} label="Customer ID"
+                          value={<span className="font-mono text-[10px] break-all text-teal-300 font-bold">{customerId}</span>} />
+                      );
+                    })()}
                   </DetailSection>
 
                   {/* Dual-role banners (same email = customer + owner) */}
-                  {detail.user.role === 'owner' && detail.linked_profiles?.has_customer && (
+                  {(detail.linked_profiles?.has_customer && detail.linked_profiles?.has_owner) && (
                     <div className="rounded-xl border border-teal-500/25 bg-teal-500/10 px-4 py-3 text-[11px] text-teal-100/90 leading-relaxed">
-                      This email also has a <strong className="text-teal-50">customer account</strong> on the same login.
-                      They can book washes as a customer and manage shops as an owner.
+                      This user has a <strong className="text-teal-50">Double Account</strong> (both Owner and Customer clearance on the same login).
+                      They can book washes as a customer and manage registered carwash shops as an owner.
                     </div>
                   )}
 
-                  {/* Owner-specific */}
-                  {detail.user.role === 'owner' && (
+                  {/* Owner-specific & Dual-role Owner section */}
+                  {(detail.user.role === 'owner' || detail.linked_profiles?.has_owner || !!detail.owner_profile || !!detail.owner_id) && (
                     <>
                       <DetailSection icon={BadgeCheck} label="Owner Verification">
-                        <DetailRow icon={Activity} label="Registration"
+                        {(() => {
+                          const ownerId = detail.owner_id || detail.owner_profile?.owner_id || detail.user.owner_id || (detail.profile && detail.profile.owner_id);
+                          if (!ownerId) return null;
+                          return (
+                            <DetailRow icon={Hash} label="Owner ID"
+                              value={<span className="font-mono text-[10px] break-all text-amber-300 font-bold">{ownerId}</span>} />
+                          );
+                        })()}
+                        {(() => {
+                          const ownerName = detail.owner_profile?.full_name || (detail.user.role === 'owner' ? detail.profile?.full_name : null) || selectedUser.full_name;
+                          return (
+                            <DetailRow icon={User} label="Owner Name"
+                              value={<span className="font-bold text-white text-xs">{ownerName}</span>} />
+                          );
+                        })()}
+                        <DetailRow icon={Mail} label="Owner Email"
+                          value={<span className="text-white/90 text-xs font-medium">{detail.user.email}</span>} />
+                        <DetailRow icon={Activity} label="Registration Status"
                           value={
                             <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[9px] font-black uppercase tracking-widest ${
-                              detail.profile?.registration_status === 'approved' ? 'bg-green-500/20 text-green-400' :
-                              detail.profile?.registration_status === 'pending' ? 'bg-amber-500/20 text-amber-400' :
-                              detail.profile?.registration_status === 'suspended' ? 'bg-red-500/20 text-red-400' :
+                              (detail.owner_profile?.registration_status || detail.profile?.registration_status) === 'approved' ? 'bg-green-500/20 text-green-400' :
+                              (detail.owner_profile?.registration_status || detail.profile?.registration_status) === 'pending' ? 'bg-amber-500/20 text-amber-400' :
+                              (detail.owner_profile?.registration_status || detail.profile?.registration_status) === 'suspended' ? 'bg-red-500/20 text-red-400' :
                               'bg-white/10 text-white/60'
                             }`}>
-                              {detail.profile?.registration_status || 'unknown'}
+                              {detail.owner_profile?.registration_status || detail.profile?.registration_status || 'unknown'}
                             </span>
                           } />
                         <DetailRow icon={FileBadge} label="Personal ID Type"
-                          value={ownerPersonalIdType(detail)} />
-                        <DetailRow icon={Calendar} label="Registered"
-                          value={formatDate(detail.profile?.date_registered)} />
+                          value={detail.owner_profile?.government_id_type || ownerPersonalIdType(detail)} />
+                        <DetailRow icon={Calendar} label="Owner Registered"
+                          value={formatDate(detail.owner_profile?.date_registered || detail.profile?.date_registered)} />
+                        <DetailRow
+                          icon={AlertTriangle}
+                          label="Total Rejections"
+                          value={
+                            <div className="flex items-center gap-2">
+                              <span className={`font-black text-sm ${((detail.rejection_count ?? detail.owner_profile?.rejection_count ?? 0) > 0) ? 'text-red-400' : 'text-slate-200'}`}>
+                                {detail.rejection_count ?? detail.owner_profile?.rejection_count ?? 0}
+                              </span>
+                              {((detail.rejection_count ?? detail.owner_profile?.rejection_count ?? 0) > 0) && (
+                                <span className="text-[10px] uppercase tracking-wider font-bold text-red-400 bg-red-500/10 px-2 py-0.5 rounded border border-red-500/20">
+                                  Repeat Rejections
+                                </span>
+                              )}
+                            </div>
+                          }
+                        />
                       </DetailSection>
+
+                      {(() => {
+                        const rejections: RejectionRecord[] = (detail.rejections || detail.owner_profile?.rejections || []) as RejectionRecord[];
+                        const count = detail.rejection_count ?? detail.owner_profile?.rejection_count ?? rejections.length;
+                        if (count === 0 && rejections.length === 0) return null;
+                        return (
+                          <DetailSection icon={AlertTriangle} label={`Rejection History (${count})`}>
+                            <div className="glass-card p-5 border-red-500/20 bg-red-500/5 space-y-3">
+                              <div className="flex items-center justify-between text-xs border-b border-red-500/20 pb-2">
+                                <span className="font-bold text-red-300 uppercase tracking-wider text-[10px]">
+                                  Total Rejections: {count}
+                                </span>
+                                <span className="text-white/40 text-[10px]">
+                                  {count} recorded application rejection{count === 1 ? '' : 's'}
+                                </span>
+                              </div>
+                              {rejections.length > 0 ? (
+                                <div className="space-y-2.5 pt-1">
+                                  {rejections.map((rej: RejectionRecord, i: number) => (
+                                    <div key={rej.id || i} className="p-3 rounded-xl bg-slate-950/60 border border-red-500/20 space-y-1.5 text-xs">
+                                      <div className="flex items-center justify-between gap-2 text-[10px] text-white/50">
+                                        <span className="font-mono text-red-400 font-bold">{formatDate(rej.rejection_date, true)}</span>
+                                        <span>Reviewer: {rej.reviewed_by_name || 'Admin'}</span>
+                                      </div>
+                                      {rej.shop_name && (
+                                        <div className="font-bold text-white text-xs">
+                                          Shop: <span className="text-teal-300">{rej.shop_name}</span>
+                                        </div>
+                                      )}
+                                      <div className="p-2.5 rounded-lg bg-white/5 border border-white/5 text-slate-200 text-xs leading-relaxed">
+                                        <span className="text-red-400 font-bold uppercase text-[9px] tracking-wider block mb-1">Rejection Reason:</span>
+                                        {rej.rejection_reason || rej.notes || 'No reason provided'}
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <div className="text-xs text-white/60 italic py-2">
+                                  This owner has {count} recorded rejection{count === 1 ? '' : 's'} on past submissions.
+                                </div>
+                              )}
+                            </div>
+                          </DetailSection>
+                        );
+                      })()}
 
                       <DetailSection icon={Store} label={`Carwash Shops (${detail.shops?.length ?? 0})`}>
                         {(!detail.shops || detail.shops.length === 0) ? (
@@ -759,7 +981,13 @@ export default function PlatformUsersPage() {
                         ) : (
                           <div className="space-y-4">
                             {detail.shops.map(shop => (
-                              <ShopCard key={shop.shop_id} shop={shop} />
+                              <ShopCard
+                                key={shop.shop_id}
+                                shop={shop}
+                                ownerName={detail.owner_profile?.full_name || detail.profile?.full_name || selectedUser.full_name}
+                                ownerId={detail.owner_id || detail.owner_profile?.owner_id || detail.user.owner_id || detail.profile?.owner_id}
+                                ownerEmail={detail.user.email}
+                              />
                             ))}
                           </div>
                         )}
@@ -769,7 +997,13 @@ export default function PlatformUsersPage() {
                         <DetailSection icon={Inbox} label={`Pending Registrations (${detail.pending_shops.length})`}>
                           <div className="space-y-3">
                             {detail.pending_shops.map(p => (
-                              <PendingShopRow key={p.pending_id} pending={p} />
+                              <PendingShopRow
+                                key={p.pending_id}
+                                pending={p}
+                                ownerName={detail.owner_profile?.full_name || detail.profile?.full_name || selectedUser.full_name}
+                                ownerId={detail.owner_id || detail.owner_profile?.owner_id || detail.user.owner_id || detail.profile?.owner_id}
+                                ownerEmail={detail.user.email}
+                              />
                             ))}
                           </div>
                         </DetailSection>
@@ -777,16 +1011,19 @@ export default function PlatformUsersPage() {
                     </>
                   )}
 
-                  {/* Customer-specific */}
-                  {detail.user.role === 'customer' && (
+                  {/* Customer-specific & Dual-role Customer section */}
+                  {(detail.user.role === 'customer' || detail.linked_profiles?.has_customer || !!detail.customer_profile || !!detail.customer_id) && (
                     <>
-                      {detail.linked_profiles?.has_owner && (
-                        <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-4 py-3 text-[11px] text-amber-200/90 leading-relaxed">
-                          This email also has an <strong className="text-amber-100">owner account</strong> on the same login
-                          (and carwash data). Removing this customer entry only deletes bookings and rewards history.
-                          Owner login and shop stay intact.
-                        </div>
-                      )}
+                      {(() => {
+                        const customerId = detail.customer_id || detail.customer_profile?.customer_id || detail.user.customer_id || (detail.profile && detail.profile.customer_id);
+                        if (!customerId) return null;
+                        return (
+                          <div className="flex items-center justify-between p-3 rounded-xl bg-teal-500/10 border border-teal-500/20 text-xs">
+                            <span className="font-bold text-white/60">Customer ID</span>
+                            <span className="font-mono text-teal-300 font-bold">{customerId}</span>
+                          </div>
+                        );
+                      })()}
                       <DetailSection icon={Award} label="Loyalty Rewards">
                         {detail.rewards ? (
                           <div className="grid grid-cols-3 gap-3">
@@ -814,22 +1051,22 @@ export default function PlatformUsersPage() {
                         )}
                       </DetailSection>
 
-                      {(detail.profile?.current_latitude && detail.profile?.current_longitude) && (
+                      {(detail.customer_profile?.current_latitude && detail.customer_profile?.current_longitude) || (detail.profile?.current_latitude && detail.profile?.current_longitude) ? (
                         <DetailSection icon={MapPin} label="Last Known Location">
                           <DetailRow icon={MapPin} label="Coordinates"
                             value={
                               <a
-                                href={`https://www.google.com/maps?q=${detail.profile.current_latitude},${detail.profile.current_longitude}`}
+                                href={`https://www.google.com/maps?q=${detail.customer_profile?.current_latitude || detail.profile?.current_latitude},${detail.customer_profile?.current_longitude || detail.profile?.current_longitude}`}
                                 target="_blank" rel="noreferrer"
                                 className="text-teal-400 hover:text-teal-300 font-mono text-xs"
                               >
-                                {Number(detail.profile.current_latitude).toFixed(5)}, {Number(detail.profile.current_longitude).toFixed(5)}
+                                {Number(detail.customer_profile?.current_latitude || detail.profile?.current_latitude).toFixed(5)}, {Number(detail.customer_profile?.current_longitude || detail.profile?.current_longitude).toFixed(5)}
                               </a>
                             } />
                           <DetailRow icon={Calendar} label="Updated"
-                            value={formatDate(detail.profile.location_updated_at, true)} />
+                            value={formatDate(detail.customer_profile?.location_updated_at || detail.profile?.location_updated_at, true)} />
                         </DetailSection>
-                      )}
+                      ) : null}
                     </>
                   )}
 
@@ -1058,6 +1295,169 @@ export default function PlatformUsersPage() {
         </div>,
         document.body
       )}
+
+      {/* Create Owner Modal */}
+      {isCreateOwnerOpen && typeof document !== "undefined" && createPortal(
+        <div className="fixed inset-0 z-[3000] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-200">
+          <div className="w-full max-w-xl rounded-2xl border border-slate-800 bg-[#0f172a] p-6 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3 pb-4 border-b border-slate-800">
+              <div>
+                <div className="flex items-center gap-2 text-amber-400 mb-1">
+                  <UserCog size={18} />
+                  <span className="text-[10px] font-black uppercase tracking-widest">Account Provisioning</span>
+                </div>
+                <h3 className="text-xl font-bold text-white tracking-tight">Create Owner Account</h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Register a new carwash shop owner with platform credentials.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={createOwnerLoading}
+                onClick={() => {
+                  setIsCreateOwnerOpen(false);
+                  setCreateOwnerError(null);
+                }}
+                className="text-slate-400 hover:text-white transition-colors p-1"
+                aria-label="Close"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            {createOwnerError && (
+              <div className="p-3.5 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs font-semibold flex items-center gap-2.5">
+                <AlertCircle size={16} className="shrink-0" />
+                <span>{createOwnerError}</span>
+              </div>
+            )}
+
+            {/* Rejection History Notice if email has prior rejections */}
+            {createOwnerRejectionCheck.data && createOwnerRejectionCheck.data.rejection_count > 0 && (
+              <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/25 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2 text-red-400 font-bold text-xs uppercase tracking-wider">
+                    <AlertTriangle size={15} />
+                    <span>Prior Rejection History Detected</span>
+                  </div>
+                  <span className="px-2 py-0.5 rounded bg-red-500/20 text-red-300 font-bold text-xs">
+                    Total Rejections: {createOwnerRejectionCheck.data.rejection_count}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  This email address was associated with {createOwnerRejectionCheck.data.rejection_count} previous rejected shop registration{createOwnerRejectionCheck.data.rejection_count === 1 ? '' : 's'}. Past records will remain retained in the system history.
+                </p>
+                {createOwnerRejectionCheck.data.rejections && createOwnerRejectionCheck.data.rejections.length > 0 && (
+                  <div className="space-y-1.5 pt-1 max-h-36 overflow-y-auto">
+                    {createOwnerRejectionCheck.data.rejections.map((rej: RejectionRecord, idx: number) => (
+                      <div key={rej.id || idx} className="p-2 rounded bg-slate-900/80 border border-slate-800 text-[11px] text-slate-300">
+                        <div className="flex justify-between text-[10px] text-slate-400 mb-0.5">
+                          <span className="font-mono text-red-400 font-semibold">{formatDate(rej.rejection_date, true)}</span>
+                          <span>{rej.shop_name || 'Application'}</span>
+                        </div>
+                        <div className="text-slate-200">
+                          <strong className="text-red-400 font-semibold">Reason:</strong> {rej.rejection_reason || rej.notes || '—'}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <form onSubmit={handleCreateOwner} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-1.5">
+                  Full Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={createOwnerForm.fullName}
+                  onChange={(e) => setCreateOwnerForm({ ...createOwnerForm, fullName: e.target.value })}
+                  placeholder="e.g. Juan Dela Cruz"
+                  className="w-full bg-slate-900/80 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-slate-600 transition-colors"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-1.5">
+                  Email Address
+                </label>
+                <div className="relative">
+                  <input
+                    type="email"
+                    required
+                    value={createOwnerForm.email}
+                    onChange={(e) => {
+                      setCreateOwnerForm({ ...createOwnerForm, email: e.target.value });
+                    }}
+                    onBlur={(e) => checkEmailRejections(e.target.value)}
+                    placeholder="e.g. owner@carwash.com"
+                    className="w-full bg-slate-900/80 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-slate-600 transition-colors"
+                  />
+                  {createOwnerRejectionCheck.checking && (
+                    <div className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 flex items-center gap-1.5 text-xs">
+                      <Loader2 size={13} className="animate-spin text-teal-400" />
+                      <span className="text-[10px]">Checking history...</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-1.5">
+                    Contact Number
+                  </label>
+                  <input
+                    type="tel"
+                    value={createOwnerForm.contactNumber}
+                    onChange={(e) => setCreateOwnerForm({ ...createOwnerForm, contactNumber: e.target.value })}
+                    placeholder="e.g. 09171234567"
+                    className="w-full bg-slate-900/80 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-slate-600 transition-colors"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-1.5">
+                    Temporary Password
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={createOwnerForm.password}
+                    onChange={(e) => setCreateOwnerForm({ ...createOwnerForm, password: e.target.value })}
+                    placeholder="Min 6 characters"
+                    className="w-full bg-slate-900/80 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-slate-600 transition-colors"
+                  />
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-slate-800 flex justify-end gap-2.5">
+                <button
+                  type="button"
+                  disabled={createOwnerLoading}
+                  onClick={() => setIsCreateOwnerOpen(false)}
+                  className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold uppercase tracking-wider transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={createOwnerLoading}
+                  className="px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold uppercase tracking-wider transition-colors flex items-center gap-2 disabled:opacity-50"
+                >
+                  {createOwnerLoading && <Loader2 size={14} className="animate-spin" />}
+                  {createOwnerLoading ? "Provisioning..." : "Provision Owner"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>,
+        document.body
+      )}
     </div>
   );
 }
@@ -1118,7 +1518,21 @@ function EmptyHint({ icon: Icon, text }: { icon: any; text: string }) {
   );
 }
 
-function ShopCard({ shop }: { shop: ShopDetail }) {
+function ShopCard({
+  shop,
+  ownerName,
+  ownerId,
+  ownerEmail,
+}: {
+  shop: ShopDetail;
+  ownerName?: string | null;
+  ownerId?: string | null;
+  ownerEmail?: string | null;
+}) {
+  const resolvedOwnerName = shop.owner_name || ownerName || '—';
+  const resolvedOwnerId = shop.owner_id || ownerId || '—';
+  const resolvedEmail = shop.owner_email || shop.shop_email || ownerEmail || '—';
+
   return (
     <div className="glass-card p-6 border-white/5 space-y-5">
       <div className="flex items-start gap-4">
@@ -1149,6 +1563,10 @@ function ShopCard({ shop }: { shop: ShopDetail }) {
       </div>
 
       <div className="grid grid-cols-2 gap-2 text-[10px]">
+        <ShopMetaPill icon={Hash} label="Shop ID" value={<span className="font-mono text-xs">{shop.shop_id}</span>} />
+        <ShopMetaPill icon={ShieldAlert} label="Owner ID" value={<span className="font-mono text-xs text-amber-400">{resolvedOwnerId}</span>} />
+        <ShopMetaPill icon={User} label="Owner Name" value={resolvedOwnerName} />
+        <ShopMetaPill icon={Mail} label="Owner / Shop Email" value={<span className="truncate" title={resolvedEmail}>{resolvedEmail}</span>} />
         <ShopMetaPill icon={Phone} label="Contact" value={shop.contact_number} />
         <ShopMetaPill icon={MapPin} label="Coords"
           value={
@@ -1203,7 +1621,7 @@ function ShopCard({ shop }: { shop: ShopDetail }) {
                   )}
                   {svc.price != null && (
                     <span className="text-teal-400 font-black">
-                      &#8369;{Number(svc.price).toLocaleString()}
+                      ₱{Number(svc.price).toLocaleString()}
                     </span>
                   )}
                 </div>
@@ -1261,7 +1679,21 @@ function LoyaltyFlag({ label, on }: { label: string; on: boolean }) {
   );
 }
 
-function PendingShopRow({ pending }: { pending: PendingShopDetail }) {
+function PendingShopRow({
+  pending,
+  ownerName,
+  ownerId,
+  ownerEmail,
+}: {
+  pending: PendingShopDetail;
+  ownerName?: string | null;
+  ownerId?: string | null;
+  ownerEmail?: string | null;
+}) {
+  const resolvedOwnerName = pending.owner_name || ownerName || '—';
+  const resolvedOwnerId = pending.owner_id || ownerId || '—';
+  const resolvedEmail = pending.owner_email || pending.shop_email || ownerEmail || '—';
+
   const statusColor =
     pending.status === 'approved' ? 'bg-green-500/20 text-green-400' :
     pending.status === 'rejected' ? 'bg-red-500/20 text-red-400' :
@@ -1292,6 +1724,10 @@ function PendingShopRow({ pending }: { pending: PendingShopDetail }) {
       </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-[10px]">
+        <ShopMetaPill icon={Hash} label="Pending ID" value={<span className="font-mono text-xs">{pending.pending_id}</span>} />
+        <ShopMetaPill icon={ShieldAlert} label="Owner ID" value={<span className="font-mono text-xs text-amber-400">{resolvedOwnerId}</span>} />
+        <ShopMetaPill icon={User} label="Owner Name" value={resolvedOwnerName} />
+        <ShopMetaPill icon={Mail} label="Owner / Shop Email" value={<span className="truncate" title={resolvedEmail}>{resolvedEmail}</span>} />
         <ShopMetaPill icon={Phone} label="Contact" value={pending.contact_number || '—'} />
         <ShopMetaPill icon={FileBadge} label="Personal ID" value={pending.personal_id_type || '—'} />
         <ShopMetaPill icon={Calendar} label="Submitted" value={formatDate(pending.submission_date, true)} />

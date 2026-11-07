@@ -484,7 +484,7 @@ dasig,1
 paspas,1
 limpyo,1
 mabuot,1
-mahinay,1
+mahinay,-1
 matinabangon,1
 mapinakumbabahon,1
 mahilig,1
@@ -569,7 +569,7 @@ nami ang trabaho,1
 matinlo ang lugar,1
 paspas ang serbisyo,1
 mabuot ang tawo,1
-matinlo gid,1
+matinlo gid,2
 husay gid,1
 mayad sang tanan,1
 malinong gid,1
@@ -581,7 +581,7 @@ matinawon gid,1
 mainit buot gid,1
 makusog gid,1
 maabtik gid,1
-mahinay gid,1
+mahinay gid,-2
 maalagad gid,1
 matinabangon gid,1
 nami ang limpyo,1
@@ -1063,3 +1063,74 @@ buot,1
 nag tinlo,1
 nag limpyo,1
 maayo ang service,2
+hinay,-1
+ka hinay,-2
+hinay mag giyo,-2
+ka hinay mag giyo,-2
+hinay ang service,-2
+ka hinay sang service,-2
+hinay sang service,-2
+ka hinay ang service,-2
+ka mahinay,-2
+ka higko,-2
+higko sang place,-2
+ka higko sang place,-2
+higko ang place,-2
+ka higko ang place,-2
+higko sang lugar,-2
+ka higko sang lugar,-2
+mahigko sang place,-2
+ka mahigko,-2
+madasig gid,2
+lain,-1
+ka lain,-2
+malain,-1
+ka malain,-2
+grabe ka lain,-2
+puwerte ka lain,-2
+sobra ka lain,-2
+ka lain sang service,-2
+lain sang service,-1.5
+ka lain sang serbisyo,-2
+lain sang serbisyo,-1.5
+lain ang service,-1.5
+ka lain ang service,-2
+higko lng japon,-2
+higko lang japon,-2
+higko japon,-2
+higko lng gihapon,-2
+higko lang gihapon,-2
+higko gihapon,-2
+wala matinlo,-2
+wa matinlo,-2
+wala kalinis,-2
+wa kalinis,-2
+law-ay,-1
+law ay,-1
+ka law-ay,-2
+ka law ay,-2
+laway,-1
+ka laway,-2
+wala ayo,-2
+wa ayo,-2
+wala pulos,-2
+wa pulos,-2
+wala batasan,-2
+wa batasan,-2
+bastos,-2
+pabaya,-2
+patarasak,-2
+gasgas,-1.5
+nagisi,-1.5
+baho,-1
+ka baho,-2
+mabaho,-1
+anghit,-1.5
+ka dugay,-2
+kadugay,-1.5
+dugay,-1
+madugay,-1
+dugay japon,-2
+dugay lng japon,-2
+dugay lang japon,-2
+

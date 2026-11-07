@@ -9,8 +9,8 @@ export type UserRole = 'customer' | 'owner' | 'admin';
 export type RegistrationStatus = 'pending' | 'approved' | 'rejected' | 'suspended';
 /**
  * Users table - Unified authentication for all roles
- * Constraint: Admins use password_hash (no google_id)
- *             Customers/Owners use google_id (no password_hash)
+ * Constraint: Admins use password_hash only (no google_id)
+ *             Customers/Owners: password and/or Google on the same row (1 email = 1 account)
  */
 export interface Users {
     user_id: string;
@@ -37,6 +37,7 @@ export interface OwnerProfile {
     user_id: string;
     full_name: string;
     contact_number: string | null;
+    profile_picture: string | null;
     government_id_type: string | null;
     government_id_number: string | null;
     registration_status: RegistrationStatus;
@@ -134,6 +135,7 @@ export interface AddOnMapLayers {
     address: string | null;
     latitude: number;
     longitude: number;
+    operating_hours?: string | null;
     notes: string | null;
     photo_url: string | null;
     is_active: boolean;
@@ -181,7 +183,7 @@ export interface WalkIns {
     notes: string | null;
 }
 /** Queue status states */
-export type QueueStatus = 'waiting' | 'called' | 'in_service' | 'served' | 'abandoned';
+export type QueueStatus = 'waiting' | 'called' | 'in_service' | 'drying' | 'served' | 'abandoned';
 /** Entry type for queue */
 export type EntryType = 'appointment' | 'walkin';
 /**

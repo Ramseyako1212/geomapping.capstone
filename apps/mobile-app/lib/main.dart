@@ -8,6 +8,7 @@ import 'screens/auth/register_screen.dart';
 import 'screens/auth/forgot_password_screen.dart';
 import 'screens/auth/reset_password_screen.dart';
 import 'screens/auth/profile_setup_screen.dart';
+import 'screens/auth/otp_verification_screen.dart';
 import 'screens/auth/connection_test_screen.dart';
 import 'screens/customer/customer_main_navigator.dart';
 import 'screens/customer/customer_feedback_screen.dart';
@@ -127,6 +128,8 @@ final Map<String, WidgetBuilder> _appRoutes = {
   '/forgot-password': (context) => const ForgotPasswordScreen(),
   '/reset-password': (context) => const ResetPasswordScreen(),
   '/profile-setup': (context) => const ProfileSetupScreen(),
+  '/otp-verification': (context) => const OtpVerificationScreen(),
+  '/verify-email': (context) => const OtpVerificationScreen(),
   '/test-connection': (context) => const ConnectionTestScreen(),
   '/owner-dashboard': (context) => const OwnerDashboardScreen(),
   '/owner-shop-registration': (context) => const ShopRegistrationScreen(),

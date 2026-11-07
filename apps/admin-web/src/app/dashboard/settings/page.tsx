@@ -220,20 +220,20 @@ export default function SettingsPage() {
     <div className="dashboard-page animate-in fade-in duration-500">
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 dashboard-page-header">
-        <div className="space-y-2">
-          <div className="flex items-center gap-3 text-teal-400">
-            <SettingsIcon size={16} className="animate-pulse" />
-            <span className="text-[10px] font-black tracking-[0.4em] uppercase">Your admin settings</span>
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-2 text-slate-400">
+            <SettingsIcon size={15} />
+            <span className="text-xs font-semibold tracking-wider uppercase">System Preferences</span>
           </div>
           <h1 className="dashboard-title">Settings</h1>
-          <p className="text-white/40 text-xs font-bold tracking-widest uppercase">
+          <p className="text-slate-400 text-xs font-medium tracking-wide">
             Account · Security · Platform · Diagnostics
           </p>
         </div>
         <button
           type="button"
           onClick={() => fetchOverview()}
-          className="self-start md:self-end flex items-center gap-2 px-4 py-3 bg-white/5 hover:bg-white/10 rounded-2xl text-[10px] font-black tracking-widest uppercase transition-all"
+          className="self-start md:self-end flex items-center gap-2 px-4 py-2.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-xs font-semibold text-slate-200 hover:text-white transition-all"
         >
           <RefreshCw size={14} />
           Refresh
@@ -241,8 +241,8 @@ export default function SettingsPage() {
       </div>
 
       {error && (
-        <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs font-bold uppercase tracking-widest flex items-center gap-2">
-          <AlertCircle size={14} /> {error}
+        <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs font-semibold uppercase tracking-wider flex items-center gap-2">
+          <AlertCircle size={15} /> {error}
         </div>
       )}
 
@@ -250,22 +250,22 @@ export default function SettingsPage() {
       <SectionHeader icon={UserCog} title="My Account" subtitle="Identity, profile name, and personal details" />
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {/* Identity card */}
-        <div className="glass-card dashboard-card lg:col-span-1">
-          <div className="flex flex-col items-center text-center space-y-4">
-            <div className="w-20 h-20 rounded-2xl bg-teal-500 flex items-center justify-center shadow-2xl shadow-teal-500/30 text-3xl font-black text-white">
+        <div className="glass-card dashboard-card lg:col-span-1 p-5">
+          <div className="flex flex-col items-center text-center space-y-3">
+            <div className="w-16 h-16 rounded-2xl bg-slate-800 border border-slate-700 flex items-center justify-center text-2xl font-bold text-slate-100 shadow-md">
               {(overview?.profile.full_name || user?.email || "A").charAt(0).toUpperCase()}
             </div>
             <div>
-              <div className="text-xl font-black italic uppercase tracking-tight">
+              <div className="text-base font-bold text-white">
                 {overview?.profile.full_name || "Unnamed Admin"}
               </div>
-              <div className="text-[10px] font-black text-teal-400 tracking-widest uppercase mt-1">
+              <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider mt-0.5">
                 {overview?.profile.role} · {overview?.profile.is_active ? "Active" : "Inactive"}
               </div>
             </div>
-            <div className="w-full pt-4 border-t border-white/5 space-y-2">
+            <div className="w-full pt-3 border-t border-slate-800 space-y-2">
               <Field label="Email" value={overview?.profile.email || "—"} icon={Mail} />
-              <Field label="Verified" value={overview?.profile.is_email_verified ? "Yes" : "No"} icon={CheckCircle2} valueClass={overview?.profile.is_email_verified ? "text-teal-400" : "text-amber-400"} />
+              <Field label="Verified" value={overview?.profile.is_email_verified ? "Yes" : "No"} icon={CheckCircle2} valueClass={overview?.profile.is_email_verified ? "text-emerald-400" : "text-amber-400"} />
               <Field label="Joined" value={formatDate(overview?.profile.created_at)} />
               <Field label="Assigned" value={formatDate(overview?.profile.date_assigned)} />
               <Field label="Auth method" value={[
@@ -277,36 +277,36 @@ export default function SettingsPage() {
         </div>
 
         {/* Update display name */}
-        <div className="glass-card dashboard-card lg:col-span-2 space-y-4">
+        <div className="glass-card dashboard-card lg:col-span-2 space-y-3 p-5">
           <div className="flex items-center gap-2">
-            <UserCog size={16} className="text-teal-400" />
-            <span className="text-[11px] font-black uppercase tracking-[0.2em]">Display Name</span>
+            <UserCog size={16} className="text-slate-400" />
+            <span className="text-xs font-bold text-slate-200 uppercase tracking-wider">Display Name</span>
           </div>
-          <p className="text-[11px] text-white/40 font-bold uppercase tracking-widest leading-relaxed">
+          <p className="text-xs text-slate-400 font-normal leading-relaxed">
             How you appear in audit logs, approvals, and announcements. Customers and owners never see this.
           </p>
-          <div className="flex flex-col md:flex-row gap-3">
+          <div className="flex flex-col md:flex-row gap-3 pt-1">
             <input
               type="text"
               value={fullName}
               onChange={e => setFullName(e.target.value)}
               maxLength={80}
               placeholder="e.g. Juan Dela Cruz"
-              className="flex-1 bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-sm font-bold text-white/90 focus:outline-none focus:border-teal-500/50"
+              className="dashboard-input flex-1 px-4 py-2.5 text-sm font-medium"
             />
             <button
               type="button"
               onClick={handleNameSave}
               disabled={savingName || !fullName.trim() || fullName.trim() === (overview?.profile.full_name || "")}
-              className="flex items-center gap-2 px-6 py-3 bg-teal-500 text-white rounded-xl font-black uppercase tracking-widest text-[10px] hover:bg-teal-400 disabled:opacity-40 disabled:pointer-events-none transition-all"
+              className="flex items-center justify-center gap-2 px-5 py-2.5 bg-slate-100 text-slate-900 rounded-xl font-bold text-xs uppercase tracking-wider hover:bg-white disabled:opacity-40 disabled:pointer-events-none transition-all"
             >
               {savingName ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
-              Save
+              Save Name
             </button>
           </div>
           {nameSuccess && (
-            <div className="flex items-center gap-2 text-teal-400 text-[10px] font-black uppercase tracking-widest">
-              <CheckCircle2 size={12} /> Saved
+            <div className="flex items-center gap-2 text-emerald-400 text-xs font-semibold">
+              <CheckCircle2 size={14} /> Name updated successfully
             </div>
           )}
         </div>

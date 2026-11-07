@@ -35,59 +35,54 @@ export default function AdminForgotPasswordPage() {
   };
 
   return (
-    <main className="admin-app min-h-screen flex items-center justify-center p-6 relative overflow-hidden text-white">
-      <div className="absolute inset-0 z-0">
-        <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] bg-teal-500/20 rounded-full blur-[120px] animate-pulse" />
-        <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] bg-blue-600/20 rounded-full blur-[120px]" />
-      </div>
-
+    <main className="admin-app min-h-screen flex items-center justify-center p-6 relative overflow-hidden bg-[#f8fafc] text-slate-900">
       <div className="w-full max-w-md z-10 animate-in">
-        <div className="flex flex-col items-center mb-12">
-          <WashQueueLogo size={96} className="mb-6" />
-          <h1 className="text-4xl font-black italic tracking-tighter uppercase mb-2">WASHQUEUE</h1>
-          <p className="text-teal-400 font-black tracking-[0.4em] uppercase text-[10px] opacity-80">
-            Password recovery
+        <div className="flex flex-col items-center mb-8">
+          <WashQueueLogo size={84} className="mb-4" />
+          <h1 className="text-3xl font-extrabold tracking-tight uppercase text-slate-900 mb-1">WASHQUEUE</h1>
+          <p className="text-teal-700 font-bold tracking-[0.25em] uppercase text-xs">
+            Password Recovery
           </p>
         </div>
 
-        <div className="glass-card p-10 space-y-8">
+        <div className="glass-card p-8 md:p-10 space-y-6 bg-white border border-slate-200">
           {submitted ? (
-            <div className="space-y-6 text-center">
+            <div className="space-y-5 text-center">
               <div className="flex justify-center">
-                <div className="w-16 h-16 rounded-full bg-teal-500/20 flex items-center justify-center">
-                  <Mail className="w-8 h-8 text-teal-400" />
+                <div className="w-14 h-14 rounded-full bg-teal-50 border border-teal-200 flex items-center justify-center">
+                  <Mail className="w-7 h-7 text-teal-700" />
                 </div>
               </div>
-              <div className="space-y-2">
-                <h2 className="text-xl font-bold uppercase tracking-tight">Check your email</h2>
-                <p className="text-white/50 text-sm">
+              <div className="space-y-1.5">
+                <h2 className="text-xl font-bold tracking-tight text-slate-900">Check your email</h2>
+                <p className="text-slate-600 text-sm">
                   If an admin account exists for{" "}
-                  <span className="text-teal-300 font-semibold">{email.trim()}</span>, a reset
+                  <span className="text-teal-700 font-semibold">{email.trim()}</span>, a reset
                   link was sent. It expires in 1 hour.
                 </p>
               </div>
 
               {warning && (
-                <div className="bg-amber-500/10 border border-amber-500/20 p-4 rounded-2xl text-amber-300 text-xs">
+                <div className="bg-amber-50 border border-amber-200 p-3.5 rounded-xl text-amber-800 text-xs">
                   {warning}
                 </div>
               )}
 
               {devResetLink && (
-                <div className="bg-white/5 border border-white/10 p-4 rounded-2xl space-y-3">
-                  <p className="text-[10px] font-black uppercase tracking-widest text-white/40">
+                <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl space-y-2">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                     Dev reset link
                   </p>
                   <a
                     href={devResetLink}
-                    className="block text-teal-300 text-xs break-all underline hover:text-teal-200"
+                    className="block text-teal-700 text-xs break-all underline hover:text-teal-800"
                   >
                     {devResetLink}
                   </a>
                 </div>
               )}
 
-              <div className="space-y-3">
+              <div className="space-y-2.5">
                 <button
                   type="button"
                   onClick={() => {
@@ -95,13 +90,13 @@ export default function AdminForgotPasswordPage() {
                     setDevResetLink(null);
                     setWarning(null);
                   }}
-                  className="w-full py-3 bg-white/10 rounded-2xl text-[10px] font-black tracking-widest uppercase"
+                  className="w-full py-2.5 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 transition-colors"
                 >
                   Try another email
                 </button>
                 <Link
                   href="/"
-                  className="btn-primary w-full flex items-center justify-center gap-3"
+                  className="btn-primary w-full flex items-center justify-center gap-2.5"
                 >
                   <ArrowLeft className="w-4 h-4" />
                   Back to sign in
@@ -110,51 +105,51 @@ export default function AdminForgotPasswordPage() {
             </div>
           ) : (
             <>
-              <div className="space-y-2">
-                <h2 className="text-xl font-bold uppercase tracking-tight">Forgot password</h2>
-                <p className="text-white/40 text-xs font-bold uppercase tracking-widest">
-                  We&apos;ll email you a reset link
+              <div className="space-y-1">
+                <h2 className="text-xl font-bold tracking-tight text-slate-900">Forgot password</h2>
+                <p className="text-slate-500 text-xs font-medium">
+                  Enter your administrator email and we&apos;ll send a reset link
                 </p>
               </div>
 
-              <form onSubmit={handleSubmit} className="space-y-6">
-                <div className="space-y-2">
-                  <label className="text-[10px] font-black text-white/30 uppercase tracking-widest ml-1">
+              <form onSubmit={handleSubmit} className="space-y-5">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-700 ml-0.5">
                     Admin Email
                   </label>
                   <div className="relative group">
-                    <Mail className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-white/20 group-focus-within:text-teal-400 transition-colors" />
+                    <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 group-focus-within:text-teal-700 transition-colors" />
                     <input
                       type="email"
                       required
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      className="w-full bg-white/5 border border-white/5 rounded-2xl pl-12 pr-6 py-4 focus:outline-none focus:ring-2 focus:ring-teal-500/50 transition-all font-medium text-sm placeholder:text-white/10"
+                      className="w-full bg-white border border-slate-300 rounded-xl pl-10 pr-4 py-3 focus:outline-none transition-all font-medium text-sm text-slate-900 placeholder:text-slate-400"
                       placeholder="you@email.com"
                     />
                   </div>
                 </div>
 
                 {error && (
-                  <div className="bg-red-500/10 border border-red-500/20 p-4 rounded-2xl flex items-center gap-3 text-red-400">
+                  <div className="bg-red-50 border border-red-200 p-3.5 rounded-xl flex items-center gap-3 text-red-700">
                     <AlertCircle size={18} />
-                    <span className="text-[10px] font-black uppercase tracking-widest">{error}</span>
+                    <span className="text-xs font-semibold">{error}</span>
                   </div>
                 )}
 
                 <button
                   disabled={isSubmitting}
                   type="submit"
-                  className="btn-primary w-full flex items-center justify-center gap-3 active:scale-95 disabled:opacity-50"
+                  className="btn-primary w-full py-3 flex items-center justify-center gap-2.5 active:scale-98 disabled:opacity-50"
                 >
                   {isSubmitting ? (
                     <>
-                      <Loader2 className="w-5 h-5 animate-spin" />
+                      <Loader2 className="w-4 h-4 animate-spin" />
                       Sending…
                     </>
                   ) : (
                     <>
-                      <ShieldCheck className="w-5 h-5" />
+                      <ShieldCheck className="w-4 h-4" />
                       Send reset link
                     </>
                   )}
@@ -163,9 +158,9 @@ export default function AdminForgotPasswordPage() {
 
               <Link
                 href="/"
-                className="flex items-center justify-center gap-2 text-[10px] font-black uppercase tracking-widest text-white/40 hover:text-teal-400 transition-colors"
+                className="flex items-center justify-center gap-2 text-xs font-semibold text-slate-500 hover:text-teal-700 transition-colors"
               >
-                <ArrowLeft className="w-3 h-3" />
+                <ArrowLeft className="w-3.5 h-3.5" />
                 Back to sign in
               </Link>
             </>

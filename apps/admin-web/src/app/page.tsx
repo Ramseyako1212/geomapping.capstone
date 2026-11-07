@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ShieldCheck, Loader2, AlertCircle, Lock } from "lucide-react";
+import { ShieldCheck, Loader2, AlertCircle, Lock, Smartphone, Download } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { getApiBaseUrl } from "@/lib/api";
 import WashQueueLogo from "@/components/WashQueueLogo";
@@ -49,8 +49,6 @@ export default function AdminLoginPage() {
 
     try {
       await login(email.trim(), password);
-      // Hard navigation avoids a race where dashboard mounts before auth state commits
-      // and immediately bounces back to the login screen.
       window.location.assign(`${window.location.origin}/dashboard`);
     } catch (err: any) {
       setError(err.message || "Sign-in failed. Check email and password.");
@@ -59,64 +57,63 @@ export default function AdminLoginPage() {
   };
 
   return (
-    <main className="admin-app min-h-screen flex items-center justify-center p-6 relative overflow-hidden text-white">
-      {/* Background Ambience */}
-      <div className="absolute inset-0 z-0">
-        <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] bg-teal-500/20 rounded-full blur-[120px] animate-pulse" />
-        <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] bg-blue-600/20 rounded-full blur-[120px]" />
-      </div>
-
+    <main className="admin-app min-h-screen flex items-center justify-center p-6 relative overflow-hidden bg-[#f8fafc] text-slate-900">
       <div className="w-full max-w-md z-10 animate-in">
         {/* Logo Cluster */}
-        <div className="flex flex-col items-center mb-12">
-          <WashQueueLogo size={96} className="mb-6" />
-          <h1 className="text-4xl font-black italic tracking-tighter uppercase mb-2">WASHQUEUE</h1>
-          <p className="text-teal-400 font-black tracking-[0.4em] uppercase text-[10px] opacity-80">Admin sign-in</p>
+        <div className="flex flex-col items-center mb-8">
+          <div className="p-2 rounded-2xl bg-gradient-to-br from-teal-50 to-sky-50 border border-teal-200 shadow-sm mb-4">
+            <WashQueueLogo size={76} />
+          </div>
+          <h1 className="text-3xl font-extrabold tracking-tight uppercase dashboard-title mb-1">WASHQUEUE</h1>
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-teal-50 border border-teal-200 text-teal-700 font-bold tracking-[0.2em] uppercase text-[11px]">
+            Admin Control Portal
+          </span>
         </div>
 
         {/* Auth Card */}
-        <div className="glass-card p-10 space-y-8">
-          <div className="space-y-2">
-            <h2 className="text-xl font-bold uppercase tracking-tight">Admin login</h2>
-            <p className="text-white/40 text-xs font-bold uppercase tracking-widest">Sign in to manage WashQueue</p>
+        <div className="glass-card overflow-hidden bg-white border border-teal-100">
+          <div className="brand-gradient-surface px-8 py-5 bg-gradient-to-r from-[#065f46] via-[#0d9488] to-[#1e3a8a] text-white">
+            <h2 className="text-lg font-extrabold tracking-tight text-white">Admin Sign In</h2>
+            <p className="text-teal-50/90 text-xs font-medium mt-0.5">Enter your administrator credentials to manage WashQueue</p>
           </div>
+          <div className="p-8 md:p-9 space-y-6">
 
-          <form onSubmit={handleLogin} className="space-y-6">
+          <form onSubmit={handleLogin} className="space-y-5">
             <div className="space-y-4">
-              <div className="space-y-2">
-                <label className="text-[10px] font-black text-white/30 uppercase tracking-widest ml-1">Admin Email</label>
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-700 ml-0.5">Admin Email</label>
                 <div className="relative group">
-                  <ShieldCheck className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-white/20 group-focus-within:text-teal-400 transition-colors" />
+                  <ShieldCheck className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 group-focus-within:text-teal-700 transition-colors" />
                   <input
                     type="email"
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    className="w-full bg-white/5 border border-white/5 rounded-2xl pl-12 pr-6 py-4 focus:outline-none focus:ring-2 focus:ring-teal-500/50 transition-all font-medium text-sm placeholder:text-white/10"
+                    className="w-full bg-white border border-slate-300 rounded-xl pl-10 pr-4 py-3 focus:outline-none transition-all font-medium text-sm text-slate-900 placeholder:text-slate-400"
                     placeholder="you@email.com"
                     suppressHydrationWarning
                   />
                 </div>
               </div>
 
-              <div className="space-y-2">
-                <div className="flex items-center justify-between ml-1">
-                  <label className="text-[10px] font-black text-white/30 uppercase tracking-widest">Password</label>
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between ml-0.5">
+                  <label className="text-xs font-bold text-slate-700">Password</label>
                   <Link
                     href="/forgot-password"
-                    className="text-[9px] font-black uppercase tracking-widest text-teal-400/80 hover:text-teal-300 transition-colors"
+                    className="text-xs font-semibold text-teal-700 hover:text-teal-800 transition-colors"
                   >
                     Forgot password?
                   </Link>
                 </div>
                 <div className="relative group">
-                  <Lock className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-white/20 group-focus-within:text-teal-400 transition-colors" />
+                  <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 group-focus-within:text-teal-700 transition-colors" />
                   <input
                     type="password"
                     required
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    className="w-full bg-white/5 border border-white/5 rounded-2xl pl-12 pr-6 py-4 focus:outline-none focus:ring-2 focus:ring-teal-500/50 transition-all font-medium text-sm placeholder:text-white/10"
+                    className="w-full bg-white border border-slate-300 rounded-xl pl-10 pr-4 py-3 focus:outline-none transition-all font-medium text-sm text-slate-900 placeholder:text-slate-400"
                     placeholder="••••••••"
                     suppressHydrationWarning
                   />
@@ -125,59 +122,75 @@ export default function AdminLoginPage() {
             </div>
 
             {error && (
-              <div className="bg-red-500/10 border border-red-500/20 p-4 rounded-2xl flex items-center gap-3 text-red-400 animate-pulse">
+              <div className="bg-red-50 border border-red-200 p-3.5 rounded-xl flex items-center gap-3 text-red-700">
                 <AlertCircle size={18} />
-                <span className="text-[10px] font-black uppercase tracking-widest">{error}</span>
+                <span className="text-xs font-semibold">{error}</span>
               </div>
             )}
 
             <button
               disabled={isLoggingIn}
               type="submit"
-              className="btn-primary w-full flex items-center justify-center gap-3 active:scale-95 disabled:opacity-50"
+              className="btn-primary w-full py-3 flex items-center justify-center gap-2.5 active:scale-98 disabled:opacity-50"
               suppressHydrationWarning
             >
               {isLoggingIn ? (
                 <>
-                  <Loader2 className="w-5 h-5 animate-spin" />
+                  <Loader2 className="w-4 h-4 animate-spin" />
                   Signing in…
                 </>
               ) : (
                 <>
-                  <ShieldCheck className="w-5 h-5" />
+                  <ShieldCheck className="w-4 h-4" />
                   Sign in
                 </>
               )}
             </button>
           </form>
+
+          {/* Download Mobile App (APK) */}
+          <div className="pt-5 border-t border-slate-200 text-center space-y-2.5">
+            <p className="text-xs font-semibold text-slate-500">
+              Looking for the WashQueue Mobile App?
+            </p>
+            <a
+              href="/WashQueue.apk"
+              download="WashQueue.apk"
+              className="inline-flex items-center justify-center gap-2.5 w-full py-3 px-4 rounded-xl bg-teal-50 hover:bg-teal-100 active:scale-98 text-teal-800 border border-teal-200 font-bold text-xs uppercase tracking-wider transition-all"
+            >
+              <Smartphone className="w-4 h-4 text-teal-700" />
+              Download Android APK
+              <Download className="w-3.5 h-3.5 ml-auto text-teal-700" />
+            </a>
+            <p className="text-[11px] text-slate-400 font-medium">
+              Direct install for Android devices • Updated Build
+            </p>
+          </div>
+          </div>
         </div>
 
-        {/* Footer Metrics — real API status (avoids looking “stuck on rendering”) */}
-        <div className="mt-12 flex justify-between px-2 text-[9px] font-black tracking-widest uppercase">
-          <div
-            className={`flex items-center gap-2 ${
-              apiStatus === "online" ? "text-teal-400/80" : "text-white/25"
-            }`}
-          >
+        {/* Footer Metrics */}
+        <div className="mt-6 flex justify-between px-2 text-xs font-semibold text-slate-500">
+          <div className="flex items-center gap-2">
             <div
-              className={`w-1.5 h-1.5 rounded-full ${
+              className={`w-2 h-2 rounded-full ${
                 apiStatus === "online"
-                  ? "bg-teal-500"
+                  ? "bg-emerald-600"
                   : apiStatus === "checking"
-                    ? "bg-amber-400 animate-pulse"
-                    : "bg-red-500"
+                    ? "bg-amber-500 animate-pulse"
+                    : "bg-red-600"
               }`}
             />
             v2.4.0
           </div>
-          <div className="text-white/30 text-right max-w-[55%]">
+          <div className="text-right">
             {authBootstrapping
-              ? "CHECKING SESSION…"
+              ? "Checking session…"
               : apiStatus === "checking"
-                ? "CONNECTING…"
+                ? "Connecting…"
                 : apiStatus === "online"
-                  ? "API ONLINE — READY"
-                  : "API OFFLINE — START BACKEND :3001"}
+                  ? "API Online — Ready"
+                  : "API Offline"}
           </div>
         </div>
       </div>

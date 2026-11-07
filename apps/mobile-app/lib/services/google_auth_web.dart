@@ -1,10 +1,20 @@
 import 'dart:async';
-import 'dart:html' as html;
-import 'dart:js' as js;
-import 'dart:js_util' as js_util;
+import 'dart:js_interop';
+import 'package:web/web.dart' as web;
 
 import '../config/backend_config.dart';
 import 'google_auth_web_stub.dart' show GoogleAuthPending;
+
+@JS('WashQueueGoogleAuth')
+external _WashQueueGoogleAuthBridge? get _washQueueGoogleAuthBridge;
+
+extension type _WashQueueGoogleAuthBridge(JSObject _) implements JSObject {
+  external void signIn(
+    String clientId,
+    JSFunction onSuccess,
+    JSFunction onError,
+  );
+}
 
 /// PWA Google sign-in via GIS popup on the login page (JS bridge).
 /// Falls back to full-page Google OAuth if the popup path fails.
@@ -19,10 +29,10 @@ class GoogleAuthWeb {
   static const _nonceKey = 'google_oauth_nonce';
 
   static String redirectUri() {
-    final host = html.window.location.hostname;
+    final host = web.window.location.hostname;
     final pageOrigin = host == 'www.washqueue.online'
         ? 'https://washqueue.online'
-        : html.window.location.origin;
+        : web.window.location.origin;
     return BackendConfig.webGoogleRedirectUri(
       pageOrigin: pageOrigin,
       apiOrigin: BackendConfig.apiOrigin,
@@ -30,30 +40,30 @@ class GoogleAuthWeb {
   }
 
   static Future<void> _ensureBridgeLoaded() async {
-    if (js.context.hasProperty('WashQueueGoogleAuth')) return;
+    if (_washQueueGoogleAuthBridge != null) return;
 
-    final existing = html.document.querySelector('script[data-wq-bridge="1"]');
+    final existing = web.document.querySelector('script[data-wq-bridge="1"]');
     if (existing != null) {
       await Future<void>.delayed(const Duration(milliseconds: 50));
-      if (js.context.hasProperty('WashQueueGoogleAuth')) return;
+      if (_washQueueGoogleAuthBridge != null) return;
     }
 
     final completer = Completer<void>();
-    final script = html.ScriptElement()
+    final script = web.document.createElement('script') as web.HTMLScriptElement
       ..src = '/google-auth-bridge.js'
       ..async = true
       ..setAttribute('data-wq-bridge', '1');
-    script.onLoad.listen((_) {
+    script.onload = ((web.Event _) {
       if (!completer.isCompleted) completer.complete();
-    });
-    script.onError.listen((_) {
+    }).toJS;
+    script.onerror = ((web.Event _) {
       if (!completer.isCompleted) {
         completer.completeError(
           StateError('Could not load Google auth bridge'),
         );
       }
-    });
-    html.document.head!.append(script);
+    }).toJS;
+    web.document.head?.append(script);
     await completer.future.timeout(const Duration(seconds: 15));
   }
 
@@ -85,15 +95,15 @@ class GoogleAuthWeb {
     }
 
     try {
-      final bridge = js.context['WashQueueGoogleAuth'];
+      final bridge = _washQueueGoogleAuthBridge;
       if (bridge == null) {
         throw StateError('WashQueueGoogleAuth missing');
       }
 
-      js_util.callMethod(bridge, 'signIn', [
+      bridge.signIn(
         clientId,
-        js.allowInterop((token) {
-          final value = token?.toString() ?? '';
+        ((JSAny? token) {
+          final value = token != null ? (token as JSString).toDart : '';
           if (value.isEmpty) {
             finish(
               GoogleAuthPending(
@@ -111,9 +121,9 @@ class GoogleAuthWeb {
               isRegister: isRegister,
             ),
           );
-        }),
-        js.allowInterop((code) {
-          final err = code?.toString() ?? 'popup_failed';
+        }).toJS,
+        ((JSAny? code) {
+          final err = code != null ? (code as JSString).toDart : 'popup_failed';
           // Popup blocked / GIS down → full-page Google (no WashQueue intermediate page).
           if (err == 'popup_blocked' ||
               err == 'popup_failed_to_open' ||
@@ -136,8 +146,8 @@ class GoogleAuthWeb {
           finish(
             GoogleAuthPending(role: role, isRegister: isRegister, error: err),
           );
-        }),
-      ]);
+        }).toJS,
+      );
     } catch (_) {
       _startFullPageGoogleRedirect(
         role: role,
@@ -169,20 +179,20 @@ class GoogleAuthWeb {
     required String clientId,
     bool isRegister = false,
   }) {
-    final storage = html.window.sessionStorage;
-    storage[_roleKey] = role;
-    storage[_registerKey] = isRegister ? '1' : '0';
-    storage.remove(_pendingKey);
-    storage.remove(_idTokenKey);
-    storage.remove(_codeKey);
-    storage.remove(_errorKey);
-    storage.remove(_nonceKey);
-    storage.remove(_redirectUriKey);
+    final storage = web.window.sessionStorage;
+    storage.setItem(_roleKey, role);
+    storage.setItem(_registerKey, isRegister ? '1' : '0');
+    storage.removeItem(_pendingKey);
+    storage.removeItem(_idTokenKey);
+    storage.removeItem(_codeKey);
+    storage.removeItem(_errorKey);
+    storage.removeItem(_nonceKey);
+    storage.removeItem(_redirectUriKey);
 
-    final host = html.window.location.hostname;
+    final host = web.window.location.hostname;
     final origin = host == 'www.washqueue.online'
         ? 'https://washqueue.online'
-        : html.window.location.origin;
+        : web.window.location.origin;
     final uri = Uri.parse('$origin/google-sign-in.html').replace(
       queryParameters: {
         'role': role,
@@ -191,7 +201,7 @@ class GoogleAuthWeb {
         'auto': '1',
       },
     );
-    html.window.location.assign(uri.toString());
+    web.window.location.assign(uri.toString());
   }
 
   static void startRedirectSignIn({
@@ -208,24 +218,24 @@ class GoogleAuthWeb {
   }
 
   static Future<GoogleAuthPending?> consumePending() async {
-    final storage = html.window.sessionStorage;
-    if (storage[_pendingKey] != '1') return null;
+    final storage = web.window.sessionStorage;
+    if (storage.getItem(_pendingKey) != '1') return null;
 
-    final role = storage[_roleKey] ?? 'customer';
-    final isRegister = storage[_registerKey] == '1';
-    final error = storage[_errorKey];
-    final idToken = storage[_idTokenKey];
-    final code = storage[_codeKey];
-    final redirectUriStored = storage[_redirectUriKey] ?? redirectUri();
+    final role = storage.getItem(_roleKey) ?? 'customer';
+    final isRegister = storage.getItem(_registerKey) == '1';
+    final error = storage.getItem(_errorKey);
+    final idToken = storage.getItem(_idTokenKey);
+    final code = storage.getItem(_codeKey);
+    final redirectUriStored = storage.getItem(_redirectUriKey) ?? redirectUri();
 
-    storage.remove(_pendingKey);
-    storage.remove(_roleKey);
-    storage.remove(_registerKey);
-    storage.remove(_idTokenKey);
-    storage.remove(_codeKey);
-    storage.remove(_redirectUriKey);
-    storage.remove(_errorKey);
-    storage.remove(_nonceKey);
+    storage.removeItem(_pendingKey);
+    storage.removeItem(_roleKey);
+    storage.removeItem(_registerKey);
+    storage.removeItem(_idTokenKey);
+    storage.removeItem(_codeKey);
+    storage.removeItem(_redirectUriKey);
+    storage.removeItem(_errorKey);
+    storage.removeItem(_nonceKey);
 
     if (error != null && error.isNotEmpty) {
       return GoogleAuthPending(role: role, isRegister: isRegister, error: error);

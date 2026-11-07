@@ -9,6 +9,7 @@ dotenv_1.default.config();
 const env_1 = require("./config/env");
 (0, env_1.validateEnv)();
 const path_1 = __importDefault(require("path"));
+const http_1 = __importDefault(require("http"));
 const express_1 = __importDefault(require("express"));
 const cors_1 = __importDefault(require("cors"));
 const helmet_1 = __importDefault(require("helmet"));
@@ -32,6 +33,7 @@ const bonjour_service_1 = require("bonjour-service");
 const maintenance_1 = require("./middleware/maintenance");
 const rateLimit_1 = require("./middleware/rateLimit");
 const requestLog_1 = require("./middleware/requestLog");
+const password_reset_1 = require("./utils/password-reset");
 const fs_1 = __importDefault(require("fs"));
 if ((0, rateLimit_1.isAuthRateLimitDisabled)()) {
     (0, rateLimit_1.resetAuthRateLimitStores)();
@@ -40,10 +42,33 @@ if ((0, rateLimit_1.isAuthRateLimitDisabled)()) {
 const app = (0, express_1.default)();
 const PORT = process.env.PORT || 3001;
 const corsOrigins = (0, env_1.getCorsOrigins)();
-const PWA_DIR = process.env.PWA_DIR
-    || path_1.default.resolve(__dirname, '../../../apps/mobile-app/build/web');
+const PWA_DIR = process.env.PWA_DIR ||
+    [
+        path_1.default.resolve(__dirname, '../pwa'),
+        path_1.default.resolve(__dirname, '../../../apps/mobile-app/build/web'),
+    ].find((dir) => fs_1.default.existsSync(path_1.default.join(dir, 'index.html'))) ||
+    path_1.default.resolve(__dirname, '../pwa');
 const PWA_INDEX = path_1.default.join(PWA_DIR, 'index.html');
 const pwaEnabled = process.env.SERVE_PWA !== 'false' && fs_1.default.existsSync(PWA_INDEX);
+function resolveGoogleAuthPublicFile(filename) {
+    const candidates = [
+        path_1.default.resolve(__dirname, '../public', filename),
+        path_1.default.resolve(__dirname, '../../../apps/mobile-app/web', filename),
+        path_1.default.join(PWA_DIR, filename),
+    ];
+    return candidates.find((filePath) => fs_1.default.existsSync(filePath)) || null;
+}
+/** Android APK friends can download from the PWA login / welcome screen. */
+function resolveApkDownloadPath() {
+    const candidates = [
+        path_1.default.resolve(__dirname, '../public/WashQueue-release.apk'),
+        path_1.default.resolve(__dirname, '../public/WashQueue.apk'),
+        path_1.default.resolve(__dirname, '../../../WashQueue-release.apk'),
+        path_1.default.resolve(__dirname, '../../../WashQueue.apk'),
+        path_1.default.resolve(__dirname, '../../../apps/mobile-app/build/app/outputs/flutter-apk/app-release.apk'),
+    ];
+    return candidates.find((filePath) => fs_1.default.existsSync(filePath)) || null;
+}
 /** Flutter web needs unsafe-eval + gstatic CanvasKit; default Helmet CSP blocks startup. */
 const flutterPwaCsp = pwaEnabled
     ? {
@@ -57,7 +82,13 @@ const flutterPwaCsp = pwaEnabled
                 'https://accounts.google.com',
                 'https://apis.google.com',
             ],
-            styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+            styleSrc: [
+                "'self'",
+                "'unsafe-inline'",
+                'https://fonts.googleapis.com',
+                'https://accounts.google.com',
+                'https://www.gstatic.com',
+            ],
             fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
             imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
             connectSrc: [
@@ -75,10 +106,11 @@ const flutterPwaCsp = pwaEnabled
                 'https://*.cartocdn.com',
                 'https://basemaps.cartocdn.com',
                 'https://*.supabase.co',
+                'https://*.fly.dev',
                 'https://*.ngrok-free.dev',
                 'https://*.ngrok.app',
             ],
-            frameSrc: ["'self'", 'https://accounts.google.com'],
+            frameSrc: ["'self'", 'https://accounts.google.com', 'https://www.google.com'],
             workerSrc: ["'self'", 'blob:'],
             objectSrc: ["'none'"],
             frameAncestors: ["'self'"],
@@ -86,22 +118,30 @@ const flutterPwaCsp = pwaEnabled
         },
     }
     : undefined;
-app.use((0, helmet_1.default)({
-    crossOriginResourcePolicy: { policy: 'cross-origin' },
-    contentSecurityPolicy: flutterPwaCsp,
-}));
+app.use((req, res, next) => {
+    if (req.path === '/admin' || req.path.startsWith('/admin/'))
+        return next();
+    return (0, helmet_1.default)({
+        crossOriginResourcePolicy: { policy: 'cross-origin' },
+        // GIS / Google redirect needs popups-or-redirects; default same-origin breaks web Google login.
+        crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
+        // Helmet 8 defaults to no-referrer. OSMF (and similar tile CDNs) require a
+        // Referer; the old default produced "Access blocked" map tiles on the PWA.
+        referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+        contentSecurityPolicy: flutterPwaCsp,
+    })(req, res, next);
+});
 // CORS — allowlist only (set CORS_ORIGINS in production)
 app.use((0, cors_1.default)({
     origin(origin, callback) {
-        if (!origin)
+        if (!origin || (0, env_1.isAllowedCorsOrigin)(origin, corsOrigins)) {
             return callback(null, true);
-        if (corsOrigins.includes(origin))
-            return callback(null, true);
-        if ((0, env_1.isLocalDevOrigin)(origin))
-            return callback(null, true);
+        }
         if (process.env.NODE_ENV !== 'production')
             return callback(null, true);
-        return callback(new Error('Not allowed by CORS'));
+        console.warn(`[cors] blocked origin: ${origin}`);
+        // false (not Error): browser still blocks, but we don't turn it into a 500 JSON body.
+        return callback(null, false);
     },
     credentials: true,
 }));
@@ -115,11 +155,15 @@ const isLargeJsonUpload = (req) => req.method === 'POST' && LARGE_JSON_UPLOAD_PA
 const jsonDefault = express_1.default.json({ limit: '100kb' });
 const urlencodedDefault = express_1.default.urlencoded({ extended: true, limit: '100kb' });
 app.use((req, res, next) => {
+    if (req.path === '/admin' || req.path.startsWith('/admin/'))
+        return next();
     if (isLargeJsonUpload(req))
         return next();
     return jsonDefault(req, res, next);
 });
 app.use((req, res, next) => {
+    if (req.path === '/admin' || req.path.startsWith('/admin/'))
+        return next();
     if (isLargeJsonUpload(req))
         return next();
     return urlencodedDefault(req, res, next);
@@ -149,6 +193,100 @@ app.get('/health', (req, res) => {
         authRateLimits: (0, rateLimit_1.isAuthRateLimitDisabled)() ? 'off' : 'on',
     });
 });
+function sendGoogleAuthPublicFile(res, filename) {
+    const file = resolveGoogleAuthPublicFile(filename);
+    if (!file) {
+        return res.status(404).json({
+            error: 'Google sign-in page is not installed on this server',
+        });
+    }
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    if (filename.startsWith('google-sign-in') || filename === 'google-auth-bridge.js') {
+        res.setHeader('Permissions-Policy', 'identity-credentials-get=(self "https://accounts.google.com")');
+    }
+    return res.sendFile(file);
+}
+// PWA Google sign-in (GIS id_token) + local OAuth callback fallback.
+app.get('/google-sign-in.html', (_req, res) => sendGoogleAuthPublicFile(res, 'google-sign-in.html'));
+app.get('/google-sign-in.js', (_req, res) => sendGoogleAuthPublicFile(res, 'google-sign-in.js'));
+app.get('/google-auth-bridge.js', (_req, res) => sendGoogleAuthPublicFile(res, 'google-auth-bridge.js'));
+app.get('/google-auth-callback.html', (_req, res) => sendGoogleAuthPublicFile(res, 'google-auth-callback.html'));
+app.get('/google-auth-callback.js', (_req, res) => sendGoogleAuthPublicFile(res, 'google-auth-callback.js'));
+app.use('/branding', express_1.default.static(path_1.default.resolve(__dirname, '../public/branding'), {
+    maxAge: '7d',
+    fallthrough: false,
+}));
+// PWA "Download App" → landing page, then the Android APK.
+app.get('/download', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    return res.sendFile(path_1.default.resolve(__dirname, '../public/download.html'));
+});
+app.get('/download/start.js', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.type('application/javascript');
+    return res.sendFile(path_1.default.resolve(__dirname, '../public/download.js'));
+});
+app.get([
+    '/download/WashQueue.apk',
+    '/download/WashQueue-release.apk',
+    '/download/app',
+    '/WashQueue.apk',
+    '/WashQueue-release.apk',
+], (_req, res) => {
+    const apk = resolveApkDownloadPath();
+    if (!apk) {
+        return res.status(404).json({
+            error: 'Android APK is not available on this server yet',
+            hint: 'Build apps/mobile-app release APK and copy it to packages/backend/public/WashQueue-release.apk',
+        });
+    }
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    res.setHeader('Content-Disposition', 'attachment; filename="WashQueue.apk"');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    return res.sendFile(apk);
+});
+// Shareable ngrok URL: /admin -> Next.js admin-web on :3000
+function proxyToAdmin(req, res) {
+    const headers = { ...req.headers };
+    delete headers.connection;
+    delete headers['content-length'];
+    if (typeof req.headers.host === 'string') {
+        headers['x-forwarded-host'] = req.headers.host;
+        headers['x-forwarded-proto'] = req.headers['x-forwarded-proto'] || 'https';
+    }
+    const proxyReq = http_1.default.request({
+        hostname: '127.0.0.1',
+        port: 3000,
+        path: req.originalUrl,
+        method: req.method,
+        headers,
+    }, (proxyRes) => {
+        res.writeHead(proxyRes.statusCode || 502, proxyRes.headers);
+        proxyRes.pipe(res);
+    });
+    proxyReq.on('error', (err) => {
+        if (!res.headersSent) {
+            res.status(502).json({
+                error: 'Admin dashboard is not running on port 3000',
+                detail: err.message,
+            });
+        }
+        else {
+            res.end();
+        }
+    });
+    req.pipe(proxyReq);
+}
+const ADMIN_PUBLIC_URL = (process.env.ADMIN_URL || '').replace(/\/$/, '');
+app.use((req, res, next) => {
+    if (req.path === '/admin' || req.path.startsWith('/admin/')) {
+        if (ADMIN_PUBLIC_URL) {
+            return res.redirect(302, `${ADMIN_PUBLIC_URL}${req.originalUrl}`);
+        }
+        return proxyToAdmin(req, res);
+    }
+    return next();
+});
 // ── Serve the Flutter PWA from the same origin ────────────────────────────
 // Same backend serves both the API and the installable web app, so the user
 // only needs one command and one URL. CORS preflight is avoided because the
@@ -156,26 +294,55 @@ app.get('/health', (req, res) => {
 // build time). Auto-detected: if apps/mobile-app/build/web/index.html exists,
 // it gets served. Override with PWA_DIR or disable with SERVE_PWA=false.
 if (pwaEnabled) {
+    app.get('/forgot-password', (_req, res) => {
+        res.redirect(302, (0, password_reset_1.pwaPasswordResetRedirect)('/forgot-password'));
+    });
+    app.get('/reset-password', (req, res) => {
+        const token = typeof req.query.token === 'string' ? req.query.token : '';
+        res.redirect(302, (0, password_reset_1.pwaPasswordResetRedirect)('/reset-password', token || null));
+    });
+    app.get('/verify-email', (req, res) => {
+        const token = typeof req.query.token === 'string' ? req.query.token : '';
+        const email = typeof req.query.email === 'string' ? req.query.email : '';
+        const params = new URLSearchParams();
+        if (token)
+            params.set('token', token);
+        if (email)
+            params.set('email', email);
+        const qs = params.toString() ? `?${params.toString()}` : '';
+        res.redirect(302, `/#/otp-verification${qs}`);
+    });
     app.use(express_1.default.static(PWA_DIR, {
         maxAge: '1h',
         index: 'index.html',
         setHeaders(res, filePath) {
             if (filePath.endsWith('index.html') ||
                 filePath.endsWith('flutter_bootstrap.js') ||
+                filePath.endsWith('flutter.js') ||
+                filePath.endsWith('main.dart.js') ||
                 filePath.endsWith('google-auth-callback.html') ||
-                filePath.endsWith('google-auth-callback.js')) {
+                filePath.endsWith('google-auth-callback.js') ||
+                filePath.endsWith('google-auth-bridge.js') ||
+                filePath.endsWith('google-sign-in.html') ||
+                filePath.endsWith('google-sign-in.js')) {
                 res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
             }
         },
     }));
     // SPA fallback: any non-/api path returns index.html so Flutter's router
     // handles deep links like /dashboard, /booking/123, etc.
-    app.get(/^\/(?!api\/|health$).*/, (_req, res) => {
+    app.get(/^\/(?!api\/|health$|download(?:\/|$)|google-auth-callback|google-auth-bridge|google-sign-in|branding(?:\/|$)|admin(?:\/|$)).*/, (_req, res) => {
         res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
         res.sendFile(PWA_INDEX);
     });
     console.log(`🌐 PWA served from ${PWA_DIR}`);
     console.log(`   Open http://localhost:${PORT} in any browser.`);
+    if (resolveApkDownloadPath()) {
+        console.log(`📱 Android APK: http://localhost:${PORT}/download/WashQueue.apk`);
+    }
+    else {
+        console.log('ℹ️  No APK found for /download/WashQueue.apk yet.');
+    }
 }
 else if (process.env.SERVE_PWA === 'false') {
     console.log('ℹ️  PWA hosting disabled (SERVE_PWA=false).');
@@ -190,18 +357,10 @@ const server = app.listen(Number(PORT), '0.0.0.0', () => {
     const rl = (0, env_1.getRateLimitConfig)();
     console.log(`🚀 Server is running on http://0.0.0.0:${PORT}`);
     console.log(`📝 API available at http://0.0.0.0:${PORT}/api/auth`);
-    if (pwaEnabled) {
-        const localOrigin = `http://localhost:${PORT}`;
-        console.log('🔐 PWA Google Sign-In — add these in Google Cloud Console (Web client):');
-        console.log(`   Authorized JavaScript origins: ${localOrigin}`);
-        console.log(`   Authorized redirect URIs: ${localOrigin}/google-auth-callback.html`);
-        const ngrokHint = process.env.NGROK_DOMAIN?.trim();
-        if (ngrokHint) {
-            const ngrokOrigin = ngrokHint.startsWith('http') ? ngrokHint : `https://${ngrokHint}`;
-            console.log(`   (+ ngrok) origins: ${ngrokOrigin}`);
-            console.log(`   (+ ngrok) redirect: ${ngrokOrigin}/google-auth-callback.html`);
-        }
-    }
+    const localOrigin = `http://localhost:${PORT}`;
+    console.log('🔐 PWA / web Google Sign-In — Web client in Google Cloud Console:');
+    console.log(`   Authorized JavaScript origins: ${localOrigin}, https://washqueue.online`);
+    console.log(`   Authorized redirect URIs (local fallback): ${localOrigin}/google-auth-callback.html`);
     console.log(`🛡️  Rate limit: ${rl.maxRequests} requests per ${rl.windowMs / 1000}s per IP on /api/*`);
     // Initialize background workers
     queue_worker_1.queueWorker.start();

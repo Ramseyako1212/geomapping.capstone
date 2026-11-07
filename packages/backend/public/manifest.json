@@ -1,0 +1,36 @@
+{
+    "name": "WashQueue",
+    "short_name": "WashQueue",
+    "start_url": ".",
+    "scope": ".",
+    "display": "standalone",
+    "background_color": "#D7F0EA",
+    "theme_color": "#0D9488",
+    "description": "Find a car wash nearby. Join the queue. Arrive when it's your turn.",
+    "orientation": "portrait-primary",
+    "prefer_related_applications": false,
+    "icons": [
+        {
+            "src": "icons/Icon-192.png",
+            "sizes": "192x192",
+            "type": "image/png"
+        },
+        {
+            "src": "icons/Icon-512.png",
+            "sizes": "512x512",
+            "type": "image/png"
+        },
+        {
+            "src": "icons/Icon-maskable-192.png",
+            "sizes": "192x192",
+            "type": "image/png",
+            "purpose": "maskable"
+        },
+        {
+            "src": "icons/Icon-maskable-512.png",
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "maskable"
+        }
+    ]
+}

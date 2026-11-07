@@ -11,6 +11,7 @@ import '../../services/document_upload_service.dart';
 import '../../utils/queue_helpers.dart';
 import '../../utils/web_image_picker.dart';
 import '../../utils/responsive.dart';
+import '../../utils/plate_number_formatter.dart';
 
 class UserDashboardScreen extends StatefulWidget {
   const UserDashboardScreen({super.key});
@@ -31,6 +32,7 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
   int _washes = 0;
   Map<String, dynamic>? _activeQueueEntry;
   bool _isQueueLoading = true;
+  List<Map<String, dynamic>> _savedVehicles = [];
 
   @override
   void initState() {
@@ -40,7 +42,7 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
 
   Future<void> _bootstrap() async {
     await _loadUserName();
-    await Future.wait([_loadStats(), _loadQueueStatus()]);
+    await Future.wait([_loadStats(), _loadQueueStatus(), _loadSavedVehicles()]);
   }
 
   @override
@@ -56,6 +58,14 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
         _photoUrl = user['photo_url'] ?? '';
       });
     }
+  }
+
+  Future<void> _loadSavedVehicles() async {
+    try {
+      final list = await _bookingService.getSavedVehicles();
+      if (!mounted) return;
+      setState(() => _savedVehicles = list);
+    } catch (_) {}
   }
 
   Future<void> _loadStats() async {
@@ -102,7 +112,7 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
       backgroundColor: const Color(0xFFF8FAFC),
       body: RefreshIndicator(
         onRefresh: () async {
-          await Future.wait([_loadStats(), _loadQueueStatus()]);
+          await Future.wait([_loadStats(), _loadQueueStatus(), _loadSavedVehicles()]);
         },
         color: const Color(0xFF0D9488),
         child: CustomScrollView(
@@ -383,6 +393,15 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
           ),
         ),
         const SizedBox(height: 16),
+        _PreferenceTile(
+          icon: LucideIcons.car,
+          title: 'My Vehicles',
+          subtitle: _savedVehicles.isEmpty
+              ? 'Add your vehicle to auto-sync with bookings'
+              : '${_savedVehicles.length} saved vehicle${_savedVehicles.length > 1 ? "s" : ""} (auto-syncs to bookings)',
+          color: const Color(0xFFCCFBF1),
+          onTap: () => _showMyVehiclesManager(),
+        ),
         _PreferenceTile(
           icon: LucideIcons.user,
           title: 'Account Details',
@@ -946,6 +965,545 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
     );
   }
 
+  void _showMyVehiclesManager() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (sheetCtx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            return Container(
+              padding: EdgeInsets.only(
+                top: 20,
+                left: 20,
+                right: 20,
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
+              ),
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(context).size.height * 0.82,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 44,
+                      height: 5,
+                      decoration: BoxDecoration(
+                        color: Colors.grey.shade300,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'My Vehicles',
+                            style: TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w900,
+                              color: Color(0xFF0F172A),
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            'Auto-syncs to your car wash bookings',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Colors.grey.shade600,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                      ),
+                      ElevatedButton.icon(
+                        onPressed: () {
+                          _showAddOrEditVehicleModal(
+                            onSaved: () {
+                              setSheetState(() {});
+                            },
+                          );
+                        },
+                        icon: const Icon(LucideIcons.plus, size: 16, color: Colors.white),
+                        label: const Text('Add Car', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF0D9488),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                          elevation: 0,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  if (_savedVehicles.isEmpty)
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(28),
+                      margin: const EdgeInsets.symmetric(vertical: 20),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(16),
+                            decoration: const BoxDecoration(
+                              color: Color(0xFFCCFBF1),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(LucideIcons.car, color: Color(0xFF0D9488), size: 36),
+                          ),
+                          const SizedBox(height: 14),
+                          const Text(
+                            'No vehicles registered yet',
+                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            'Add your vehicle details once, and they will automatically load whenever you book a car wash!',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(fontSize: 13, color: Colors.grey.shade600, height: 1.4),
+                          ),
+                          const SizedBox(height: 18),
+                          OutlinedButton.icon(
+                            onPressed: () {
+                              _showAddOrEditVehicleModal(
+                                onSaved: () {
+                                  setSheetState(() {});
+                                },
+                              );
+                            },
+                            icon: const Icon(LucideIcons.plusCircle, size: 18, color: Color(0xFF0D9488)),
+                            label: const Text('Add Vehicle Now', style: TextStyle(color: Color(0xFF0D9488), fontWeight: FontWeight.bold)),
+                            style: OutlinedButton.styleFrom(
+                              side: const BorderSide(color: Color(0xFF0D9488), width: 1.5),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    Expanded(
+                      child: ListView.separated(
+                        shrinkWrap: true,
+                        itemCount: _savedVehicles.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 12),
+                        itemBuilder: (ctx, index) {
+                          final v = _savedVehicles[index];
+                          final plate = v['plate_number']?.toString() ?? 'NO PLATE';
+                          final nickname = v['nickname']?.toString() ?? '';
+                          final model = v['vehicle_model']?.toString() ?? '';
+                          final color = v['vehicle_color']?.toString() ?? '';
+                          final type = v['vehicle_type']?.toString() ?? 'Sedan';
+                          final size = (v['vehicle_size']?.toString() ?? 'Medium').toUpperCase();
+
+                          return Container(
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: index == 0 ? const Color(0xFF0D9488) : const Color(0xFFE2E8F0),
+                                width: index == 0 ? 1.5 : 1,
+                              ),
+                              boxShadow: const [
+                                BoxShadow(color: Color(0x08000000), blurRadius: 4, offset: Offset(0, 2)),
+                              ],
+                            ),
+                            child: Row(
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(
+                                    color: index == 0 ? const Color(0xFFCCFBF1) : const Color(0xFFF1F5F9),
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Icon(
+                                    LucideIcons.car,
+                                    color: index == 0 ? const Color(0xFF0D9488) : const Color(0xFF64748B),
+                                    size: 22,
+                                  ),
+                                ),
+                                const SizedBox(width: 14),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Text(
+                                            plate,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w900,
+                                              fontSize: 15,
+                                              color: Color(0xFF0F172A),
+                                              letterSpacing: 0.5,
+                                            ),
+                                          ),
+                                          if (index == 0) ...[
+                                            const SizedBox(width: 8),
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFF0D9488),
+                                                borderRadius: BorderRadius.circular(6),
+                                              ),
+                                              child: const Text(
+                                                'PRIMARY',
+                                                style: TextStyle(
+                                                  color: Colors.white,
+                                                  fontWeight: FontWeight.w800,
+                                                  fontSize: 9,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        [
+                                          if (nickname.isNotEmpty) nickname,
+                                          if (model.isNotEmpty) model,
+                                          type,
+                                          if (color.isNotEmpty) color,
+                                        ].join(' · '),
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: Colors.grey.shade600,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFE2E8F0),
+                                          borderRadius: BorderRadius.circular(6),
+                                        ),
+                                        child: Text(
+                                          'SIZE: $size',
+                                          style: const TextStyle(
+                                            color: Color(0xFF334155),
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 10,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                IconButton(
+                                  icon: const Icon(LucideIcons.edit2, size: 18, color: Color(0xFF0D9488)),
+                                  tooltip: 'Edit Vehicle',
+                                  onPressed: () {
+                                    _showAddOrEditVehicleModal(
+                                      existing: v,
+                                      onSaved: () {
+                                        setSheetState(() {});
+                                      },
+                                    );
+                                  },
+                                ),
+                                IconButton(
+                                  icon: const Icon(LucideIcons.trash2, size: 18, color: Colors.redAccent),
+                                  tooltip: 'Delete Vehicle',
+                                  onPressed: () async {
+                                    final confirm = await showDialog<bool>(
+                                      context: context,
+                                      builder: (dlgCtx) => AlertDialog(
+                                        title: const Text('Delete Vehicle'),
+                                        content: Text('Remove vehicle $plate from your profile?'),
+                                        actions: [
+                                          TextButton(onPressed: () => Navigator.pop(dlgCtx, false), child: const Text('Cancel')),
+                                          TextButton(
+                                            onPressed: () => Navigator.pop(dlgCtx, true),
+                                            style: TextButton.styleFrom(foregroundColor: Colors.red),
+                                            child: const Text('Delete'),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                    if (confirm == true) {
+                                      final idOrPlate = v['id']?.toString() ?? plate;
+                                      await _bookingService.deleteVehicle(idOrPlate);
+                                      await _loadSavedVehicles();
+                                      setSheetState(() {});
+                                      if (mounted) setState(() {});
+                                    }
+                                  },
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  void _showAddOrEditVehicleModal({Map<String, dynamic>? existing, VoidCallback? onSaved}) {
+    final isEditing = existing != null;
+    final plateCtrl = TextEditingController(text: existing?['plate_number']?.toString() ?? '');
+    final nicknameCtrl = TextEditingController(text: existing?['nickname']?.toString() ?? '');
+    final modelCtrl = TextEditingController(text: existing?['vehicle_model']?.toString() ?? '');
+    final colorCtrl = TextEditingController(text: existing?['vehicle_color']?.toString() ?? '');
+
+    String selectedType = existing?['vehicle_type']?.toString() ?? 'Sedan';
+    String selectedSize = existing?['vehicle_size']?.toString() ?? 'Medium';
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (modalCtx, setModalState) {
+            return SingleChildScrollView(
+              padding: EdgeInsets.only(
+                left: 20,
+                right: 20,
+                top: 24,
+                bottom: MediaQuery.of(modalCtx).viewInsets.bottom + 24,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: Colors.grey.shade300,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFCCFBF1),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: const Icon(LucideIcons.car, color: Color(0xFF0D9488), size: 20),
+                      ),
+                      const SizedBox(width: 12),
+                      Text(
+                        isEditing ? 'Edit Vehicle' : 'Register Vehicle',
+                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: Color(0xFF0F172A)),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  // Plate number
+                  TextField(
+                    controller: plateCtrl,
+                    textCapitalization: TextCapitalization.characters,
+                    inputFormatters: [PhilippinePlateFormatter()],
+                    decoration: InputDecoration(
+                      labelText: 'Plate Number *',
+                      hintText: 'e.g. ABC 1234',
+                      prefixIcon: const Icon(LucideIcons.hash, size: 18, color: Color(0xFF0D9488)),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: const BorderSide(color: Color(0xFF0D9488), width: 2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  // Nickname
+                  TextField(
+                    controller: nicknameCtrl,
+                    decoration: InputDecoration(
+                      labelText: 'Vehicle Nickname (Optional)',
+                      hintText: 'e.g. Daily Car, Family Van',
+                      prefixIcon: const Icon(LucideIcons.tag, size: 18, color: Color(0xFF0D9488)),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  // Vehicle Type Dropdown
+                  DropdownButtonFormField<String>(
+                    value: selectedType,
+                    decoration: InputDecoration(
+                      labelText: 'Vehicle Type *',
+                      prefixIcon: const Icon(LucideIcons.truck, size: 18, color: Color(0xFF0D9488)),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
+                    items: const [
+                      DropdownMenuItem(value: 'Sedan', child: Text('Sedan')),
+                      DropdownMenuItem(value: 'SUV', child: Text('SUV')),
+                      DropdownMenuItem(value: 'Hatchback', child: Text('Hatchback')),
+                      DropdownMenuItem(value: 'Pickup', child: Text('Pickup')),
+                      DropdownMenuItem(value: 'Van', child: Text('Van')),
+                      DropdownMenuItem(value: 'Motorcycle', child: Text('Motorcycle')),
+                    ],
+                    onChanged: (val) {
+                      if (val != null) {
+                        setModalState(() {
+                          selectedType = val;
+                          if (val == 'Motorcycle' || val == 'Hatchback') {
+                            selectedSize = 'Small';
+                          } else if (val == 'SUV' || val == 'Pickup' || val == 'Van') {
+                            selectedSize = 'Big';
+                          } else {
+                            selectedSize = 'Medium';
+                          }
+                        });
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                  const Text(
+                    'Vehicle Size Tier (determines pricing):',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: Color(0xFF334155)),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      for (final sz in ['Small', 'Medium', 'Big'])
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            child: ChoiceChip(
+                              label: Center(
+                                child: Text(
+                                  sz,
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    color: selectedSize == sz ? Colors.white : const Color(0xFF334155),
+                                  ),
+                                ),
+                              ),
+                              selected: selectedSize == sz,
+                              selectedColor: const Color(0xFF0D9488),
+                              backgroundColor: const Color(0xFFF1F5F9),
+                              onSelected: (_) {
+                                setModalState(() => selectedSize = sz);
+                              },
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  // Model and Color
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: modelCtrl,
+                          decoration: InputDecoration(
+                            labelText: 'Model (e.g. Vios)',
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: TextField(
+                          controller: colorCtrl,
+                          decoration: InputDecoration(
+                            labelText: 'Color (e.g. Black)',
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 22),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 50,
+                    child: ElevatedButton(
+                      onPressed: () async {
+                        final plate = plateCtrl.text.trim().toUpperCase();
+                        if (plate.isEmpty) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Please enter a plate number')),
+                          );
+                          return;
+                        }
+
+                        final vehicleMap = <String, dynamic>{
+                          if (existing != null && existing['id'] != null) 'id': existing['id'],
+                          'plate_number': plate,
+                          'nickname': nicknameCtrl.text.trim(),
+                          'vehicle_type': selectedType,
+                          'vehicle_size': selectedSize,
+                          'vehicle_model': modelCtrl.text.trim(),
+                          'vehicle_color': colorCtrl.text.trim(),
+                        };
+
+                        final res = await _bookingService.saveVehicle(vehicleMap);
+                        if (res['status'] == 'success') {
+                          await _loadSavedVehicles();
+                          if (mounted) setState(() {});
+                          if (onSaved != null) onSaved();
+                          Navigator.pop(ctx);
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Vehicle saved! Auto-synced to your booking form.'),
+                              backgroundColor: Color(0xFF0D9488),
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                        } else {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text(res['message'] ?? 'Failed to save vehicle'), backgroundColor: Colors.red),
+                          );
+                        }
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF0D9488),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        elevation: 0,
+                      ),
+                      child: Text(
+                        isEditing ? 'Save Changes' : 'Save & Sync Vehicle',
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
 }
 
 class _StatItem extends StatelessWidget {
@@ -994,11 +1552,13 @@ class _PreferenceTile extends StatelessWidget {
   final VoidCallback? onTap;
   final IconData icon;
   final String title;
+  final String? subtitle;
   final Color color;
 
   const _PreferenceTile({
     required this.icon, 
     required this.title, 
+    this.subtitle,
     required this.color,
     this.onTap,
   });
@@ -1027,15 +1587,32 @@ class _PreferenceTile extends StatelessWidget {
                 child: Icon(icon, color: const Color(0xFF0D9488), size: 20),
               ),
               const SizedBox(width: 16),
-              Text(
-                title,
-                style: const TextStyle(
-                  fontWeight: FontWeight.w900,
-                  fontSize: 14,
-                  color: Color(0xFF0F172A),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 14,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+                    if (subtitle != null && subtitle!.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle!,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Color(0xFF64748B),
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
-              const Spacer(),
               const Icon(LucideIcons.chevronRight, size: 20, color: Color(0xFFCBD5E1)),
             ],
           ),

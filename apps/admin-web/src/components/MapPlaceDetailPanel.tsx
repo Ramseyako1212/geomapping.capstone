@@ -68,7 +68,7 @@ function DetailGrid({ fields }: { fields: PlaceDetailField[] }) {
           </dt>
           <dd
             className={`mt-1 text-sm font-bold leading-relaxed break-words ${
-              field.mono ? "text-teal-400 font-mono" : "text-white"
+              field.mono ? "text-teal-400 font-mono text-xs break-all" : "text-white"
             }`}
           >
             {field.value}

@@ -6,9 +6,8 @@ The same Flutter codebase ships as:
 - **Progressive Web App (PWA)** for desktop and mobile browsers (Safari, Chrome, Edge)
   with "Add to Home Screen" install support, including iPhone Safari.
 
-> The separate Next.js apps under [`apps/owner-web`](../owner-web) and
-> [`apps/admin-web`](../admin-web) are **not** affected. They keep their own
-> deploy pipelines.
+> The admin site under [`apps/admin-web`](../admin-web) is a separate app.
+> It keeps its own deploy pipeline.
 
 ---
 
