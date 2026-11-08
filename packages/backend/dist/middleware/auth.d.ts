@@ -17,7 +17,7 @@ export declare function authMiddleware(req: Request, res: Response, next: NextFu
 /**
  * Middleware to check if user has a specific role
  */
-export declare function roleMiddleware(allowedRoles: string[]): (req: Request, res: Response, next: NextFunction) => Response<any, Record<string, any>> | undefined;
+export declare function roleMiddleware(allowedRoles: string[]): (req: Request, res: Response, next: NextFunction) => void | Response<any, Record<string, any>>;
 /**
  * Middleware to handle errors
  */

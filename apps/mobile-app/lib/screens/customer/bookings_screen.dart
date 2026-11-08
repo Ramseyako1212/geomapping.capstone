@@ -588,7 +588,13 @@ class _BookingsScreenState extends State<BookingsScreen> {
   }
 
   Future<void> _arriveAtShop(String appointmentId) async {
-    final res = await _bookingService.arriveAtShop(appointmentId);
+    var res = await _bookingService.arriveAtShop(appointmentId);
+    if (res['status'] != 'success') {
+      res = await _bookingService.updateArrivalStatus(
+        appointmentId: appointmentId,
+        arrivalStatus: 'arrived',
+      );
+    }
     if (!mounted) return;
     if (res['status'] == 'success') {
       ScaffoldMessenger.of(context).showSnackBar(

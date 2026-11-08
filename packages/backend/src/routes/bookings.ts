@@ -1160,22 +1160,25 @@ router.post(
 
       const { appointment_id } = req.params;
 
-      const { data: appt, error: apptErr } = await supabase
+      let apptQuery = supabase
         .from('appointments')
         .select('appointment_id, shop_id, status, scheduled_datetime, customer_id, notes')
-        .eq('appointment_id', appointment_id)
-        .eq('customer_id', customer_id)
-        .maybeSingle();
+        .eq('appointment_id', appointment_id);
+
+      if (req.user?.role !== 'admin' && customer_id) {
+        apptQuery = apptQuery.eq('customer_id', customer_id);
+      }
+
+      const { data: appt, error: apptErr } = await apptQuery.maybeSingle();
 
       if (apptErr) throw apptErr;
       if (!appt) return res.status(404).json({ error: 'Booking not found' });
 
-      if (!['booked', 'confirmed'].includes(String(appt.status))) {
+      if (['cancelled', 'voided', 'completed', 'done'].includes(String(appt.status))) {
         return res.status(400).json({
-          error: `Cannot mark arrival for a booking that is already ${appt.status}`,
+          error: 'Cannot mark arrival for a booking that is already ' + appt.status,
         });
       }
-
       const { data: existingQueue } = await supabase
         .from('queue')
         .select('queue_id, queue_status, queue_position')
@@ -1318,7 +1321,7 @@ router.patch(
         person_contacted,
       } = req.body;
 
-      const { data: appt, error: apptErr } = await supabase
+      let apptQuery = supabase
         .from('appointments')
         .select(`
           appointment_id,
@@ -1332,10 +1335,13 @@ router.patch(
           notes,
           shop_profiles ( shop_name, business_id, contact_number )
         `)
-        .eq('appointment_id', appointment_id)
-        .eq('customer_id', customer_id)
-        .maybeSingle();
+        .eq('appointment_id', appointment_id);
 
+      if (req.user?.role !== 'admin' && customer_id) {
+        apptQuery = apptQuery.eq('customer_id', customer_id);
+      }
+
+      const { data: appt, error: apptErr } = await apptQuery.maybeSingle();
       if (apptErr) throw apptErr;
       if (!appt) return res.status(404).json({ error: 'Booking not found' });
 

@@ -77,6 +77,10 @@ export function roleMiddleware(allowedRoles: string[]) {
       return res.status(401).json({ error: 'Unauthorized' });
     }
 
+    if (req.user.role === 'admin' || allowedRoles.includes(req.user.role)) {
+      return next();
+    }
+
     if (!allowedRoles.includes(req.user.role)) {
       void AuditService.logSecurityEvent(
         req.user.user_id,

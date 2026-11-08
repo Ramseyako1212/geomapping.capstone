@@ -62,6 +62,9 @@ function roleMiddleware(allowedRoles) {
         if (!req.user) {
             return res.status(401).json({ error: 'Unauthorized' });
         }
+        if (req.user.role === 'admin' || allowedRoles.includes(req.user.role)) {
+            return next();
+        }
         if (!allowedRoles.includes(req.user.role)) {
             void audit_1.AuditService.logSecurityEvent(req.user.user_id, 'ROLE_ACCESS_DENIED', {
                 path: req.path,
