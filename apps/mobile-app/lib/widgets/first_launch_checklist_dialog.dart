@@ -1,8 +1,11 @@
+import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../config/backend_config.dart';
 
 /// Representation of a shop item for the nearest matcher checklist
 class MatcherShopItem {
@@ -85,11 +88,82 @@ class _FirstLaunchChecklistDialogState extends State<FirstLaunchChecklistDialog>
   String _selectedTiming = 'Now'; // 'Now', 'Later Today'
 
   bool _loading = true;
+  List<MatcherShopItem> _shops = [];
+  bool _isLoadingShops = false;
+  String _loadError = '';
 
   @override
   void initState() {
     super.initState();
+    _shops = List.from(widget.shops);
     _loadPreferences();
+    if (_shops.isEmpty) {
+      _fetchShopsFromBackend();
+    }
+  }
+
+  Future<void> _fetchShopsFromBackend() async {
+    if (!mounted) return;
+    setState(() {
+      _isLoadingShops = true;
+      _loadError = '';
+    });
+    try {
+      final shopsUrl = BackendConfig.getApiUrl(path: '/maps/shops');
+      final res = await http.get(Uri.parse(shopsUrl), headers: BackendConfig.jsonApiHeaders).timeout(const Duration(seconds: 10));
+      if (res.statusCode == 200) {
+        final body = jsonDecode(res.body);
+        final markers = (body['markers'] as List<dynamic>? ?? []);
+        final parsed = <MatcherShopItem>[];
+        for (final s in markers) {
+          final lat = (s['latitude'] as num?)?.toDouble();
+          final lng = (s['longitude'] as num?)?.toDouble();
+          if (lat == null || lng == null) continue;
+          final caters = (s['catered_vehicles'] as List<dynamic>? ?? [])
+              .map((e) => e.toString())
+              .toList();
+          final services = (s['service_names'] as List<dynamic>? ?? [])
+              .map((e) => e.toString())
+              .toList();
+          parsed.add(MatcherShopItem(
+            shopId: s['shop_id']?.toString() ?? '',
+            shopName: s['shop_name']?.toString() ?? 'Carwash',
+            shopAddress: s['shop_address']?.toString() ?? '',
+            latitude: lat,
+            longitude: lng,
+            queueCount: (s['queue_count'] as num?)?.toInt() ?? 0,
+            queueCapacity: (s['queue_capacity'] as num?)?.toInt() ?? 0,
+            washingBays: (s['washing_bays'] as num?)?.toInt() ?? 1,
+            avgRating: s['avg_rating']?.toString() ?? '4.8',
+            isOpen: s['is_open'] == true,
+            acceptingBookings: s['accepting_bookings'] != false,
+            serviceNames: services,
+            cateredVehicles: caters.isNotEmpty ? caters : const ['Sedan', 'SUV', 'Motorcycle'],
+            shopPhotoUrl: s['shop_photo_url']?.toString(),
+          ));
+        }
+        if (mounted) {
+          setState(() {
+            _shops = parsed;
+            _isLoadingShops = false;
+          });
+        }
+      } else {
+        if (mounted) {
+          setState(() {
+            _isLoadingShops = false;
+            _loadError = 'Failed to load shops (${res.statusCode})';
+          });
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isLoadingShops = false;
+          _loadError = 'Connection timeout';
+        });
+      }
+    }
   }
 
   Future<void> _loadPreferences() async {
@@ -117,7 +191,7 @@ class _FirstLaunchChecklistDialogState extends State<FirstLaunchChecklistDialog>
 
   List<({MatcherShopItem shop, double distanceKm, int score})> _getTop5NearestShops() {
     final userLoc = widget.currentLocation ?? const LatLng(10.6765, 122.9510); // Fallback to Bacolod
-    final all = widget.shops;
+    final all = _shops.isNotEmpty ? _shops : widget.shops;
 
     final scored = <({MatcherShopItem shop, double distanceKm, int score})>[];
 
@@ -412,13 +486,48 @@ class _FirstLaunchChecklistDialogState extends State<FirstLaunchChecklistDialog>
                       const SizedBox(height: 10),
 
                       // Shop Cards List
-                      if (top5.isEmpty)
+                      if (_isLoadingShops)
+                        Container(
+                          padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
+                          child: Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: const [
+                                SizedBox(
+                                  width: 26,
+                                  height: 26,
+                                  child: CircularProgressIndicator(strokeWidth: 2.5, color: Color(0xFF0D9488)),
+                                ),
+                                SizedBox(height: 12),
+                                Text(
+                                  'Finding nearest car washes in Bacolod...',
+                                  style: TextStyle(color: Color(0xFF0F766E), fontSize: 13, fontWeight: FontWeight.w600),
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
+                      else if (top5.isEmpty)
                         Container(
                           padding: const EdgeInsets.all(20),
-                          child: const Center(
-                            child: Text(
-                              'Finding nearby car washes...',
-                              style: TextStyle(color: Color(0xFF64748B), fontSize: 13),
+                          child: Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(LucideIcons.mapPinOff, size: 28, color: Color(0xFF94A3B8)),
+                                const SizedBox(height: 8),
+                                Text(
+                                  _loadError.isNotEmpty ? _loadError : 'No nearby car washes found matching your criteria.',
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(color: Color(0xFF64748B), fontSize: 13),
+                                ),
+                                const SizedBox(height: 10),
+                                TextButton.icon(
+                                  onPressed: _fetchShopsFromBackend,
+                                  icon: const Icon(LucideIcons.refreshCw, size: 14, color: Color(0xFF0D9488)),
+                                  label: const Text('Reload Nearest Shops', style: TextStyle(color: Color(0xFF0D9488), fontWeight: FontWeight.bold)),
+                                ),
+                              ],
                             ),
                           ),
                         )

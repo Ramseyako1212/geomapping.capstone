@@ -2357,7 +2357,15 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
       // First-time app launch checklist check
       final shouldShow = await FirstLaunchChecklistDialog.shouldShowChecklist();
       if (shouldShow && mounted) {
-        await _openNearestMatcherDialog();
+        // Wait briefly for initial map markers to arrive so shops are immediately ready
+        int waits = 0;
+        while (_shopMarkers.isEmpty && waits < 15 && mounted) {
+          await Future.delayed(const Duration(milliseconds: 200));
+          waits++;
+        }
+        if (mounted) {
+          await _openNearestMatcherDialog();
+        }
       }
       await CarWashFilterPreferences.markSeen();
     } catch (e) {
@@ -2392,12 +2400,16 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
         currentLocation: _currentLocation,
         currentLocationGranted: _currentLocation != null,
         onShopSelected: (matched) {
-          final target = _shopMarkers.firstWhere(
-            (s) => s.shopId == matched.shopId,
-            orElse: () => _shopMarkers.first,
-          );
-          _safeMapMove(LatLng(target.latitude, target.longitude), 16.5);
-          _showShopPreview(context, target);
+          if (_shopMarkers.isNotEmpty) {
+            final target = _shopMarkers.firstWhere(
+              (s) => s.shopId == matched.shopId,
+              orElse: () => _shopMarkers.first,
+            );
+            _safeMapMove(LatLng(target.latitude, target.longitude), 16.5);
+            _showShopPreview(context, target);
+          } else {
+            _safeMapMove(LatLng(matched.latitude, matched.longitude), 16.5);
+          }
         },
         onLocationRequested: () => _getCurrentLocation(),
         onExploreTap: () {},
