@@ -251,6 +251,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
   Timer? _syncTimer;
   int _shopSheetGeneration = 0;
   bool _isSyncing = false;
+  bool _isLocating = false;
   /// Display heading for the facing cone (compass and/or GPS course).
   double _userHeading = 0.0;
   double _compassHeading = 0.0;
@@ -1973,7 +1974,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
     const filter = LiveLocationConfig.exploreMapDistanceFilter;
     if (kIsWeb) {
       return WebSettings(
-        accuracy: LocationAccuracy.bestForNavigation,
+        accuracy: LocationAccuracy.high,
         distanceFilter: filter,
       );
     }
@@ -2179,7 +2180,9 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
       if (permission == LocationPermission.denied) {
         _mapToast(
           'Location permission needed',
-          body: 'Allow location access to show your position on the map.',
+          body: kIsWeb
+              ? 'Click the 🔒 lock icon in your browser address bar and allow location.'
+              : 'Allow location access to show your position on the map.',
         );
         return;
       }
@@ -2188,7 +2191,9 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
     if (permission == LocationPermission.deniedForever) {
       _mapToast(
         'Location blocked',
-        body: 'Enable location for WashQueue in your device settings.',
+        body: kIsWeb
+            ? 'Location is blocked. Click the 🔒 lock icon in your address bar to allow it.'
+            : 'Enable location for WashQueue in your device settings.',
       );
       return;
     }
@@ -2241,47 +2246,90 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
   }
 
   Future<void> _getCurrentLocation() async {
-    if (_positionSubscription == null) {
-      await _startLocationTracking();
+    if (_isLocating) return;
+
+    // Immediate response: snap/animate instantly to current position if known
+    if (_currentLocation != null && mounted) {
+      _animatedMapMove(_currentLocation!, 15.5);
     }
 
-    LatLng? moveTarget;
+    setState(() => _isLocating = true);
 
     try {
-      final position = await Geolocator.getCurrentPosition(
-        locationSettings: _exploreLocationSettings(),
-      ).timeout(LiveLocationConfig.exploreMapInitialFixTimeout);
-      if (!mounted) return;
-      final fix = MapGeo.sanitizeLatLng(LatLng(position.latitude, position.longitude));
-      if (fix != null) {
-        moveTarget = fix;
-        await _forceApplyLocationFromPosition(position);
+      if (_positionSubscription == null) {
+        await _startLocationTracking();
       }
-    } catch (e) {
-      debugPrint('[Map] locate FAB fresh fix failed: $e');
+
+      LatLng? moveTarget;
+      final fixTimeout = kIsWeb
+          ? const Duration(seconds: 4)
+          : LiveLocationConfig.exploreMapInitialFixTimeout;
+
       try {
-        final last = await Geolocator.getLastKnownPosition();
-        if (last != null && mounted) {
-          final fix = MapGeo.sanitizeLatLng(LatLng(last.latitude, last.longitude));
-          if (fix != null) {
-            moveTarget = fix;
-            await _forceApplyLocationFromPosition(last);
+        final position = await Geolocator.getCurrentPosition(
+          locationSettings: _exploreLocationSettings(),
+        ).timeout(fixTimeout);
+        if (!mounted) return;
+        final fix = MapGeo.sanitizeLatLng(LatLng(position.latitude, position.longitude));
+        if (fix != null) {
+          moveTarget = fix;
+          await _forceApplyLocationFromPosition(position);
+        }
+      } catch (e) {
+        debugPrint('[Map] locate FAB fresh fix failed: $e');
+        if (kIsWeb) {
+          try {
+            final fallbackPos = await Geolocator.getCurrentPosition(
+              locationSettings: WebSettings(accuracy: LocationAccuracy.low),
+            ).timeout(const Duration(seconds: 3));
+            if (mounted) {
+              final fix = MapGeo.sanitizeLatLng(LatLng(fallbackPos.latitude, fallbackPos.longitude));
+              if (fix != null) {
+                moveTarget = fix;
+                await _forceApplyLocationFromPosition(fallbackPos);
+              }
+            }
+          } catch (eWeb) {
+            debugPrint('[Map] locate FAB web low-accuracy fallback failed: $eWeb');
           }
         }
-      } catch (e2) {
-        debugPrint('[Map] locate FAB last-known fallback failed: $e2');
+        if (moveTarget == null) {
+          try {
+            final last = await Geolocator.getLastKnownPosition();
+            if (last != null && mounted) {
+              final fix = MapGeo.sanitizeLatLng(LatLng(last.latitude, last.longitude));
+              if (fix != null) {
+                moveTarget = fix;
+                await _forceApplyLocationFromPosition(last);
+              }
+            }
+          } catch (e2) {
+            debugPrint('[Map] locate FAB last-known fallback failed: $e2');
+          }
+        }
       }
-    }
 
-    moveTarget ??= _currentLocation;
+      moveTarget ??= _currentLocation;
 
-    if (moveTarget != null && mounted) {
-      _animatedMapMove(moveTarget, 15.5);
-    } else if (mounted) {
-      _mapToast(
-        'Location unavailable',
-        body: 'Allow location access or wait a moment for GPS, then try again.',
-      );
+      if (moveTarget != null && mounted) {
+        _animatedMapMove(moveTarget, 15.5);
+      } else if (mounted) {
+        _mapToast(
+          'Location unavailable',
+          body: kIsWeb
+              ? 'Please allow location in your browser (tap 🔒 in address bar).'
+              : 'Allow location access or wait a moment for GPS, then try again.',
+        );
+      }
+    } catch (err) {
+      debugPrint('[Map] _getCurrentLocation error: $err');
+      if (mounted) {
+        _mapToast('Location error', body: 'Could not acquire location: $err');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isLocating = false);
+      }
     }
   }
 
@@ -5167,11 +5215,21 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
             bottom: _showRoutePicker ? 210 : 100,
             right: 24,
             child: FloatingActionButton(
-              onPressed: _getCurrentLocation,
+              onPressed: _isLocating ? null : _getCurrentLocation,
               backgroundColor: Colors.white,
               mini: true,
               heroTag: 'locate_btn',
-              child: const Icon(LucideIcons.locate, color: Color(0xFF0D9488)),
+              tooltip: 'My Location',
+              child: _isLocating
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.2,
+                        valueColor: AlwaysStoppedAnimation<Color>(Color(0xFF0D9488)),
+                      ),
+                    )
+                  : const Icon(LucideIcons.locate, color: Color(0xFF0D9488)),
             ),
           ),
 
