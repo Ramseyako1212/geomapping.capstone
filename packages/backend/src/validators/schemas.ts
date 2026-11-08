@@ -156,8 +156,8 @@ export const BookingVehicleItemSchema = z.object({
 export const BookingSchema = z.object({
   shop_id: z.string().uuid(),
   // For backwards compatibility, service_id and single-vehicle fields are optional if `vehicles` is provided
-  service_id: z.string().uuid().optional().nullable(),
-  service_ids: z.array(z.string().uuid()).optional().nullable(),
+  service_id: z.string().min(1).optional().nullable(),
+  service_ids: z.array(z.string().min(1)).optional().nullable(),
   vehicles: z.array(BookingVehicleItemSchema).min(1).optional(),
   vehicle_type: z.preprocess(
     (val) => (typeof val === 'string' ? val.trim() : val),
