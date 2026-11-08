@@ -47,11 +47,32 @@ class ApiClient {
         'message': 'Your session expired. Please sign in again.',
       };
     }
+    String? detailMsg;
+    final details = response.body?['details'];
+    if (details is List && details.isNotEmpty) {
+      final items = <String>[];
+      for (final d in details) {
+        if (d is Map) {
+          final m = d['message']?.toString();
+          final f = d['field']?.toString();
+          if (m != null && m.isNotEmpty) {
+            items.add(f != null && f.isNotEmpty ? '$f: $m' : m);
+          }
+        } else if (d != null) {
+          items.add(d.toString());
+        }
+      }
+      if (items.isNotEmpty) {
+        detailMsg = items.join(', ');
+      }
+    }
+
     return {
       'status': 'error',
-      'message': response.errorMessage ??
-          response.body?['error']?.toString() ??
+      'message': detailMsg ??
+          response.errorMessage ??
           response.body?['message']?.toString() ??
+          response.body?['error']?.toString() ??
           fallback,
     };
   }

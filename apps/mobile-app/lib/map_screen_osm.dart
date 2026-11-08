@@ -5148,27 +5148,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
           if (_showRoutePicker && _routeOptions.isNotEmpty)
             _buildRoutePickerOverlay(),
 
-          // Floating Filter Button (TikTok-style quick filters for vehicle & service)
-          Positioned(
-            bottom: _showRoutePicker ? 210 : 100,
-            left: 20,
-            child: FloatingActionButton.extended(
-              onPressed: _openFilterChecklistPreferences,
-              backgroundColor: const Color(0xFF0F172A),
-              elevation: 4,
-              heroTag: 'map_floating_filter_btn',
-              icon: const Icon(LucideIcons.slidersHorizontal, color: Color(0xFF2DD4BF), size: 15),
-              label: const Text(
-                'Filter Services',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 12,
-                  letterSpacing: 0.3,
-                ),
-              ),
-            ),
-          ),
+
 
           // Show My Location Button
           Positioned(

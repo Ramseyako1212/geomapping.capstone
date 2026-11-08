@@ -1073,7 +1073,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
       'vehicle_model': v.modelCtrl.text.trim(),
       'vehicle_color': v.colorCtrl.text.trim(),
       'service_ids': v.selectedServiceIds.toList(),
-      if (_selectedBayId != null) 'bay_id': _selectedBayId,
+      if (_selectedBayId != null && _selectedBayId!.isNotEmpty) 'bay_id': _selectedBayId,
     }).toList();
 
     final res = await _bookingService.createBooking(

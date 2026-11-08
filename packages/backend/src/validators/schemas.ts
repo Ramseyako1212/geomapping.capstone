@@ -100,10 +100,15 @@ export const PlatePreprocess = z.preprocess(
     .refine(
       (val) => {
         const alnum = val.replace(/[^A-Za-z0-9]/g, '');
-        return alnum.length >= 3 && alnum.length <= 7;
+        return alnum.length >= 3 && alnum.length <= 12;
       },
-      { message: 'Plate number must be between 3 and 7 alphanumeric characters (e.g. ABC 1234)' }
+      { message: 'Plate number must be between 3 and 12 characters (e.g. ABC 1234 or MV file)' }
     )
+);
+
+export const BayIdPreprocess = z.preprocess(
+  (val) => (!val || val === '' || val === 'null' ? null : typeof val === 'string' ? val.trim() : val),
+  z.string().optional().nullable()
 );
 
 export const SavedVehicleSchema = z.object({
@@ -144,8 +149,8 @@ export const BookingVehicleItemSchema = z.object({
     (val) => (typeof val === 'string' ? val.trim() : val),
     z.string().min(2, 'Vehicle color is required').max(40, 'Vehicle color is too long')
   ),
-  service_ids: z.array(z.string().uuid()).min(1, 'At least one service is required for each vehicle'),
-  bay_id: z.string().uuid().optional().nullable(),
+  service_ids: z.array(z.string().min(1)).min(1, 'At least one service is required for each vehicle'),
+  bay_id: BayIdPreprocess,
 });
 
 export const BookingSchema = z.object({
@@ -169,7 +174,7 @@ export const BookingSchema = z.object({
   ).optional(),
   scheduled_datetime: z.string()
     .refine((s) => !isNaN(Date.parse(s)), { message: "Invalid date format, expected ISO 8601" })
-    .refine((s) => new Date(s) > new Date(), { message: "Scheduled date must be in the future" }),
+    .refine((s) => new Date(s).getTime() > Date.now() - 30 * 60 * 1000, { message: "Scheduled time must be in the future (or current time slot)" }),
   payment_method: z.enum(['cash', 'points']).optional().default('cash'),
   // Customer-locked partial-discount redemption (10 pts = 1%, max 100 pts = 10%).
   points_to_redeem: z.preprocess(
@@ -180,7 +185,7 @@ export const BookingSchema = z.object({
       .max(100, 'points_to_redeem cannot exceed 100')
       .refine((n) => n % 10 === 0, { message: 'points_to_redeem must be a multiple of 10' })
   ).optional().default(0),
-  bay_id: z.string().uuid().optional().nullable(),
+  bay_id: BayIdPreprocess,
   vehicle_size: z.enum(['Small', 'Medium', 'Big', 'small', 'medium', 'big']).optional().nullable(),
   notes: z.string().optional().nullable(),
   policy_accepted: z.boolean().optional(),
@@ -197,7 +202,7 @@ export const RescheduleBookingSchema = z.object({
   scheduled_datetime: z.string()
     .refine((s) => !isNaN(Date.parse(s)), { message: 'Invalid date format, expected ISO 8601' })
     .refine((s) => new Date(s) > new Date(), { message: 'Scheduled date must be in the future' }),
-  bay_id: z.string().uuid().optional().nullable(),
+  bay_id: BayIdPreprocess,
 });
 
 export const UpdateArrivalStatusSchema = z.object({

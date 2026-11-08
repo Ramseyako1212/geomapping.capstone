@@ -25,8 +25,8 @@ class PhilippinePlateFormatter extends TextInputFormatter {
 
     // Extract alphanumeric characters only
     String alnum = text.replaceAll(' ', '');
-    if (alnum.length > 7) {
-      alnum = alnum.substring(0, 7);
+    if (alnum.length > 12) {
+      alnum = alnum.substring(0, 12);
     }
 
     String formatted = text;
@@ -46,8 +46,8 @@ class PhilippinePlateFormatter extends TextInputFormatter {
     }
 
     // Cap at 8 characters maximum (7 alphanumeric + 1 space)
-    if (formatted.length > 8) {
-      formatted = formatted.substring(0, 8);
+    if (formatted.length > 14) {
+      formatted = formatted.substring(0, 14);
     }
 
     return TextEditingValue(
@@ -91,5 +91,5 @@ String formatPhilippinePlate(String? raw) {
 bool isValidPhilippinePlate(String? raw) {
   if (raw == null) return false;
   final alnum = raw.replaceAll(RegExp(r'[^A-Za-z0-9]'), '');
-  return alnum.length >= 3 && alnum.length <= 7;
+  return alnum.length >= 3 && alnum.length <= 12;
 }
