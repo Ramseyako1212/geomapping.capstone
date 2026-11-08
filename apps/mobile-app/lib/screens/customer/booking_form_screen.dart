@@ -1076,8 +1076,20 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
       if (_selectedBayId != null && _selectedBayId!.isNotEmpty) 'bay_id': _selectedBayId,
     }).toList();
 
+    final primaryVehicle = _vehicles.first;
+    final primaryServiceId = primaryVehicle.selectedServiceIds.isNotEmpty
+        ? primaryVehicle.selectedServiceIds.first
+        : (_localServices.isNotEmpty ? _localServices.first['service_id']?.toString() : null);
+
     final res = await _bookingService.createBooking(
       shopId: _currentShopId!,
+      serviceId: primaryServiceId,
+      serviceIds: primaryVehicle.selectedServiceIds.toList(),
+      vehicleType: primaryVehicle.typeCtrl.text.trim().isNotEmpty ? primaryVehicle.typeCtrl.text.trim() : 'Sedan',
+      vehicleSize: primaryVehicle.vehicleSize,
+      vehicleModel: primaryVehicle.modelCtrl.text.trim().isNotEmpty ? primaryVehicle.modelCtrl.text.trim() : 'Standard',
+      vehicleColor: primaryVehicle.colorCtrl.text.trim().isNotEmpty ? primaryVehicle.colorCtrl.text.trim() : 'Standard',
+      plateNumber: formatPhilippinePlate(primaryVehicle.plateCtrl.text.trim()),
       vehicles: vehiclesPayload,
       scheduledDatetime: _scheduled!,
       pointsToRedeem: pointsToRedeem,
