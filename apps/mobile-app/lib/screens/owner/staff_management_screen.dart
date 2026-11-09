@@ -172,6 +172,68 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
     );
   }
 
+  Future<void> _showChangeStatusDialog(Map<String, dynamic> emp) async {
+    final empId = emp['employee_id']?.toString() ?? '';
+    final name = (emp['full_name'] ?? 'Staff').toString();
+    if (empId.isEmpty) return;
+
+    final newStatus = await showDialog<String>(
+      context: context,
+      builder: (dlgCtx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        backgroundColor: Colors.white,
+        title: Text('Change Status: $name', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(LucideIcons.checkCircle, color: Color(0xFF10B981)),
+              title: const Text('Available', style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: const Text('Ready for new carwash tasks', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+              onTap: () => Navigator.pop(dlgCtx, 'available'),
+            ),
+            const Divider(),
+            ListTile(
+              leading: const Icon(LucideIcons.coffee, color: Color(0xFFD97706)),
+              title: const Text('On Break', style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: const Text('Currently on lunch or break', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+              onTap: () => Navigator.pop(dlgCtx, 'on_break'),
+            ),
+            const Divider(),
+            ListTile(
+              leading: const Icon(LucideIcons.moon, color: Color(0xFF64748B)),
+              title: const Text('Off Duty', style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: const Text('Not working or shift ended', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+              onTap: () => Navigator.pop(dlgCtx, 'off_duty'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (newStatus == null || !mounted) return;
+
+    final res = await _service.updateStaffStatus(empId, newStatus);
+    if (!mounted) return;
+
+    if (res['status'] == 'success') {
+      await _loadStaff();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('$name is now ${newStatus.replaceAll('_', ' ').toUpperCase()}'),
+          backgroundColor: const Color(0xFF10B981),
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res['message'] ?? 'Failed to update status'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
   Future<void> _toggleActive(Map<String, dynamic> emp) async {
     final isActive = emp['is_active'] == true;
     final name = (emp['full_name'] ?? 'this employee').toString();
@@ -497,6 +559,19 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
         icon = LucideIcons.alertTriangle;
         label = 'Overdue';
         break;
+      case 'on_break':
+      case 'break':
+        bg = const Color(0xFFFEF3C7);
+        fg = const Color(0xFFD97706);
+        icon = LucideIcons.coffee;
+        label = 'On Break';
+        break;
+      case 'off_duty':
+        bg = const Color(0xFFF1F5F9);
+        fg = const Color(0xFF64748B);
+        icon = LucideIcons.moon;
+        label = 'Off Duty';
+        break;
       case 'unavailable':
       default:
         bg = const Color(0xFFF1F5F9);
@@ -714,7 +789,18 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
             Column(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                _buildAvailabilityBadge(availStatus),
+                InkWell(
+                  onTap: () => _showChangeStatusDialog(emp),
+                  borderRadius: BorderRadius.circular(8),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _buildAvailabilityBadge(availStatus),
+                      const SizedBox(width: 4),
+                      const Icon(LucideIcons.chevronDown, size: 10, color: Color(0xFF94A3B8)),
+                    ],
+                  ),
+                ),
                 const SizedBox(height: 4),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -784,20 +870,34 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
           const SizedBox(height: 12),
           Row(children: [
             Expanded(child: OutlinedButton.icon(
-              icon: const Icon(LucideIcons.edit3, size: 14),
-              label: const Text('Edit', style: TextStyle(fontSize: 12)),
+              icon: const Icon(LucideIcons.userCheck, size: 13),
+              label: const Text('Status', style: TextStyle(fontSize: 11)),
               style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                foregroundColor: const Color(0xFF6366F1),
+                side: const BorderSide(color: Color(0xFF6366F1)),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              onPressed: () => _showChangeStatusDialog(emp),
+            )),
+            const SizedBox(width: 6),
+            Expanded(child: OutlinedButton.icon(
+              icon: const Icon(LucideIcons.edit3, size: 13),
+              label: const Text('Edit', style: TextStyle(fontSize: 11)),
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
                 foregroundColor: const Color(0xFF0D9488),
                 side: const BorderSide(color: Color(0xFF0D9488)),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               ),
               onPressed: () => _showAddEditDialog(employee: emp),
             )),
-            const SizedBox(width: 8),
+            const SizedBox(width: 6),
             Expanded(child: OutlinedButton.icon(
-              icon: Icon(isActive ? LucideIcons.userX : LucideIcons.userCheck, size: 14),
-              label: Text(isActive ? 'Deactivate' : 'Activate', style: const TextStyle(fontSize: 12)),
+              icon: Icon(isActive ? LucideIcons.userX : LucideIcons.userCheck, size: 13),
+              label: Text(isActive ? 'Deactivate' : 'Activate', style: const TextStyle(fontSize: 11)),
               style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
                 foregroundColor: isActive ? Colors.orange : const Color(0xFF10B981),
                 side: BorderSide(color: isActive ? Colors.orange : const Color(0xFF10B981)),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),

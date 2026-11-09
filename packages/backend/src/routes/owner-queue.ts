@@ -1049,9 +1049,9 @@ router.patch(
 
       if (fetchErr) throw fetchErr;
       if (!entry) return res.status(404).json({ error: 'Queue entry not found' });
-      if (!['called', 'in_service', 'drying'].includes(entry.queue_status)) {
+      if (!['waiting', 'called', 'in_service', 'drying'].includes(entry.queue_status)) {
         return res.status(400).json({
-          error: 'Staff can only be assigned while the customer is On Site (called), In Service, or Drying',
+          error: 'Staff can only be assigned while the customer is in Queue, On Site, In Service, or Drying',
         });
       }
 

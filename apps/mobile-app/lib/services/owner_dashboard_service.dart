@@ -151,6 +151,12 @@ class OwnerDashboardService {
   Future<Map<String, dynamic>> updateEmployee(String employeeId, Map<String, dynamic> updates) =>
       _request('PUT', '/owner/staff/$employeeId', body: updates);
 
+  Future<Map<String, dynamic>> updateStaffStatus(String employeeId, String status) =>
+
+      _request('PATCH', '/owner/staff/' + employeeId + '/status', body: {'status': status});
+
+
+
   Future<Map<String, dynamic>> deactivateEmployee(String employeeId) =>
       _request('PATCH', '/owner/staff/$employeeId/deactivate');
 

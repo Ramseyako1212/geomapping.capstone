@@ -147,6 +147,23 @@ async function enrichEmployeesWithLiveStatus(shop_id: string, employees: any[]):
       continue;
     }
 
+    // Check manual status in assigned_task (e.g. 'On Break', 'Off Duty')
+    const taskLower = (emp.assigned_task || '').trim().toLowerCase();
+    if (taskLower === 'on break' || taskLower === 'break' || taskLower === 'lunch') {
+      emp.availability_status = 'on_break';
+      emp.is_available = false;
+      emp.active_assignment = null;
+      emp.upcoming_assignment = null;
+      continue;
+    }
+    if (taskLower === 'off duty' || taskLower === 'off_duty' || taskLower === 'day off') {
+      emp.availability_status = 'off_duty';
+      emp.is_available = false;
+      emp.active_assignment = null;
+      emp.upcoming_assignment = null;
+      continue;
+    }
+
     // Check upcoming entry (called or waiting)
     const upcomingEntry: any = activeQueue.find((q) => {
       if (!['called', 'waiting'].includes(q.queue_status)) return false;
@@ -517,6 +534,74 @@ router.patch(
 );
 
 // ═══════════════════════════════════════════════════════════════════════════
+
+// ═══════════════════════════════════════════════════════════════════════════
+// PATCH /api/owner/staff/:employee_id/status — toggle staff status (available/on_break/off_duty)
+// ═══════════════════════════════════════════════════════════════════════════
+router.patch(
+  '/:employee_id/status',
+  authMiddleware,
+  roleMiddleware(['owner', 'admin']),
+  async (req: Request, res: Response) => {
+    try {
+      const shop_id = await getOwnerShopId(req.user!.user_id);
+      if (!shop_id) return res.status(404).json({ error: 'No approved shop found' });
+
+      const { employee_id } = req.params;
+      const { status } = req.body;
+
+      const { data: existing, error: fetchErr } = await supabase
+        .from('employees')
+        .select('*')
+        .eq('employee_id', employee_id)
+        .eq('shop_id', shop_id)
+        .maybeSingle();
+
+      if (fetchErr) throw fetchErr;
+      if (!existing) return res.status(404).json({ error: 'Employee not found' });
+
+      const updates: any = {};
+      const normStatus = String(status || '').toLowerCase().trim();
+      if (normStatus === 'on_break' || normStatus === 'break') {
+        updates.assigned_task = 'On Break';
+        updates.is_active = true;
+      } else if (normStatus === 'off_duty') {
+        updates.assigned_task = 'Off Duty';
+        updates.is_active = true;
+      } else if (normStatus === 'available') {
+        updates.assigned_task = null;
+        updates.is_active = true;
+      } else if (normStatus === 'unavailable' || normStatus === 'inactive') {
+        updates.is_active = false;
+      } else {
+        return res.status(400).json({ error: 'Invalid status. Use available, on_break, or off_duty' });
+      }
+
+      const { data: updated, error: updateErr } = await supabase
+        .from('employees')
+        .update(updates)
+        .eq('employee_id', employee_id)
+        .select()
+        .single();
+
+      if (updateErr) throw updateErr;
+
+      await enrichEmployeesWithLiveStatus(shop_id, [updated]);
+
+      void AuditService.logActivity(req.user!.user_id, 'owner', 'STAFF_STATUS_UPDATED', {
+        targetId: employee_id as string,
+        targetType: 'employees',
+        details: { shop_id, full_name: updated.full_name, status: normStatus },
+      });
+
+      res.json({ success: true, employee: updated });
+    } catch (error: any) {
+      console.error('Update staff status error:', error);
+      res.status(500).json({ error: error.message || 'Failed to update employee status' });
+    }
+  }
+);
+
 // PATCH /api/owner/staff/:employee_id/activate  — reactivate employee
 // ═══════════════════════════════════════════════════════════════════════════
 router.patch(

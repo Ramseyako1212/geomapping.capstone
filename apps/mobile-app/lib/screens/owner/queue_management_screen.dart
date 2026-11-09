@@ -281,6 +281,85 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
     );
   }
 
+  Future<void> _changeEmployeeStatus(
+    Map<String, dynamic> staffMember,
+    void Function(void Function()) setLocal,
+  ) async {
+    final empId = staffMember['employee_id']?.toString() ?? '';
+    final empName = staffMember['full_name']?.toString() ?? 'Staff';
+    if (empId.isEmpty) return;
+
+    final newStatus = await showDialog<String>(
+      context: context,
+      builder: (dlgCtx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        backgroundColor: Colors.white,
+        title: Text(
+          'Set Status: $empName',
+          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F172A)),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(LucideIcons.checkCircle, color: Color(0xFF10B981)),
+              title: const Text('Available', style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: const Text('Ready to take wash/detail assignments', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+              onTap: () => Navigator.pop(dlgCtx, 'available'),
+            ),
+            const Divider(),
+            ListTile(
+              leading: const Icon(LucideIcons.coffee, color: Color(0xFFD97706)),
+              title: const Text('On Break', style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: const Text('Currently on lunch or break', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+              onTap: () => Navigator.pop(dlgCtx, 'on_break'),
+            ),
+            const Divider(),
+            ListTile(
+              leading: const Icon(LucideIcons.moon, color: Color(0xFF64748B)),
+              title: const Text('Off Duty', style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: const Text('Not working or shift ended', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+              onTap: () => Navigator.pop(dlgCtx, 'off_duty'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (newStatus == null || !mounted) return;
+
+    final res = await _service.updateStaffStatus(empId, newStatus);
+    if (!mounted) return;
+
+    if (res['status'] == 'success') {
+      setLocal(() {
+        staffMember['availability_status'] = newStatus;
+        if (newStatus == 'on_break') {
+          staffMember['assigned_task'] = 'On Break';
+        } else if (newStatus == 'off_duty') {
+          staffMember['assigned_task'] = 'Off Duty';
+        } else {
+          staffMember['assigned_task'] = null;
+        }
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('$empName status set to ${newStatus.replaceAll('_', ' ').toUpperCase()}'),
+          backgroundColor: const Color(0xFF10B981),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res['message'] ?? 'Failed to update status'),
+          backgroundColor: Colors.red,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
   static const int _maxStaffPerService = 5;
 
   /// Multi-select up to [_maxStaffPerService] active employees. Returns `null` if cancelled.
@@ -347,17 +426,24 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                           final activeAssignment = s['active_assignment'] is Map
                               ? Map<String, dynamic>.from(s['active_assignment'] as Map)
                               : null;
+                          final upcomingAssignment = s['upcoming_assignment'] is Map
+                              ? Map<String, dynamic>.from(s['upcoming_assignment'] as Map)
+                              : null;
 
                           // Conflict detection: Is this staff member busy with ANOTHER car?
                           final isBusyOnOther = (availStatus == 'busy' || availStatus == 'overdue') &&
                               activeAssignment != null &&
                               (currentQueueId == null || activeAssignment['queue_id']?.toString() != currentQueueId);
 
-                          final isAssignedToThisCar = activeAssignment != null &&
-                              currentQueueId != null &&
-                              activeAssignment['queue_id']?.toString() == currentQueueId;
+                          final isUpcomingOnOther = availStatus == 'assigned' &&
+                              upcomingAssignment != null &&
+                              (currentQueueId == null || upcomingAssignment['queue_id']?.toString() != currentQueueId);
 
-                          final conflictingPlate = activeAssignment?['vehicle_plate']?.toString() ?? 'another vehicle';
+                          final isOnBreakOrOff = (availStatus == 'on_break' || availStatus == 'break' || availStatus == 'off_duty');
+
+                          final conflictingPlate = activeAssignment?['vehicle_plate']?.toString() ??
+                              upcomingAssignment?['vehicle_plate']?.toString() ??
+                              'another vehicle';
 
                           return Container(
                             margin: const EdgeInsets.only(bottom: 6),
@@ -368,7 +454,7 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                             ),
                             child: CheckboxListTile(
                               value: on,
-                              enabled: !isBusyOnOther,
+                              enabled: !isBusyOnOther && !isOnBreakOrOff,
                               contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                               activeColor: const Color(0xFF0D9488),
                               title: Row(
@@ -382,42 +468,114 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                                       ),
                                     ),
                                   ),
-                                  if (isBusyOnOther)
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFFEF4444),
-                                        borderRadius: BorderRadius.circular(6),
-                                      ),
-                                      child: Text(
-                                        availStatus == 'overdue' ? 'OVERDUE' : 'BUSY',
-                                        style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w900, color: Colors.white),
-                                      ),
-                                    )
-                                  else if (isAssignedToThisCar)
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFF8B5CF6).withOpacity(0.12),
-                                        borderRadius: BorderRadius.circular(6),
-                                      ),
-                                      child: const Text(
-                                        'THIS CAR',
-                                        style: TextStyle(fontSize: 9, fontWeight: FontWeight.w900, color: Color(0xFF8B5CF6)),
-                                      ),
-                                    )
-                                  else if (availStatus == 'available')
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFF10B981).withOpacity(0.12),
-                                        borderRadius: BorderRadius.circular(6),
-                                      ),
-                                      child: const Text(
-                                        'AVAILABLE',
-                                        style: TextStyle(fontSize: 9, fontWeight: FontWeight.w900, color: Color(0xFF10B981)),
+                                  InkWell(
+                                    onTap: () => _changeEmployeeStatus(s, setLocal),
+                                    borderRadius: BorderRadius.circular(6),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          if (on)
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFF0D9488).withOpacity(0.12),
+                                                borderRadius: BorderRadius.circular(6),
+                                                border: Border.all(color: const Color(0xFF0D9488), width: 1.2),
+                                              ),
+                                              child: const Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Icon(LucideIcons.check, size: 10, color: Color(0xFF0D9488)),
+                                                  SizedBox(width: 3),
+                                                  Text(
+                                                    'ASSIGNED',
+                                                    style: TextStyle(fontSize: 9, fontWeight: FontWeight.w900, color: Color(0xFF0D9488)),
+                                                  ),
+                                                ],
+                                              ),
+                                            )
+                                          else if (isBusyOnOther)
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFFEF4444),
+                                                borderRadius: BorderRadius.circular(6),
+                                              ),
+                                              child: Text(
+                                                availStatus == 'overdue' ? 'OVERDUE' : 'BUSY',
+                                                style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w900, color: Colors.white),
+                                              ),
+                                            )
+                                          else if (isUpcomingOnOther)
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFF6366F1).withOpacity(0.12),
+                                                borderRadius: BorderRadius.circular(6),
+                                              ),
+                                              child: Text(
+                                                'IN QUEUE (${upcomingAssignment?['vehicle_plate'] ?? 'CAR'})',
+                                                style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w900, color: Color(0xFF4338CA)),
+                                              ),
+                                            )
+                                          else if (availStatus == 'on_break' || availStatus == 'break')
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFFFEF3C7),
+                                                borderRadius: BorderRadius.circular(6),
+                                              ),
+                                              child: const Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Icon(LucideIcons.coffee, size: 9, color: Color(0xFFB45309)),
+                                                  SizedBox(width: 3),
+                                                  Text(
+                                                    'ON BREAK',
+                                                    style: TextStyle(fontSize: 9, fontWeight: FontWeight.w900, color: Color(0xFFB45309)),
+                                                  ),
+                                                ],
+                                              ),
+                                            )
+                                          else if (availStatus == 'off_duty')
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFFF1F5F9),
+                                                borderRadius: BorderRadius.circular(6),
+                                              ),
+                                              child: const Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Icon(LucideIcons.moon, size: 9, color: Color(0xFF64748B)),
+                                                  SizedBox(width: 3),
+                                                  Text(
+                                                    'OFF DUTY',
+                                                    style: TextStyle(fontSize: 9, fontWeight: FontWeight.w900, color: Color(0xFF64748B)),
+                                                  ),
+                                                ],
+                                              ),
+                                            )
+                                          else
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFF10B981).withOpacity(0.12),
+                                                borderRadius: BorderRadius.circular(6),
+                                              ),
+                                              child: const Text(
+                                                'AVAILABLE',
+                                                style: TextStyle(fontSize: 9, fontWeight: FontWeight.w900, color: Color(0xFF10B981)),
+                                              ),
+                                            ),
+                                          const SizedBox(width: 4),
+                                          const Icon(LucideIcons.chevronDown, size: 10, color: Color(0xFF94A3B8)),
+                                        ],
                                       ),
                                     ),
+                                  ),
                                 ],
                               ),
                               subtitle: Column(
@@ -438,6 +596,14 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                                         '⚠️ Busy on vehicle $conflictingPlate (cannot assign)',
                                         style: const TextStyle(fontSize: 10, color: Color(0xFFDC2626), fontWeight: FontWeight.w600),
                                       ),
+                                    )
+                                  else if (isOnBreakOrOff)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 2),
+                                      child: Text(
+                                        '☕ Currently ${availStatus.replaceAll('_', ' ')} (tap badge to change)',
+                                        style: const TextStyle(fontSize: 10, color: Color(0xFFD97706), fontWeight: FontWeight.w600),
+                                      ),
                                     ),
                                 ],
                               ),
@@ -451,7 +617,17 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                                         ),
                                       );
                                     }
-                                  : (v) {
+                                  : isOnBreakOrOff
+                                      ? (v) {
+                                          ScaffoldMessenger.of(context).showSnackBar(
+                                            SnackBar(
+                                              content: Text('${s['full_name']} is currently ${availStatus.replaceAll('_', ' ')}. Tap their status badge to set them to Available first.'),
+                                              backgroundColor: Colors.orange,
+                                              behavior: SnackBarBehavior.floating,
+                                            ),
+                                          );
+                                        }
+                                      : (v) {
                                       setLocal(() {
                                         if (v == true) {
                                           if (selected.length >= _maxStaffPerService) {
