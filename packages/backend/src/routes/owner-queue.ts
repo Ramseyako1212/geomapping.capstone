@@ -228,12 +228,15 @@ export async function checkStaffConflicts(
         plate_number,
         vehicle_type,
         vehicle_model,
+        vehicle_color,
         customer_profile ( full_name ),
         services ( service_name )
       ),
       walk_ins (
         plate_number,
         vehicle_type,
+        vehicle_model,
+        vehicle_color,
         customer_name,
         services ( service_name )
       )
@@ -462,6 +465,8 @@ router.get(
             service_id,
             bay_id,
             vehicle_type,
+            vehicle_model,
+            vehicle_color,
             plate_number,
             payment_method,
             points_spent,
@@ -480,6 +485,8 @@ router.get(
             customer_contact,
             plate_number,
             vehicle_type,
+            vehicle_model,
+            vehicle_color,
             status,
             notes,
             service_id,
@@ -663,6 +670,8 @@ router.post(
         plate_number,
         vehicle_type,
         vehicle_size,
+        vehicle_model,
+        vehicle_color,
         service_id,
         notes,
         bay_id: requestedBayId,
@@ -686,6 +695,8 @@ router.post(
         if (m3) cleanPlate = `${m3[1]} ${m3[2]}`;
       }
       const cleanVehicle = vehicle_type ? String(vehicle_type).trim() : '';
+      const cleanModel = vehicle_model ? String(vehicle_model).trim() : null;
+      const cleanColor = vehicle_color ? String(vehicle_color).trim() : null;
       const cleanNotes = notes ? String(notes).trim() : '';
 
       // walk_ins.customer_contact has a CHECK regex ^\+639\d{9}$ — anything
@@ -1028,6 +1039,8 @@ router.patch(
             bay_id,
             vehicle_type,
             plate_number,
+            vehicle_model,
+            vehicle_color,
             notes,
             customer_profile ( full_name, contact_number ),
             services ( service_name, price, estimated_duration_minutes )
@@ -1038,6 +1051,8 @@ router.patch(
             customer_contact,
             plate_number,
             vehicle_type,
+            vehicle_model,
+            vehicle_color,
             notes,
             service_id,
             services ( service_name, price, estimated_duration_minutes )
@@ -1084,6 +1099,8 @@ router.patch(
             bay_id,
             vehicle_type,
             plate_number,
+            vehicle_model,
+            vehicle_color,
             notes,
             customer_profile ( full_name, contact_number ),
             services ( service_name, price, estimated_duration_minutes )
@@ -1094,6 +1111,8 @@ router.patch(
             customer_contact,
             plate_number,
             vehicle_type,
+            vehicle_model,
+            vehicle_color,
             notes,
             service_id,
             services ( service_name, price, estimated_duration_minutes )
@@ -1303,6 +1322,8 @@ router.patch(
             bay_id,
             vehicle_type,
             plate_number,
+            vehicle_model,
+            vehicle_color,
             notes,
             customer_profile ( full_name, contact_number ),
             services ( service_name, price, estimated_duration_minutes )
@@ -1313,6 +1334,8 @@ router.patch(
             customer_contact,
             plate_number,
             vehicle_type,
+            vehicle_model,
+            vehicle_color,
             notes,
             service_id,
             services ( service_name, price, estimated_duration_minutes )

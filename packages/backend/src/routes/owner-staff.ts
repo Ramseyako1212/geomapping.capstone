@@ -58,6 +58,7 @@ async function enrichEmployeesWithLiveStatus(shop_id: string, employees: any[]):
         plate_number,
         vehicle_type,
         vehicle_model,
+        vehicle_color,
         notes,
         updated_at,
         customer_profile ( full_name, contact_number ),
@@ -69,6 +70,8 @@ async function enrichEmployeesWithLiveStatus(shop_id: string, employees: any[]):
         customer_contact,
         plate_number,
         vehicle_type,
+        vehicle_model,
+        vehicle_color,
         notes,
         services ( service_name, price, estimated_duration_minutes )
       )

@@ -866,7 +866,9 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
     final nameCtrl = TextEditingController();
     final contactCtrl = TextEditingController();
     final plateCtrl = TextEditingController();
+    final colorCtrl = TextEditingController();
     final vehicleCtrl = TextEditingController();
+    final modelCtrl = TextEditingController();
     final notesCtrl = TextEditingController();
     String selectedVehicleSize = 'Medium';
     String? selectedServiceId;
@@ -1050,9 +1052,15 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                   const SizedBox(height: 12),
                 ],
                 Row(children: [
-                  Expanded(child: TextField(controller: plateCtrl, decoration: _inputDecor('Plate Number'))),
+                  Expanded(child: TextField(controller: plateCtrl, decoration: _inputDecor('Plate Number (e.g. ABC 1234)'))),
                   const SizedBox(width: 12),
-                  Expanded(child: TextField(controller: vehicleCtrl, decoration: _inputDecor('Vehicle Type'))),
+                  Expanded(child: TextField(controller: colorCtrl, decoration: _inputDecor('Car Color (e.g. White, Black)'))),
+                ]),
+                const SizedBox(height: 12),
+                Row(children: [
+                  Expanded(child: TextField(controller: vehicleCtrl, decoration: _inputDecor('Vehicle Type (e.g. SUV, Sedan)'))),
+                  const SizedBox(width: 12),
+                  Expanded(child: TextField(controller: modelCtrl, decoration: _inputDecor('Vehicle Model (e.g. Fortuner, Vios)'))),
                 ]),
                 const SizedBox(height: 12),
                 TextField(controller: notesCtrl, decoration: _inputDecor('Notes'), maxLines: 2),
@@ -1086,7 +1094,9 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                         if (formattedContact != null) 'customer_contact': formattedContact,
                         'vehicle_size': selectedVehicleSize,
                         if (plateCtrl.text.trim().isNotEmpty) 'plate_number': plateCtrl.text.trim(),
+                        if (colorCtrl.text.trim().isNotEmpty) 'vehicle_color': colorCtrl.text.trim(),
                         if (vehicleCtrl.text.trim().isNotEmpty) 'vehicle_type': vehicleCtrl.text.trim(),
+                        if (modelCtrl.text.trim().isNotEmpty) 'vehicle_model': modelCtrl.text.trim(),
                         if (notesCtrl.text.trim().isNotEmpty) 'notes': notesCtrl.text.trim(),
                       };
 
@@ -1632,7 +1642,19 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
       phone = entry['walk_ins']['customer_contact'] ?? 'No Contact';
       final svc = entry['walk_ins']['services'];
       if (svc != null) serviceInfo = '${svc['service_name']}';
-      vehicleInfo = entry['walk_ins']['plate_number'] ?? entry['walk_ins']['vehicle_type'] ?? 'Walk-in';
+      final plate = entry['walk_ins']['plate_number'] ?? 'No Plate';
+      final type = entry['walk_ins']['vehicle_type'];
+      final model = entry['walk_ins']['vehicle_model'];
+      final color = entry['walk_ins']['vehicle_color'];
+      final descList = [
+        if (color != null && color.toString().trim().isNotEmpty) color.toString().trim(),
+        if (model != null && model.toString().trim().isNotEmpty)
+          model.toString().trim()
+        else if (type != null && type.toString().trim().isNotEmpty)
+          type.toString().trim(),
+      ];
+      final desc = descList.join(' ');
+      vehicleInfo = 'Walk-in • $plate${desc.isNotEmpty ? ' ($desc)' : ''}';
     } else if (!isWalkin && entry['appointments'] != null) {
       final profile = entry['appointments']['customer_profile'];
       name = profile != null ? profile['full_name'] ?? 'Appointment' : 'Appointment';
@@ -1650,8 +1672,18 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
       }
       final plate = entry['appointments']['plate_number'] ?? 'No Plate';
       final model = entry['appointments']['vehicle_model'];
+      final type = entry['appointments']['vehicle_type'];
+      final color = entry['appointments']['vehicle_color'];
       final sz = entry['appointments']['vehicle_size'];
-      vehicleInfo = 'Appointment • $plate${model != null ? ' ($model)' : ''}${sz != null ? ' · $sz' : ''}';
+      final descList = [
+        if (color != null && color.toString().trim().isNotEmpty) color.toString().trim(),
+        if (model != null && model.toString().trim().isNotEmpty)
+          model.toString().trim()
+        else if (type != null && type.toString().trim().isNotEmpty)
+          type.toString().trim(),
+      ];
+      final desc = descList.join(' ');
+      vehicleInfo = 'Appointment • $plate${desc.isNotEmpty ? ' ($desc)' : ''}${sz != null ? ' · $sz' : ''}';
     }
 
     final bayLabel = _bayLabelFromEntry(entry);
@@ -2768,6 +2800,8 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
         ?? 'No contact';
     final plate = appt?['plate_number'] ?? walkin?['plate_number'] ?? 'No plate';
     final vehicleType = appt?['vehicle_type'] ?? walkin?['vehicle_type'] ?? '—';
+    final vehicleModel = appt?['vehicle_model'] ?? walkin?['vehicle_model'];
+    final vehicleColor = appt?['vehicle_color'] ?? walkin?['vehicle_color'];
     final scheduled = appt?['scheduled_datetime'];
     final status = (entry['queue_status'] ?? 'waiting').toString();
     final position = entry['queue_position']?.toString() ?? '?';
@@ -2903,8 +2937,12 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                       title: 'VEHICLE',
                       icon: LucideIcons.car,
                       rows: [
-                        _detailKv('Type', vehicleType.toString()),
                         _detailKv('Plate Number', plate.toString()),
+                        if (vehicleColor != null && vehicleColor.toString().trim().isNotEmpty)
+                          _detailKv('Car Color', vehicleColor.toString().trim()),
+                        _detailKv('Type', vehicleType.toString()),
+                        if (vehicleModel != null && vehicleModel.toString().trim().isNotEmpty)
+                          _detailKv('Model', vehicleModel.toString().trim()),
                       ],
                     ),
 

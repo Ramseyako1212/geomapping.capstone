@@ -694,6 +694,14 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
     final id = appt['appointment_id'] as String;
     final plate = appt['plate_number'];
     final vehicle = appt['vehicle_type'];
+    final model = appt['vehicle_model'];
+    final color = appt['vehicle_color'];
+    final carParts = [
+      if (color != null && color.toString().trim().isNotEmpty) color.toString().trim(),
+      if (vehicle != null && vehicle.toString().trim().isNotEmpty) vehicle.toString().trim(),
+      if (model != null && model.toString().trim().isNotEmpty) '(${model.toString().trim()})',
+      if (plate != null && plate.toString().trim().isNotEmpty) '• ${plate.toString().trim()}',
+    ];
     final notes = appt['notes'];
     final phone = _customerPhone(appt);
     final name = _customerName(appt);
@@ -857,10 +865,9 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
             ],
             const SizedBox(height: 10),
             _infoRow(LucideIcons.clock, _fmtDatetime(appt['scheduled_datetime']?.toString())),
-            if (vehicle != null || plate != null) ...[
+            if (carParts.isNotEmpty) ...[
               const SizedBox(height: 10),
-              _infoRow(LucideIcons.car,
-                  '${vehicle ?? ''} ${plate != null ? '• $plate' : ''}'.trim()),
+              _infoRow(LucideIcons.car, carParts.join(' ')),
             ],
             if (notes != null && notes.toString().isNotEmpty) ...[
               const SizedBox(height: 10),
@@ -955,6 +962,8 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
     final scheduled  = appt['scheduled_datetime']?.toString();
     final plate      = (appt['plate_number'] ?? 'No plate').toString();
     final vehicleType = (appt['vehicle_type'] ?? '—').toString();
+    final vehicleModel = appt['vehicle_model']?.toString();
+    final vehicleColor = appt['vehicle_color']?.toString();
     final notes      = (appt['notes'] ?? '').toString();
 
     final basePrice  = (svcMap?['price'] is num)
@@ -1085,8 +1094,12 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
                 title: 'VEHICLE',
                 icon: LucideIcons.car,
                 rows: [
-                  _detailKv('Type', vehicleType),
                   _detailKv('Plate Number', formatPhilippinePlate(plate)),
+                  if (vehicleColor != null && vehicleColor.trim().isNotEmpty)
+                    _detailKv('Car Color', vehicleColor.trim()),
+                  _detailKv('Type', vehicleType),
+                  if (vehicleModel != null && vehicleModel.trim().isNotEmpty)
+                    _detailKv('Model', vehicleModel.trim()),
                 ],
               ),
 
