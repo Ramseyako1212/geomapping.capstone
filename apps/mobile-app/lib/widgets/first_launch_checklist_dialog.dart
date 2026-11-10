@@ -230,14 +230,11 @@ class _FirstLaunchChecklistDialogState extends State<FirstLaunchChecklistDialog>
       scored.add((shop: s, distanceKm: km, score: matchScore));
     }
 
-    // Sort primarily by distance, prioritizing match score
+    // Sort strictly by shortest path / distance first
     scored.sort((a, b) {
-      // Prioritize proximity while keeping matching relevant
       final distDiff = a.distanceKm.compareTo(b.distanceKm);
-      if ((a.distanceKm - b.distanceKm).abs() < 1.0) {
-        return b.score.compareTo(a.score);
-      }
-      return distDiff;
+      if (distDiff != 0) return distDiff;
+      return b.score.compareTo(a.score);
     });
 
     return scored.take(5).toList();
