@@ -1683,7 +1683,10 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
           type.toString().trim(),
       ];
       final desc = descList.join(' ');
-      vehicleInfo = 'Appointment • $plate${desc.isNotEmpty ? ' ($desc)' : ''}${sz != null ? ' · $sz' : ''}';
+      final vIdx = entry['appointments']['vehicle_index'];
+      final totalV = entry['appointments']['total_vehicles'];
+      final vBadge = (vIdx != null && totalV != null && totalV > 1) ? 'Vehicle $vIdx/$totalV · ' : '';
+      vehicleInfo = 'Appointment • $vBadge$plate${desc.isNotEmpty ? ' ($desc)' : ''}${sz != null ? ' · $sz' : ''}';
     }
 
     final bayLabel = _bayLabelFromEntry(entry);
@@ -2330,8 +2333,18 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
     final appt = entry['appointments'];
     final walkin = entry['walk_ins'];
     final service = appt?['services'] ?? walkin?['services'];
-    final price = double.tryParse(service?['price']?.toString() ?? '0.0') ?? 0.0;
+
+    final multiPrice = appt?['multi_service_total_price'] ?? walkin?['multi_service_total_price'];
+    final price = (multiPrice is num && multiPrice > 0)
+        ? multiPrice.toDouble()
+        : (double.tryParse(service?['price']?.toString() ?? '0.0') ?? 0.0);
     final customerName = appt?['customer_profile']?['full_name'] ?? walkin?['customer_name'] ?? 'Walk-in';
+
+    final servicesList = appt?['services_list'] ?? walkin?['services_list'];
+    final bool hasMultipleServices = servicesList is List && servicesList.length > 1;
+    final serviceName = hasMultipleServices
+        ? servicesList.map((s) => s['service_name']?.toString() ?? '').where((s) => s.isNotEmpty).join(', ')
+        : (service?['service_name'] ?? 'Unknown');
 
     final lockedPtsRaw = appt?['points_to_redeem'];
     int lockedPts = 0;
@@ -2364,8 +2377,43 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _summaryRow('Customer', customerName),
-                _summaryRow('Service', service?['service_name'] ?? 'Unknown'),
-                _summaryRow('Base Price', '₱${price.toStringAsFixed(2)}'),
+                _summaryRow('Service', serviceName),
+                if (hasMultipleServices) ...[
+                  const SizedBox(height: 6),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: Column(
+                      children: [
+                        for (final s in servicesList)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 2),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    '• ${s['service_name'] ?? 'Service'}',
+                                    style: const TextStyle(fontSize: 12, color: Color(0xFF475569)),
+                                  ),
+                                ),
+                                Text(
+                                  '₱${((s['price'] as num?) ?? 0).toStringAsFixed(2)}',
+                                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                ],
+                _summaryRow(hasMultipleServices ? 'Total Price' : 'Base Price', '₱${price.toStringAsFixed(2)}'),
                 const Divider(height: 32),
 
                 if (lockedPts > 0) ...[
@@ -2814,15 +2862,23 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
     // Mirror backend behavior: services.reward_points defaults to 1, and the
     // served handler also coerces 0/null to 1 (services schema default). So
     // an unset value still grants the customer 1 pt at completion.
-    final rawReward = service?['reward_points'];
-    int rewardPoints;
-    if (rawReward is num && rawReward > 0) {
-      rewardPoints = rawReward.toInt();
-    } else if (rawReward is String) {
-      final parsed = int.tryParse(rawReward);
-      rewardPoints = (parsed != null && parsed > 0) ? parsed : 1;
+    final sheetServicesList = appt?['services_list'] ?? walkin?['services_list'];
+    int rewardPoints = 0;
+    if (sheetServicesList is List && sheetServicesList.isNotEmpty) {
+      for (final s in sheetServicesList) {
+        final pts = s['reward_points'];
+        rewardPoints += (pts is num ? pts.toInt() : (int.tryParse(pts?.toString() ?? '1') ?? 1));
+      }
     } else {
-      rewardPoints = 1;
+      final rawReward = service?['reward_points'];
+      if (rawReward is num && rawReward > 0) {
+        rewardPoints = rawReward.toInt();
+      } else if (rawReward is String) {
+        final parsed = int.tryParse(rawReward);
+        rewardPoints = (parsed != null && parsed > 0) ? parsed : 1;
+      } else {
+        rewardPoints = 1;
+      }
     }
 
     int lockedPts = 0;

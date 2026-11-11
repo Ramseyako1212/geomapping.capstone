@@ -300,6 +300,20 @@ export function enrichAppointmentWithMultiServices(appt: any) {
     appt.vehicle_size = sizeMatch[1];
   }
 
+  const indexMatch = notesStr.match(/\[Vehicle:\s*(\d+)\/(\d+)\]/i);
+  if (indexMatch) {
+    appt.vehicle_index = parseInt(indexMatch[1], 10);
+    appt.total_vehicles = parseInt(indexMatch[2], 10);
+  }
+
+  const totalMatch = notesStr.match(/\[VehicleTotal:\s*([\d\.]+)\]/i);
+  if (totalMatch) {
+    const parsedTotal = parseFloat(totalMatch[1]);
+    if (!isNaN(parsedTotal) && parsedTotal > 0) {
+      appt.multi_service_total_price = parsedTotal;
+    }
+  }
+
   const servicesMatch = notesStr.match(/\[Services:\s*(\[.*?\])\]/);
   if (servicesMatch) {
     try {
@@ -307,7 +321,7 @@ export function enrichAppointmentWithMultiServices(appt: any) {
       if (Array.isArray(parsed) && parsed.length > 0) {
         appt.services_list = parsed;
         const calcPrice = parsed.reduce((sum: number, s: any) => sum + (Number(s.price) || 0), 0);
-        if (calcPrice > 0) {
+        if (calcPrice > 0 && !appt.multi_service_total_price) {
           appt.multi_service_total_price = calcPrice;
         }
       }
@@ -515,6 +529,7 @@ router.post(
             price,
             duration_minutes,
             vehicle_size,
+            reward_points: Number(svc.reward_points) || 1,
           };
         });
 
@@ -597,9 +612,10 @@ router.post(
       );
       const overlappingCount = countOverlappingBlocks(blocks, newStart, newEnd);
 
-      if (overlappingCount >= washingBays) {
+      const freeBaysCount = Math.max(0, washingBays - overlappingCount);
+      if (freeBaysCount < 1 || (totalVehiclesCount <= washingBays && freeBaysCount < totalVehiclesCount)) {
         return res.status(409).json({
-          error: `All ${washingBays} washing bay(s) are occupied during this time. Please choose a different slot.`,
+          error: `Not enough bays available for ${totalVehiclesCount} vehicle(s) at this time (${freeBaysCount} free of ${washingBays}). Please choose another time.`,
         });
       }
 
@@ -693,6 +709,7 @@ router.post(
               service_name: s.service_name,
               price: s.price,
               duration_minutes: s.duration_minutes,
+              reward_points: s.reward_points ?? 1,
             })));
             const servicesTag = `[Services: ${servicesJson}]`;
             const subtotalTag = `[VehicleTotal: ${vItem.subtotal}]`;
@@ -787,31 +804,36 @@ router.post(
         throw lockErr;
       }
 
-      // Auto-queue each created appointment in live queue
-      for (const apptItem of createdAppointments) {
-        try {
-          const { data: lastInQueue } = await supabase
-            .from('queue')
-            .select('queue_position')
-            .eq('shop_id', shop_id)
-            .in('queue_status', ['waiting', 'called', 'in_service', 'drying'])
-            .order('queue_position', { ascending: false })
-            .limit(1)
-            .maybeSingle();
+      // Auto-queue each created appointment in live queue with coordinated sequential positions
+      try {
+        const { data: lastInQueue } = await supabase
+          .from('queue')
+          .select('queue_position')
+          .eq('shop_id', shop_id)
+          .in('queue_status', ['waiting', 'called', 'in_service', 'drying'])
+          .order('queue_position', { ascending: false })
+          .limit(1)
+          .maybeSingle();
 
-          const nextPosition = (lastInQueue?.queue_position ?? 0) + 1;
+        let currentMaxPos = lastInQueue?.queue_position ?? 0;
 
-          await supabase.from('queue').insert({
-            shop_id,
-            appointment_id: apptItem.appointment_id,
-            queue_position: nextPosition,
-            entry_type: 'appointment',
-            queue_status: 'waiting',
-          });
-          console.log(`[AutoQueue] Added Appt ${apptItem.appointment_id} to position ${nextPosition}`);
-        } catch (queueErr) {
-          console.error('[AutoQueue Error] Failed to auto-queue:', queueErr);
+        for (const apptItem of createdAppointments) {
+          try {
+            currentMaxPos += 1;
+            await supabase.from('queue').insert({
+              shop_id,
+              appointment_id: apptItem.appointment_id,
+              queue_position: currentMaxPos,
+              entry_type: 'appointment',
+              queue_status: 'waiting',
+            });
+            console.log(`[AutoQueue] Added Appt ${apptItem.appointment_id} to position ${currentMaxPos}`);
+          } catch (itemErr) {
+            console.error(`[AutoQueue Error] Failed to auto-queue appt ${apptItem.appointment_id}:`, itemErr);
+          }
         }
+      } catch (queueErr) {
+        console.error('[AutoQueue Error] Failed to fetch queue position:', queueErr);
       }
 
       // Send notifications to Customer & Shop Owner
@@ -935,8 +957,10 @@ router.get(
           payment_method,
           points_spent,
           points_to_redeem,
+          bay_id,
           shop_profiles ( shop_id, shop_name, shop_address, contact_number, latitude, longitude ),
           services ( service_id, service_name, price, estimated_duration_minutes, reward_points ),
+          shop_bays ( bay_id, bay_number, label ),
           queue ( queue_id, queue_position, queue_status, joined_at, grace_period_ends_at )
         `)
         .eq('customer_id', customer_id)
@@ -2350,21 +2374,33 @@ router.patch(
           const { data: apptFull } = await supabase
             .from('appointments')
             .select(`
-              appointment_id, customer_id, service_id, points_to_redeem,
+              appointment_id, customer_id, service_id, points_to_redeem, notes,
               services ( service_id, price, reward_points )
             `)
             .eq('appointment_id', appointment_id)
             .single();
 
           if (apptFull) {
+            enrichAppointmentWithMultiServices(apptFull);
             const customerId = apptFull.customer_id as string | null;
             const serviceId  = apptFull.service_id  as string | null;
             const service: any = Array.isArray((apptFull as any).services)
               ? (apptFull as any).services[0]
               : (apptFull as any).services;
 
-            const originalPrice = Number(service?.price) || 0;
-            const servicePoints = Number(service?.reward_points) || 1;
+            const basePrice = Number(service?.price) || 0;
+            const multiPrice = Number((apptFull as any)?.multi_service_total_price);
+            const originalPrice = multiPrice > 0 ? multiPrice : basePrice;
+
+            let servicePoints = 0;
+            if (Array.isArray((apptFull as any)?.services_list) && (apptFull as any).services_list.length > 0) {
+              servicePoints = (apptFull as any).services_list.reduce(
+                (sum: number, s: any) => sum + (Number(s.reward_points) || 1),
+                0
+              );
+            } else {
+              servicePoints = Number(service?.reward_points) || 1;
+            }
             let pointsRedeemed  = Number((apptFull as any).points_to_redeem) || 0;
 
             const { data: shopSettings } = await supabase

@@ -1502,21 +1502,32 @@ router.patch(
         // Walk-ins (no appointment) cannot redeem.
         let pointsRedeemed = 0;
 
+        let appt: any = null;
+        let walkin: any = null;
+
         if (entry.appointment_id) {
-          const { data: appt } = await supabase
+          const { data: apptData } = await supabase
             .from('appointments')
-            .select('service_id, customer_id, points_to_redeem')
+            .select('service_id, customer_id, points_to_redeem, notes')
             .eq('appointment_id', entry.appointment_id)
             .single();
+          appt = apptData;
+          if (appt) {
+            enrichAppointmentWithMultiServices(appt);
+          }
           resolvedServiceId = appt?.service_id ?? null;
           resolvedCustomerId = appt?.customer_id ?? null;
           pointsRedeemed = Number(appt?.points_to_redeem) || 0;
         } else if (entry.walkin_id) {
-          const { data: walkin } = await supabase
+          const { data: walkinData } = await supabase
             .from('walk_ins')
-            .select('service_id')
+            .select('service_id, notes')
             .eq('walkin_id', entry.walkin_id)
             .single();
+          walkin = walkinData;
+          if (walkin) {
+            enrichAppointmentWithMultiServices(walkin);
+          }
           resolvedServiceId = walkin?.service_id ?? null;
           // Walk-ins have no customer_id — no points
         }
@@ -1532,8 +1543,20 @@ router.patch(
             .select('price, reward_points')
             .eq('service_id', resolvedServiceId)
             .single();
-          originalPrice = Number(serviceData?.price) || 0;
-          const servicePoints = Number(serviceData?.reward_points) || 1;
+          const basePrice = Number(serviceData?.price) || 0;
+          const multiPrice = Number(appt?.multi_service_total_price || walkin?.multi_service_total_price);
+          originalPrice = multiPrice > 0 ? multiPrice : basePrice;
+
+          const activeServicesList = appt?.services_list || walkin?.services_list;
+          let servicePoints = 0;
+          if (Array.isArray(activeServicesList) && activeServicesList.length > 0) {
+            servicePoints = activeServicesList.reduce(
+              (sum: number, s: any) => sum + (Number(s.reward_points) || 1),
+              0
+            );
+          } else {
+            servicePoints = Number(serviceData?.reward_points) || 1;
+          }
 
           const { data: shopSettings } = await supabase
             .from('shop_profiles')

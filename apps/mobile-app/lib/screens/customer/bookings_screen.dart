@@ -1019,7 +1019,7 @@ class _BookingsScreenState extends State<BookingsScreen> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'You are #${currentQueue['queue_position']} in line',
+                    'You are #${currentQueue['queue_position']} in line${appt['shop_bays'] != null && appt['shop_bays']['label'] != null ? ' • ${appt['shop_bays']['label']}' : ''}',
                     style: const TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w900,

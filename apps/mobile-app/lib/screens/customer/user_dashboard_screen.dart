@@ -31,6 +31,8 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
   int _points = 0;
   int _washes = 0;
   Map<String, dynamic>? _activeQueueEntry;
+  List<Map<String, dynamic>> _activeQueueEntries = [];
+  int _selectedQueueIndex = 0;
   bool _isQueueLoading = true;
   List<Map<String, dynamic>> _savedVehicles = [];
 
@@ -89,16 +91,23 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
       _isQueueLoading = false;
       if (res['status'] == 'success' && res['active'] is List) {
         final List<dynamic> active = res['active'];
-        if (active.isNotEmpty) {
-          Map<String, dynamic>? found;
-          for (final a in active) {
-            if (QueueHelpers.appointmentInLiveQueue(a)) {
-              found = Map<String, dynamic>.from(a as Map);
-              break;
-            }
+        final List<Map<String, dynamic>> queueEntries = [];
+        for (final a in active) {
+          if (QueueHelpers.appointmentInLiveQueue(a)) {
+            queueEntries.add(Map<String, dynamic>.from(a as Map));
           }
-          _activeQueueEntry = found;
         }
+        _activeQueueEntries = queueEntries;
+        if (_selectedQueueIndex >= _activeQueueEntries.length) {
+          _selectedQueueIndex = 0;
+        }
+        _activeQueueEntry = _activeQueueEntries.isNotEmpty
+            ? _activeQueueEntries[_selectedQueueIndex]
+            : null;
+      } else {
+        _activeQueueEntries = [];
+        _activeQueueEntry = null;
+        _selectedQueueIndex = 0;
       }
     });
   }
@@ -148,6 +157,14 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
   }
 
   Widget _buildLiveQueueCard() {
+    final entry = _activeQueueEntry;
+    if (entry == null) return const SizedBox.shrink();
+
+    final plate = entry['plate_number']?.toString();
+    final model = entry['vehicle_model']?.toString();
+    final bay = entry['shop_bays'];
+    final bayLabel = bay is Map ? (bay['label'] ?? 'Bay ${bay['bay_number']}') : null;
+
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
@@ -158,26 +175,113 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
           BoxShadow(color: Color(0x1A000000), blurRadius: 10, offset: Offset(0, 4)),
         ],
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: const Color(0xFF0D9488).withOpacity(0.1),
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: const Icon(LucideIcons.activity, color: Color(0xFF0D9488)),
-          ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          if (_activeQueueEntries.length > 1) ...[
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text('Live Queue Active', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F172A))),
-                const SizedBox(height: 4),
-                _buildQueueStatusText(),
+                Text(
+                  'LIVE QUEUE (${_activeQueueEntries.length} VEHICLES)',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w900,
+                    color: Color(0xFF0D9488),
+                    letterSpacing: 0.5,
+                  ),
+                ),
+                Text(
+                  'Vehicle ${_selectedQueueIndex + 1} of ${_activeQueueEntries.length}',
+                  style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.bold),
+                ),
               ],
             ),
+            const SizedBox(height: 10),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: List.generate(_activeQueueEntries.length, (idx) {
+                  final e = _activeQueueEntries[idx];
+                  final isSel = idx == _selectedQueueIndex;
+                  final p = e['plate_number'] ?? 'Car ${idx + 1}';
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      label: Text(
+                        p.toString(),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: isSel ? Colors.white : const Color(0xFF334155),
+                        ),
+                      ),
+                      selected: isSel,
+                      selectedColor: const Color(0xFF0D9488),
+                      backgroundColor: const Color(0xFFF1F5F9),
+                      onSelected: (_) {
+                        setState(() {
+                          _selectedQueueIndex = idx;
+                          _activeQueueEntry = _activeQueueEntries[idx];
+                        });
+                      },
+                    ),
+                  );
+                }),
+              ),
+            ),
+            const SizedBox(height: 12),
+            const Divider(color: Color(0xFFF1F5F9), height: 1),
+            const SizedBox(height: 12),
+          ],
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0D9488).withOpacity(0.1),
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: const Icon(LucideIcons.activity, color: Color(0xFF0D9488)),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Text('Live Queue Active', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F172A))),
+                        if (bayLabel != null) ...[
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF0D9488).withOpacity(0.12),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              bayLabel.toString(),
+                              style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF0D9488)),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    if (plate != null || model != null) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        [if (model != null && model.isNotEmpty) model, if (plate != null && plate.isNotEmpty) plate].join(' • '),
+                        style: const TextStyle(fontSize: 12, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                    const SizedBox(height: 6),
+                    _buildQueueStatusText(),
+                  ],
+                ),
+              ),
+            ],
           ),
         ],
       ),
