@@ -371,19 +371,56 @@ async function cleanupExpiredQueueEntries(shop_id: string): Promise<void> {
     const now = new Date().toISOString();
 
     // AUTO-CANCEL GHOST APPOINTMENTS
-    // Past scheduled time + 5-minute grace and never checked in (not in the live queue).
-    const fiveMinsAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+    // Only purge appointments that genuinely never showed up, never communicated,
+    // and are not part of an active multi-vehicle group or in-service queue.
+    const fifteenMinsAgo = new Date(Date.now() - 15 * 60 * 1000).toISOString();
 
     const { data: ghosts } = await supabase
       .from('appointments')
-      .select('appointment_id')
+      .select('appointment_id, notes, scheduled_datetime, customer_id')
       .eq('shop_id', shop_id)
       .in('status', ['booked', 'confirmed'])
-      .lt('scheduled_datetime', fiveMinsAgo);
+      .lt('scheduled_datetime', fifteenMinsAgo);
 
     if (ghosts && ghosts.length > 0) {
       for (const ghost of ghosts) {
-        // Check if they are in the queue. If not, they are ghosts.
+        const notesStr = String(ghost.notes || '');
+
+        // 1. Never purge if customer has already communicated or checked in
+        const isArrived = /\[ArrivalStatus:\s*arrived\]/i.test(notesStr);
+        const isOnTheWay = /\[ArrivalStatus:\s*on_the_way\]/i.test(notesStr);
+        const isRunningLate = /\[ArrivalStatus:\s*running_late\]/i.test(notesStr);
+        const isLateApproved = /\[LatenessException:\s*approved\]/i.test(notesStr);
+
+        if (isArrived || isOnTheWay || isRunningLate || isLateApproved) {
+          continue;
+        }
+
+        // 2. Multi-car booking protection: Never purge a vehicle if any sibling in the group is active/arrived
+        const groupMatch = notesStr.match(/\[Group:\s*([a-f0-9\-]+)\]/i);
+        if (groupMatch) {
+          const groupId = groupMatch[1];
+          const { data: siblings } = await supabase
+            .from('appointments')
+            .select('appointment_id, status, notes')
+            .eq('shop_id', shop_id)
+            .ilike('notes', `%[Group: ${groupId}]%`)
+            .neq('appointment_id', ghost.appointment_id);
+
+          const anySiblingActive = siblings?.some((s: any) => {
+            const sNotes = String(s.notes || '');
+            return (
+              ['in_progress', 'completed', 'done'].includes(s.status) ||
+              /\[ArrivalStatus:\s*arrived\]/i.test(sNotes)
+            );
+          });
+
+          if (anySiblingActive) {
+            continue;
+          }
+        }
+
+        // 3. Queue state check: Never purge if entry has been called, in_service, drying, or served
         const { data: inQueue } = await supabase
           .from('queue')
           .select('queue_id, queue_status')
@@ -391,43 +428,45 @@ async function cleanupExpiredQueueEntries(shop_id: string): Promise<void> {
           .in('queue_status', ['called', 'in_service', 'drying', 'served'])
           .maybeSingle();
 
-        if (!inQueue) {
-          // Get the user_id for notification
-          const { data: userLink } = await supabase
-            .from('appointments')
-            .select('customer_profile(user_id)')
-            .eq('appointment_id', ghost.appointment_id)
-            .single();
-          
-          const targetUserId = (userLink?.customer_profile as any)?.user_id;
+        if (inQueue) {
+          continue;
+        }
 
-          await supabase
-            .from('appointments')
-            .update({ status: 'no_show', updated_at: now })
-            .eq('appointment_id', ghost.appointment_id);
+        // 4. Truly unarrived ghost appointment: mark as no_show
+        const { data: userLink } = await supabase
+          .from('appointments')
+          .select('customer_profile(user_id)')
+          .eq('appointment_id', ghost.appointment_id)
+          .single();
+        
+        const targetUserId = (userLink?.customer_profile as any)?.user_id;
 
-          await supabase
-            .from('queue')
-            .update({
-              queue_status: 'abandoned',
-              left_queue_at: now,
-              grace_period_ends_at: null,
-            })
-            .eq('appointment_id', ghost.appointment_id)
-            .eq('queue_status', 'waiting');
-          
-          if (targetUserId) {
-            await createNotification(
-              targetUserId,
-              'Missed appointment',
-              'You did not arrive on time. This appointment was marked as a no-show.',
-              'appointment',
-              'customer'
-            );
-          }
+        await supabase
+          .from('appointments')
+          .update({ status: 'no_show', updated_at: now })
+          .eq('appointment_id', ghost.appointment_id);
+
+        await supabase
+          .from('queue')
+          .update({
+            queue_status: 'abandoned',
+            left_queue_at: now,
+            grace_period_ends_at: null,
+          })
+          .eq('appointment_id', ghost.appointment_id)
+          .eq('queue_status', 'waiting');
+        
+        if (targetUserId) {
+          await createNotification(
+            targetUserId,
+            'Missed appointment',
+            'You did not arrive for your scheduled booking. This appointment was marked as a no-show.',
+            'appointment',
+            'customer'
+          );
         }
       }
-      console.log(`👻 Ghosted ${ghosts.length} appointments for shop ${shop_id}`);
+      console.log(`👻 Cleaned up inactive appointments for shop ${shop_id}`);
     }
 
   } catch (error) {

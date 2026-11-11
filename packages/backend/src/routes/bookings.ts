@@ -619,20 +619,39 @@ router.post(
         });
       }
 
-      // 3. Check for external duplicate booking (same customer, ANY shop, overlapping time window)
+      // 3. Check for duplicate vehicle booking (prevent double-booking the SAME vehicle in overlapping time window)
       const slotStart = new Date(scheduledDate.getTime() - 30 * 60000).toISOString();
       const slotEnd = new Date(scheduledDate.getTime() + 30 * 60000).toISOString();
 
-      const { count: conflictCount } = await supabase
+      const { data: existingAppts } = await supabase
         .from('appointments')
-        .select('appointment_id', { count: 'exact', head: true })
+        .select('appointment_id, plate_number')
         .eq('customer_id', customer_id)
         .gte('scheduled_datetime', slotStart)
         .lte('scheduled_datetime', slotEnd)
         .in('status', ['booked', 'confirmed', 'in_progress']);
 
-      if (conflictCount && conflictCount > 0) {
-        return res.status(409).json({ error: 'You already have an existing booking during this time slot. Please choose a different time.' });
+      if (existingAppts && existingAppts.length > 0) {
+        const existingPlates = new Set(
+          existingAppts
+            .map((a: any) => (a.plate_number || '').trim().toUpperCase().replace(/\s+/g, ''))
+            .filter(Boolean)
+        );
+        const incomingPlates = vehiclesBreakdown
+          .map((v: any) => (v.plate_number || '').trim().toUpperCase().replace(/\s+/g, ''))
+          .filter(Boolean);
+
+        const duplicatePlate = incomingPlates.find((p: string) => existingPlates.has(p));
+        if (duplicatePlate) {
+          return res.status(409).json({
+            error: `Vehicle with plate ${duplicatePlate} already has an active booking during this time slot. Please choose a different time.`,
+          });
+        }
+        if (incomingPlates.length === 0 && existingPlates.size === 0) {
+          return res.status(409).json({
+            error: 'You already have an existing booking during this time slot. Please choose a different time.',
+          });
+        }
       }
 
       // 4. Handle "Pay with Points" logic
@@ -1273,6 +1292,40 @@ router.post(
         .update({ status: 'confirmed', notes: updatedNotes, updated_at: new Date().toISOString() })
         .eq('appointment_id', appointment_id);
 
+      // If this appointment belongs to a multi-vehicle group booking, mark all siblings arrived too
+      const groupMatch = String(appt.notes || '').match(/\[Group:\s*([a-f0-9\-]+)\]/i);
+      if (groupMatch) {
+        const groupId = groupMatch[1];
+        try {
+          const { data: siblingAppts } = await supabase
+            .from('appointments')
+            .select('appointment_id, notes')
+            .eq('shop_id', appt.shop_id)
+            .ilike('notes', `%[Group: ${groupId}]%`)
+            .in('status', ['booked', 'confirmed'])
+            .neq('appointment_id', appointment_id);
+
+          if (siblingAppts && siblingAppts.length > 0) {
+            for (const sib of siblingAppts) {
+              let sibNotes = setNoteTag(String(sib.notes || ''), /\[ArrivalStatus:\s*[^\]]+\]/i, '[ArrivalStatus: arrived]');
+              sibNotes = setNoteTag(sibNotes, /\[ArrivedAt:\s*[^\]]+\]/i, `[ArrivedAt: ${new Date().toISOString()}]`);
+              await supabase
+                .from('appointments')
+                .update({ status: 'confirmed', notes: sibNotes, updated_at: new Date().toISOString() })
+                .eq('appointment_id', sib.appointment_id);
+
+              await supabase
+                .from('queue')
+                .update({ queue_status: 'called', grace_period_ends_at: null })
+                .eq('appointment_id', sib.appointment_id)
+                .in('queue_status', ['waiting']);
+            }
+          }
+        } catch (sibErr) {
+          console.warn('[Arrive Group Sibling Update] Non-fatal error:', sibErr);
+        }
+      }
+
       // Notify shop owner
       try {
         const { data: shop } = await supabase
@@ -1408,6 +1461,41 @@ router.patch(
         .eq('appointment_id', appointment_id);
 
       if (updateNotesErr) throw updateNotesErr;
+
+      // Sync arrival status across all vehicles in the same group booking
+      const groupMatchArrival = String(appt.notes || '').match(/\[Group:\s*([a-f0-9\-]+)\]/i);
+      if (groupMatchArrival) {
+        const groupId = groupMatchArrival[1];
+        try {
+          const { data: siblingAppts } = await supabase
+            .from('appointments')
+            .select('appointment_id, notes')
+            .eq('shop_id', appt.shop_id)
+            .ilike('notes', `%[Group: ${groupId}]%`)
+            .in('status', ['booked', 'confirmed'])
+            .neq('appointment_id', appointment_id);
+
+          if (siblingAppts && siblingAppts.length > 0) {
+            for (const sib of siblingAppts) {
+              let sibNotes = setNoteTag(String(sib.notes || ''), /\[ArrivalStatus:\s*[^\]]+\]/i, `[ArrivalStatus: ${arrival_status}]`);
+              if (arrival_status === 'arrived') {
+                sibNotes = setNoteTag(sibNotes, /\[ArrivedAt:\s*[^\]]+\]/i, `[ArrivedAt: ${nowIso}]`);
+                await supabase
+                  .from('queue')
+                  .update({ queue_status: 'called', grace_period_ends_at: null })
+                  .eq('appointment_id', sib.appointment_id)
+                  .eq('queue_status', 'waiting');
+              }
+              await supabase
+                .from('appointments')
+                .update({ notes: sibNotes, updated_at: nowIso })
+                .eq('appointment_id', sib.appointment_id);
+            }
+          }
+        } catch (syncErr) {
+          console.warn('[Sync Arrival Status Group] Non-fatal error:', syncErr);
+        }
+      }
 
       // Notify owner
       try {
@@ -1774,7 +1862,7 @@ router.patch(
 
       const { data: conflicts } = await supabase
         .from('appointments')
-        .select('appointment_id')
+        .select('appointment_id, plate_number')
         .eq('customer_id', customer_id)
         .neq('appointment_id', appointment_id)
         .gte('scheduled_datetime', slotStart)
@@ -1782,9 +1870,16 @@ router.patch(
         .in('status', ['booked', 'confirmed', 'in_progress']);
 
       if (conflicts && conflicts.length > 0) {
-        return res.status(409).json({
-          error: 'You already have another booking during this time slot. Please choose a different time.',
+        const curPlate = ((existing as any)?.plate_number || '').trim().toUpperCase().replace(/\s+/g, '');
+        const duplicatePlate = conflicts.find((c: any) => {
+          const cPlate = (c.plate_number || '').trim().toUpperCase().replace(/\s+/g, '');
+          return curPlate && cPlate && curPlate === cPlate;
         });
+        if (duplicatePlate || !curPlate) {
+          return res.status(409).json({
+            error: 'You already have another booking for this vehicle during this time slot. Please choose a different time.',
+          });
+        }
       }
 
       const bayHoldEnd = holdEndForJob(scheduledDate, serviceDuration, bufferMinutes);

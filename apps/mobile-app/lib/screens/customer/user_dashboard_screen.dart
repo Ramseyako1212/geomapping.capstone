@@ -283,6 +283,144 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
               ),
             ],
           ),
+          if (_activeQueueEntries.length > 1) ...[
+            const SizedBox(height: 16),
+            const Divider(color: Color(0xFFE2E8F0), height: 1),
+            const SizedBox(height: 14),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  'ALL QUEUED VEHICLES',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w900,
+                    color: Color(0xFF64748B),
+                    letterSpacing: 0.5,
+                  ),
+                ),
+                Text(
+                  '${_activeQueueEntries.length} In Line',
+                  style: const TextStyle(fontSize: 11, color: Color(0xFF0D9488), fontWeight: FontWeight.bold),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            ...List.generate(_activeQueueEntries.length, (idx) {
+              final item = _activeQueueEntries[idx];
+              final isSel = idx == _selectedQueueIndex;
+              final p = item['plate_number']?.toString() ?? 'Car ${idx + 1}';
+              final m = item['vehicle_model']?.toString() ?? '';
+              final q = QueueHelpers.queueMap(item['queue']);
+              final pos = q?['queue_position']?.toString() ?? '${idx + 1}';
+              final qStat = q?['queue_status']?.toString() ?? 'waiting';
+              final b = item['shop_bays'];
+              final bLabel = b is Map ? (b['label'] ?? 'Bay ${b['bay_number']}') : null;
+
+              Color badgeColor;
+              String statusLabel;
+              if (qStat == 'in_service') {
+                badgeColor = const Color(0xFF8B5CF6);
+                statusLabel = 'Washing';
+              } else if (qStat == 'drying') {
+                badgeColor = const Color(0xFF0284C7);
+                statusLabel = 'Drying';
+              } else if (qStat == 'called') {
+                badgeColor = const Color(0xFF3B82F6);
+                statusLabel = 'Arrived';
+              } else {
+                badgeColor = const Color(0xFFF59E0B);
+                statusLabel = 'Waiting';
+              }
+
+              return InkWell(
+                onTap: () {
+                  setState(() {
+                    _selectedQueueIndex = idx;
+                    _activeQueueEntry = _activeQueueEntries[idx];
+                  });
+                },
+                borderRadius: BorderRadius.circular(12),
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: isSel ? const Color(0xFFF0FDFA) : const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: isSel ? const Color(0xFF0D9488) : const Color(0xFFE2E8F0),
+                      width: isSel ? 1.5 : 1,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: isSel ? const Color(0xFF0D9488) : const Color(0xFFE2E8F0),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(LucideIcons.car, size: 14, color: isSel ? Colors.white : const Color(0xFF64748B)),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Text(
+                                  p,
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 13,
+                                    color: isSel ? const Color(0xFF0D9488) : const Color(0xFF0F172A),
+                                  ),
+                                ),
+                                if (bLabel != null) ...[
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFE2E8F0),
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: Text(
+                                      bLabel.toString(),
+                                      style: const TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Color(0xFF475569)),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            if (m.isNotEmpty) ...[
+                              const SizedBox(height: 2),
+                              Text(m, style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                            ],
+                          ],
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: badgeColor.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          '#$pos • $statusLabel',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: badgeColor,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }),
+          ],
         ],
       ),
     );
