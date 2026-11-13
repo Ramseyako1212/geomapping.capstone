@@ -2113,12 +2113,9 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                     _buildSizeChip(vehicle, 'Big', 'SUV/Pickup/Van', const Color(0xFF8B5CF6)),
                   ],
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 6),
 
-                // Intelligent Recommendation Guidance for Vehicle Size
-                _buildSizeGuidanceBanner(vehicle.vehicleSize),
-
-                const Divider(height: 28),
+                const Divider(height: 24),
 
                 // Single-Service Radio Selection for this vehicle
                 Row(
@@ -2513,46 +2510,6 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
           width: isSelected ? 1.5 : 1.0,
         ),
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0),
-      ),
-    );
-  }
-
-  Widget _buildSizeGuidanceBanner(String size) {
-    String tip;
-    List<String> examples;
-    if (size == 'Small') {
-      tip = 'Ideal for hatchbacks & compact cars. Quick wash cycle with light rinse & tire shine.';
-      examples = ['Toyota Wigo', 'Mitsubishi Mirage', 'Honda Brio'];
-    } else if (size == 'Big') {
-      tip = 'Tailored for large SUVs, pickups & vans. High-clearance underchassis and deep vacuuming.';
-      examples = ['Toyota Fortuner', 'Ford Ranger', 'Toyota Hiace'];
-    } else {
-      tip = 'Designed for sedans & crossovers. Full exterior foam wash & interior vacuuming.';
-      examples = ['Toyota Vios', 'Honda City', 'Honda Civic'];
-    }
-
-    return Container(
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF8FAFC),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Icon(LucideIcons.sparkles, size: 13, color: Color(0xFF0D9488)),
-              const SizedBox(width: 6),
-              Text('$size Vehicle Recommendation:', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
-            ],
-          ),
-          const SizedBox(height: 3),
-          Text(tip, style: const TextStyle(fontSize: 11, color: Color(0xFF475569))),
-          const SizedBox(height: 4),
-          Text('Examples: ${examples.join(', ')}', style: const TextStyle(fontSize: 10, color: Color(0xFF64748B), fontStyle: FontStyle.italic)),
-        ],
       ),
     );
   }
