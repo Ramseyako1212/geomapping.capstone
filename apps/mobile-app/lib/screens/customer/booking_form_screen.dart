@@ -450,6 +450,17 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
           v.selectedServiceIds.add(match['service_id'].toString());
         }
       }
+      // Strictly 1 service per vehicle
+      if (v.selectedServiceIds.length > 1) {
+        final firstId = v.selectedServiceIds.first;
+        v.selectedServiceIds.clear();
+        v.selectedServiceIds.add(firstId);
+      }
+      if (v.selectedServiceNames.length > 1) {
+        final firstName = v.selectedServiceNames.first;
+        v.selectedServiceNames.clear();
+        v.selectedServiceNames.add(firstName);
+      }
       if (v.selectedServiceIds.isEmpty && _localServices.isNotEmpty) {
         v.selectedServiceIds.add(_localServices.first['service_id'].toString());
         v.selectedServiceNames.add(_localServices.first['service_name'].toString());
@@ -931,7 +942,11 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
         return;
       }
       if (v.selectedServiceIds.isEmpty) {
-        _err('Car ${i + 1} (${v.plateCtrl.text}): Please select at least one service');
+        _err('Car ${i + 1} (${v.plateCtrl.text}): Please select 1 service');
+        return;
+      }
+      if (v.selectedServiceIds.length > 1) {
+        _err('Car ${i + 1} (${v.plateCtrl.text}): Only 1 service is allowed per car');
         return;
       }
     }
@@ -1735,29 +1750,29 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                     width: isChecked ? 1.5 : 1,
                   ),
                 ),
-                child: CheckboxListTile(
-                  value: isChecked,
+                child: RadioListTile<String>(
+                  value: sName,
+                  groupValue: _serviceFirstSelectedNames.isEmpty ? null : _serviceFirstSelectedNames.first,
+                  toggleable: true,
                   activeColor: const Color(0xFF0D9488),
                   contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                   onChanged: (val) {
                     setState(() {
-                      if (val == true) {
-                        _serviceFirstSelectedNames.add(sName);
-                      } else {
-                        _serviceFirstSelectedNames.remove(sName);
+                      _serviceFirstSelectedNames.clear();
+                      if (val != null) {
+                        _serviceFirstSelectedNames.add(val);
                       }
                     });
-                    // Sync with vehicles
+                    // Sync with vehicles (only 1 service per vehicle)
                     for (final v in _vehicles) {
-                      if (val == true) {
-                        v.selectedServiceNames.add(sName);
-                      } else {
-                        v.selectedServiceNames.remove(sName);
+                      v.selectedServiceNames.clear();
+                      if (val != null) {
+                        v.selectedServiceNames.add(val);
                       }
                     }
                     _syncVehicleServicesWithShop();
                     _fetchSmartRecommendations();
-    _fetchSlots();
+                    _fetchSlots();
                   },
                   title: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -2105,15 +2120,18 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
 
                 const Divider(height: 28),
 
-                // Multi-Service Checkboxes for this vehicle
+                // Single-Service Radio Selection for this vehicle
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Text('Services for this Car:', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: Color(0xFF0F172A))),
+                    const Text('Select 1 Service for this Car:', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: Color(0xFF0F172A))),
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text('${vehicle.selectedServiceIds.length} selected', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0D9488))),
+                        Text(
+                          vehicle.selectedServiceIds.isEmpty ? '0 selected' : '1 selected',
+                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0D9488)),
+                        ),
                         if (vehicle.selectedServiceIds.isNotEmpty) ...[
                           const SizedBox(width: 8),
                           InkWell(
@@ -2182,6 +2200,9 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                                 vehicle.selectedServiceIds.remove(topId);
                                 vehicle.selectedServiceNames.remove(topName);
                               } else if (topId.isNotEmpty) {
+                                // Strictly 1 service per car
+                                vehicle.selectedServiceIds.clear();
+                                vehicle.selectedServiceNames.clear();
                                 vehicle.selectedServiceIds.add(topId);
                                 vehicle.selectedServiceNames.add(topName);
                               }
@@ -2360,18 +2381,20 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                                     width: isChecked ? 1.5 : 1,
                                   ),
                                 ),
-                                child: CheckboxListTile(
-                                  value: isChecked,
+                                child: RadioListTile<String>(
+                                  value: sId,
+                                  groupValue: vehicle.selectedServiceIds.isEmpty ? null : vehicle.selectedServiceIds.first,
+                                  toggleable: true,
+                                  controlAffinity: ListTileControlAffinity.trailing,
                                   activeColor: const Color(0xFF0D9488),
                                   contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
                                   onChanged: (val) {
                                     setState(() {
-                                      if (val == true) {
-                                        vehicle.selectedServiceIds.add(sId);
+                                      vehicle.selectedServiceIds.clear();
+                                      vehicle.selectedServiceNames.clear();
+                                      if (val != null) {
+                                        vehicle.selectedServiceIds.add(val);
                                         vehicle.selectedServiceNames.add(sName);
-                                      } else {
-                                        vehicle.selectedServiceIds.remove(sId);
-                                        vehicle.selectedServiceNames.remove(sName);
                                       }
                                     });
                                     _fetchSmartRecommendations();
