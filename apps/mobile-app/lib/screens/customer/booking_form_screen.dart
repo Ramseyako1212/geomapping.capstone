@@ -18,6 +18,8 @@ class BookingVehicleItem {
   final Set<String> selectedServiceIds;
   final Set<String> selectedServiceNames;
   String serviceFilter;
+  String? assignedBayId;
+  String? assignedBayLabel;
 
   BookingVehicleItem({
     required this.key,
@@ -31,6 +33,8 @@ class BookingVehicleItem {
     Set<String>? initialServiceIds,
     Set<String>? initialServiceNames,
     this.serviceFilter = 'All',
+    this.assignedBayId,
+    this.assignedBayLabel,
   })  : nicknameCtrl = TextEditingController(text: nickname),
         plateCtrl = TextEditingController(text: plate),
         typeCtrl = TextEditingController(text: type),
@@ -106,6 +110,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
   DateTime _selectedDate = DateTime.now().add(const Duration(days: 1));
   TimeOfDay? _selectedTime;
   String? _selectedBayId;
+  int _activeBayVehicleIndex = 0;
   bool _isLoading = false;
   bool _isFetchingServices = false;
   bool _isFetchingSlots = false;
@@ -629,6 +634,10 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
       _isFetchingSlots = true;
       _selectedTime = null;
       _selectedBayId = null;
+      for (final v in _vehicles) {
+        v.assignedBayId = null;
+        v.assignedBayLabel = null;
+      }
     });
 
     final primaryServiceId = _localServices.isNotEmpty ? _localServices.first['service_id']?.toString() : null;
@@ -647,6 +656,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
       _isFetchingSlots = false;
       if (res['status'] == 'success') {
         _availableSlots = res['slots'] ?? [];
+        _autoAssignBaysForVehicles();
       }
     });
   }
@@ -703,6 +713,55 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
       }
     }
     return [];
+  }
+
+  void _autoAssignBaysForVehicles() {
+    final slotBays = _baysForSelectedSlot();
+    if (slotBays.isEmpty) {
+      for (final v in _vehicles) {
+        v.assignedBayId = null;
+        v.assignedBayLabel = null;
+      }
+      _selectedBayId = null;
+      return;
+    }
+
+    final availableBays = slotBays.where((b) => b['is_available'] == true).toList();
+    final assignedBayIds = <String>{};
+
+    for (int i = 0; i < _vehicles.length; i++) {
+      final v = _vehicles[i];
+      final currentBayValid = v.assignedBayId != null &&
+          !assignedBayIds.contains(v.assignedBayId) &&
+          availableBays.any((b) => b['bay_id']?.toString() == v.assignedBayId);
+
+      if (currentBayValid) {
+        assignedBayIds.add(v.assignedBayId!);
+        final bObj = availableBays.firstWhere((b) => b['bay_id']?.toString() == v.assignedBayId);
+        v.assignedBayLabel = (bObj['label'] ?? 'Bay ${bObj['bay_number']}').toString();
+      } else {
+        final freeBay = availableBays.firstWhere(
+          (b) => !assignedBayIds.contains(b['bay_id']?.toString()),
+          orElse: () => {},
+        );
+        if (freeBay.isNotEmpty && freeBay['bay_id'] != null) {
+          final bId = freeBay['bay_id'].toString();
+          v.assignedBayId = bId;
+          v.assignedBayLabel = (freeBay['label'] ?? 'Bay ${freeBay['bay_number']}').toString();
+          assignedBayIds.add(bId);
+        } else {
+          v.assignedBayId = null;
+          v.assignedBayLabel = null;
+        }
+      }
+    }
+
+    if (_vehicles.isNotEmpty) {
+      _selectedBayId = _vehicles.first.assignedBayId;
+    }
+    if (_activeBayVehicleIndex >= _vehicles.length) {
+      _activeBayVehicleIndex = 0;
+    }
   }
 
   void _showAddVehicleModal() {
@@ -914,11 +973,20 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
     }
 
     final slotBays = _baysForSelectedSlot();
-    if (slotBays.isNotEmpty &&
-        (_selectedBayId == null ||
-            !slotBays.any((b) => b['bay_id'] == _selectedBayId && b['is_available'] == true))) {
-      _err('Please pick an available washing bay');
-      return;
+    if (slotBays.isNotEmpty) {
+      for (int i = 0; i < _vehicles.length; i++) {
+        final v = _vehicles[i];
+        if (v.assignedBayId == null ||
+            !slotBays.any((b) => b['bay_id']?.toString() == v.assignedBayId && b['is_available'] == true)) {
+          _err('Car ${i + 1} (${v.plateCtrl.text}): Please pick an available washing bay');
+          return;
+        }
+      }
+      final assignedBayIds = _vehicles.map((v) => v.assignedBayId).whereType<String>().toSet();
+      if (assignedBayIds.length < _vehicles.length) {
+        _err('Each vehicle must be assigned to a separate washing bay');
+        return;
+      }
     }
 
     // Validate each vehicle
@@ -1027,6 +1095,8 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                       Text('${v.modelCtrl.text} (${v.colorCtrl.text}) · ${v.vehicleSize}', style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
                       const SizedBox(height: 4),
                       Text('Services: $serviceNames (~$vDur mins)', style: const TextStyle(fontSize: 11, color: Color(0xFF334155), fontWeight: FontWeight.w500)),
+                      const SizedBox(height: 2),
+                      Text('Assigned Bay: ${v.assignedBayLabel ?? "Bay 1"}', style: const TextStyle(fontSize: 11, color: Color(0xFF0D9488), fontWeight: FontWeight.bold)),
                     ],
                   ),
                 );
@@ -1088,7 +1158,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
       'vehicle_model': v.modelCtrl.text.trim(),
       'vehicle_color': v.colorCtrl.text.trim(),
       'service_ids': v.selectedServiceIds.toList(),
-      if (_selectedBayId != null && _selectedBayId!.isNotEmpty) 'bay_id': _selectedBayId,
+      if (v.assignedBayId != null && v.assignedBayId!.isNotEmpty) 'bay_id': v.assignedBayId,
     }).toList();
 
     final primaryVehicle = _vehicles.first;
@@ -2825,28 +2895,199 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
 
         if (_selectedTime != null && _baysForSelectedSlot().isNotEmpty) ...[
           const SizedBox(height: 16),
-          const Text('Washing Bay Assignment', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF475569))),
+          Row(
+            children: [
+              const Icon(LucideIcons.store, size: 15, color: Color(0xFF0D9488)),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  _vehicles.length > 1
+                      ? 'Washing Bay Assignment (${_vehicles.length} cars will occupy ${_vehicles.length} bays simultaneously):'
+                      : 'Washing Bay Assignment (1 bay reserved):',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF334155)),
+                ),
+              ),
+            ],
+          ),
           const SizedBox(height: 8),
+
+          if (_vehicles.length > 1) ...[
+            // Vehicle selection tabs to toggle or customize bay for specific vehicle
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: List.generate(_vehicles.length, (vIdx) {
+                  final v = _vehicles[vIdx];
+                  final isCurrent = _activeBayVehicleIndex == vIdx;
+                  final plate = v.plateCtrl.text.trim();
+                  final carTitle = plate.isNotEmpty ? plate : (v.nickname.isNotEmpty ? v.nickname : 'Car ${vIdx + 1}');
+                  final bayText = v.assignedBayLabel ?? 'No bay';
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: InkWell(
+                      onTap: () => setState(() => _activeBayVehicleIndex = vIdx),
+                      borderRadius: BorderRadius.circular(10),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: isCurrent ? const Color(0xFF0D9488) : const Color(0xFFF1F5F9),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: isCurrent ? const Color(0xFF0D9488) : const Color(0xFFCBD5E1),
+                            width: isCurrent ? 1.5 : 1,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              LucideIcons.car,
+                              size: 13,
+                              color: isCurrent ? Colors.white : const Color(0xFF475569),
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              'Car ${vIdx + 1} ($carTitle): ',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: isCurrent ? Colors.white : const Color(0xFF334155),
+                              ),
+                            ),
+                            Text(
+                              bayText,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w900,
+                                color: isCurrent ? const Color(0xFFCCFBF1) : const Color(0xFF0D9488),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+              ),
+            ),
+          ],
+
           Wrap(
             spacing: 8,
             runSpacing: 8,
             children: _baysForSelectedSlot().map((bay) {
               final bayId = bay['bay_id']?.toString();
               final available = bay['is_available'] == true;
-              final selected = bayId != null && bayId == _selectedBayId;
-              final label = (bay['label'] ?? 'Bay ${bay['bay_number']}').toString();
+              final assignedVehIdx = _vehicles.indexWhere((v) => v.assignedBayId == bayId);
+              final isAssigned = assignedVehIdx != -1;
+              final baseLabel = (bay['label'] ?? 'Bay ${bay['bay_number']}').toString();
+
+              String chipLabel;
+              if (!available) {
+                chipLabel = '$baseLabel (occupied)';
+              } else if (isAssigned) {
+                if (_vehicles.length > 1) {
+                  chipLabel = '$baseLabel · Car ${assignedVehIdx + 1}';
+                } else {
+                  chipLabel = baseLabel;
+                }
+              } else {
+                chipLabel = baseLabel;
+              }
+
+              final isSelected = isAssigned;
+
               return ChoiceChip(
-                label: Text(available ? label : '$label (occupied)'),
-                selected: selected,
-                onSelected: !available ? null : (_) => setState(() => _selectedBayId = bayId),
+                label: Text(chipLabel),
+                selected: isSelected,
+                onSelected: !available
+                    ? null
+                    : (_) {
+                        setState(() {
+                          if (isAssigned) {
+                            _activeBayVehicleIndex = assignedVehIdx;
+                          } else {
+                            if (_vehicles.isNotEmpty && _activeBayVehicleIndex < _vehicles.length) {
+                              final currentVeh = _vehicles[_activeBayVehicleIndex];
+                              currentVeh.assignedBayId = bayId;
+                              currentVeh.assignedBayLabel = baseLabel;
+
+                              final nextEmpty = _vehicles.indexWhere((v) => v.assignedBayId == null);
+                              if (nextEmpty != -1) {
+                                _activeBayVehicleIndex = nextEmpty;
+                              }
+                            }
+                            if (_vehicles.isNotEmpty) {
+                              _selectedBayId = _vehicles.first.assignedBayId;
+                            }
+                          }
+                        });
+                      },
                 selectedColor: const Color(0xFF0D9488),
                 labelStyle: TextStyle(
-                  color: selected ? Colors.white : (available ? const Color(0xFF0F172A) : const Color(0xFF94A3B8)),
+                  color: isSelected ? Colors.white : (available ? const Color(0xFF0F172A) : const Color(0xFF94A3B8)),
                   fontWeight: FontWeight.w700,
+                  fontSize: 12,
                 ),
               );
             }).toList(),
           ),
+
+          if (_vehicles.length > 1) ...[
+            Container(
+              margin: const EdgeInsets.only(top: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF0FDFA),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFF99F6E4)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(LucideIcons.checkCheck, size: 14, color: Color(0xFF0D9488)),
+                      const SizedBox(width: 6),
+                      Text(
+                        '${_vehicles.length} Bays Booked Simultaneously:',
+                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF0F766E)),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  ...List.generate(_vehicles.length, (i) {
+                    final v = _vehicles[i];
+                    final plate = v.plateCtrl.text.trim();
+                    final carName = plate.isNotEmpty ? plate : (v.nickname.isNotEmpty ? v.nickname : 'Car ${i + 1}');
+                    final bayName = v.assignedBayLabel ?? 'Pending assignment';
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 2),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 6,
+                            height: 6,
+                            decoration: const BoxDecoration(color: Color(0xFF0D9488), shape: BoxShape.circle),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            'Car ${i + 1} ($carName): ',
+                            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF1E293B)),
+                          ),
+                          Text(
+                            bayName,
+                            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: Color(0xFF0D9488)),
+                          ),
+                        ],
+                      ),
+                    );
+                  }),
+                ],
+              ),
+            ),
+          ],
         ],
       ],
     );
@@ -2957,6 +3198,25 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
               ),
             );
           }),
+          if (_selectedTime != null && _baysForSelectedSlot().isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  _vehicles.length > 1 ? 'Washing Bays Reserved:' : 'Washing Bay Reserved:',
+                  style: const TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  _vehicles.length > 1
+                      ? _vehicles.map((v) => v.assignedBayLabel ?? 'Bay ?').join(', ')
+                      : (_vehicles.first.assignedBayLabel ?? 'Bay 1'),
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0D9488)),
+                ),
+              ],
+            ),
+          ],
           if (pointsToRedeem > 0) ...[
             const SizedBox(height: 4),
             Row(
@@ -3291,19 +3551,9 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
         return GestureDetector(
           onTap: isAvailable
               ? () {
-                  final rawBays = slot['bays'];
-                  String? firstFree;
-                  if (rawBays is List) {
-                    for (final b in rawBays) {
-                      if (b is Map && b['is_available'] == true) {
-                        firstFree = b['bay_id']?.toString();
-                        break;
-                      }
-                    }
-                  }
                   setState(() {
                     _selectedTime = slotTime;
-                    _selectedBayId = firstFree;
+                    _autoAssignBaysForVehicles();
                   });
                 }
               : null,
