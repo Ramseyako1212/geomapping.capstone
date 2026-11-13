@@ -2448,16 +2448,31 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
         currentLocation: _currentLocation,
         currentLocationGranted: _currentLocation != null,
         onShopSelected: (matched) {
-          if (_shopMarkers.isNotEmpty) {
-            final target = _shopMarkers.firstWhere(
-              (s) => s.shopId == matched.shopId,
-              orElse: () => _shopMarkers.first,
-            );
-            _safeMapMove(LatLng(target.latitude, target.longitude), 16.5);
-            _showShopPreview(context, target);
-          } else {
-            _safeMapMove(LatLng(matched.latitude, matched.longitude), 16.5);
-          }
+          final target = _shopMarkers.firstWhere(
+            (s) => s.shopId == matched.shopId,
+            orElse: () => _BackendShopMarker(
+              shopName: matched.shopName,
+              shopAddress: matched.shopAddress,
+              latitude: matched.latitude,
+              longitude: matched.longitude,
+              contactNumber: '',
+              ownerName: '',
+              shopId: matched.shopId,
+              queueCount: matched.queueCount,
+              queueCapacity: matched.queueCapacity,
+              washingBays: matched.washingBays,
+              shopPhotoUrl: matched.shopPhotoUrl,
+              photoUrls: matched.shopPhotoUrl != null ? [matched.shopPhotoUrl!] : const [],
+              avgRating: matched.avgRating,
+              isOpen: matched.isOpen,
+              acceptingBookings: matched.acceptingBookings,
+              createdAt: DateTime.now(),
+              serviceNames: matched.serviceNames,
+              cateredVehicles: matched.cateredVehicles,
+            ),
+          );
+          _safeMapMove(LatLng(target.latitude, target.longitude), 16.5);
+          _showShopPreview(context, target);
         },
         onLocationRequested: () => _getCurrentLocation(),
         onExploreTap: () {},
