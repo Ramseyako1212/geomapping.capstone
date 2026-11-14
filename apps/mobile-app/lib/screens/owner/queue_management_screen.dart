@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../services/owner_dashboard_service.dart';
@@ -1628,6 +1629,11 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
     final color = _statusColor(status);
     final position = entry['queue_position'] ?? '?';
     final isWalkin = entry['entry_type'] == 'walkin';
+    final appt = (!isWalkin && entry['appointments'] is Map)
+        ? entry['appointments'] as Map<String, dynamic>
+        : null;
+    final lateReport = _getLateReport(appt);
+    final arrival = _getArrivalStatus(appt);
     final canReorder = ['waiting', 'called', 'in_service', 'drying'].contains(status);
     final canMoveUp = canReorder && listIndex > 0;
     final canMoveDown = canReorder && listIndex < listLength - 1;
@@ -1859,6 +1865,62 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                           _buildInfoRow(LucideIcons.settings, serviceInfo, color, isBold: true),
                         ],
                       ),
+
+                      if (arrival == 'running_late' || lateReport != null) ...[
+                        const SizedBox(height: 12),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFFBEB),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: const Color(0xFFFDE68A)),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  const Icon(LucideIcons.alertTriangle, size: 14, color: Color(0xFFD97706)),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      'Customer Running Late: ${lateReport?['reason'] ?? 'Delay'}',
+                                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF92400E)),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if (lateReport?['comments'] != null && lateReport!['comments'].toString().trim().isNotEmpty) ...[
+                                const SizedBox(height: 4),
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Padding(
+                                      padding: EdgeInsets.only(top: 2),
+                                      child: Icon(LucideIcons.messageSquare, size: 12, color: Color(0xFF78350F)),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        'Comments: "${lateReport['comments'].toString().trim()}"',
+                                        style: const TextStyle(fontSize: 11.5, fontStyle: FontStyle.italic, fontWeight: FontWeight.w600, color: Color(0xFF78350F)),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                              if (lateReport?['person_contacted'] != null && lateReport!['person_contacted'].toString().trim().isNotEmpty) ...[
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Person Contacted: ${lateReport['person_contacted']}',
+                                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF92400E)),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
                       
                       // On Site / In Service / Drying: assign or reassign up to 5 staff from shop records
                       if (status == 'called' || status == 'in_service' || status == 'drying') ...[
@@ -2825,6 +2887,45 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
     );
   }
 
+  // Helper: extract late report from appointment map or fallback notes string
+  Map<String, dynamic>? _getLateReport(Map<String, dynamic>? appt) {
+    if (appt == null) return null;
+    if (appt['late_report'] is Map) return Map<String, dynamic>.from(appt['late_report']);
+    final notes = appt['notes']?.toString() ?? '';
+    final m = RegExp(r'\[LateReport:\s*(\{.*?\})\]').firstMatch(notes);
+    if (m != null) {
+      try {
+        final parsed = jsonDecode(m.group(1)!);
+        if (parsed is Map) return Map<String, dynamic>.from(parsed);
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  // Helper: extract arrival status with fallback to notes
+  String _getArrivalStatus(Map<String, dynamic>? appt) {
+    if (appt == null) return 'pending';
+    if (appt['arrival_status'] != null) return appt['arrival_status'].toString().toLowerCase();
+    final notes = appt['notes']?.toString() ?? '';
+    final m = RegExp(r'\[ArrivalStatus:\s*(pending|on_the_way|running_late|arrived)\]', caseSensitive: false).firstMatch(notes);
+    if (m != null) return m.group(1)!.toLowerCase();
+    if (_getLateReport(appt) != null) return 'running_late';
+    return 'pending';
+  }
+
+  String _formatEstArrival(dynamic raw) {
+    if (raw == null || raw.toString().isEmpty) return '';
+    try {
+      final dt = DateTime.parse(raw.toString()).toLocal();
+      final hr = dt.hour == 0 ? 12 : (dt.hour > 12 ? dt.hour - 12 : dt.hour);
+      final mm = dt.minute.toString().padLeft(2, '0');
+      final ampm = dt.hour >= 12 ? 'PM' : 'AM';
+      return '$hr:$mm $ampm';
+    } catch (_) {
+      return raw.toString();
+    }
+  }
+
   // ══════════════════════════════════════════════════════════════════════
   //  Customer Details Sheet
   //
@@ -2840,6 +2941,8 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
   Future<void> _showCustomerDetailsSheet(Map<String, dynamic> entry) async {
     final isWalkin = entry['entry_type'] == 'walkin';
     final appt = entry['appointments'] as Map<String, dynamic>?;
+    final lateReport = _getLateReport(appt);
+    final arrival = _getArrivalStatus(appt);
     final walkin = entry['walk_ins'] as Map<String, dynamic>?;
     final service = (appt?['services'] ?? walkin?['services']) as Map<String, dynamic>?;
     final customerId = appt?['customer_id'] as String?;
@@ -2995,6 +3098,21 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
                         _detailKv('Source', isWalkin ? 'Walk-in' : 'Appointment'),
                       ],
                     ),
+
+                    if (arrival == 'running_late' || lateReport != null)
+                      _detailsSection(
+                        title: 'CUSTOMER RUNNING LATE',
+                        icon: LucideIcons.alertTriangle,
+                        rows: [
+                          _detailKv('Reported Delay', lateReport?['reason'] ?? 'Running Late', valueColor: const Color(0xFFD97706)),
+                          if (lateReport?['comments'] != null && lateReport!['comments'].toString().trim().isNotEmpty)
+                            _detailKv('Customer Comments', '"${lateReport['comments'].toString().trim()}"', valueColor: const Color(0xFF92400E)),
+                          if (lateReport?['person_contacted'] != null && lateReport!['person_contacted'].toString().trim().isNotEmpty)
+                            _detailKv('Person Contacted', lateReport['person_contacted'].toString().trim()),
+                          if (lateReport?['estimated_arrival_time'] != null && lateReport!['estimated_arrival_time'].toString().trim().isNotEmpty)
+                            _detailKv('Estimated Arrival', _formatEstArrival(lateReport['estimated_arrival_time'])),
+                        ],
+                      ),
 
                     _detailsSection(
                       title: 'VEHICLE',

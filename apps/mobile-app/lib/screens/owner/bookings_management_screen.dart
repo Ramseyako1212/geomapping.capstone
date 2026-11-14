@@ -398,6 +398,19 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
     return null;
   }
 
+  String _formatEstArrival(dynamic raw) {
+    if (raw == null || raw.toString().isEmpty) return '';
+    try {
+      final dt = DateTime.parse(raw.toString()).toLocal();
+      final hr = dt.hour == 0 ? 12 : (dt.hour > 12 ? dt.hour - 12 : dt.hour);
+      final mm = dt.minute.toString().padLeft(2, '0');
+      final ampm = dt.hour >= 12 ? 'PM' : 'AM';
+      return '$hr:$mm $ampm';
+    } catch (_) {
+      return raw.toString();
+    }
+  }
+
   Widget _buildOwnerArrivalStatusCard(dynamic appt) {
     final arrival = _getArrivalStatus(appt);
     final lateReport = _getLateReport(appt);
@@ -1171,6 +1184,8 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
     final vehicleModel = appt['vehicle_model']?.toString();
     final vehicleColor = appt['vehicle_color']?.toString();
     final notes      = (appt['notes'] ?? '').toString();
+    final lateReport = _getLateReport(appt);
+    final arrival    = _getArrivalStatus(appt);
 
     final basePrice  = (svcMap?['price'] is num)
         ? (svcMap!['price'] as num).toDouble()
@@ -1318,6 +1333,21 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
                     _detailKv('Scheduled', fmtScheduled()),
                     _detailKv('Final Status', _statusLabel(status).toUpperCase()),
                     if (notes.isNotEmpty) _detailKv('Notes', notes),
+                  ],
+                ),
+
+              if (arrival == 'running_late' || lateReport != null)
+                _detailsSection(
+                  title: 'CUSTOMER RUNNING LATE',
+                  icon: LucideIcons.alertTriangle,
+                  rows: [
+                    _detailKv('Reported Delay', lateReport?['reason'] ?? 'Running Late', valueColor: const Color(0xFFD97706)),
+                    if (lateReport?['comments'] != null && lateReport!['comments'].toString().trim().isNotEmpty)
+                      _detailKv('Customer Comments', '"${lateReport['comments'].toString().trim()}"', valueColor: const Color(0xFF92400E)),
+                    if (lateReport?['person_contacted'] != null && lateReport!['person_contacted'].toString().trim().isNotEmpty)
+                      _detailKv('Person Contacted', lateReport['person_contacted'].toString().trim()),
+                    if (lateReport?['estimated_arrival_time'] != null && lateReport!['estimated_arrival_time'].toString().trim().isNotEmpty)
+                      _detailKv('Estimated Arrival', _formatEstArrival(lateReport['estimated_arrival_time'])),
                   ],
                 ),
 
