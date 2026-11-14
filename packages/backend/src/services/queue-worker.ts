@@ -290,6 +290,22 @@ export class QueueWorker {
         } catch (_) {}
       }
 
+      // Check if customer submitted a late notice with an estimated arrival
+      const lateReportMatch = notesStr.match(/\[LateReport:\s*(\{.*?\})\]/);
+      if (lateReportMatch) {
+        try {
+          const parsedLate = JSON.parse(lateReportMatch[1]);
+          if (parsedLate.estimated_arrival) {
+            const lateEstTime = new Date(parsedLate.estimated_arrival).getTime();
+            // Honor customer's reported arrival time plus 5-minute buffer before auto-voiding
+            if (Date.now() < lateEstTime + this.GRACE_PERIOD) {
+              console.log(`[QueueWorker] Skipping void for ${appointment_id} — customer reported late with ETA ${parsedLate.estimated_arrival}`);
+              return;
+            }
+          }
+        } catch (_) {}
+      }
+
       // 3. Grace period has expired! Automatically mark appointment as VOIDED.
       console.log(`[QueueWorker] ⚠️ Auto-voiding appointment ${appointment_id} — exceeded 5-minute grace period.`);
 

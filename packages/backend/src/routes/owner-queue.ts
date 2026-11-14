@@ -910,6 +910,16 @@ router.post(
       }
 
       // ── Step 7: Check total queue capacity ──
+      const { count: activeCount } = await supabase
+        .from('queue')
+        .select('*', { count: 'exact', head: true })
+        .eq('shop_id', shop_id)
+        .in('queue_status', ['waiting', 'called', 'in_service', 'drying']);
+
+      if ((activeCount ?? 0) >= getShopQueueCapacity(shopProfile)) {
+        return res.status(409).json({ error: 'Queue is full' });
+      }
+
       const { data: lastInQueue } = await supabase
         .from('queue')
         .select('queue_position')
@@ -920,10 +930,6 @@ router.post(
         .maybeSingle();
 
       const nextPosition = (lastInQueue?.queue_position ?? 0) + 1;
-
-      if (nextPosition > getShopQueueCapacity(shopProfile)) {
-        return res.status(409).json({ error: 'Queue is full' });
-      }
 
       // ── Step 8: Get owner_id ──
       const { data: ownerProfile } = await supabase
