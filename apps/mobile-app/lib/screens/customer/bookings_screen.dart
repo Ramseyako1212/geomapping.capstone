@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../services/auth_service.dart';
@@ -235,6 +236,28 @@ class _BookingsScreenState extends State<BookingsScreen> {
     return 'Shop';
   }
 
+  String _shopPhone(dynamic appt) {
+    final sp = appt['shop_profiles'];
+    if (sp is List && sp.isNotEmpty) return sp[0]['contact_number']?.toString() ?? '';
+    if (sp is Map) return sp['contact_number']?.toString() ?? '';
+    return '';
+  }
+
+  Map<String, dynamic>? _getLateReport(dynamic appt) {
+    if (appt['late_report'] is Map) {
+      return Map<String, dynamic>.from(appt['late_report'] as Map);
+    }
+    final notes = appt['notes']?.toString() ?? '';
+    final match = RegExp(r'\[LateReport:\s*(\{.*?\})\]').firstMatch(notes);
+    if (match != null) {
+      try {
+        final decoded = jsonDecode(match.group(1)!);
+        if (decoded is Map) return Map<String, dynamic>.from(decoded);
+      } catch (_) {}
+    }
+    return null;
+  }
+
   String? _shopId(dynamic appt) {
     final sp = appt['shop_profiles'];
     if (sp is List && sp.isNotEmpty) return sp[0]['shop_id']?.toString();
@@ -393,6 +416,7 @@ class _BookingsScreenState extends State<BookingsScreen> {
   void _showRunningLateModal(dynamic appt) {
     final apptId = appt['appointment_id']?.toString() ?? '';
     final shopName = _shopName(appt);
+    final shopPhone = _shopPhone(appt);
     String selectedReason = 'Traffic Congestion';
     int additionalMinutes = 10;
     final commentsCtrl = TextEditingController();
@@ -457,6 +481,19 @@ class _BookingsScreenState extends State<BookingsScreen> {
                       'Notify $shopName about your delay',
                       style: const TextStyle(fontSize: 13, color: Color(0xFF64748B), fontWeight: FontWeight.w500),
                     ),
+                    if (shopPhone.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          const Icon(LucideIcons.phone, size: 12, color: Color(0xFF0D9488)),
+                          const SizedBox(width: 4),
+                          Text(
+                            'Shop Contact: $shopPhone',
+                            style: const TextStyle(fontSize: 12, color: Color(0xFF0D9488), fontWeight: FontWeight.w700),
+                          ),
+                        ],
+                      ),
+                    ],
                     const SizedBox(height: 16),
 
                     // Important Notice Banner
@@ -543,13 +580,13 @@ class _BookingsScreenState extends State<BookingsScreen> {
                     ),
                     const SizedBox(height: 16),
 
-                    const Text('Additional Comments / Notes (Optional)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+                    const Text('Comments / Why are you late?', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
                     const SizedBox(height: 8),
                     TextField(
                       controller: commentsCtrl,
                       maxLines: 2,
                       decoration: InputDecoration(
-                        hintText: 'e.g., Stuck at bridge checkpoint, will be there shortly',
+                        hintText: 'e.g., Heavy traffic along highway, emergency tire change, etc.',
                         hintStyle: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
                         contentPadding: const EdgeInsets.all(12),
@@ -1107,7 +1144,7 @@ class _BookingsScreenState extends State<BookingsScreen> {
   Widget _buildArrivalStatusSection(dynamic appt) {
     final arrival = _arrivalStatus(appt);
     final apptId = appt['appointment_id']?.toString() ?? '';
-    final lateReport = appt['late_report'] as Map<String, dynamic>?;
+    final lateReport = _getLateReport(appt);
     final graceEx = appt['grace_exception'] as Map<String, dynamic>?;
 
     return Column(
@@ -1135,7 +1172,7 @@ class _BookingsScreenState extends State<BookingsScreen> {
               ],
             ),
           )
-        else if (arrival == 'running_late')
+        else if (arrival == 'running_late' || lateReport != null)
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
@@ -1160,16 +1197,36 @@ class _BookingsScreenState extends State<BookingsScreen> {
                 ),
                 if (lateReport?['person_contacted'] != null && lateReport!['person_contacted'].toString().isNotEmpty) ...[
                   const SizedBox(height: 4),
-                  Text(
-                    'Person Contacted: ${lateReport['person_contacted']}',
-                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF92400E)),
+                  Row(
+                    children: [
+                      const Icon(LucideIcons.userCheck, size: 13, color: Color(0xFF92400E)),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'Person Contacted: ${lateReport['person_contacted']}',
+                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF92400E)),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
                 if (lateReport?['comments'] != null && lateReport!['comments'].toString().isNotEmpty) ...[
                   const SizedBox(height: 4),
-                  Text(
-                    'Note: "${lateReport['comments']}"',
-                    style: const TextStyle(fontSize: 11, fontStyle: FontStyle.italic, color: Color(0xFF78350F)),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Padding(
+                        padding: EdgeInsets.only(top: 2),
+                        child: Icon(LucideIcons.messageSquare, size: 13, color: Color(0xFF78350F)),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'Reason / Comments: "${lateReport['comments']}"',
+                          style: const TextStyle(fontSize: 11, fontStyle: FontStyle.italic, color: Color(0xFF78350F)),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
                 if (graceEx != null) ...[

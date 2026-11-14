@@ -349,6 +349,7 @@ class _OwnerDashboardHome extends StatefulWidget {
 class _OwnerDashboardHomeState extends State<_OwnerDashboardHome>
     with WidgetsBindingObserver {
   String _userName = 'Owner';
+  String _userPhone = '';
   Map<String, dynamic> _stats = {};
   Map<String, dynamic> _queueStats = {};
   int _unreadNotifications = 0;
@@ -449,13 +450,19 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome>
     // Prefer owner_profile.full_name (e.g. "Arman Uy") over Google/local cache
     // (e.g. "Ramz Insoma") so the header matches Owner Information in shop profile.
     String name = 'Owner';
+    String phone = '';
     final profileResult = await _dashboardService.getShopProfile();
     if (profileResult['status'] == 'success') {
       final data = profileResult['data'] as Map<String, dynamic>;
       final owner = (data['owner'] ?? {}) as Map<String, dynamic>;
+      final shop = (data['shop'] ?? {}) as Map<String, dynamic>;
       final profileName = owner['full_name']?.toString().trim() ?? '';
+      final profilePhone = (owner['contact_number'] ?? shop['contact_number'])?.toString().trim() ?? '';
       if (profileName.isNotEmpty) {
         name = profileName;
+      }
+      if (profilePhone.isNotEmpty) {
+        phone = profilePhone;
       }
 
       final hours = (data['operating_hours'] as List?) ?? const [];
@@ -486,8 +493,17 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome>
         name = fallback.trim();
       }
     }
+    if (phone.isEmpty) {
+      final phoneFallback = await AuthService().getUserPhone();
+      if (phoneFallback != null && phoneFallback.trim().isNotEmpty) {
+        phone = phoneFallback.trim();
+      }
+    }
     if (mounted) {
-      setState(() => _userName = name);
+      setState(() {
+        _userName = name;
+        _userPhone = phone;
+      });
     }
   }
 
@@ -665,15 +681,39 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome>
             ),
             const SizedBox(width: 12),
             Expanded(
-              child: Text(
-                _userName.trim().isEmpty ? 'Owner' : _userName.trim(),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Color(0xFF0F172A),
-                  fontWeight: FontWeight.w700,
-                  fontSize: 17,
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    _userName.trim().isEmpty ? 'Owner' : _userName.trim(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Color(0xFF0F172A),
+                      fontWeight: FontWeight.w700,
+                      fontSize: 16,
+                    ),
+                  ),
+                  if (_userPhone.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Row(
+                        children: [
+                          const Icon(LucideIcons.phone, size: 11, color: Color(0xFF0D9488)),
+                          const SizedBox(width: 4),
+                          Text(
+                            _userPhone,
+                            style: const TextStyle(
+                              color: Color(0xFF64748B),
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
               ),
             ),
           ],

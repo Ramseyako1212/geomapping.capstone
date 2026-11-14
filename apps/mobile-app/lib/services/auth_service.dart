@@ -284,6 +284,21 @@ class AuthService {
     }
   }
 
+  /// Get current user's contact number/phone
+  Future<String?> getUserPhone() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final phone = prefs.getString('contact_number') ?? prefs.getString('user_phone');
+      if (phone != null && phone.isNotEmpty) {
+        return phone;
+      }
+      return null;
+    } catch (e) {
+      print('Error getting user phone: $e');
+      return null;
+    }
+  }
+
   /// Check system maintenance status
   Future<Map<String, dynamic>> checkMaintenanceStatus() async {
     try {

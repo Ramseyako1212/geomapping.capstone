@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../../services/booking_service.dart';
@@ -25,6 +26,8 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
   List<dynamic> _history = [];
   Map<String, dynamic> _counts = {};
   Timer? _refreshTimer;
+  String _ownerName = '';
+  String _ownerPhone = '';
 
   @override
   void initState() {
@@ -47,6 +50,18 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
   Future<void> _load({bool quiet = false}) async {
     final firstLoad = !quiet && _today.isEmpty && _upcoming.isEmpty && _history.isEmpty;
     if (firstLoad) setState(() { _isLoading = true; _error = null; });
+    if (_ownerName.isEmpty && _ownerPhone.isEmpty) {
+      try {
+        final profileRes = await OwnerDashboardService().getShopProfile();
+        if (profileRes['status'] == 'success') {
+          final data = profileRes['data'] as Map<String, dynamic>;
+          final owner = (data['owner'] ?? {}) as Map<String, dynamic>;
+          final shop = (data['shop'] ?? {}) as Map<String, dynamic>;
+          _ownerName = owner['full_name']?.toString().trim() ?? '';
+          _ownerPhone = (owner['contact_number'] ?? shop['contact_number'])?.toString().trim() ?? '';
+        }
+      } catch (_) {}
+    }
     final res = await _bookingService.getShopBookings();
     if (!mounted) return;
     if (res['status'] == 'success') {
@@ -183,7 +198,7 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
 
   Future<void> _approveLatenessException(dynamic appt) async {
     final appointmentId = appt['appointment_id']?.toString() ?? '';
-    final lateReport = appt['late_report'] as Map<String, dynamic>?;
+    final lateReport = _getLateReport(appt);
     int additionalMinutes = 10;
     final reasonCtrl = TextEditingController(text: 'Customer notified delay');
 
@@ -217,12 +232,38 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
+                            Row(
+                              children: [
+                                const Icon(LucideIcons.user, size: 14, color: Color(0xFF92400E)),
+                                const SizedBox(width: 6),
+                                Text(
+                                  _customerName(appt),
+                                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: Color(0xFF0F172A)),
+                                ),
+                                if (_customerPhone(appt).isNotEmpty) ...[
+                                  const SizedBox(width: 8),
+                                  const Icon(LucideIcons.phone, size: 12, color: Color(0xFF0D9488)),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    _customerPhone(appt),
+                                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF0D9488)),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            const SizedBox(height: 6),
                             Text('Reported Delay: ${lateReport['reason'] ?? 'Not specified'}',
                                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF92400E))),
+                            if (lateReport['person_contacted'] != null && lateReport['person_contacted'].toString().isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Text('Person Contacted: ${lateReport['person_contacted']}',
+                                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 11, color: Color(0xFF92400E))),
+                              ),
                             if (lateReport['comments'] != null && lateReport['comments'].toString().isNotEmpty)
                               Padding(
                                 padding: const EdgeInsets.only(top: 4),
-                                child: Text('Customer Note: "${lateReport['comments']}"',
+                                child: Text('Customer Comments: "${lateReport['comments']}"',
                                     style: const TextStyle(fontSize: 11, fontStyle: FontStyle.italic, color: Color(0xFF78350F))),
                               ),
                           ],
@@ -311,10 +352,56 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
     }
   }
 
+  Map<String, dynamic>? _getLateReport(dynamic appt) {
+    if (appt is! Map) return null;
+    if (appt['late_report'] is Map) {
+      return Map<String, dynamic>.from(appt['late_report'] as Map);
+    }
+    final notes = appt['notes']?.toString() ?? '';
+    final match = RegExp(r'\[LateReport:\s*(\{.*?\})\]').firstMatch(notes);
+    if (match != null) {
+      try {
+        final decoded = jsonDecode(match.group(1)!);
+        if (decoded is Map) return Map<String, dynamic>.from(decoded);
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  String _getArrivalStatus(dynamic appt) {
+    if (appt is! Map) return 'pending';
+    final raw = appt['arrival_status']?.toString();
+    if (raw != null && raw.isNotEmpty && raw != 'null') {
+      return raw.toLowerCase();
+    }
+    final notes = appt['notes']?.toString() ?? '';
+    final match = RegExp(r'\[ArrivalStatus:\s*([^\]]+)\]', caseSensitive: false).firstMatch(notes);
+    if (match != null) {
+      return match.group(1)!.trim().toLowerCase();
+    }
+    return 'pending';
+  }
+
+  Map<String, dynamic>? _getGraceException(dynamic appt) {
+    if (appt is! Map) return null;
+    if (appt['grace_exception'] is Map) {
+      return Map<String, dynamic>.from(appt['grace_exception'] as Map);
+    }
+    final notes = appt['notes']?.toString() ?? '';
+    final match = RegExp(r'\[GraceException:\s*(\{.*?\})\]').firstMatch(notes);
+    if (match != null) {
+      try {
+        final decoded = jsonDecode(match.group(1)!);
+        if (decoded is Map) return Map<String, dynamic>.from(decoded);
+      } catch (_) {}
+    }
+    return null;
+  }
+
   Widget _buildOwnerArrivalStatusCard(dynamic appt) {
-    final arrival = (appt['arrival_status']?.toString() ?? 'pending').toLowerCase();
-    final lateReport = appt['late_report'] as Map<String, dynamic>?;
-    final graceEx = appt['grace_exception'] as Map<String, dynamic>?;
+    final arrival = _getArrivalStatus(appt);
+    final lateReport = _getLateReport(appt);
+    final graceEx = _getGraceException(appt);
     final status = (appt['status']?.toString() ?? '').toLowerCase();
     final isActionable = ['booked', 'confirmed'].contains(status);
 
@@ -356,7 +443,7 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
       );
     }
 
-    if (arrival == 'running_late') {
+    if (arrival == 'running_late' || lateReport != null) {
       return Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
@@ -379,11 +466,66 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
                 ),
               ],
             ),
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFFDE68A)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(LucideIcons.user, size: 13, color: Color(0xFF92400E)),
+                  const SizedBox(width: 6),
+                  Text(
+                    _customerName(appt),
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+                  ),
+                  if (_customerPhone(appt).isNotEmpty) ...[
+                    const SizedBox(width: 10),
+                    const Icon(LucideIcons.phone, size: 11, color: Color(0xFF0D9488)),
+                    const SizedBox(width: 4),
+                    Text(
+                      _customerPhone(appt),
+                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF0D9488)),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (lateReport?['person_contacted'] != null && lateReport!['person_contacted'].toString().isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  const Icon(LucideIcons.userCheck, size: 13, color: Color(0xFF92400E)),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Person Contacted: ${lateReport['person_contacted']}',
+                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF92400E)),
+                    ),
+                  ),
+                ],
+              ),
+            ],
             if (lateReport?['comments'] != null && lateReport!['comments'].toString().isNotEmpty) ...[
               const SizedBox(height: 4),
-              Text(
-                'Note: "${lateReport['comments']}"',
-                style: const TextStyle(fontSize: 11, fontStyle: FontStyle.italic, color: Color(0xFF78350F)),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.only(top: 2),
+                    child: Icon(LucideIcons.messageSquare, size: 13, color: Color(0xFF78350F)),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Reason / Comments: "${lateReport['comments']}"',
+                      style: const TextStyle(fontSize: 11, fontStyle: FontStyle.italic, color: Color(0xFF78350F)),
+                    ),
+                  ),
+                ],
               ),
             ],
             const SizedBox(height: 8),
@@ -435,16 +577,44 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
   // ── Helpers ───────────────────────────────────────────────────────────────
 
   String _customerName(dynamic a) {
+    if (a is! Map) return 'Customer';
+    final direct = a['customer_name'] ?? a['full_name'] ?? a['name'];
+    if (direct != null && direct.toString().trim().isNotEmpty) return direct.toString().trim();
     final cp = a['customer_profile'];
-    if (cp is List && cp.isNotEmpty) return cp[0]['full_name'] ?? 'Customer';
-    if (cp is Map) return cp['full_name'] ?? 'Customer';
+    if (cp is List && cp.isNotEmpty && cp[0] is Map) {
+      final n = cp[0]['full_name'] ?? cp[0]['name'];
+      if (n != null && n.toString().trim().isNotEmpty) return n.toString().trim();
+    }
+    if (cp is Map) {
+      final n = cp['full_name'] ?? cp['name'];
+      if (n != null && n.toString().trim().isNotEmpty) return n.toString().trim();
+    }
+    final user = a['users'] ?? a['user'];
+    if (user is Map) {
+      final n = user['full_name'] ?? user['name'] ?? user['raw_user_meta_data']?['full_name'];
+      if (n != null && n.toString().trim().isNotEmpty) return n.toString().trim();
+    }
     return 'Customer';
   }
 
   String _customerPhone(dynamic a) {
+    if (a is! Map) return '';
+    final direct = a['customer_contact'] ?? a['contact_number'] ?? a['phone'] ?? a['phone_number'];
+    if (direct != null && direct.toString().trim().isNotEmpty) return direct.toString().trim();
     final cp = a['customer_profile'];
-    if (cp is List && cp.isNotEmpty) return cp[0]['contact_number'] ?? '';
-    if (cp is Map) return cp['contact_number'] ?? '';
+    if (cp is List && cp.isNotEmpty && cp[0] is Map) {
+      final p = cp[0]['contact_number'] ?? cp[0]['phone'];
+      if (p != null && p.toString().trim().isNotEmpty) return p.toString().trim();
+    }
+    if (cp is Map) {
+      final p = cp['contact_number'] ?? cp['phone'];
+      if (p != null && p.toString().trim().isNotEmpty) return p.toString().trim();
+    }
+    final user = a['users'] ?? a['user'];
+    if (user is Map) {
+      final p = user['phone'] ?? user['contact_number'] ?? user['raw_user_meta_data']?['contact_number'];
+      if (p != null && p.toString().trim().isNotEmpty) return p.toString().trim();
+    }
     return '';
   }
 
@@ -554,13 +724,28 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
             elevation: 0,
             backgroundColor: Colors.white,
             flexibleSpace: FlexibleSpaceBar(
-              titlePadding: const EdgeInsets.fromLTRB(20, 0, 20, 60),
-              title: const Text('Bookings',
-                  style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w900,
-                      color: Color(0xFF0F172A),
-                      letterSpacing: -0.5)),
+              titlePadding: const EdgeInsets.fromLTRB(20, 0, 20, 56),
+              title: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Bookings',
+                      style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w900,
+                          color: Color(0xFF0F172A),
+                          letterSpacing: -0.5)),
+                  if (_ownerName.isNotEmpty || _ownerPhone.isNotEmpty)
+                    Text(
+                      '${_ownerName.isNotEmpty ? _ownerName : "Owner"}${_ownerPhone.isNotEmpty ? " • $_ownerPhone" : ""}',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF0D9488),
+                      ),
+                    ),
+                ],
+              ),
             ),
             actions: [
               IconButton(
@@ -797,8 +982,29 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
                     style: const TextStyle(
                         fontSize: 15, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
                 if (phone.isNotEmpty)
-                  Text(phone,
-                      style: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8))),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Row(
+                      children: [
+                        const Icon(LucideIcons.phone, size: 12, color: Color(0xFF0D9488)),
+                        const SizedBox(width: 4),
+                        Text(
+                          phone,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF0D9488),
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                else
+                  const Padding(
+                    padding: EdgeInsets.only(top: 2),
+                    child: Text('No contact number',
+                        style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8))),
+                  ),
               ]),
             ),
             // Status pill
@@ -882,7 +1088,7 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
                 color: const Color(0xFF64748B),
               ),
             ],
-            if (appt['arrival_status'] != null || appt['late_report'] != null || appt['grace_exception'] != null) ...[
+            if (_getArrivalStatus(appt) != 'pending' || _getLateReport(appt) != null || _getGraceException(appt) != null) ...[
               const SizedBox(height: 12),
               _buildOwnerArrivalStatusCard(appt),
             ],
@@ -1046,6 +1252,7 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
               ),
               _detailsHeader(
                 name: name,
+                phone: phone,
                 isWalkin: isWalkin,
                 status: status,
               ),
@@ -1202,6 +1409,7 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
 
   Widget _detailsHeader({
     required String name,
+    String phone = '',
     required bool isWalkin,
     required String status,
   }) {
@@ -1240,6 +1448,23 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
+                if (phone.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Row(
+                    children: [
+                      const Icon(LucideIcons.phone, size: 12, color: Color(0xFF0D9488)),
+                      const SizedBox(width: 4),
+                      Text(
+                        phone,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF0D9488),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 6),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),

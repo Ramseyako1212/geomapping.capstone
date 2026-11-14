@@ -2234,6 +2234,10 @@ router.get(
       const { data, error } = await query;
       if (error) throw error;
 
+      for (const appt of (data ?? [])) {
+        enrichAppointmentWithMultiServices(appt);
+      }
+
       const pending = (data ?? []).filter(a => a.status === 'booked');
       const allConfirmed = (data ?? []).filter(a => ['confirmed', 'in_progress'].includes(a.status));
 

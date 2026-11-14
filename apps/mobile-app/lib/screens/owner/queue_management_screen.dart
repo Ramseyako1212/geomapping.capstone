@@ -1656,7 +1656,10 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
       final desc = descList.join(' ');
       vehicleInfo = 'Walk-in • $plate${desc.isNotEmpty ? ' ($desc)' : ''}';
     } else if (!isWalkin && entry['appointments'] != null) {
-      final profile = entry['appointments']['customer_profile'];
+      final cp = entry['appointments']['customer_profile'];
+      final Map? profile = (cp is List && cp.isNotEmpty && cp[0] is Map)
+          ? cp[0] as Map
+          : (cp is Map ? cp : null);
       name = profile != null ? profile['full_name'] ?? 'Appointment' : 'Appointment';
       final rawContact = profile?['contact_number']?.toString().trim();
       phone = (rawContact != null && rawContact.isNotEmpty)
@@ -2840,10 +2843,14 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
     final walkin = entry['walk_ins'] as Map<String, dynamic>?;
     final service = (appt?['services'] ?? walkin?['services']) as Map<String, dynamic>?;
     final customerId = appt?['customer_id'] as String?;
-    final customerName = appt?['customer_profile']?['full_name']
+    final cp = appt?['customer_profile'];
+    final cpMap = (cp is List && cp.isNotEmpty && cp[0] is Map)
+        ? cp[0] as Map
+        : (cp is Map ? cp : null);
+    final customerName = cpMap?['full_name']
         ?? walkin?['customer_name']
         ?? 'Unknown';
-    final phone = appt?['customer_profile']?['contact_number']
+    final phone = cpMap?['contact_number']
         ?? walkin?['customer_contact']
         ?? 'No contact';
     final plate = appt?['plate_number'] ?? walkin?['plate_number'] ?? 'No plate';
