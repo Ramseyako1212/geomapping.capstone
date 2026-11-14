@@ -411,6 +411,16 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
     }
   }
 
+  String _cleanUserNotes(dynamic rawNotes) {
+    if (rawNotes == null) return '';
+    String text = rawNotes.toString();
+    // Strip internal system tags like [Group: ...], [Vehicle: ...], [Services: ...], [PolicyAccepted: ...], etc.
+    text = text.replaceAll(RegExp(r'\[[^\]]*\]'), '');
+    // Strip auto-generated booking timestamp note
+    text = text.replaceAll(RegExp(r'\(Booked for [^)]*\)'), '');
+    return text.trim();
+  }
+
   Widget _buildOwnerArrivalStatusCard(dynamic appt) {
     final arrival = _getArrivalStatus(appt);
     final lateReport = _getLateReport(appt);
@@ -1088,9 +1098,9 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
               const SizedBox(height: 10),
               _infoRow(LucideIcons.car, carParts.join(' ')),
             ],
-            if (notes != null && notes.toString().isNotEmpty) ...[
+            if (_cleanUserNotes(notes).isNotEmpty) ...[
               const SizedBox(height: 10),
-              _infoRow(LucideIcons.messageSquare, notes.toString(),
+              _infoRow(LucideIcons.messageSquare, _cleanUserNotes(notes),
                   color: const Color(0xFF64748B)),
             ],
             if (staffLabel.isNotEmpty) ...[
@@ -1332,7 +1342,7 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
                   rows: [
                     _detailKv('Scheduled', fmtScheduled()),
                     _detailKv('Final Status', _statusLabel(status).toUpperCase()),
-                    if (notes.isNotEmpty) _detailKv('Notes', notes),
+                    if (_cleanUserNotes(notes).isNotEmpty) _detailKv('Notes', _cleanUserNotes(notes)),
                   ],
                 ),
 
