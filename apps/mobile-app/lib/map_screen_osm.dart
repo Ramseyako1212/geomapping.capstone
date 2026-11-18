@@ -2369,6 +2369,10 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
   bool _prefDisplayOnMap = true;
   bool _prefShowOnlyOpen = false;
 
+  // Top 5 Matched Car Washes Filter state
+  bool _isTop5FilterActive = false;
+  Set<String>? _top5FilteredShopIds;
+
   LatLng? get _effectiveDistanceOrigin => _currentLocation ?? _lastSyncedLocation;
 
   String _formatDistanceBadge(double lat, double lng) {
@@ -2475,9 +2479,33 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
           _showShopPreview(context, target);
         },
         onLocationRequested: () => _getCurrentLocation(),
+        isFilterActive: _isTop5FilterActive,
+        onShowTop5OnMap: (matchedShops) {
+          _applyTop5ChecklistFilter(matchedShops);
+        },
+        onTurnOffFilter: () {
+          _clearAllFilters();
+        },
         onExploreTap: () {},
       ),
     );
+  }
+
+  void _applyTop5ChecklistFilter(List<MatcherShopItem> matchedShops) {
+    if (matchedShops.isEmpty) return;
+    setState(() {
+      _isTop5FilterActive = true;
+      _top5FilteredShopIds = matchedShops.map((s) => s.shopId).toSet();
+      _showCarWash = true;
+      _activeFilter = 'All';
+    });
+
+    _rebuildVisibleMarkers();
+
+    final filteredShops = _getFilteredLocations().where((h) => h.isShop).toList();
+    if (filteredShops.isNotEmpty) {
+      _fitSearchHitsOnMap(filteredShops);
+    }
   }
 
   Future<void> _openFilterChecklistPreferences() async {
@@ -2500,10 +2528,16 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
     setState(() {
       _activeFilter = 'All';
       _prefShowOnlyOpen = false;
+      _isTop5FilterActive = false;
+      _top5FilteredShopIds = null;
       _activeFilterPrefs = const CarWashFilterPreferences();
     });
     await const CarWashFilterPreferences().save();
     _rebuildVisibleMarkers();
+    final filteredShops = _getFilteredLocations().where((h) => h.isShop).toList();
+    if (filteredShops.isNotEmpty) {
+      _fitSearchHitsOnMap(filteredShops);
+    }
   }
 
   void _applyChecklistPreferences(CarWashFilterPreferences prefs) {
@@ -2636,6 +2670,11 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
     if (allowCarWash) {
       for (final m in _shopMarkers) {
         if (!MapGeo.isValidCoord(m.latitude, m.longitude)) continue;
+
+        // If Top 5 checklist filter is active, only show the matched shops
+        if (_isTop5FilterActive && _top5FilteredShopIds != null) {
+          if (!_top5FilteredShopIds!.contains(m.shopId)) continue;
+        }
 
         // Saved checklist filter: Show only currently open car washes
         if ((_prefShowOnlyOpen || _activeFilterPrefs.showOnlyOpen) && !m.isOpen) continue;
@@ -4964,16 +5003,19 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                         ),
                       ),
                       _buildNearbyProximityBanner(),
-                      if (_activeFilter != 'All')
+                      if (_activeFilter != 'All' || _isTop5FilterActive)
                         Padding(
                           padding: const EdgeInsets.only(top: 8),
                           child: Center(
                             child: Container(
                               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
                               decoration: BoxDecoration(
-                                color: const Color(0xFF0F172A).withOpacity(0.92),
+                                color: const Color(0xFF0F172A).withValues(alpha: 0.92),
                                 borderRadius: BorderRadius.circular(20),
-                                border: Border.all(color: const Color(0xFF2DD4BF), width: 1.2),
+                                border: Border.all(
+                                  color: _isTop5FilterActive ? const Color(0xFF14B8A6) : const Color(0xFF2DD4BF),
+                                  width: 1.2,
+                                ),
                                 boxShadow: const [
                                   BoxShadow(color: Colors.black26, blurRadius: 8, offset: Offset(0, 3)),
                                 ],
@@ -4981,22 +5023,38 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  const Icon(LucideIcons.filter, size: 14, color: Color(0xFF2DD4BF)),
+                                  Icon(
+                                    _isTop5FilterActive ? LucideIcons.sparkles : LucideIcons.filter,
+                                    size: 14,
+                                    color: const Color(0xFF2DD4BF),
+                                  ),
                                   const SizedBox(width: 8),
                                   Text(
-                                    'Filter active: ',
+                                    _isTop5FilterActive
+                                        ? 'Showing 5 Filtered Car Washes'
+                                        : 'Filter active: $_activeFilter',
                                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white),
                                   ),
                                   const SizedBox(width: 10),
                                   InkWell(
-                                    onTap: () => _setActiveFilter('All'),
+                                    onTap: _clearAllFilters,
                                     child: Container(
-                                      padding: const EdgeInsets.all(3),
-                                      decoration: const BoxDecoration(
-                                        color: Colors.white24,
-                                        shape: BoxShape.circle,
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFF0D9488),
+                                        borderRadius: BorderRadius.circular(8),
                                       ),
-                                      child: const Icon(LucideIcons.x, size: 12, color: Colors.white),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: const [
+                                          Icon(LucideIcons.x, size: 12, color: Colors.white),
+                                          SizedBox(width: 4),
+                                          Text(
+                                            'Turn Off Filter',
+                                            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 11),
+                                          ),
+                                        ],
+                                      ),
                                     ),
                                   ),
                                 ],

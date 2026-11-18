@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Bell, ShieldAlert, Send, Activity, CheckCircle2, Megaphone, Gift, Zap, Sparkles } from "lucide-react";
+import { Bell, ShieldAlert, Send, Activity, CheckCircle2, Megaphone, Gift, Zap, Sparkles, X, AlertTriangle } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { apiFetch } from "@/lib/api";
 import DashboardSelect from "@/components/DashboardSelect";
@@ -20,6 +20,62 @@ export default function AnnouncementsPage() {
   const [audience, setAudience] = useState("all");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [statusMessage, setStatusMessage] = useState<{ text: string, type: 'success' | 'error' } | null>(null);
+
+  // Urgent Emergency Broadcast Modal State
+  const [showUrgentModal, setShowUrgentModal] = useState(false);
+  const [urgentTitle, setUrgentTitle] = useState("");
+  const [urgentBody, setUrgentBody] = useState("");
+  const [isUrgentSubmitting, setIsUrgentSubmitting] = useState(false);
+  const [urgentError, setUrgentError] = useState<string | null>(null);
+
+  const openUrgentModal = () => {
+    setUrgentTitle(title.trim() || "🚨 URGENT: Critical Platform Advisory");
+    setUrgentBody(
+      body.trim() ||
+      "Attention all WashQueue users: An urgent system advisory has been issued. Please check your notifications and app status immediately."
+    );
+    setUrgentError(null);
+    setShowUrgentModal(true);
+  };
+
+  const handleSendUrgentAlert = async () => {
+    if (!urgentTitle.trim() || !urgentBody.trim()) {
+      setUrgentError("Alert title and message cannot be empty.");
+      return;
+    }
+
+    setIsUrgentSubmitting(true);
+    setUrgentError(null);
+
+    try {
+      const response = await apiFetch("/admin/announcements/broadcast", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          title: urgentTitle.trim(),
+          body: urgentBody.trim(),
+          target_audience: "all",
+        }),
+      });
+
+      const data = await response.json();
+
+      if (data.success) {
+        setStatusMessage({ text: data.message || "Urgent emergency alert broadcasted successfully!", type: "success" });
+        setShowUrgentModal(false);
+      } else {
+        setUrgentError(data.error || "Failed to broadcast urgent alert.");
+      }
+    } catch (err) {
+      console.error("Urgent broadcast error:", err);
+      setUrgentError("Network error — could not reach server.");
+    } finally {
+      setIsUrgentSubmitting(false);
+    }
+  };
 
   const handlePublish = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -204,7 +260,13 @@ export default function AnnouncementsPage() {
             <p className="text-slate-300 text-xs font-normal leading-relaxed mb-4">
               Send an urgent emergency alert immediately to all active application users.
             </p>
-            <button className="px-4 py-2 bg-red-600 hover:bg-red-500 text-white rounded-lg text-xs font-bold uppercase tracking-wider transition-colors w-full sm:w-auto">
+            <button 
+              type="button"
+              onClick={openUrgentModal}
+              disabled={isSubmitting || isUrgentSubmitting}
+              className="px-4 py-2 bg-red-600 hover:bg-red-500 text-white rounded-lg text-xs font-bold uppercase tracking-wider transition-colors w-full sm:w-auto flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            >
+              <ShieldAlert size={14} />
               Send Urgent Alert
             </button>
           </div>
@@ -223,6 +285,105 @@ export default function AnnouncementsPage() {
 
         </div>
       </div>
+
+      {/* Urgent Broadcast Confirmation Modal */}
+      {showUrgentModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6">
+          <div 
+            className="absolute inset-0 bg-black/80 backdrop-blur-sm"
+            onClick={() => !isUrgentSubmitting && setShowUrgentModal(false)}
+          />
+          <div className="relative glass-card border border-red-500/40 bg-slate-950 p-6 max-w-lg w-full rounded-2xl shadow-2xl shadow-red-950/50 space-y-5 animate-in zoom-in-95 duration-200">
+            <div className="flex items-start justify-between border-b border-red-500/20 pb-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-red-500/20 border border-red-500/30 flex items-center justify-center">
+                  <ShieldAlert className="w-5 h-5 text-red-400" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-white tracking-tight">Broadcast Urgent Alert</h3>
+                  <p className="text-xs text-red-300/80 font-medium">Sends an immediate emergency alert to all users</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowUrgentModal(false)}
+                disabled={isUrgentSubmitting}
+                className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition-colors disabled:opacity-50"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="space-y-4">
+              <div className="p-3 bg-red-500/10 border border-red-500/20 rounded-xl text-xs text-red-200 leading-relaxed flex items-center gap-2.5">
+                <AlertTriangle size={18} className="text-red-400 shrink-0" />
+                <span>This alert will be broadcast immediately to <strong>all active customers and shop owners</strong>.</span>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider">Alert Title</label>
+                <input
+                  type="text"
+                  value={urgentTitle}
+                  onChange={(e) => setUrgentTitle(e.target.value)}
+                  placeholder="e.g., 🚨 URGENT: System-Wide Advisory"
+                  className="dashboard-input w-full px-4 py-2.5 text-sm font-medium"
+                  disabled={isUrgentSubmitting}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider">Alert Message</label>
+                <textarea
+                  rows={4}
+                  value={urgentBody}
+                  onChange={(e) => setUrgentBody(e.target.value)}
+                  placeholder="Describe the urgent notice or advisory..."
+                  className="dashboard-input w-full px-4 py-2.5 text-sm font-medium resize-none leading-relaxed"
+                  disabled={isUrgentSubmitting}
+                />
+              </div>
+
+              {urgentError && (
+                <div className="p-3 bg-red-500/10 border border-red-500/20 rounded-xl text-xs font-semibold text-red-400 flex items-center gap-2">
+                  <ShieldAlert size={14} />
+                  {urgentError}
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={() => setShowUrgentModal(false)}
+                disabled={isUrgentSubmitting}
+                className="px-4 py-2.5 rounded-xl text-xs font-semibold text-slate-400 hover:text-white hover:bg-slate-800 transition-colors disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleSendUrgentAlert}
+                disabled={isUrgentSubmitting}
+                className="px-5 py-2.5 bg-red-600 hover:bg-red-500 text-white rounded-xl text-xs font-bold uppercase tracking-wider transition-all flex items-center gap-2 shadow-lg shadow-red-950/40 disabled:opacity-50"
+              >
+                {isUrgentSubmitting ? (
+                  <>
+                    <Activity className="animate-spin" size={14} />
+                    Broadcasting…
+                  </>
+                ) : (
+                  <>
+                    <Send size={14} />
+                    Broadcast Alert Now
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
     </div>
   );
 }

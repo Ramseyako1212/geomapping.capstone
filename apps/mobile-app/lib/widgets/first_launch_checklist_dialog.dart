@@ -326,18 +326,24 @@ class FirstLaunchChecklistDialog extends StatefulWidget {
   final List<MatcherShopItem> shops;
   final LatLng? currentLocation;
   final bool currentLocationGranted;
+  final bool isFilterActive;
   final ValueChanged<MatcherShopItem>? onShopSelected;
   final VoidCallback? onLocationRequested;
   final VoidCallback? onExploreTap;
+  final ValueChanged<List<MatcherShopItem>>? onShowTop5OnMap;
+  final VoidCallback? onTurnOffFilter;
 
   const FirstLaunchChecklistDialog({
     super.key,
     this.shops = const [],
     this.currentLocation,
     this.currentLocationGranted = false,
+    this.isFilterActive = false,
     this.onShopSelected,
     this.onLocationRequested,
     this.onExploreTap,
+    this.onShowTop5OnMap,
+    this.onTurnOffFilter,
   });
 
   static const String keyDismissed = 'pref_carwash_matcher_dismissed_v2';
@@ -932,27 +938,70 @@ class _FirstLaunchChecklistDialogState extends State<FirstLaunchChecklistDialog>
               const Divider(height: 1, color: Color(0xFFE2E8F0)),
               const SizedBox(height: 10),
 
-              // Bottom Button: Explore Map
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton.icon(
-                  onPressed: () async {
-                    await FirstLaunchChecklistDialog.markDismissed();
-                    if (context.mounted) Navigator.pop(context);
-                    widget.onExploreTap?.call();
-                  },
-                  icon: const Icon(LucideIcons.map, size: 16, color: Colors.white),
-                  label: const Text(
-                    'Explore Map & All Shops',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.white),
+              // Bottom Action Buttons: Filter to Top 5 and Turn Off Filter
+              Row(
+                children: [
+                  // Button to turn off filter / show all
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () async {
+                        await FirstLaunchChecklistDialog.markDismissed();
+                        if (context.mounted) Navigator.pop(context);
+                        widget.onTurnOffFilter?.call();
+                        widget.onExploreTap?.call();
+                      },
+                      icon: const Icon(LucideIcons.filterX, size: 14, color: Color(0xFFE11D48)),
+                      label: Text(
+                        widget.isFilterActive ? 'Turn Off Filter' : 'Show All Shops',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 12,
+                          color: Color(0xFFE11D48),
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+                        side: const BorderSide(color: Color(0xFFFECDD3), width: 1.2),
+                        backgroundColor: const Color(0xFFFFF1F2),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      ),
+                    ),
                   ),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF0D9488),
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                    elevation: 0,
+                  const SizedBox(width: 8),
+                  // Button to show the top 5 car washes based on filter
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      onPressed: () async {
+                        await FirstLaunchChecklistDialog.markDismissed();
+                        if (context.mounted) Navigator.pop(context);
+                        if (widget.onShowTop5OnMap != null) {
+                          widget.onShowTop5OnMap!(top5.map((e) => e.shop).toList());
+                        } else {
+                          widget.onExploreTap?.call();
+                        }
+                      },
+                      icon: const Icon(LucideIcons.mapPin, size: 15, color: Colors.white),
+                      label: Text(
+                        top5.isNotEmpty ? 'Show ${top5.length} on Map' : 'Explore Map',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 12,
+                          color: Colors.white,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF0D9488),
+                        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        elevation: 0,
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ),
             ],
           ),
