@@ -439,7 +439,7 @@ class BookingService {
 
       final bays = math.max(1, int.tryParse((s['washing_bays'] ?? 1).toString()) ?? 1);
       final manualStatus = (s['manual_status'] ?? 'open').toString().toLowerCase();
-      final isOpen = (s['is_open'] == true || manualStatus == 'open') && manualStatus != 'closed';
+      final isOpen = s['is_open'] == true && manualStatus != 'closed';
       final acceptingBookings = s['accepting_bookings'] != false && manualStatus != 'busy';
       final avgRatingNum = num.tryParse((s['avg_rating'] ?? '').toString())?.toDouble();
 

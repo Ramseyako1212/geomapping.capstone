@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import supabase from '../config/supabase';
 import { enrichLayersWithGallery } from '../utils/infrastructure-gallery';
 import { enrichShopsWithGallery, isShopGalleryTableMissing } from '../utils/shop-gallery';
-import { computeShopIsOpen, getShopQueueCapacity } from '../utils/shop-hours';
+import { computeShopIsOpen, computeEffectiveShopOpen, getShopQueueCapacity } from '../utils/shop-hours';
 import { getActiveOwnerProfileIds, isShopVisibleToPublic } from '../utils/shop-visibility';
 import {
   uniqueLabelsCaseInsensitive,
@@ -204,8 +204,7 @@ router.get('/shops', async (req: Request, res: Response) => {
 
       const shopHours = hoursByShop.get(shop.shop_id) || [];
       const manualStatus = String(shop.manual_status || 'open').toLowerCase();
-      const hoursOpen = computeShopIsOpen(shopHours);
-      const isOpen = (hoursOpen || manualStatus === 'open') && manualStatus !== 'closed';
+      const isOpen = computeEffectiveShopOpen(shopHours, manualStatus);
       // Early booking stays open when closed/outside hours; only Busy pauses it.
       const acceptingBookings = manualStatus !== 'busy';
 

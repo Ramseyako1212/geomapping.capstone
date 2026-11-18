@@ -1,7 +1,7 @@
 import supabase from '../config/supabase';
 import { getActiveOwnerProfileIds } from './shop-visibility';
 import { enrichShopsWithGallery } from './shop-gallery';
-import { computeShopIsOpen, getShopQueueCapacity } from './shop-hours';
+import { computeShopIsOpen, computeEffectiveShopOpen, getShopQueueCapacity } from './shop-hours';
 import {
   uniqueLabelsCaseInsensitive,
   sanitizePublicAddress,
@@ -305,8 +305,7 @@ export async function getRecommendedShops(
     const shopServices = servicesByShop.get(shop.shop_id) || [];
     const shopHours = hoursByShop.get(shop.shop_id) || [];
     const manualStatus = String(shop.manual_status || 'open').toLowerCase();
-    const hoursOpen = computeShopIsOpen(shopHours);
-    const isOpen = (hoursOpen || manualStatus === 'open') && manualStatus !== 'closed';
+    const isOpen = computeEffectiveShopOpen(shopHours, manualStatus);
     const acceptingBookings = manualStatus !== 'busy';
 
     const serviceNames = shopServices.map((s) => s.service_name);

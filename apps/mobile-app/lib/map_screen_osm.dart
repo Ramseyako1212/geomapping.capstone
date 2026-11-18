@@ -629,8 +629,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
           final manualStatus = (s['manual_status']?.toString() ?? 'open').toLowerCase();
           final acceptingBookings = s['accepting_bookings'] == true ||
               (s['accepting_bookings'] == null && manualStatus != 'busy');
-          final isOpen = (s['is_open'] == true || manualStatus == 'open') &&
-              manualStatus != 'closed';
+          final isOpen = s['is_open'] == true && manualStatus != 'closed';
           shops.add(_BackendShopMarker(
             shopName: s['shop_name'] ?? 'Carwash',
             shopAddress: s['shop_address'] ?? '',
@@ -1706,7 +1705,10 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
     final distBadge = _prefShowDistance ? _formatDistanceBadge(m.latitude, m.longitude) : '';
     final String? badgeText = showQueueBadge
         ? (distBadge.isNotEmpty ? '$distBadge · Q:${m.queueCount}' : 'Q: ${m.queueCount}')
-        : (distBadge.isNotEmpty ? distBadge : null);
+        : (!m.isOpen
+            ? (distBadge.isNotEmpty ? '$distBadge · Closed' : 'Closed')
+            : (distBadge.isNotEmpty ? distBadge : null));
+    final Color badgeColor = !m.isOpen ? const Color(0xFFEF4444) : m.loadColor;
 
     return Marker(
       point: LatLng(m.latitude, m.longitude),
@@ -1725,7 +1727,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
             label: showLabel ? m.shopName.toUpperCase() : null,
             showLabel: showLabel,
             badgeText: badgeText,
-            badgeColor: m.loadColor,
+            badgeColor: badgeColor,
           ),
         ),
       ),
@@ -3731,6 +3733,22 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                                       final closeTime = formatTime(h['closing_time']);
                                       final isToday = dayIdx == today;
 
+                                      // Check if currently open according to the owner's set hours for today
+                                      bool isCurrentlyOpen = false;
+                                      if (isToday && !isClosed && openTime != '--:--' && closeTime != '--:--') {
+                                        try {
+                                          final now = DateTime.now();
+                                          final currentMinutes = now.hour * 60 + now.minute;
+                                          final openParts = openTime.split(':').map(int.parse).toList();
+                                          final closeParts = closeTime.split(':').map(int.parse).toList();
+                                          final openMinutes = openParts[0] * 60 + openParts[1];
+                                          final closeMinutes = closeParts[0] * 60 + closeParts[1];
+                                          isCurrentlyOpen = currentMinutes >= openMinutes && currentMinutes <= closeMinutes;
+                                        } catch (_) {}
+                                      }
+
+                                      final isTodayClosed = isToday && !isCurrentlyOpen;
+
                                       return Padding(
                                         padding: const EdgeInsets.symmetric(vertical: 4),
                                         child: Row(
@@ -3741,15 +3759,23 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                                               style: TextStyle(
                                                 fontWeight: FontWeight.bold,
                                                 fontSize: 13,
-                                                color: isToday ? const Color(0xFF0D9488) : const Color(0xFF1E293B),
+                                                color: isToday
+                                                    ? (isTodayClosed ? Colors.red.shade600 : const Color(0xFF0D9488))
+                                                    : const Color(0xFF1E293B),
                                               ),
                                             ),
                                             Text(
-                                              isClosed ? 'Closed' : '$openTime - $closeTime',
+                                              isClosed
+                                                  ? 'Closed'
+                                                  : isToday
+                                                      ? (isCurrentlyOpen
+                                                          ? '$openTime - $closeTime (Open now)'
+                                                          : '$openTime - $closeTime (Closed)')
+                                                      : '$openTime - $closeTime',
                                               style: TextStyle(
                                                 fontSize: 13,
-                                                color: isClosed ? Colors.red.shade400 : const Color(0xFF0D9488),
-                                                fontWeight: isClosed ? FontWeight.normal : FontWeight.bold,
+                                                color: (isClosed || isTodayClosed) ? Colors.red.shade600 : const Color(0xFF0D9488),
+                                                fontWeight: (isClosed || isToday) ? FontWeight.bold : FontWeight.w600,
                                               ),
                                             ),
                                           ],

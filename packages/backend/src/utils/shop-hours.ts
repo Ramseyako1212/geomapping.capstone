@@ -163,5 +163,6 @@ export function computeEffectiveShopOpen(
 ): boolean {
   const status = normalizeManualStatus(manualStatus);
   if (status === 'closed') return false;
+  if (!hours || hours.length === 0) return status === 'open';
   return computeShopIsOpen(hours, now);
 }

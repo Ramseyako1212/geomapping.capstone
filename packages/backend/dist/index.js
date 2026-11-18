@@ -107,6 +107,8 @@ const flutterPwaCsp = pwaEnabled
                 'https://*.cartocdn.com',
                 'https://basemaps.cartocdn.com',
                 'https://*.supabase.co',
+                'wss://*.supabase.co',
+                'https://i.pravatar.cc',
                 'https://*.fly.dev',
                 'https://*.ngrok-free.dev',
                 'https://*.ngrok.app',
