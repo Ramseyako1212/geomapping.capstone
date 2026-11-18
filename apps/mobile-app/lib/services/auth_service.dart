@@ -1156,7 +1156,7 @@ class AuthService {
             headers: BackendConfig.jsonApiHeaders,
             body: jsonEncode(payload),
           )
-          .timeout(const Duration(seconds: 20));
+          .timeout(const Duration(seconds: 35));
 
       final data = _tryParseJsonMap(response.body) ?? {};
       if (response.statusCode >= 200 && response.statusCode < 300) {
@@ -1164,7 +1164,7 @@ class AuthService {
           'status': 'success',
           'message': data['message']?.toString() ??
               'If account exists, password reset email sent',
-          'dev_reset_link': data['dev_reset_link']?.toString(),
+          'dev_reset_link': (data['dev_reset_link'] ?? data['reset_link'])?.toString(),
           'warning': data['warning']?.toString(),
         };
       }
