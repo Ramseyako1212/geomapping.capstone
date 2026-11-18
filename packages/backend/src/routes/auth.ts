@@ -2061,18 +2061,18 @@ router.post('/forgot-password', rateLimitPasswordReset, async (req: Request, res
 router.get('/test-email', async (req: Request, res: Response) => {
   const target = (req.query.email as string) || 'jamesryantinosan@gmail.com';
   try {
-    const verified = await emailTransporter.verify();
+    const isResend = Boolean(process.env.RESEND_API_KEY);
     const sent = await sendEmail(
       target,
       'WashQueue Diagnostic Test',
-      '<p>Diagnostic Test Email from WashQueue Server</p>',
+      '<p>Diagnostic Test Email from WashQueue Server via ' + (isResend ? 'Resend HTTP API' : 'Gmail SMTP') + '</p>',
       'Diagnostic Test Email from WashQueue Server',
     );
     res.json({
       success: sent,
-      verified,
+      provider: isResend ? 'Resend (HTTP 443)' : 'SMTP',
       target,
-      from: emailConfig.from,
+      from: isResend ? (process.env.RESEND_FROM || 'onboarding@resend.dev') : emailConfig.from,
       frontendUrl: emailConfig.frontendUrl,
     });
   } catch (err: any) {

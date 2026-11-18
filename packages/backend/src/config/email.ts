@@ -11,6 +11,10 @@ try {
 const DEFAULT_SMTP_USER = 'rcinsoma.chmsu@gmail.com';
 const DEFAULT_SMTP_PASS = 'uqpvbbyofyojnnjv';
 
+export function resendApiKey(): string | null {
+  return process.env.RESEND_API_KEY?.trim() || null;
+}
+
 function smtpUser(): string {
   return process.env.SMTP_USER?.trim() || DEFAULT_SMTP_USER;
 }
@@ -21,7 +25,7 @@ function smtpPass(): string {
 }
 
 export function isEmailConfigured(): boolean {
-  return Boolean(smtpUser() && smtpPass());
+  return Boolean(resendApiKey() || (smtpUser() && smtpPass()));
 }
 
 /** Gmail SMTP must authenticate as a real mailbox; prefer SMTP_USER as From. */
@@ -92,6 +96,42 @@ export async function verifyEmailConnection() {
   }
 }
 
+async function sendViaResend(
+  to: string,
+  subject: string,
+  html: string,
+  text?: string,
+): Promise<boolean> {
+  const apiKey = resendApiKey();
+  if (!apiKey) return false;
+
+  const from = process.env.RESEND_FROM?.trim() || 'WashQueue <onboarding@resend.dev>';
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      from,
+      to: [to],
+      subject,
+      html,
+      text: text || undefined,
+    }),
+  });
+
+  if (!res.ok) {
+    const errorBody = await res.text();
+    console.error(`[email/resend] HTTP ${res.status}:`, errorBody);
+    return false;
+  }
+
+  const result: any = await res.json();
+  console.log(`✓ [email/resend] Successfully sent to ${to}, id:`, result?.id);
+  return true;
+}
+
 export async function sendEmail(
   to: string,
   subject: string,
@@ -99,9 +139,22 @@ export async function sendEmail(
   text?: string,
 ): Promise<boolean> {
   if (!isEmailConfigured()) {
-    console.error('Email send skipped: SMTP_USER / SMTP_PASS are not configured');
+    console.error('Email send skipped: Neither RESEND_API_KEY nor SMTP are configured');
     return false;
   }
+
+  // 1. Prefer Resend HTTP API (Port 443 HTTPS - Never blocked by Render or other cloud firewalls)
+  if (resendApiKey()) {
+    try {
+      const resendSuccess = await sendViaResend(to, subject, html, text);
+      if (resendSuccess) return true;
+      console.warn('[email] Resend HTTP delivery failed, falling back to SMTP...');
+    } catch (err: any) {
+      console.error('[email/resend] Unexpected error:', err?.message || err);
+    }
+  }
+
+  // 2. Fall back to SMTP (Gmail / Nodemailer)
   try {
     const logoFile = getLogoPath();
     const attachments = logoFile
