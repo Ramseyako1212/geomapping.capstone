@@ -2,30 +2,37 @@ import nodemailer from 'nodemailer';
 import path from 'path';
 import fs from 'fs';
 
-function smtpPass(): string | undefined {
+const DEFAULT_SMTP_USER = 'rcinsoma.chmsu@gmail.com';
+const DEFAULT_SMTP_PASS = 'uqpvbbyofyojnnjv';
+
+function smtpUser(): string {
+  return process.env.SMTP_USER?.trim() || DEFAULT_SMTP_USER;
+}
+
+function smtpPass(): string {
   const pass = process.env.SMTP_PASS || process.env.SMTP_PASSWORD;
-  return pass?.trim() ? pass.trim().replace(/\s+/g, '') : undefined;
+  return pass?.trim() ? pass.trim().replace(/\s+/g, '') : DEFAULT_SMTP_PASS;
 }
 
 export function isEmailConfigured(): boolean {
-  return Boolean(process.env.SMTP_USER?.trim() && smtpPass());
+  return Boolean(smtpUser() && smtpPass());
 }
 
 /** Gmail SMTP must authenticate as a real mailbox; prefer SMTP_USER as From. */
 function resolveFromAddress(): string {
   const configured = process.env.EMAIL_FROM?.trim();
-  const smtpUser = process.env.SMTP_USER?.trim();
-  if (smtpUser?.includes('@')) {
+  const user = smtpUser();
+  if (user?.includes('@')) {
     if (
       !configured ||
       /noreply@washqueue\.com$/i.test(configured) ||
       /@example\./i.test(configured) ||
       /yourdomain/i.test(configured)
     ) {
-      return smtpUser;
+      return user;
     }
   }
-  return configured || smtpUser || 'noreply@washqueue.com';
+  return configured || user || 'rcinsoma.chmsu@gmail.com';
 }
 
 export const EMAIL_LOGO_CID = 'washqueue-logo';
@@ -51,12 +58,12 @@ export const emailTransporter = nodemailer.createTransport({
   secure: isSecure,
   family: 4,
   auth: {
-    user: process.env.SMTP_USER?.trim(),
+    user: smtpUser(),
     pass: smtpPass(),
   },
-  connectionTimeout: 5000,
-  greetingTimeout: 5000,
-  socketTimeout: 5000,
+  connectionTimeout: 10000,
+  greetingTimeout: 10000,
+  socketTimeout: 10000,
 } as any);
 
 export const emailConfig = {
@@ -67,10 +74,10 @@ export const emailConfig = {
   fromName: process.env.EMAIL_FROM_NAME?.trim() || 'WashQueue',
   frontendUrl:
     process.env.FRONTEND_URL ||
-    (process.env.NODE_ENV === 'production' ? 'https://washqueue.online' : 'http://localhost:3000'),
+    (process.env.NODE_ENV === 'production' ? 'https://web-ten-fawn-58.vercel.app' : 'http://localhost:3000'),
   backendUrl:
     process.env.BACKEND_URL ||
-    (process.env.NODE_ENV === 'production' ? 'https://washqueue.online' : 'http://localhost:5000'),
+    (process.env.NODE_ENV === 'production' ? 'https://geomapping-capstone.onrender.com' : 'http://localhost:5000'),
 };
 
 export async function verifyEmailConnection() {
@@ -117,7 +124,7 @@ export async function sendEmail(
     });
 
     const timeoutPromise = new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error('Email send timed out after 6 seconds')), 6000),
+      setTimeout(() => reject(new Error('Email send timed out after 12 seconds')), 12000),
     );
 
     await Promise.race([sendPromise, timeoutPromise]);
