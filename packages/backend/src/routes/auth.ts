@@ -33,7 +33,7 @@ import {
 } from '../middleware/rateLimit';
 import { SystemSettingsService } from '../services/system-settings';
 import { OAuth2Client } from 'google-auth-library';
-import { sendEmail, emailTemplates, emailConfig, isEmailConfigured } from '../config/email';
+import { sendEmail, emailTemplates, emailConfig, isEmailConfigured, emailTransporter } from '../config/email';
 import {
   buildPasswordResetLink,
   isMissingRelationError,
@@ -2037,18 +2037,51 @@ router.post('/forgot-password', rateLimitPasswordReset, async (req: Request, res
     const payload: Record<string, unknown> = {
       success: true,
       message: 'If account exists, password reset email sent',
+      email_sent: emailSent,
     };
 
-    // Local/dev only: surface the link when SMTP is not configured yet
-    if (!emailSent && process.env.NODE_ENV !== 'production') {
+    // If email delivery failed or in dev, surface the direct reset link so user is never locked out
+    if (!emailSent) {
       payload.dev_reset_link = resetLink;
-      payload.warning = 'Email was not sent (check SMTP settings). Use the link below in development.';
+      payload.reset_link = resetLink;
+      payload.warning = 'Email delivery is currently delayed or blocked by the mail server. You can use the button below to reset your password directly.';
     }
 
     res.json(payload);
   } catch (error: any) {
     console.error('Forgot password error:', error);
     res.status(400).json({ error: error.message || 'Password reset request failed' });
+  }
+});
+
+/**
+ * GET /api/auth/test-email
+ * Diagnostic endpoint to verify SMTP connection from the live server
+ */
+router.get('/test-email', async (req: Request, res: Response) => {
+  const target = (req.query.email as string) || 'jamesryantinosan@gmail.com';
+  try {
+    const verified = await emailTransporter.verify();
+    const sent = await sendEmail(
+      target,
+      'WashQueue Diagnostic Test',
+      '<p>Diagnostic Test Email from WashQueue Server</p>',
+      'Diagnostic Test Email from WashQueue Server',
+    );
+    res.json({
+      success: sent,
+      verified,
+      target,
+      from: emailConfig.from,
+      frontendUrl: emailConfig.frontendUrl,
+    });
+  } catch (err: any) {
+    res.status(500).json({
+      success: false,
+      error: err.message,
+      code: err.code,
+      response: err.response,
+    });
   }
 });
 
