@@ -3572,159 +3572,182 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                                     child: Text('No services listed yet.', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13, fontStyle: FontStyle.italic)),
                                   );
                                 }
-                                return Column(
-                                  children: services.map((s) {
-                                    final inclusions = (s['inclusions'] is List)
-                                        ? List<String>.from(s['inclusions'])
-                                        : <String>[];
-                                    final tiers = (s['tiers'] is Map) ? (s['tiers'] as Map) : null;
-                                    final smallTier = tiers?['Small'] ?? s['size_pricing']?['small'];
-                                    final medTier = tiers?['Medium'] ?? s['size_pricing']?['medium'];
-                                    final bigTier = tiers?['Big'] ?? s['size_pricing']?['big'];
+                                return Container(
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(16),
+                                    border: Border.all(color: const Color(0xFFE2E8F0), width: 1.2),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Colors.black.withValues(alpha: 0.02),
+                                        blurRadius: 6,
+                                        offset: const Offset(0, 2),
+                                      ),
+                                    ],
+                                  ),
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(15),
+                                    child: Column(
+                                      children: services.asMap().entries.map((entry) {
+                                        final index = entry.key;
+                                        final s = entry.value;
+                                        final inclusions = (s['inclusions'] is List)
+                                            ? List<String>.from(s['inclusions'])
+                                            : <String>[];
+                                        final tiers = (s['tiers'] is Map) ? (s['tiers'] as Map) : null;
+                                        final smallTier = tiers?['Small'] ?? s['size_pricing']?['small'];
+                                        final medTier = tiers?['Medium'] ?? s['size_pricing']?['medium'];
+                                        final bigTier = tiers?['Big'] ?? s['size_pricing']?['big'];
+                                        final dur = s['duration_mins'] ?? s['estimated_duration_minutes'];
 
-                                    return Container(
-                                      margin: const EdgeInsets.only(bottom: 8),
-                                      padding: const EdgeInsets.all(12),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFFF1F5F9),
-                                        borderRadius: BorderRadius.circular(12),
-                                      ),
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Row(
+                                        return Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+                                          decoration: BoxDecoration(
+                                            color: index.isEven ? Colors.white : const Color(0xFFFAFAFA),
+                                            border: index > 0
+                                                ? const Border(top: BorderSide(color: Color(0xFFF1F5F9)))
+                                                : null,
+                                          ),
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
                                             children: [
-                                              const Icon(LucideIcons.checkCircle2, size: 16, color: Color(0xFF0D9488)),
-                                              const SizedBox(width: 10),
-                                              Expanded(
-                                                child: Text(
-                                                  s['service_name'] ?? 'Service',
-                                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1E293B)),
-                                                ),
+                                              Row(
+                                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                                children: [
+                                                  Expanded(
+                                                    child: Text(
+                                                      s['service_name'] ?? 'Service',
+                                                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: Color(0xFF0F172A)),
+                                                      maxLines: 1,
+                                                      overflow: TextOverflow.ellipsis,
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 8),
+                                                  Text(
+                                                    '₱${s['price']}${dur != null ? ' (~${dur}m)' : ''}',
+                                                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5, color: Color(0xFF0D9488)),
+                                                  ),
+                                                ],
                                               ),
-                                              Text(
-                                                '₱${s['price']}',
-                                                style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: Color(0xFF0D9488)),
+                                              if (inclusions.isNotEmpty) ...[
+                                                const SizedBox(height: 6),
+                                                Wrap(
+                                                  spacing: 4,
+                                                  runSpacing: 4,
+                                                  children: inclusions.map((inc) => Container(
+                                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                    decoration: BoxDecoration(
+                                                      color: Colors.white,
+                                                      borderRadius: BorderRadius.circular(4),
+                                                      border: Border.all(color: const Color(0xFFCBD5E1)),
+                                                    ),
+                                                    child: Text(
+                                                      '• $inc',
+                                                      style: const TextStyle(fontSize: 10, color: Color(0xFF475569), fontWeight: FontWeight.w500),
+                                                    ),
+                                                  )).toList(),
+                                                ),
+                                              ],
+                                              const SizedBox(height: 6),
+                                              Wrap(
+                                                spacing: 6,
+                                                runSpacing: 4,
+                                                children: [
+                                                  if (smallTier != null && smallTier['price'] != null)
+                                                    Container(
+                                                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                                      decoration: BoxDecoration(
+                                                        color: const Color(0xFFF0F9FF),
+                                                        borderRadius: BorderRadius.circular(6),
+                                                        border: Border.all(color: const Color(0xFFBAE6FD).withValues(alpha: 0.6)),
+                                                      ),
+                                                      child: RichText(
+                                                        text: TextSpan(
+                                                          style: const TextStyle(fontSize: 10.5),
+                                                          children: [
+                                                            const TextSpan(
+                                                              text: 'Small: ',
+                                                              style: TextStyle(color: Color(0xFF0369A1), fontWeight: FontWeight.w700),
+                                                            ),
+                                                            TextSpan(
+                                                              text: '₱${smallTier['price']}',
+                                                              style: const TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.w800),
+                                                            ),
+                                                            if (smallTier['duration_minutes'] != null)
+                                                              TextSpan(
+                                                                text: ' (~${smallTier['duration_minutes']}m)',
+                                                                style: const TextStyle(color: Color(0xFF64748B), fontWeight: FontWeight.w500),
+                                                              ),
+                                                          ],
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  if (medTier != null && medTier['price'] != null)
+                                                    Container(
+                                                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                                      decoration: BoxDecoration(
+                                                        color: const Color(0xFFF0FDFA),
+                                                        borderRadius: BorderRadius.circular(6),
+                                                        border: Border.all(color: const Color(0xFF99F6E4).withValues(alpha: 0.6)),
+                                                      ),
+                                                      child: RichText(
+                                                        text: TextSpan(
+                                                          style: const TextStyle(fontSize: 10.5),
+                                                          children: [
+                                                            const TextSpan(
+                                                              text: 'Med: ',
+                                                              style: TextStyle(color: Color(0xFF0F766E), fontWeight: FontWeight.w700),
+                                                            ),
+                                                            TextSpan(
+                                                              text: '₱${medTier['price']}',
+                                                              style: const TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.w800),
+                                                            ),
+                                                            if (medTier['duration_minutes'] != null)
+                                                              TextSpan(
+                                                                text: ' (~${medTier['duration_minutes']}m)',
+                                                                style: const TextStyle(color: Color(0xFF64748B), fontWeight: FontWeight.w500),
+                                                              ),
+                                                          ],
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  if (bigTier != null && bigTier['price'] != null)
+                                                    Container(
+                                                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                                      decoration: BoxDecoration(
+                                                        color: const Color(0xFFFAF5FF),
+                                                        borderRadius: BorderRadius.circular(6),
+                                                        border: Border.all(color: const Color(0xFFE9D5FF).withValues(alpha: 0.6)),
+                                                      ),
+                                                      child: RichText(
+                                                        text: TextSpan(
+                                                          style: const TextStyle(fontSize: 10.5),
+                                                          children: [
+                                                            const TextSpan(
+                                                              text: 'Big: ',
+                                                              style: TextStyle(color: Color(0xFF7E22CE), fontWeight: FontWeight.w700),
+                                                            ),
+                                                            TextSpan(
+                                                              text: '₱${bigTier['price']}',
+                                                              style: const TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.w800),
+                                                            ),
+                                                            if (bigTier['duration_minutes'] != null)
+                                                              TextSpan(
+                                                                text: ' (~${bigTier['duration_minutes']}m)',
+                                                                style: const TextStyle(color: Color(0xFF64748B), fontWeight: FontWeight.w500),
+                                                              ),
+                                                          ],
+                                                        ),
+                                                      ),
+                                                    ),
+                                                ],
                                               ),
                                             ],
                                           ),
-                                          if (inclusions.isNotEmpty) ...[
-                                            const SizedBox(height: 6),
-                                            Wrap(
-                                              spacing: 4,
-                                              runSpacing: 4,
-                                              children: inclusions.map((inc) => Container(
-                                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                                decoration: BoxDecoration(
-                                                  color: Colors.white,
-                                                  borderRadius: BorderRadius.circular(4),
-                                                  border: Border.all(color: const Color(0xFFCBD5E1)),
-                                                ),
-                                                child: Text(
-                                                  '• $inc',
-                                                  style: const TextStyle(fontSize: 10, color: Color(0xFF475569), fontWeight: FontWeight.w500),
-                                                ),
-                                              )).toList(),
-                                            ),
-                                          ],
-                                          const SizedBox(height: 6),
-                                          Wrap(
-                                            spacing: 6,
-                                            runSpacing: 4,
-                                            children: [
-                                              if (smallTier != null && smallTier['price'] != null)
-                                                Container(
-                                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                                                  decoration: BoxDecoration(
-                                                    color: const Color(0xFFF0F9FF),
-                                                    borderRadius: BorderRadius.circular(6),
-                                                    border: Border.all(color: const Color(0xFFBAE6FD).withValues(alpha: 0.6)),
-                                                  ),
-                                                  child: RichText(
-                                                    text: TextSpan(
-                                                      style: const TextStyle(fontSize: 10.5),
-                                                      children: [
-                                                        const TextSpan(
-                                                          text: 'Small: ',
-                                                          style: TextStyle(color: Color(0xFF0369A1), fontWeight: FontWeight.w700),
-                                                        ),
-                                                        TextSpan(
-                                                          text: '₱${smallTier['price']}',
-                                                          style: const TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.w800),
-                                                        ),
-                                                        if (smallTier['duration_minutes'] != null)
-                                                          TextSpan(
-                                                            text: ' (~${smallTier['duration_minutes']}m)',
-                                                            style: const TextStyle(color: Color(0xFF64748B), fontWeight: FontWeight.w500),
-                                                          ),
-                                                      ],
-                                                    ),
-                                                  ),
-                                                ),
-                                              if (medTier != null && medTier['price'] != null)
-                                                Container(
-                                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                                                  decoration: BoxDecoration(
-                                                    color: const Color(0xFFF0FDFA),
-                                                    borderRadius: BorderRadius.circular(6),
-                                                    border: Border.all(color: const Color(0xFF99F6E4).withValues(alpha: 0.6)),
-                                                  ),
-                                                  child: RichText(
-                                                    text: TextSpan(
-                                                      style: const TextStyle(fontSize: 10.5),
-                                                      children: [
-                                                        const TextSpan(
-                                                          text: 'Med: ',
-                                                          style: TextStyle(color: Color(0xFF0F766E), fontWeight: FontWeight.w700),
-                                                        ),
-                                                        TextSpan(
-                                                          text: '₱${medTier['price']}',
-                                                          style: const TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.w800),
-                                                        ),
-                                                        if (medTier['duration_minutes'] != null)
-                                                          TextSpan(
-                                                            text: ' (~${medTier['duration_minutes']}m)',
-                                                            style: const TextStyle(color: Color(0xFF64748B), fontWeight: FontWeight.w500),
-                                                          ),
-                                                      ],
-                                                    ),
-                                                  ),
-                                                ),
-                                              if (bigTier != null && bigTier['price'] != null)
-                                                Container(
-                                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                                                  decoration: BoxDecoration(
-                                                    color: const Color(0xFFFAF5FF),
-                                                    borderRadius: BorderRadius.circular(6),
-                                                    border: Border.all(color: const Color(0xFFE9D5FF).withValues(alpha: 0.6)),
-                                                  ),
-                                                  child: RichText(
-                                                    text: TextSpan(
-                                                      style: const TextStyle(fontSize: 10.5),
-                                                      children: [
-                                                        const TextSpan(
-                                                          text: 'Big: ',
-                                                          style: TextStyle(color: Color(0xFF7E22CE), fontWeight: FontWeight.w700),
-                                                        ),
-                                                        TextSpan(
-                                                          text: '₱${bigTier['price']}',
-                                                          style: const TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.w800),
-                                                        ),
-                                                        if (bigTier['duration_minutes'] != null)
-                                                          TextSpan(
-                                                            text: ' (~${bigTier['duration_minutes']}m)',
-                                                            style: const TextStyle(color: Color(0xFF64748B), fontWeight: FontWeight.w500),
-                                                          ),
-                                                      ],
-                                                    ),
-                                                  ),
-                                                ),
-                                            ],
-                                          ),
-                                        ],
-                                      ),
-                                    );
-                                  }).toList(),
+                                        );
+                                      }).toList(),
+                                    ),
+                                  ),
                                 );
                               },
                             ),
