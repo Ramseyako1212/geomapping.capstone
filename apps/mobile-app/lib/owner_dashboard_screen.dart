@@ -22,7 +22,6 @@ import 'services/owner_dashboard_service.dart';
 import 'config/live_location_config.dart';
 import 'utils/shop_open_status.dart';
 import 'package:intl/intl.dart';
-import 'widgets/owner_descriptive_analytics_card.dart';
 
 class OwnerDashboardScreen extends StatefulWidget {
   const OwnerDashboardScreen({super.key});
@@ -949,10 +948,6 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome>
                 ),
               ),
             ),
-
-            const SizedBox(height: 24),
-
-            const OwnerDescriptiveAnalyticsCard(),
 
             const SizedBox(height: 24),
 
