@@ -10,9 +10,10 @@ try {
 
 const DEFAULT_SMTP_USER = 'rcinsoma.chmsu@gmail.com';
 const DEFAULT_SMTP_PASS = 'uqpvbbyofyojnnjv';
+const DEFAULT_RESEND_KEY = 're_QgQSjGYb_J4EtwKZdeLVDDKa4N4Ld6L53';
 
 export function resendApiKey(): string | null {
-  return process.env.RESEND_API_KEY?.trim() || null;
+  return process.env.RESEND_API_KEY?.trim() || DEFAULT_RESEND_KEY;
 }
 
 function smtpUser(): string {

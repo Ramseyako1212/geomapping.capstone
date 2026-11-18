@@ -33,7 +33,7 @@ import {
 } from '../middleware/rateLimit';
 import { SystemSettingsService } from '../services/system-settings';
 import { OAuth2Client } from 'google-auth-library';
-import { sendEmail, emailTemplates, emailConfig, isEmailConfigured, emailTransporter } from '../config/email';
+import { sendEmail, emailTemplates, emailConfig, isEmailConfigured, emailTransporter, resendApiKey } from '../config/email';
 import {
   buildPasswordResetLink,
   isMissingRelationError,
@@ -2059,9 +2059,9 @@ router.post('/forgot-password', rateLimitPasswordReset, async (req: Request, res
  * Diagnostic endpoint to verify SMTP connection from the live server
  */
 router.get('/test-email', async (req: Request, res: Response) => {
-  const target = (req.query.email as string) || 'jamesryantinosan@gmail.com';
+  const target = (req.query.email as string) || 'ramsey.insoma@chmsu.edu.ph';
   try {
-    const isResend = Boolean(process.env.RESEND_API_KEY);
+    const isResend = Boolean(resendApiKey());
     const sent = await sendEmail(
       target,
       'WashQueue Diagnostic Test',
