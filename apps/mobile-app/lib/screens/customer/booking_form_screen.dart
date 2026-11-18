@@ -1981,9 +1981,6 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
   }
 
   Widget _buildVehicleCard(BookingVehicleItem vehicle, int index) {
-    final vSubtotal = _getVehicleSubtotal(vehicle);
-    final vDuration = _getVehicleDuration(vehicle);
-
     final bool isFixed = (vehicle.savedVehicleId != null && vehicle.savedVehicleId!.isNotEmpty) ||
         (_savedVehicles.isNotEmpty && index == 0) ||
         _savedVehicles.any((sv) =>
@@ -2102,72 +2099,77 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (isFixed)
+                if (isFixed) ...[
+                  // Sleek, compact verified vehicle summary card
                   Container(
-                    margin: const EdgeInsets.only(bottom: 14),
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFF0FDFA),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: const Color(0xFFCCFBF1)),
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
                     ),
                     child: Row(
-                      children: const [
-                        Icon(LucideIcons.shieldCheck, size: 16, color: Color(0xFF0D9488)),
-                        SizedBox(width: 8),
+                      children: [
+                        Container(
+                          width: 42,
+                          height: 42,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0D9488).withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Icon(LucideIcons.car, size: 20, color: Color(0xFF0D9488)),
+                        ),
+                        const SizedBox(width: 12),
                         Expanded(
-                          child: Text(
-                            'Registered vehicle details are verified and locked.',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w700,
-                              color: Color(0xFF0F766E),
-                            ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Text(
+                                    vehicle.plateCtrl.text.toUpperCase(),
+                                    style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: Color(0xFF0F172A), letterSpacing: 0.5),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFDCFCE7),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: const Text('Verified', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Color(0xFF166534))),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                '${vehicle.typeCtrl.text} · ${vehicle.modelCtrl.text.isNotEmpty ? vehicle.modelCtrl.text : 'Vehicle'}${vehicle.colorCtrl.text.isNotEmpty ? ' (${vehicle.colorCtrl.text})' : ''} · ${vehicle.vehicleSize} Tier',
+                                style: const TextStyle(fontSize: 12, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
                           ),
                         ),
-                        Icon(LucideIcons.lock, size: 13, color: Color(0xFF0D9488)),
+                        const Icon(LucideIcons.lock, size: 16, color: Color(0xFF94A3B8)),
                       ],
                     ),
                   ),
-
-                // Vehicle Inputs
-                Row(
-                  children: [
-                    Expanded(
-                      flex: 5,
-                      child: _plateField(ctrl: vehicle.plateCtrl, isFixed: isFixed),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      flex: 6,
-                      child: isFixed
-                          ? TextField(
-                              controller: vehicle.typeCtrl,
-                              readOnly: true,
-                              enableInteractiveSelection: false,
-                              style: const TextStyle(
-                                color: Color(0xFF0F172A),
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w700,
-                              ),
-                              decoration: InputDecoration(
-                                labelText: 'Type',
-                                labelStyle: const TextStyle(color: Color(0xFF64748B), fontSize: 13, fontWeight: FontWeight.w600),
-                                prefixIcon: const Icon(LucideIcons.tags, size: 18, color: Color(0xFF94A3B8)),
-                                suffixIcon: const Icon(LucideIcons.lock, size: 16, color: Color(0xFF94A3B8)),
-                                filled: true,
-                                fillColor: const Color(0xFFF1F5F9),
-                                contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
-                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
-                                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
-                                focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
-                              ),
-                            )
-                          : _vehicleTypeDropdown(vehicle: vehicle),
-                    ),
-                  ],
-                ),
-                if (!isFixed) ...[
+                ] else ...[
+                  // Vehicle Inputs for New / Unregistered Vehicles
+                  Row(
+                    children: [
+                      Expanded(
+                        flex: 5,
+                        child: _plateField(ctrl: vehicle.plateCtrl, isFixed: false),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        flex: 6,
+                        child: _vehicleTypeDropdown(vehicle: vehicle),
+                      ),
+                    ],
+                  ),
                   const SizedBox(height: 8),
                   // 1-Tap Quick Vehicle Type Selection
                   SingleChildScrollView(
@@ -2221,53 +2223,27 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                       ],
                     ),
                   ),
-                ],
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(child: _field(ctrl: vehicle.modelCtrl, hint: 'e.g. Toyota Vios', label: 'Model', icon: LucideIcons.car, isFixed: isFixed)),
-                    const SizedBox(width: 10),
-                    Expanded(child: _field(ctrl: vehicle.colorCtrl, hint: 'e.g. White', label: 'Color', icon: LucideIcons.palette, isFixed: isFixed)),
-                  ],
-                ),
-
-                const SizedBox(height: 14),
-
-                // Size Category Selection
-                Row(
-                  children: [
-                    const Text('Vehicle Size Category (determines tier pricing):', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF475569))),
-                    if (isFixed) ...[
-                      const SizedBox(width: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF1F5F9),
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: const Color(0xFFE2E8F0)),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: const [
-                            Icon(LucideIcons.lock, size: 10, color: Color(0xFF64748B)),
-                            SizedBox(width: 3),
-                            Text('Locked', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Color(0xFF64748B))),
-                          ],
-                        ),
-                      ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(child: _field(ctrl: vehicle.modelCtrl, hint: 'e.g. Toyota Vios', label: 'Model', icon: LucideIcons.car, isFixed: false)),
+                      const SizedBox(width: 10),
+                      Expanded(child: _field(ctrl: vehicle.colorCtrl, hint: 'e.g. White', label: 'Color', icon: LucideIcons.palette, isFixed: false)),
                     ],
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    _buildSizeChip(vehicle, 'Small', 'Hatchback/Compact', const Color(0xFF0284C7), isFixed: isFixed),
-                    const SizedBox(width: 6),
-                    _buildSizeChip(vehicle, 'Medium', 'Sedan/Crossover', const Color(0xFF0D9488), isFixed: isFixed),
-                    const SizedBox(width: 6),
-                    _buildSizeChip(vehicle, 'Big', 'SUV/Pickup/Van', const Color(0xFF8B5CF6), isFixed: isFixed),
-                  ],
-                ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text('Vehicle Size Category (determines tier pricing):', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF475569))),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      _buildSizeChip(vehicle, 'Small', 'Hatchback/Compact', const Color(0xFF0284C7), isFixed: false),
+                      const SizedBox(width: 6),
+                      _buildSizeChip(vehicle, 'Medium', 'Sedan/Crossover', const Color(0xFF0D9488), isFixed: false),
+                      const SizedBox(width: 6),
+                      _buildSizeChip(vehicle, 'Big', 'SUV/Pickup/Van', const Color(0xFF8B5CF6), isFixed: false),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 6),
 
                 const Divider(height: 24),
@@ -2344,76 +2320,58 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                       final topName = topSvc['service_name']?.toString() ?? 'Service';
 
                       return Container(
-                        margin: const EdgeInsets.only(bottom: 10),
-                        child: InkWell(
-                          onTap: () {
-                            setState(() {
-                              if (isSuggestedAdded) {
-                                vehicle.selectedServiceIds.remove(topId);
-                                vehicle.selectedServiceNames.remove(topName);
-                              } else if (topId.isNotEmpty) {
-                                // Strictly 1 service per car
-                                vehicle.selectedServiceIds.clear();
-                                vehicle.selectedServiceNames.clear();
-                                vehicle.selectedServiceIds.add(topId);
-                                vehicle.selectedServiceNames.add(topName);
-                              }
-                            });
-                            _fetchSmartRecommendations();
-                            _fetchSlots();
-                          },
-                          borderRadius: BorderRadius.circular(12),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                            decoration: BoxDecoration(
-                              color: isSuggestedAdded ? const Color(0xFFF0FDFA) : const Color(0xFFF8FAFC),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: isSuggestedAdded ? const Color(0xFF0D9488) : const Color(0xFF99F6E4),
-                                width: 1.5,
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                        decoration: BoxDecoration(
+                          color: isSuggestedAdded ? const Color(0xFFF0FDFA) : const Color(0xFFFFFBEB),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: isSuggestedAdded ? const Color(0xFF99F6E4) : const Color(0xFFFDE68A)),
+                        ),
+                        child: Row(
+                          children: [
+                            const Text('⭐', style: TextStyle(fontSize: 12)),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: RichText(
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                text: TextSpan(
+                                  style: const TextStyle(fontSize: 12, color: Color(0xFF0F172A)),
+                                  children: [
+                                    TextSpan(
+                                      text: 'Suggested: ',
+                                      style: TextStyle(fontWeight: FontWeight.w800, color: isSuggestedAdded ? const Color(0xFF0D9488) : const Color(0xFFB45309)),
+                                    ),
+                                    TextSpan(text: topName, style: const TextStyle(fontWeight: FontWeight.w700)),
+                                  ],
+                                ),
                               ),
                             ),
-                            child: Row(
-                              children: [
-                                const Text('⭐', style: TextStyle(fontSize: 14)),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text(
-                                        vTypeLower.isNotEmpty
-                                            ? 'SUGGESTED FOR ${vehicle.typeCtrl.text.toUpperCase()}'
-                                            : 'SUGGESTED SERVICE (MOST POPULAR)',
-                                        style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFF0D9488), letterSpacing: 0.5),
-                                      ),
-                                      Text(
-                                        topName,
-                                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ],
-                                  ),
+                            const SizedBox(width: 8),
+                            InkWell(
+                              onTap: () {
+                                setState(() {
+                                  vehicle.selectedServiceIds.clear();
+                                  vehicle.selectedServiceNames.clear();
+                                  vehicle.selectedServiceIds.add(topId);
+                                  vehicle.selectedServiceNames.add(topName);
+                                });
+                                _fetchSmartRecommendations();
+                                _fetchSlots();
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: isSuggestedAdded ? const Color(0xFF0D9488) : const Color(0xFFD97706),
+                                  borderRadius: BorderRadius.circular(6),
                                 ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                  decoration: BoxDecoration(
-                                    color: isSuggestedAdded ? const Color(0xFF0D9488) : const Color(0xFFCCFBF1),
-                                    borderRadius: BorderRadius.circular(20),
-                                  ),
-                                  child: Text(
-                                    isSuggestedAdded ? '✓ Applied' : 'Apply ⭐',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w900,
-                                      color: isSuggestedAdded ? Colors.white : const Color(0xFF0F766E),
-                                    ),
-                                  ),
+                                child: Text(
+                                  isSuggestedAdded ? '✓ Applied' : 'Apply',
+                                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white),
                                 ),
-                              ],
+                              ),
                             ),
-                          ),
+                          ],
                         ),
                       );
                     },
@@ -2462,11 +2420,11 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                             padding: const EdgeInsets.only(bottom: 6),
                             child: Row(
                               children: [
-                                const Icon(LucideIcons.filter, size: 13, color: Color(0xFF0D9488)),
-                                const SizedBox(width: 5),
+                                const Icon(LucideIcons.filter, size: 12, color: Color(0xFF64748B)),
+                                const SizedBox(width: 4),
                                 const Text(
-                                  'FILTER SERVICES BY VEHICLE / TYPE:',
-                                  style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFF64748B), letterSpacing: 0.8),
+                                  'FILTER BY TYPE:',
+                                  style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Color(0xFF64748B), letterSpacing: 0.6),
                                 ),
                               ],
                             ),
@@ -2491,7 +2449,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                           ),
                           if (!hasDirectMatches && filter != 'All')
                             Container(
-                              padding: const EdgeInsets.all(12),
+                              padding: const EdgeInsets.all(10),
                               margin: const EdgeInsets.only(bottom: 8),
                               decoration: BoxDecoration(
                                 color: const Color(0xFFF8FAFC),
@@ -2500,63 +2458,28 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                               ),
                               child: Row(
                                 children: [
-                                  const Icon(LucideIcons.info, size: 16, color: Color(0xFF0D9488)),
+                                  const Icon(LucideIcons.info, size: 14, color: Color(0xFF0D9488)),
                                   const SizedBox(width: 8),
                                   Expanded(
                                     child: Text(
-                                      'Showing all ${_localServices.length} available services for this shop (general compatible):',
-                                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF334155)),
+                                      'Showing general compatible services for this shop:',
+                                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF334155)),
                                     ),
                                   ),
                                   TextButton(
                                     onPressed: () => setState(() => vehicle.serviceFilter = 'All'),
-                                    child: const Text('Reset', style: TextStyle(fontSize: 12, color: Color(0xFF0D9488))),
+                                    child: const Text('Reset', style: TextStyle(fontSize: 11.5, color: Color(0xFF0D9488))),
                                   ),
                                 ],
                               ),
                             ),
-                          // Mobile-Friendly Dropdown Service Selector
+                          // Embedded Service Selector
                           _buildVehicleServiceDropdown(vehicle: vehicle, displayedServices: displayedServices),
                         ],
                       );
                     },
                   ),
                 ],
-
-                const SizedBox(height: 10),
-                // Vehicle Subtotal Strip
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF0FDF4),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: const Color(0xFFBBF7D0)),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(LucideIcons.clock, size: 14, color: Color(0xFF16A34A)),
-                          const SizedBox(width: 6),
-                          Text(
-                            'Est. Wash: ~$vDuration mins',
-                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF166534)),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(width: 16),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Text('Subtotal: ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF166534))),
-                          Text('₱${vSubtotal.toStringAsFixed(0)}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: Color(0xFF15803D))),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
               ],
             ),
           ),
@@ -3912,53 +3835,61 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(
-                LucideIcons.alertCircle,
-                color: _policyAccepted ? const Color(0xFF16A34A) : const Color(0xFFD97706),
-                size: 18,
+              Container(
+                padding: const EdgeInsets.all(7),
+                decoration: BoxDecoration(
+                  color: _policyAccepted ? const Color(0xFFDCFCE7) : const Color(0xFFFEF3C7),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(
+                  _policyAccepted ? LucideIcons.shieldCheck : LucideIcons.alertCircle,
+                  color: _policyAccepted ? const Color(0xFF16A34A) : const Color(0xFFD97706),
+                  size: 16,
+                ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 10),
               Expanded(
-                child: Text(
-                  'Appointment Lateness Policy',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 13.5,
-                    color: _policyAccepted ? const Color(0xFF166534) : const Color(0xFF92400E),
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              const SizedBox(width: 6),
-              TextButton(
-                onPressed: _showPolicyDetailsDialog,
-                style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                child: const Text(
-                  'View Policy',
-                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF0D9488)),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          '5-Minute Lateness Policy',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 13,
+                            color: _policyAccepted ? const Color(0xFF166534) : const Color(0xFF92400E),
+                          ),
+                        ),
+                        InkWell(
+                          onTap: _showPolicyDetailsDialog,
+                          child: const Text(
+                            'View Details',
+                            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF0D9488), decoration: TextDecoration.underline),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    const Text(
+                      'Please arrive on time. A strict 5-minute arrival grace period applies before bay capacity is released.',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        height: 1.35,
+                        color: Color(0xFF475569),
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          const Text(
-            '• Arrive on time for your scheduled time slot.\n'
-            '• A strictly enforced 5-minute arrival grace period applies.\n'
-            '• Appointments without arrival check-in after 5 minutes are automatically Voided and bay capacity is released.\n'
-            '• Reporting "Running Late" alerts shop staff but does NOT automatically extend the grace period without staff approval.',
-            style: TextStyle(
-              fontSize: 12,
-              height: 1.4,
-              color: Color(0xFF334155),
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           InkWell(
             onTap: () {
               setState(() {
@@ -3970,8 +3901,8 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 SizedBox(
-                  width: 24,
-                  height: 24,
+                  width: 22,
+                  height: 22,
                   child: Checkbox(
                     value: _policyAccepted,
                     activeColor: const Color(0xFF0D9488),
@@ -3986,8 +3917,8 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                 const SizedBox(width: 10),
                 const Expanded(
                   child: Text(
-                    'I have read, understood, and accept the Appointment Terms & 5-Minute Lateness Policy (v1.0)',
-                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
+                    'I accept the Appointment Terms & 5-Minute Lateness Policy',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
                   ),
                 ),
               ],
