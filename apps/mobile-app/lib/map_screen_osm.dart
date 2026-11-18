@@ -3634,38 +3634,89 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                                             children: [
                                               if (smallTier != null && smallTier['price'] != null)
                                                 Container(
-                                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                                                   decoration: BoxDecoration(
-                                                    color: const Color(0xFFE0F2FE),
-                                                    borderRadius: BorderRadius.circular(4),
+                                                    color: const Color(0xFFF0F9FF),
+                                                    borderRadius: BorderRadius.circular(6),
+                                                    border: Border.all(color: const Color(0xFFBAE6FD).withValues(alpha: 0.6)),
                                                   ),
-                                                  child: Text(
-                                                    'Small: ₱${smallTier['price']}${smallTier['duration_minutes'] != null ? " (~" + smallTier['duration_minutes'].toString() + "m)" : ""}',
-                                                    style: const TextStyle(fontSize: 10, color: Color(0xFF0284C7), fontWeight: FontWeight.bold),
+                                                  child: RichText(
+                                                    text: TextSpan(
+                                                      style: const TextStyle(fontSize: 10.5),
+                                                      children: [
+                                                        const TextSpan(
+                                                          text: 'Small: ',
+                                                          style: TextStyle(color: Color(0xFF0369A1), fontWeight: FontWeight.w700),
+                                                        ),
+                                                        TextSpan(
+                                                          text: '₱${smallTier['price']}',
+                                                          style: const TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.w800),
+                                                        ),
+                                                        if (smallTier['duration_minutes'] != null)
+                                                          TextSpan(
+                                                            text: ' (~${smallTier['duration_minutes']}m)',
+                                                            style: const TextStyle(color: Color(0xFF64748B), fontWeight: FontWeight.w500),
+                                                          ),
+                                                      ],
+                                                    ),
                                                   ),
                                                 ),
                                               if (medTier != null && medTier['price'] != null)
                                                 Container(
-                                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                                                   decoration: BoxDecoration(
-                                                    color: const Color(0xFFCCFBF1),
-                                                    borderRadius: BorderRadius.circular(4),
+                                                    color: const Color(0xFFF0FDFA),
+                                                    borderRadius: BorderRadius.circular(6),
+                                                    border: Border.all(color: const Color(0xFF99F6E4).withValues(alpha: 0.6)),
                                                   ),
-                                                  child: Text(
-                                                    'Med: ₱${medTier['price']}${medTier['duration_minutes'] != null ? " (~" + medTier['duration_minutes'].toString() + "m)" : ""}',
-                                                    style: const TextStyle(fontSize: 10, color: Color(0xFF0F766E), fontWeight: FontWeight.bold),
+                                                  child: RichText(
+                                                    text: TextSpan(
+                                                      style: const TextStyle(fontSize: 10.5),
+                                                      children: [
+                                                        const TextSpan(
+                                                          text: 'Med: ',
+                                                          style: TextStyle(color: Color(0xFF0F766E), fontWeight: FontWeight.w700),
+                                                        ),
+                                                        TextSpan(
+                                                          text: '₱${medTier['price']}',
+                                                          style: const TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.w800),
+                                                        ),
+                                                        if (medTier['duration_minutes'] != null)
+                                                          TextSpan(
+                                                            text: ' (~${medTier['duration_minutes']}m)',
+                                                            style: const TextStyle(color: Color(0xFF64748B), fontWeight: FontWeight.w500),
+                                                          ),
+                                                      ],
+                                                    ),
                                                   ),
                                                 ),
                                               if (bigTier != null && bigTier['price'] != null)
                                                 Container(
-                                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                                                   decoration: BoxDecoration(
-                                                    color: const Color(0xFFF3E8FF),
-                                                    borderRadius: BorderRadius.circular(4),
+                                                    color: const Color(0xFFFAF5FF),
+                                                    borderRadius: BorderRadius.circular(6),
+                                                    border: Border.all(color: const Color(0xFFE9D5FF).withValues(alpha: 0.6)),
                                                   ),
-                                                  child: Text(
-                                                    'Big: ₱${bigTier['price']}${bigTier['duration_minutes'] != null ? " (~" + bigTier['duration_minutes'].toString() + "m)" : ""}',
-                                                    style: const TextStyle(fontSize: 10, color: Color(0xFF7E22CE), fontWeight: FontWeight.bold),
+                                                  child: RichText(
+                                                    text: TextSpan(
+                                                      style: const TextStyle(fontSize: 10.5),
+                                                      children: [
+                                                        const TextSpan(
+                                                          text: 'Big: ',
+                                                          style: TextStyle(color: Color(0xFF7E22CE), fontWeight: FontWeight.w700),
+                                                        ),
+                                                        TextSpan(
+                                                          text: '₱${bigTier['price']}',
+                                                          style: const TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.w800),
+                                                        ),
+                                                        if (bigTier['duration_minutes'] != null)
+                                                          TextSpan(
+                                                            text: ' (~${bigTier['duration_minutes']}m)',
+                                                            style: const TextStyle(color: Color(0xFF64748B), fontWeight: FontWeight.w500),
+                                                          ),
+                                                      ],
+                                                    ),
                                                   ),
                                                 ),
                                             ],
