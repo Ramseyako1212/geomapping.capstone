@@ -2515,80 +2515,8 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                                 ],
                               ),
                             ),
-                          ...displayedServices.map((svc) {
-                              final sId = svc['service_id']?.toString() ?? '';
-                              final sName = svc['service_name']?.toString() ?? 'Service';
-                              final isChecked = vehicle.selectedServiceIds.contains(sId);
-                              final sPrice = _getServicePriceForSize(svc, vehicle.vehicleSize);
-                              final sDur = _getServiceDurationForSize(svc, vehicle.vehicleSize);
-                              final inclusions = svc['inclusions'] as List? ?? [];
-
-                              return Container(
-                                margin: const EdgeInsets.only(bottom: 8),
-                                decoration: BoxDecoration(
-                                  color: isChecked ? const Color(0xFFF0FDFA) : const Color(0xFFFAFAFA),
-                                  borderRadius: BorderRadius.circular(12),
-                                  border: Border.all(
-                                    color: isChecked ? const Color(0xFF0D9488) : const Color(0xFFE2E8F0),
-                                    width: isChecked ? 1.5 : 1,
-                                  ),
-                                ),
-                                child: RadioListTile<String>(
-                                  value: sId,
-                                  groupValue: vehicle.selectedServiceIds.isEmpty ? null : vehicle.selectedServiceIds.first,
-                                  toggleable: true,
-                                  controlAffinity: ListTileControlAffinity.trailing,
-                                  activeColor: const Color(0xFF0D9488),
-                                  contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-                                  onChanged: (val) {
-                                    setState(() {
-                                      vehicle.selectedServiceIds.clear();
-                                      vehicle.selectedServiceNames.clear();
-                                      if (val != null) {
-                                        vehicle.selectedServiceIds.add(val);
-                                        vehicle.selectedServiceNames.add(sName);
-                                      }
-                                    });
-                                    _fetchSmartRecommendations();
-                                    _fetchSlots();
-                                  },
-                                  title: Row(
-                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          sName,
-                                          style: TextStyle(
-                                            fontWeight: FontWeight.bold,
-                                            fontSize: 13,
-                                            color: isChecked ? const Color(0xFF0F172A) : const Color(0xFF334155),
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 12),
-                                      Text(
-                                        '₱${sPrice.toStringAsFixed(0)}',
-                                        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: Color(0xFF0D9488)),
-                                      ),
-                                    ],
-                                  ),
-                                  subtitle: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      const SizedBox(height: 2),
-                                      Text('~$sDur mins · ${vehicle.vehicleSize} tier', style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
-                                      if (inclusions.isNotEmpty) ...[
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          'Includes: ${inclusions.take(3).join(', ')}${inclusions.length > 3 ? '...' : ''}',
-                                          style: const TextStyle(fontSize: 10, color: Color(0xFF16A34A)),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                ),
-                              );
-                            }),
+                          // Mobile-Friendly Dropdown Service Selector
+                          _buildVehicleServiceDropdown(vehicle: vehicle, displayedServices: displayedServices),
                         ],
                       );
                     },
@@ -2634,6 +2562,190 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildVehicleServiceDropdown({
+    required BookingVehicleItem vehicle,
+    required List<Map<String, dynamic>> displayedServices,
+  }) {
+    if (displayedServices.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF8FAFC),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0xFFE2E8F0)),
+        ),
+        child: const Text('No services found matching this filter.', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+      );
+    }
+
+    final currentId = vehicle.selectedServiceIds.isNotEmpty ? vehicle.selectedServiceIds.first : null;
+    final validVal = displayedServices.any((s) => s['service_id']?.toString() == currentId)
+        ? currentId
+        : displayedServices.first['service_id']?.toString();
+
+    // Auto-sync if vehicle had nothing or invalid selected
+    if (currentId != validVal && validVal != null) {
+      final chosen = displayedServices.firstWhere((s) => s['service_id']?.toString() == validVal);
+      final sName = chosen['service_name']?.toString() ?? 'Service';
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        setState(() {
+          vehicle.selectedServiceIds.clear();
+          vehicle.selectedServiceNames.clear();
+          vehicle.selectedServiceIds.add(validVal);
+          vehicle.selectedServiceNames.add(sName);
+        });
+      });
+    }
+
+    final selectedService = displayedServices.firstWhere(
+      (s) => s['service_id']?.toString() == validVal,
+      orElse: () => _localServices.firstWhere(
+        (s) => s['service_id']?.toString() == validVal,
+        orElse: () => displayedServices.first,
+      ),
+    );
+
+    final sPrice = _getServicePriceForSize(selectedService, vehicle.vehicleSize);
+    final sDur = _getServiceDurationForSize(selectedService, vehicle.vehicleSize);
+    final inclusions = selectedService['inclusions'] as List? ?? [];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        DropdownButtonFormField<String>(
+          value: validVal,
+          isExpanded: true,
+          icon: const Icon(LucideIcons.chevronDown, size: 18, color: Color(0xFF0D9488)),
+          dropdownColor: Colors.white,
+          menuMaxHeight: 340,
+          style: const TextStyle(
+            color: Color(0xFF0F172A),
+            fontSize: 13.5,
+            fontWeight: FontWeight.w700,
+          ),
+          decoration: InputDecoration(
+            labelText: 'Service',
+            labelStyle: const TextStyle(color: Color(0xFF0D9488), fontSize: 13, fontWeight: FontWeight.bold),
+            prefixIcon: const Icon(LucideIcons.sparkles, size: 18, color: Color(0xFF0D9488)),
+            filled: true,
+            fillColor: Colors.white,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: Color(0xFF0D9488), width: 1.5)),
+            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: Color(0xFFCCFBF1), width: 1.5)),
+            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: Color(0xFF0D9488), width: 2)),
+          ),
+          items: displayedServices.map((svc) {
+            final id = svc['service_id']?.toString() ?? '';
+            final name = svc['service_name']?.toString() ?? 'Service';
+            final price = _getServicePriceForSize(svc, vehicle.vehicleSize);
+            final dur = _getServiceDurationForSize(svc, vehicle.vehicleSize);
+
+            return DropdownMenuItem<String>(
+              value: id,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '₱${price.toStringAsFixed(0)} (~${dur}m)',
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF0D9488)),
+                  ),
+                ],
+              ),
+            );
+          }).toList(),
+          onChanged: (val) {
+            if (val != null) {
+              final chosen = displayedServices.firstWhere(
+                (s) => s['service_id']?.toString() == val,
+                orElse: () => _localServices.firstWhere((s) => s['service_id']?.toString() == val, orElse: () => {}),
+              );
+              final chosenName = chosen['service_name']?.toString() ?? 'Service';
+              setState(() {
+                vehicle.selectedServiceIds.clear();
+                vehicle.selectedServiceNames.clear();
+                vehicle.selectedServiceIds.add(val);
+                vehicle.selectedServiceNames.add(chosenName);
+              });
+              _fetchSmartRecommendations();
+              _fetchSlots();
+            }
+          },
+        ),
+
+        // Compact Mobile-Friendly Service Details Card
+        const SizedBox(height: 8),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF0FDFA),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: const Color(0xFF99F6E4), width: 1.2),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Text(
+                      selectedService['service_name']?.toString() ?? 'Service',
+                      style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0D9488),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      '₱${sPrice.toStringAsFixed(0)}',
+                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: Colors.white),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  const Icon(LucideIcons.clock, size: 12, color: Color(0xFF64748B)),
+                  const SizedBox(width: 4),
+                  Text(
+                    '~$sDur mins · ${vehicle.vehicleSize} tier pricing',
+                    style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                  ),
+                ],
+              ),
+              if (inclusions.isNotEmpty) ...[
+                const SizedBox(height: 5),
+                Text(
+                  'Includes: ${inclusions.join(', ')}',
+                  style: const TextStyle(fontSize: 11, color: Color(0xFF0F766E), fontStyle: FontStyle.italic),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
     );
   }
 
