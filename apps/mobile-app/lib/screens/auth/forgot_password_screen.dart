@@ -139,15 +139,22 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
             ),
           ],
           if (_devResetLink != null) ...[
-            const SizedBox(height: 12),
-            TextButton(
+            const SizedBox(height: 16),
+            ElevatedButton.icon(
               onPressed: () {
                 Navigator.of(context).pushNamed(
                   '/reset-password',
                   arguments: _devResetLink,
                 );
               },
-              child: const Text('Open dev reset link'),
+              icon: const Icon(LucideIcons.keyRound, size: 16),
+              label: const Text('Set New Password Now', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF0D9488),
+                foregroundColor: Colors.white,
+                minimumSize: const Size(double.infinity, 48),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
             ),
           ],
         ],

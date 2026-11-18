@@ -1,6 +1,12 @@
 import nodemailer from 'nodemailer';
 import path from 'path';
 import fs from 'fs';
+import dns from 'dns';
+
+// Render cloud environments have no outbound IPv6 route (causes ENETUNREACH on Gmail SMTP)
+try {
+  dns.setDefaultResultOrder?.('ipv4first');
+} catch {}
 
 const DEFAULT_SMTP_USER = 'rcinsoma.chmsu@gmail.com';
 const DEFAULT_SMTP_PASS = 'uqpvbbyofyojnnjv';
@@ -47,16 +53,11 @@ function getLogoPath(): string | null {
   return candidates.find((p) => fs.existsSync(p)) || null;
 }
 
-const smtpPort = parseInt(process.env.SMTP_PORT || '465', 10);
-const isSecure = process.env.SMTP_SECURE !== undefined
-  ? process.env.SMTP_SECURE === 'true'
-  : smtpPort === 465;
-
 export const emailTransporter = nodemailer.createTransport({
   host: process.env.SMTP_HOST || 'smtp.gmail.com',
-  port: smtpPort,
-  secure: isSecure,
-  family: 4,
+  port: 465, // Enforce 465 SSL to bypass cloud port 587 blocks
+  secure: true,
+  family: 4, // Enforce IPv4 because Render has no IPv6 outbound route (ENETUNREACH)
   auth: {
     user: smtpUser(),
     pass: smtpPass(),
