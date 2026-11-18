@@ -2497,6 +2497,8 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
       _isTop5FilterActive = true;
       _top5FilteredShopIds = matchedShops.map((s) => s.shopId).toSet();
       _showCarWash = true;
+      _showPeeStations = false;
+      _showPisonet = false;
       _activeFilter = 'All';
     });
 
@@ -2530,6 +2532,9 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
       _prefShowOnlyOpen = false;
       _isTop5FilterActive = false;
       _top5FilteredShopIds = null;
+      _showCarWash = true;
+      _showPeeStations = true;
+      _showPisonet = true;
       _activeFilterPrefs = const CarWashFilterPreferences();
     });
     await const CarWashFilterPreferences().save();
@@ -2758,53 +2763,56 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
     }
 
     // 2. Process Layer Markers (Comfort Room / Pee Stations, Peso Vendo)
-    for (final layer in _layerMarkers) {
-      if (!MapGeo.isValidCoord(layer.latitude, layer.longitude)) continue;
+    // When showing the Top 5 car washes filter, hide comfort rooms and peso carwash pins completely!
+    if (!_isTop5FilterActive) {
+      for (final layer in _layerMarkers) {
+        if (!MapGeo.isValidCoord(layer.latitude, layer.longitude)) continue;
 
-      final isRestroom = layer.type == 'public_restroom';
-      final isVendo = layer.type == 'peso_vendo';
+        final isRestroom = layer.type == 'public_restroom';
+        final isVendo = layer.type == 'peso_vendo';
 
-      if (isRestroom && !allowPee) continue;
-      if (isVendo && !allowVendo) continue;
+        if (isRestroom && !allowPee) continue;
+        if (isVendo && !allowVendo) continue;
 
-      final passesFilter = checkCategoryAndChipFilter(
-        locationCategory: layer.type,
-        activeFilter: _activeFilter,
-        showCarWash: allowCarWash,
-        showPeeStations: allowPee,
-        showPisonet: allowVendo,
-      );
-      if (!passesFilter) continue;
-
-      if (raw.isNotEmpty) {
-        final matches = matchesLocationQuery(
-          rawQuery: raw,
-          lat: layer.latitude,
-          lng: layer.longitude,
-          name: layer.name,
-          address: layer.address,
-          extraText: '${layer.notes} ${layer.address}',
-          category: layer.type,
+        final passesFilter = checkCategoryAndChipFilter(
+          locationCategory: layer.type,
+          activeFilter: _activeFilter,
+          showCarWash: allowCarWash,
+          showPeeStations: allowPee,
+          showPisonet: allowVendo,
         );
-        if (!matches) continue;
+        if (!passesFilter) continue;
+
+        if (raw.isNotEmpty) {
+          final matches = matchesLocationQuery(
+            rawQuery: raw,
+            lat: layer.latitude,
+            lng: layer.longitude,
+            name: layer.name,
+            address: layer.address,
+            extraText: '${layer.notes} ${layer.address}',
+            category: layer.type,
+          );
+          if (!matches) continue;
+        }
+
+        final isCategoryHit = (layer.type == 'public_restroom' &&
+                MapPlaceSearch.matchesPeeStation(raw)) ||
+            (layer.type == 'peso_vendo' && MapPlaceSearch.matchesPesoVendo(raw));
+
+        final score = raw.isEmpty
+            ? 0
+            : scoreLocationMatch(
+                rawQuery: raw,
+                lat: layer.latitude,
+                lng: layer.longitude,
+                name: layer.name,
+                address: layer.address,
+                isCategoryMatch: isCategoryHit,
+              );
+
+        hits.add(_MapSearchHit.layer(layer, score));
       }
-
-      final isCategoryHit = (layer.type == 'public_restroom' &&
-              MapPlaceSearch.matchesPeeStation(raw)) ||
-          (layer.type == 'peso_vendo' && MapPlaceSearch.matchesPesoVendo(raw));
-
-      final score = raw.isEmpty
-          ? 0
-          : scoreLocationMatch(
-              rawQuery: raw,
-              lat: layer.latitude,
-              lng: layer.longitude,
-              name: layer.name,
-              address: layer.address,
-              isCategoryMatch: isCategoryHit,
-            );
-
-      hits.add(_MapSearchHit.layer(layer, score));
     }
 
     // Separate shop hits and other layer hits for 5-nearest limiting
