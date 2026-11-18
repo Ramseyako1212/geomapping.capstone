@@ -374,17 +374,22 @@ class AuthService {
         text.contains('socketexception') ||
         text.contains('connection refused') ||
         text.contains('network is unreachable') ||
-        text.contains('timed out')) {
+        text.contains('timed out') ||
+        text.contains('timeoutexception')) {
       final api = BackendConfig.apiBaseUrl;
       if (api.contains('localhost') || api.contains('127.0.0.1')) {
         return 'Cannot reach the backend at $api. '
             'Start the server: cd packages/backend && npm run dev';
       }
-      return 'Cannot reach the server ($api). '
-          'Check your internet connection, or run the backend locally and rebuild with '
-          '--dart-define=API_BASE_URL=http://YOUR_PC_IP:3001/api';
+      return 'Request timed out or cannot reach the server ($api). Check your connection and try again.';
     }
-    return 'Registration error: $error';
+    if (endpoint.contains('forgot-password') || endpoint.contains('reset-password')) {
+      return 'Password reset error: $error';
+    }
+    if (endpoint.contains('register')) {
+      return 'Registration error: $error';
+    }
+    return 'Operation error: $error';
   }
 
   String _loginNetworkErrorMessage(Object error) {

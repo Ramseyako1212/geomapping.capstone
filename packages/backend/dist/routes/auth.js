@@ -1734,7 +1734,17 @@ router.post('/forgot-password', rateLimit_1.rateLimitPasswordReset, async (req, 
             adminUrl: process.env.ADMIN_URL || 'https://washqueue-admin.fly.dev',
         });
         const emailTemplate = email_1.emailTemplates.resetPasswordEmail(resetLink);
-        const emailSent = await (0, email_1.sendEmail)(emailLower, emailTemplate.subject, emailTemplate.html, emailTemplate.text);
+        let emailSent = false;
+        try {
+            emailSent = await Promise.race([
+                (0, email_1.sendEmail)(emailLower, emailTemplate.subject, emailTemplate.html, emailTemplate.text),
+                new Promise((resolve) => setTimeout(() => resolve(false), 5000)),
+            ]);
+        }
+        catch (e) {
+            console.error('[forgot-password] sendEmail exception:', e);
+            emailSent = false;
+        }
         if (!emailSent) {
             console.error('[forgot-password] Email send failed.', (0, email_1.isEmailConfigured)() ? 'SMTP rejected the message.' : 'SMTP is not configured.');
         }

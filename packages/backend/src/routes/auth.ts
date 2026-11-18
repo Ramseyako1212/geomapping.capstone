@@ -2000,12 +2000,21 @@ router.post('/forgot-password', rateLimitPasswordReset, async (req: Request, res
       adminUrl: process.env.ADMIN_URL || 'https://washqueue-admin.fly.dev',
     });
     const emailTemplate = emailTemplates.resetPasswordEmail(resetLink);
-    const emailSent = await sendEmail(
-      emailLower,
-      emailTemplate.subject,
-      emailTemplate.html,
-      emailTemplate.text,
-    );
+    let emailSent = false;
+    try {
+      emailSent = await Promise.race([
+        sendEmail(
+          emailLower,
+          emailTemplate.subject,
+          emailTemplate.html,
+          emailTemplate.text,
+        ),
+        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 5000)),
+      ]);
+    } catch (e) {
+      console.error('[forgot-password] sendEmail exception:', e);
+      emailSent = false;
+    }
 
     if (!emailSent) {
       console.error(

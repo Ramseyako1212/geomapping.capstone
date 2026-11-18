@@ -40,15 +40,23 @@ function getLogoPath(): string | null {
   return candidates.find((p) => fs.existsSync(p)) || null;
 }
 
+const smtpPort = parseInt(process.env.SMTP_PORT || '465', 10);
+const isSecure = process.env.SMTP_SECURE !== undefined
+  ? process.env.SMTP_SECURE === 'true'
+  : smtpPort === 465;
+
 export const emailTransporter = nodemailer.createTransport({
   host: process.env.SMTP_HOST || 'smtp.gmail.com',
-  port: parseInt(process.env.SMTP_PORT || '587', 10),
-  secure: process.env.SMTP_SECURE === 'true',
+  port: smtpPort,
+  secure: isSecure,
   family: 4,
   auth: {
     user: process.env.SMTP_USER?.trim(),
     pass: smtpPass(),
   },
+  connectionTimeout: 5000,
+  greetingTimeout: 5000,
+  socketTimeout: 5000,
 } as any);
 
 export const emailConfig = {
@@ -99,7 +107,7 @@ export async function sendEmail(
         ]
       : [];
 
-    await emailTransporter.sendMail({
+    const sendPromise = emailTransporter.sendMail({
       from: `"${emailConfig.fromName}" <${emailConfig.from}>`,
       to,
       subject,
@@ -107,6 +115,12 @@ export async function sendEmail(
       html,
       attachments,
     });
+
+    const timeoutPromise = new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error('Email send timed out after 6 seconds')), 6000),
+    );
+
+    await Promise.race([sendPromise, timeoutPromise]);
     return true;
   } catch (error: any) {
     const msg = String(error?.response || error?.message || error);
