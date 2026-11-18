@@ -8,6 +8,67 @@
     {
       "source": "/health",
       "destination": "https://geomapping-capstone.onrender.com/health"
+    },
+    {
+      "source": "/download",
+      "destination": "/download.html"
+    },
+    {
+      "source": "/download/start.js",
+      "destination": "/download.js"
+    },
+    {
+      "source": "/download/WashQueue.apk",
+      "destination": "/WashQueue.apk"
+    },
+    {
+      "source": "/download/WashQueue-release.apk",
+      "destination": "/WashQueue.apk"
+    },
+    {
+      "source": "/download/app",
+      "destination": "/WashQueue.apk"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/WashQueue.apk",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/vnd.android.package-archive"
+        },
+        {
+          "key": "Content-Disposition",
+          "value": "attachment; filename=\"WashQueue.apk\""
+        }
+      ]
+    },
+    {
+      "source": "/WashQueue-release.apk",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/vnd.android.package-archive"
+        },
+        {
+          "key": "Content-Disposition",
+          "value": "attachment; filename=\"WashQueue.apk\""
+        }
+      ]
+    },
+    {
+      "source": "/download/WashQueue.apk",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/vnd.android.package-archive"
+        },
+        {
+          "key": "Content-Disposition",
+          "value": "attachment; filename=\"WashQueue.apk\""
+        }
+      ]
     }
   ]
 }
