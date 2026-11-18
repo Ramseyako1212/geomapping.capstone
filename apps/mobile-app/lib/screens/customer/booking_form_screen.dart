@@ -462,10 +462,6 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
         v.selectedServiceNames.clear();
         v.selectedServiceNames.add(firstName);
       }
-      if (v.selectedServiceIds.isEmpty && _localServices.isNotEmpty) {
-        v.selectedServiceIds.add(_localServices.first['service_id'].toString());
-        v.selectedServiceNames.add(_localServices.first['service_name'].toString());
-      }
     }
   }
 
@@ -1407,9 +1403,11 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                                   ? 'Shop Busy — Booking Unavailable'
                                   : (!_policyAccepted
                                       ? 'Accept Lateness Policy to Continue'
-                                      : (_allVehiclesValid
-                                          ? 'Confirm Booking (${_vehicles.length} Car${_vehicles.length > 1 ? 's' : ''} · ₱${_grandTotalPrice.toStringAsFixed(0)})'
-                                          : 'Complete Car Details & Services'))),
+                                      : (_vehicles.any((v) => v.selectedServiceIds.isEmpty)
+                                          ? 'Select Service for Car ${_vehicles.indexWhere((v) => v.selectedServiceIds.isEmpty) + 1}'
+                                          : (!_allVehiclesValid
+                                              ? 'Complete Car Details'
+                                              : 'Confirm Booking (${_vehicles.length} Car${_vehicles.length > 1 ? 's' : ''} · ₱${_grandTotalPrice.toStringAsFixed(0)})')))),
                           style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.white),
                         ),
                       ),
@@ -2256,9 +2254,20 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(
-                          vehicle.selectedServiceIds.isEmpty ? '0 selected' : '1 selected',
-                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0D9488)),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: vehicle.selectedServiceIds.isEmpty ? const Color(0xFFF1F5F9) : const Color(0xFFDCFCE7),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            vehicle.selectedServiceIds.isEmpty ? '0 selected' : '1 selected',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: vehicle.selectedServiceIds.isEmpty ? const Color(0xFF64748B) : const Color(0xFF166534),
+                            ),
+                          ),
                         ),
                         if (vehicle.selectedServiceIds.isNotEmpty) ...[
                           const SizedBox(width: 8),
@@ -2271,7 +2280,15 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                               _fetchSmartRecommendations();
                               _fetchSlots();
                             },
-                            child: const Text('Clear', style: TextStyle(fontSize: 11, color: Color(0xFFEF4444), fontWeight: FontWeight.bold, decoration: TextDecoration.underline)),
+                            borderRadius: BorderRadius.circular(6),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFEE2E2),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: const Text('Clear', style: TextStyle(fontSize: 11, color: Color(0xFFDC2626), fontWeight: FontWeight.w800)),
+                            ),
                           ),
                         ],
                       ],
@@ -2351,10 +2368,15 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                             InkWell(
                               onTap: () {
                                 setState(() {
-                                  vehicle.selectedServiceIds.clear();
-                                  vehicle.selectedServiceNames.clear();
-                                  vehicle.selectedServiceIds.add(topId);
-                                  vehicle.selectedServiceNames.add(topName);
+                                  if (isSuggestedAdded) {
+                                    vehicle.selectedServiceIds.clear();
+                                    vehicle.selectedServiceNames.clear();
+                                  } else {
+                                    vehicle.selectedServiceIds.clear();
+                                    vehicle.selectedServiceNames.clear();
+                                    vehicle.selectedServiceIds.add(topId);
+                                    vehicle.selectedServiceNames.add(topName);
+                                  }
                                 });
                                 _fetchSmartRecommendations();
                                 _fetchSlots();
@@ -2366,7 +2388,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                                   borderRadius: BorderRadius.circular(6),
                                 ),
                                 child: Text(
-                                  isSuggestedAdded ? '✓ Applied' : 'Apply',
+                                  isSuggestedAdded ? '✓ Applied' : 'Apply ⭐',
                                   style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white),
                                 ),
                               ),
@@ -2505,36 +2527,32 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
     }
 
     final currentId = vehicle.selectedServiceIds.isNotEmpty ? vehicle.selectedServiceIds.first : null;
-    final validVal = displayedServices.any((s) => s['service_id']?.toString() == currentId)
+    final validVal = (currentId != null && displayedServices.any((s) => s['service_id']?.toString() == currentId))
         ? currentId
-        : displayedServices.first['service_id']?.toString();
+        : null;
 
-    // Auto-sync if vehicle had nothing or invalid selected
-    if (currentId != validVal && validVal != null) {
-      final chosen = displayedServices.firstWhere((s) => s['service_id']?.toString() == validVal);
-      final sName = chosen['service_name']?.toString() ?? 'Service';
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        setState(() {
-          vehicle.selectedServiceIds.clear();
-          vehicle.selectedServiceNames.clear();
-          vehicle.selectedServiceIds.add(validVal);
-          vehicle.selectedServiceNames.add(sName);
-        });
-      });
+    Map<String, dynamic>? selectedService;
+    if (validVal != null) {
+      selectedService = displayedServices.firstWhere(
+        (s) => s['service_id']?.toString() == validVal,
+        orElse: () => _localServices.firstWhere(
+          (s) => s['service_id']?.toString() == validVal,
+          orElse: () => <String, dynamic>{},
+        ),
+      );
+    } else if (currentId != null) {
+      selectedService = _localServices.firstWhere(
+        (s) => s['service_id']?.toString() == currentId,
+        orElse: () => <String, dynamic>{},
+      );
+    }
+    if (selectedService != null && selectedService.isEmpty) {
+      selectedService = null;
     }
 
-    final selectedService = displayedServices.firstWhere(
-      (s) => s['service_id']?.toString() == validVal,
-      orElse: () => _localServices.firstWhere(
-        (s) => s['service_id']?.toString() == validVal,
-        orElse: () => displayedServices.first,
-      ),
-    );
-
-    final sPrice = _getServicePriceForSize(selectedService, vehicle.vehicleSize);
-    final sDur = _getServiceDurationForSize(selectedService, vehicle.vehicleSize);
-    final inclusions = selectedService['inclusions'] as List? ?? [];
+    final double sPrice = selectedService != null ? _getServicePriceForSize(selectedService, vehicle.vehicleSize) : 0.0;
+    final int sDur = selectedService != null ? _getServiceDurationForSize(selectedService, vehicle.vehicleSize) : 0;
+    final inclusions = selectedService != null ? (selectedService['inclusions'] as List? ?? []) : [];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2572,15 +2590,20 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                         final name = svc['service_name']?.toString() ?? 'Service';
                         final price = _getServicePriceForSize(svc, vehicle.vehicleSize);
                         final dur = _getServiceDurationForSize(svc, vehicle.vehicleSize);
-                        final isSelected = id == validVal;
+                        final isSelected = currentId != null && currentId == id;
 
                         return InkWell(
                           onTap: () {
                             setState(() {
-                              vehicle.selectedServiceIds.clear();
-                              vehicle.selectedServiceNames.clear();
-                              vehicle.selectedServiceIds.add(id);
-                              vehicle.selectedServiceNames.add(name);
+                              if (isSelected) {
+                                vehicle.selectedServiceIds.clear();
+                                vehicle.selectedServiceNames.clear();
+                              } else {
+                                vehicle.selectedServiceIds.clear();
+                                vehicle.selectedServiceNames.clear();
+                                vehicle.selectedServiceIds.add(id);
+                                vehicle.selectedServiceNames.add(name);
+                              }
                             });
                             _fetchSmartRecommendations();
                             _fetchSlots();
@@ -2634,73 +2657,97 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                 ),
 
                 // Selected service details strip
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  decoration: const BoxDecoration(
-                    color: Color(0xFFF0FDFA),
-                    border: Border(
-                      top: BorderSide(color: Color(0xFFCCFBF1), width: 1.2),
+                if (selectedService != null) ...[
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    decoration: const BoxDecoration(
+                      color: Color(0xFFF0FDFA),
+                      border: Border(
+                        top: BorderSide(color: Color(0xFFCCFBF1), width: 1.2),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Expanded(
+                              child: Row(
+                                children: [
+                                  const Icon(LucideIcons.checkCircle2, size: 14, color: Color(0xFF0D9488)),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      'Selected: ${selectedService['service_name'] ?? 'Service'}',
+                                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF0D9488),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                '₱${sPrice.toStringAsFixed(0)}',
+                                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w900, color: Colors.white),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Row(
+                          children: [
+                            const Icon(LucideIcons.clock, size: 12, color: Color(0xFF64748B)),
+                            const SizedBox(width: 4),
+                            Text(
+                              '~$sDur mins · ${vehicle.vehicleSize} tier pricing',
+                              style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                            ),
+                          ],
+                        ),
+                        if (inclusions.isNotEmpty) ...[
+                          const SizedBox(height: 5),
+                          Text(
+                            'Includes: ${inclusions.join(', ')}',
+                            style: const TextStyle(fontSize: 11, color: Color(0xFF0F766E), fontStyle: FontStyle.italic),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ],
                     ),
                   ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Expanded(
-                            child: Row(
-                              children: [
-                                const Icon(LucideIcons.checkCircle2, size: 14, color: Color(0xFF0D9488)),
-                                const SizedBox(width: 6),
-                                Expanded(
-                                  child: Text(
-                                    'Selected: ${selectedService['service_name'] ?? 'Service'}',
-                                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF0D9488),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Text(
-                              '₱${sPrice.toStringAsFixed(0)}',
-                              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w900, color: Colors.white),
-                            ),
-                          ),
-                        ],
+                ] else ...[
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    decoration: const BoxDecoration(
+                      color: Color(0xFFF8FAFC),
+                      border: Border(
+                        top: BorderSide(color: Color(0xFFE2E8F0), width: 1.2),
                       ),
-                      const SizedBox(height: 4),
-                      Row(
-                        children: [
-                          const Icon(LucideIcons.clock, size: 12, color: Color(0xFF64748B)),
-                          const SizedBox(width: 4),
-                          Text(
-                            '~$sDur mins · ${vehicle.vehicleSize} tier pricing',
-                            style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                    ),
+                    child: const Row(
+                      children: [
+                        Icon(LucideIcons.mousePointerClick, size: 15, color: Color(0xFF64748B)),
+                        SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'No service selected — tap any service above to select it.',
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF64748B)),
                           ),
-                        ],
-                      ),
-                      if (inclusions.isNotEmpty) ...[
-                        const SizedBox(height: 5),
-                        Text(
-                          'Includes: ${inclusions.join(', ')}',
-                          style: const TextStyle(fontSize: 11, color: Color(0xFF0F766E), fontStyle: FontStyle.italic),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
                         ),
                       ],
-                    ],
+                    ),
                   ),
-                ),
+                ],
               ],
             ),
           ),
@@ -3360,20 +3407,43 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
             final v = entry.value;
             final sub = _getVehicleSubtotal(v);
             final plate = v.plateCtrl.text.isNotEmpty ? v.plateCtrl.text : 'Car ${idx + 1}';
+            final hasSvc = v.selectedServiceIds.isNotEmpty;
+            final svcDesc = hasSvc
+                ? (v.selectedServiceNames.isNotEmpty ? v.selectedServiceNames.first : '1 Service')
+                : 'No service selected';
             return Padding(
               padding: const EdgeInsets.only(bottom: 6),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Expanded(
-                    child: Text(
-                      'Car ${idx + 1} ($plate · ${v.vehicleSize}): ${v.selectedServiceIds.length} svc',
-                      style: const TextStyle(fontSize: 12, color: Color(0xFF334155)),
+                    child: RichText(
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
+                      text: TextSpan(
+                        style: const TextStyle(fontSize: 12, color: Color(0xFF334155)),
+                        children: [
+                          TextSpan(text: 'Car ${idx + 1} ($plate · ${v.vehicleSize}): '),
+                          TextSpan(
+                            text: svcDesc,
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: hasSvc ? const Color(0xFF0F766E) : const Color(0xFFDC2626),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                  Text('₱${sub.toStringAsFixed(0)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                  const SizedBox(width: 8),
+                  Text(
+                    hasSvc ? '₱${sub.toStringAsFixed(0)}' : '—',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      color: hasSvc ? const Color(0xFF0F172A) : const Color(0xFF94A3B8),
+                    ),
+                  ),
                 ],
               ),
             );
