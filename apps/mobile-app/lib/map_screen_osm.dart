@@ -1569,7 +1569,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                       children: [
                         const TextSpan(text: 'Nearby: ', style: TextStyle(fontWeight: FontWeight.w900, color: Color(0xFF99F6E4))),
                         TextSpan(text: '${nearest.shopName} ($distStr) — ', style: const TextStyle(fontWeight: FontWeight.bold)),
-                        const TextSpan(text: 'Book Suggested Service ⭐', style: TextStyle(fontWeight: FontWeight.w600, decoration: TextDecoration.underline)),
+                        const TextSpan(text: 'Book Recommended Service', style: TextStyle(fontWeight: FontWeight.w600, decoration: TextDecoration.underline)),
                       ],
                     ),
                   ),

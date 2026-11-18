@@ -2555,35 +2555,68 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                       final topName = topSvc['service_name']?.toString() ?? 'Service';
 
                       return Container(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        margin: const EdgeInsets.only(bottom: 10),
+                        padding: const EdgeInsets.all(10),
                         decoration: BoxDecoration(
-                          color: isSuggestedAdded ? const Color(0xFFF0FDFA) : const Color(0xFFFFFBEB),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: isSuggestedAdded ? const Color(0xFF99F6E4) : const Color(0xFFFDE68A)),
+                          color: isSuggestedAdded ? const Color(0xFFF0FDFA) : const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: isSuggestedAdded ? const Color(0xFF99F6E4) : const Color(0xFFE2E8F0),
+                            width: 1.2,
+                          ),
                         ),
                         child: Row(
                           crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
-                            const Text('⭐', style: TextStyle(fontSize: 13)),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: RichText(
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                text: TextSpan(
-                                  style: const TextStyle(fontSize: 11.5, color: Color(0xFF0F172A), height: 1.25),
-                                  children: [
-                                    TextSpan(
-                                      text: 'Suggested: ',
-                                      style: TextStyle(fontWeight: FontWeight.w800, color: isSuggestedAdded ? const Color(0xFF0D9488) : const Color(0xFFB45309)),
-                                    ),
-                                    TextSpan(text: topName, style: const TextStyle(fontWeight: FontWeight.w700)),
-                                  ],
-                                ),
+                            Container(
+                              padding: const EdgeInsets.all(7),
+                              decoration: BoxDecoration(
+                                color: isSuggestedAdded
+                                    ? const Color(0xFF0D9488).withValues(alpha: 0.12)
+                                    : const Color(0xFF0F172A).withValues(alpha: 0.05),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Icon(
+                                isSuggestedAdded ? LucideIcons.sparkles : LucideIcons.badgeCheck,
+                                size: 16,
+                                color: const Color(0xFF0D9488),
                               ),
                             ),
-                            const SizedBox(width: 8),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    vehicle.typeCtrl.text.trim().isNotEmpty
+                                        ? 'RECOMMENDED FOR ${vehicle.typeCtrl.text.trim().toUpperCase()}'
+                                        : 'RECOMMENDED SERVICE',
+                                    style: TextStyle(
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: 0.6,
+                                      color: isSuggestedAdded ? const Color(0xFF0D9488) : const Color(0xFF64748B),
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    topName,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 12.5,
+                                      color: Color(0xFF0F172A),
+                                      height: 1.25,
+                                    ),
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 10),
                             InkWell(
                               onTap: () {
                                 setState(() {
@@ -2600,16 +2633,34 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                                 _fetchSmartRecommendations();
                                 _fetchSlots();
                               },
-                              borderRadius: BorderRadius.circular(6),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                              borderRadius: BorderRadius.circular(8),
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 180),
+                                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
                                 decoration: BoxDecoration(
-                                  color: isSuggestedAdded ? const Color(0xFF0D9488) : const Color(0xFFD97706),
-                                  borderRadius: BorderRadius.circular(6),
+                                  color: isSuggestedAdded ? const Color(0xFF0D9488) : Colors.white,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: const Color(0xFF0D9488),
+                                    width: 1.2,
+                                  ),
                                 ),
-                                child: Text(
-                                  isSuggestedAdded ? '✓ Applied' : 'Apply ⭐',
-                                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (isSuggestedAdded) ...[
+                                      const Icon(LucideIcons.check, size: 12.5, color: Colors.white),
+                                      const SizedBox(width: 4),
+                                    ],
+                                    Text(
+                                      isSuggestedAdded ? 'Applied' : 'Apply',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: isSuggestedAdded ? Colors.white : const Color(0xFF0D9488),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
                             ),

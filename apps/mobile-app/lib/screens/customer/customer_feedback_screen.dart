@@ -248,7 +248,13 @@ class _CustomerFeedbackScreenState extends State<CustomerFeedbackScreen> {
         context: context,
         builder: (context) => AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          title: const Text('⭐ Review Submitted!'),
+          title: const Row(
+            children: [
+              Icon(Icons.check_circle_rounded, color: Color(0xFF0D9488), size: 22),
+              SizedBox(width: 8),
+              Text('Review Submitted', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
+            ],
+          ),
           content: const Text('Thank you! Your rating and comment have been recorded.'),
           actions: [
             TextButton(
