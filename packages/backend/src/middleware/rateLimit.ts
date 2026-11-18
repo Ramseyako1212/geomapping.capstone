@@ -329,11 +329,11 @@ export function recordRegisterRateLimitFailure(res: Response): void {
 
 /**
  * Middleware: Rate limit password reset requests
- * 3 attempts per hour per email (using email from body)
+ * 10 attempts per hour per email/user
  */
 export function rateLimitPasswordReset(req: Request, res: Response, next: NextFunction) {
-  const email = (req.body.email || '').toLowerCase();
-  const maxAttempts = 3;
+  const email = (req.body.email || '').toLowerCase().trim();
+  const maxAttempts = Number(process.env.PASSWORD_RESET_RATE_LIMIT_MAX || 10);
   const windowMs = 60 * 60 * 1000; // 1 hour
 
   // Use email as the key if available, otherwise use IP
