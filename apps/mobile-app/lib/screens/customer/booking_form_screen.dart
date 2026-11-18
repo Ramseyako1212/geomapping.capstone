@@ -1030,112 +1030,282 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
 
     final proceed = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Row(
-          children: const [
-            Icon(LucideIcons.calendarCheck, color: Color(0xFF0D9488), size: 22),
-            SizedBox(width: 8),
-            Text('Confirm Appointment', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18)),
-          ],
-        ),
-        content: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text('Shop: ${_currentShopName ?? "Car Wash"}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-              const SizedBox(height: 4),
-              Text('Schedule: $whenLabel', style: const TextStyle(fontSize: 13, color: Color(0xFF64748B))),
-              const Divider(height: 24),
-              Text(
-                'VEHICLES INCLUDED (${_vehicles.length}):',
-                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 0.8, color: Color(0xFF0D9488)),
-              ),
-              const SizedBox(height: 8),
-              ..._vehicles.asMap().entries.map((entry) {
-                final idx = entry.key;
-                final v = entry.value;
-                final vSub = _getVehicleSubtotal(v);
-                final vDur = _getVehicleDuration(v);
-                final serviceNames = v.selectedServiceIds.map((sId) {
-                  final svc = _localServices.firstWhere((s) => s['service_id']?.toString() == sId, orElse: () => {});
-                  return svc['service_name']?.toString() ?? 'Service';
-                }).join(', ');
+      barrierDismissible: false,
+      builder: (ctx) {
+        final screenW = MediaQuery.of(ctx).size.width;
+        final screenH = MediaQuery.of(ctx).size.height;
+        final isNarrow = screenW < 360;
 
-                return Container(
-                  margin: const EdgeInsets.only(bottom: 8),
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF8FAFC),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+        return Dialog(
+          backgroundColor: Colors.white,
+          surfaceTintColor: Colors.transparent,
+          clipBehavior: Clip.antiAlias,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          insetPadding: EdgeInsets.symmetric(
+            horizontal: isNarrow ? 12 : 16,
+            vertical: 20,
+          ),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: 420,
+              maxHeight: screenH * 0.88,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // 1. Fixed Header
+                Padding(
+                  padding: EdgeInsets.fromLTRB(isNarrow ? 14 : 18, 14, isNarrow ? 14 : 18, 12),
+                  child: Row(
                     children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Expanded(
-                            child: Text('Car ${idx + 1}: ${v.plateCtrl.text}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13), overflow: TextOverflow.ellipsis),
-                          ),
-                          const SizedBox(width: 8),
-                          Text('₱${vSub.toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.w900, color: Color(0xFF0D9488))),
-                        ],
+                      Container(
+                        padding: const EdgeInsets.all(7),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0D9488).withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: const Icon(LucideIcons.calendarCheck, color: Color(0xFF0D9488), size: 18),
                       ),
-                      const SizedBox(height: 2),
-                      Text('${v.modelCtrl.text} (${v.colorCtrl.text}) · ${v.vehicleSize}', style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
-                      const SizedBox(height: 4),
-                      Text('Services: $serviceNames (~$vDur mins)', style: const TextStyle(fontSize: 11, color: Color(0xFF334155), fontWeight: FontWeight.w500)),
-                      const SizedBox(height: 2),
-                      Text('Assigned Bay: ${v.assignedBayLabel ?? "Bay 1"}', style: const TextStyle(fontSize: 11, color: Color(0xFF0D9488), fontWeight: FontWeight.bold)),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Confirm Appointment',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w900,
+                            fontSize: isNarrow ? 15.5 : 17,
+                            color: const Color(0xFF0F172A),
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                     ],
                   ),
-                );
-              }),
-              const Divider(height: 20),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Expanded(child: Text('Subtotal:', style: TextStyle(fontSize: 13, color: Color(0xFF64748B)), overflow: TextOverflow.ellipsis)),
-                  const SizedBox(width: 8),
-                  Text('₱${_grandTotalPrice.toStringAsFixed(2)}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
-                ],
-              ),
-              if (pointsToRedeem > 0) ...[
-                const SizedBox(height: 4),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text('Loyalty Discount (${discountPercent.toStringAsFixed(0)}%):', style: const TextStyle(fontSize: 12, color: Color(0xFF0D9488))),
-                    Text('-₱${discountAmount.toStringAsFixed(2)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0D9488))),
-                  ],
+                ),
+                const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
+
+                // 2. Scrollable Body
+                Flexible(
+                  child: SingleChildScrollView(
+                    padding: EdgeInsets.fromLTRB(isNarrow ? 14 : 18, 12, isNarrow ? 14 : 18, 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        // Shop Info
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Padding(
+                              padding: EdgeInsets.only(top: 2),
+                              child: Icon(LucideIcons.store, size: 14, color: Color(0xFF0D9488)),
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: RichText(
+                                text: TextSpan(
+                                  children: [
+                                    const TextSpan(
+                                      text: 'Shop: ',
+                                      style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                                    ),
+                                    TextSpan(
+                                      text: _currentShopName ?? 'Car Wash',
+                                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: Color(0xFF0F172A), height: 1.25),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+
+                        // Schedule Info
+                        Row(
+                          children: [
+                            const Icon(LucideIcons.calendarDays, size: 14, color: Color(0xFF0D9488)),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: RichText(
+                                text: TextSpan(
+                                  children: [
+                                    const TextSpan(
+                                      text: 'Schedule: ',
+                                      style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                                    ),
+                                    TextSpan(
+                                      text: whenLabel,
+                                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5, color: Color(0xFF0F172A)),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const Divider(height: 20, thickness: 1, color: Color(0xFFF1F5F9)),
+
+                        Text(
+                          'VEHICLES INCLUDED (${_vehicles.length}):',
+                          style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900, letterSpacing: 0.8, color: Color(0xFF0D9488)),
+                        ),
+                        const SizedBox(height: 8),
+
+                        ..._vehicles.asMap().entries.map((entry) {
+                          final idx = entry.key;
+                          final v = entry.value;
+                          final vSub = _getVehicleSubtotal(v);
+                          final vDur = _getVehicleDuration(v);
+                          final serviceNames = v.selectedServiceIds.map((sId) {
+                            final svc = _localServices.firstWhere((s) => s['service_id']?.toString() == sId, orElse: () => {});
+                            return svc['service_name']?.toString() ?? 'Service';
+                          }).join(', ');
+                          final desc = '${v.modelCtrl.text.isNotEmpty ? v.modelCtrl.text : v.typeCtrl.text}${v.colorCtrl.text.isNotEmpty ? ' (${v.colorCtrl.text})' : ''} · ${v.vehicleSize}';
+
+                          return Container(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF8FAFC),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: const Color(0xFFE2E8F0)),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        'Car ${idx + 1}: ${v.plateCtrl.text.trim().toUpperCase()}',
+                                        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13, color: Color(0xFF0F172A)),
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      '₱${vSub.toStringAsFixed(0)}',
+                                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13, color: Color(0xFF0D9488)),
+                                    ),
+                                  ],
+                                ),
+                                if (desc.trim() != '· ${v.vehicleSize}') ...[
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    desc,
+                                    style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w500),
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ],
+                                const SizedBox(height: 4),
+                                RichText(
+                                  text: TextSpan(
+                                    children: [
+                                      const TextSpan(
+                                        text: 'Services: ',
+                                        style: TextStyle(fontSize: 11, color: Color(0xFF475569), fontWeight: FontWeight.w700),
+                                      ),
+                                      TextSpan(
+                                        text: '$serviceNames (~$vDur mins)',
+                                        style: const TextStyle(fontSize: 11, color: Color(0xFF1E293B), fontWeight: FontWeight.w500, height: 1.25),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 5),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFECFDF5),
+                                    borderRadius: BorderRadius.circular(6),
+                                    border: Border.all(color: const Color(0xFFA7F3D0)),
+                                  ),
+                                  child: Text(
+                                    'Assigned Bay: ${v.assignedBayLabel ?? "Bay 1"}',
+                                    style: const TextStyle(fontSize: 10, color: Color(0xFF065F46), fontWeight: FontWeight.w800),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        }),
+
+                        const Divider(height: 18, thickness: 1, color: Color(0xFFF1F5F9)),
+
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text('Subtotal:', style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B), fontWeight: FontWeight.w600)),
+                            Text('₱${_grandTotalPrice.toStringAsFixed(2)}', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Color(0xFF0F172A))),
+                          ],
+                        ),
+                        if (pointsToRedeem > 0) ...[
+                          const SizedBox(height: 4),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text('Loyalty Discount (${discountPercent.toStringAsFixed(0)}%):', style: const TextStyle(fontSize: 12, color: Color(0xFF0D9488), fontWeight: FontWeight.w600)),
+                              Text('-₱${discountAmount.toStringAsFixed(2)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0D9488))),
+                            ],
+                          ),
+                        ],
+                        const SizedBox(height: 6),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text('Grand Total:', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w900, color: Color(0xFF0F172A))),
+                            Text('₱${finalPrice.toStringAsFixed(2)}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: Color(0xFF0D9488))),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
+
+                // 3. Fixed Actions (Bottom Bar, compliant with minimum touch target)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(isNarrow ? 12 : 16, 10, isNarrow ? 12 : 16, 12),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () => Navigator.pop(ctx, false),
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(0, 46),
+                            side: const BorderSide(color: Color(0xFFCBD5E1)),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            foregroundColor: const Color(0xFF475569),
+                          ),
+                          child: const Text('Cancel', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: ElevatedButton(
+                          onPressed: () => Navigator.pop(ctx, true),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF0D9488),
+                            foregroundColor: Colors.white,
+                            minimumSize: const Size(0, 46),
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                          child: const Text('Confirm', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13.5)),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ],
-              const SizedBox(height: 8),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Expanded(child: Text('Grand Total:', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: Color(0xFF0F172A)), overflow: TextOverflow.ellipsis)),
-                  const SizedBox(width: 8),
-                  Text('₱${finalPrice.toStringAsFixed(2)}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: Color(0xFF0D9488))),
-                ],
-              ),
-            ],
+            ),
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D9488)),
-            child: const Text('Confirm', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-          ),
-        ],
-      ),
+        );
+      },
     );
 
     if (proceed != true || !mounted) return;
