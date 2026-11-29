@@ -200,4 +200,90 @@ describe('WB22 Multi-Vehicle and Multi-Service Booking', () => {
     expect(enriched.services_list[1].service_name).toBe('Engine Wash');
     expect(enriched.multi_service_total_price).toBe(500);
   });
+
+  test('WB22-7: BookingSchema prevents duplicate vehicle IDs or plates in one booking, but allows same model with distinct IDs', () => {
+    const futureDate = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
+    const service1 = '11111111-1111-4111-8111-111111111111';
+    const shopId = '33333333-3333-4333-8333-333333333333';
+
+    // Duplicate registered vehicle ID -> rejected
+    const dupIdPayload = {
+      shop_id: shopId,
+      scheduled_datetime: futureDate,
+      vehicles: [
+        {
+          id: 'veh_1001',
+          plate_number: 'ABC 1234',
+          vehicle_type: 'Sedan',
+          vehicle_size: 'Medium',
+          vehicle_model: 'Toyota Vios',
+          vehicle_color: 'White',
+          service_ids: [service1],
+        },
+        {
+          id: 'veh_1001',
+          plate_number: 'XYZ 5678',
+          vehicle_type: 'Sedan',
+          vehicle_size: 'Medium',
+          vehicle_model: 'Toyota Vios',
+          vehicle_color: 'White',
+          service_ids: [service1],
+        },
+      ],
+    };
+    expect(BookingSchema.safeParse(dupIdPayload).success).toBe(false);
+
+    // Duplicate plate number (ignoring spacing/case) -> rejected
+    const dupPlatePayload = {
+      shop_id: shopId,
+      scheduled_datetime: futureDate,
+      vehicles: [
+        {
+          id: 'veh_1001',
+          plate_number: 'ABC 1234',
+          vehicle_type: 'Sedan',
+          vehicle_size: 'Medium',
+          vehicle_model: 'Toyota Vios',
+          vehicle_color: 'White',
+          service_ids: [service1],
+        },
+        {
+          plate_number: 'abc1234',
+          vehicle_type: 'Sedan',
+          vehicle_size: 'Medium',
+          vehicle_model: 'Toyota Vios',
+          vehicle_color: 'White',
+          service_ids: [service1],
+        },
+      ],
+    };
+    expect(BookingSchema.safeParse(dupPlatePayload).success).toBe(false);
+
+    // Two distinct Toyota Vios vehicles with different unique IDs and plates -> allowed
+    const distinctSameModelPayload = {
+      shop_id: shopId,
+      scheduled_datetime: futureDate,
+      vehicles: [
+        {
+          id: 'veh_1001',
+          plate_number: 'ABC 1234',
+          vehicle_type: 'Sedan',
+          vehicle_size: 'Medium',
+          vehicle_model: 'Toyota Vios',
+          vehicle_color: 'White',
+          service_ids: [service1],
+        },
+        {
+          id: 'veh_1002',
+          plate_number: 'XYZ 5678',
+          vehicle_type: 'Sedan',
+          vehicle_size: 'Medium',
+          vehicle_model: 'Toyota Vios',
+          vehicle_color: 'White',
+          service_ids: [service1],
+        },
+      ],
+    };
+    expect(BookingSchema.safeParse(distinctSameModelPayload).success).toBe(true);
+  });
 });

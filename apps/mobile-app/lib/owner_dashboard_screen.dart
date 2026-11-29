@@ -984,7 +984,9 @@ class _OwnerDashboardHomeState extends State<_OwnerDashboardHome>
                         ),
                       ),
                       TextButton(
-                        onPressed: () {},
+                        onPressed: () {
+                          Navigator.pushNamed(context, '/owner-bookings');
+                        },
                         child: const Text('View All', style: TextStyle(color: Color(0xFF0D9488), fontSize: 12)),
                       ),
                     ],

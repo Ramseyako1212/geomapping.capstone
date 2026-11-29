@@ -71,6 +71,9 @@ router.post(
       // If the ID doesn't exist in service_records, treat it as a pending appointment_id
       if (!existingRec) {
         console.log(`[Feedback] service_record_id ${service_record_id} not found in service_records, treating as appointment_id for recovery`);
+        if (!appointmentId) {
+          appointmentId = service_record_id;
+        }
         service_record_id = `pending_${service_record_id}`;
       }
     }

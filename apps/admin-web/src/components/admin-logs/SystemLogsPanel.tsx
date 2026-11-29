@@ -309,7 +309,8 @@ const summarizePayload = (
       return out;
     }
     case 'ADMIN_SESSIONS_REVOKED': {
-      if (details.count !== undefined) out.push({ label: 'Sessions revoked', value: String(details.count) });
+      const revokedCount = details.revoked ?? details.count;
+      if (revokedCount !== undefined) out.push({ label: 'Sessions revoked', value: String(revokedCount) });
       return out;
     }
     case 'ROLE_ACCESS_DENIED': {

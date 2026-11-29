@@ -490,10 +490,14 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
                     if (confirm == true) {
                       final result = await _service.deleteService(service['service_id']);
                       if (!mounted) return;
-                      Navigator.pop(ctx);
                       if (result['status'] == 'success') {
+                        Navigator.pop(ctx);
                         _loadProfile();
                         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Service deactivated')));
+                      } else {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text(result['message'] ?? 'Failed to deactivate service'), backgroundColor: Colors.red),
+                        );
                       }
                     }
                   },
@@ -1105,7 +1109,7 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
                   ),
                   const SizedBox(height: 8),
 
-                  if (_services.where((s) => s['is_active'] == true || s['is_active'] == 1).isEmpty)
+                  if (_services.isEmpty)
                     Container(
                       padding: const EdgeInsets.all(24),
                       decoration: BoxDecoration(
@@ -1116,7 +1120,7 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
                       child: const Center(child: Text('No services yet', style: TextStyle(color: Color(0xFF94A3B8)))),
                     )
                   else
-                    ..._services.where((s) => s['is_active'] == true || s['is_active'] == 1).map((s) {
+                    ..._services.map((s) {
                       final inclusions = (s['inclusions'] is List) ? List<String>.from(s['inclusions']) : <String>[];
                       final tiers = (s['tiers'] is Map) ? (s['tiers'] as Map) : null;
                       final smallTier = tiers?['Small'] ?? s['size_pricing']?['small'];
@@ -1190,12 +1194,17 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
                                     );
                                     if (confirm == true) {
                                       final result = await _service.deleteService(s['service_id']);
+                                      if (!mounted) return;
                                       if (result['status'] == 'success') {
                                         setState(() {
                                           _services.removeWhere((item) => item['service_id'] == s['service_id']);
                                         });
                                         _loadProfile();
                                         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Service deleted successfully'), backgroundColor: Color(0xFF10B981)));
+                                      } else {
+                                        ScaffoldMessenger.of(context).showSnackBar(
+                                          SnackBar(content: Text(result['message'] ?? 'Failed to delete service'), backgroundColor: Colors.red),
+                                        );
                                       }
                                     }
                                   },

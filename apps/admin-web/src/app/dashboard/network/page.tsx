@@ -699,13 +699,11 @@ export default function NetworkPage() {
 
   useEffect(() => {
     if (categoryFilter === "all") return;
-    if (selectedPlace && selectedPlace.type !== categoryFilter) {
-      setSelectedPlace(null);
-    }
+    setSelectedPlace((prev) => (prev && prev.type !== categoryFilter ? null : prev));
     if (!loading && mapReady) {
       fitAllMarkers();
     }
-  }, [categoryFilter, selectedPlace, loading, mapReady, fitAllMarkers]);
+  }, [categoryFilter, loading, mapReady, fitAllMarkers]);
 
   useEffect(() => {
     const map = mapInstanceRef.current;

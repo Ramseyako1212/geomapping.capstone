@@ -184,7 +184,7 @@ class _LoyaltyRecordsScreenState extends State<LoyaltyRecordsScreen> {
                           final c = Map<String, dynamic>.from(_filteredCustomers[index] as Map);
                           final name = c['customer_profile']?['full_name'] ?? 'Unknown Customer';
                           final balance = c['current_balance'] ?? 0;
-                          final total = c['total_points_earned'] ?? 0;
+                          final totalVisits = c['visit_count'] ?? 0;
                           final pointsDate = _formatPointsDate(c['last_points_earned_at']);
 
                           return Container(
@@ -219,7 +219,7 @@ class _LoyaltyRecordsScreenState extends State<LoyaltyRecordsScreen> {
                                       ),
                                       const SizedBox(height: 4),
                                       Text(
-                                        'Total visits: $total',
+                                        'Total visits: $totalVisits',
                                         style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
                                       ),
                                       const SizedBox(height: 2),

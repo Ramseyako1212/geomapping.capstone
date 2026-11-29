@@ -21,6 +21,7 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
   bool _isLoading = false;
   bool _validating = true;
   bool _tokenValid = false;
+  bool _tokenCheckFailed = false;
   bool _success = false;
   bool _obscure = true;
   String? _errorMessage;
@@ -74,6 +75,7 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
     setState(() {
       _validating = false;
       _tokenValid = result['valid'] == true;
+      _tokenCheckFailed = !_tokenValid;
       if (!_tokenValid) {
         _errorMessage = result['error']?.toString() ??
             result['message']?.toString() ??
@@ -200,7 +202,7 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
               )
             : _success
                 ? _buildSuccess()
-                : (!_tokenValid && _tokenController.text.trim().isNotEmpty)
+                : _tokenCheckFailed
                     ? _buildInvalidLink()
                     : _buildForm(),
       ),
@@ -247,6 +249,7 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
               setState(() {
                 _tokenController.clear();
                 _tokenValid = false;
+                _tokenCheckFailed = false;
                 _errorMessage = null;
               });
             },

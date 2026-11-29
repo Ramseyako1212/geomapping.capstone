@@ -113,7 +113,7 @@ class BookingService {
             (cleanPlate.isNotEmpty && v['plate_number']?.toString().toUpperCase() == cleanPlate),
       );
       final record = Map<String, dynamic>.from(vehicle);
-      record['id'] ??= 'veh_\${DateTime.now().millisecondsSinceEpoch}';
+      record['id'] ??= 'veh_${DateTime.now().millisecondsSinceEpoch}';
       if (existingIdx >= 0) {
         currentList[existingIdx] = record;
       } else {

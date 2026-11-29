@@ -59,7 +59,10 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => Container(
+      builder: (ctx) {
+        bool isSaving = false;
+        return StatefulBuilder(
+          builder: (modalCtx, setModalState) => Container(
         padding: EdgeInsets.only(
           left: 24, right: 24, top: 24,
           bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
@@ -100,75 +103,90 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
                     backgroundColor: const Color(0xFF0D9488),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                   ),
-                  onPressed: () async {
-                    if (nameCtrl.text.trim().isEmpty) {
-                      ScaffoldMessenger.of(ctx).showSnackBar(
-                        const SnackBar(content: Text('Full name is required')),
-                      );
-                      return;
-                    }
+                  onPressed: isSaving
+                      ? null
+                      : () async {
+                          if (nameCtrl.text.trim().isEmpty) {
+                            ScaffoldMessenger.of(ctx).showSnackBar(
+                              const SnackBar(content: Text('Full name is required')),
+                            );
+                            return;
+                          }
 
-                    final contactRaw = contactCtrl.text.trim();
-                    final formattedContact = contactRaw.isNotEmpty
-                        ? normalizePhilippinePhone(contactRaw)
-                        : null;
+                          final contactRaw = contactCtrl.text.trim();
+                          final formattedContact = contactRaw.isNotEmpty
+                              ? normalizePhilippinePhone(contactRaw)
+                              : null;
 
-                    if (contactRaw.isNotEmpty && formattedContact == null) {
-                      ScaffoldMessenger.of(ctx).showSnackBar(
-                        const SnackBar(
-                          content: Text('Contact must be a Philippine mobile (9XXXXXXXXX)'),
-                          backgroundColor: Color(0xFFEF4444),
-                        ),
-                      );
-                      return;
-                    }
+                          if (contactRaw.isNotEmpty && formattedContact == null) {
+                            ScaffoldMessenger.of(ctx).showSnackBar(
+                              const SnackBar(
+                                content: Text('Contact must be a Philippine mobile (9XXXXXXXXX)'),
+                                backgroundColor: Color(0xFFEF4444),
+                              ),
+                            );
+                            return;
+                          }
 
-                    final data = <String, dynamic>{
-                      'full_name': nameCtrl.text.trim(),
-                      'position': positionCtrl.text.trim(),
-                      // Only include contact when valid; backend treats null
-                      // as "no contact" instead of choking on a regex mismatch.
-                      if (formattedContact != null) 'contact_number': formattedContact,
-                      if (isEdit && formattedContact == null) 'contact_number': null,
-                    };
-                    final result = isEdit
-                        ? await _service.updateEmployee(employee!['employee_id'], data)
-                        : await _service.addEmployee(data);
+                          setModalState(() => isSaving = true);
+                          try {
+                            final data = <String, dynamic>{
+                              'full_name': nameCtrl.text.trim(),
+                              'position': positionCtrl.text.trim(),
+                              // Only include contact when valid; backend treats null
+                              // as "no contact" instead of choking on a regex mismatch.
+                              if (formattedContact != null) 'contact_number': formattedContact,
+                              if (isEdit && formattedContact == null) 'contact_number': null,
+                            };
+                            final result = isEdit
+                                ? await _service.updateEmployee(employee!['employee_id'], data)
+                                : await _service.addEmployee(data);
 
-                    if (!mounted) return;
-                    if (result['status'] == 'success') {
-                      Navigator.pop(ctx);
-                      _loadStaff();
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(isEdit ? 'Employee updated!' : 'Employee added!'),
-                          backgroundColor: const Color(0xFF10B981),
-                        ),
-                      );
-                    } else if (result['status'] == 'conflict') {
-                      // Duplicate name / contact — keep the sheet open so the
-                      // owner can edit and retry.
-                      ScaffoldMessenger.of(ctx).showSnackBar(
-                        SnackBar(
-                          content: Text(result['message'] ?? 'Duplicate employee'),
-                          backgroundColor: const Color(0xFFF59E0B),
-                        ),
-                      );
-                    } else {
-                      Navigator.pop(ctx);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text(result['message'] ?? 'Failed'), backgroundColor: Colors.red),
-                      );
-                    }
-                  },
-                  child: Text(isEdit ? 'Save Changes' : 'Add Employee',
-                      style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
+                            if (!mounted) return;
+                            if (result['status'] == 'success') {
+                              if (ctx.mounted) Navigator.pop(ctx);
+                              _loadStaff();
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(isEdit ? 'Employee updated!' : 'Employee added!'),
+                                  backgroundColor: const Color(0xFF10B981),
+                                ),
+                              );
+                            } else if (result['status'] == 'conflict') {
+                              // Duplicate name / contact — keep the sheet open so the
+                              // owner can edit and retry.
+                              ScaffoldMessenger.of(ctx).showSnackBar(
+                                SnackBar(
+                                  content: Text(result['message'] ?? 'Duplicate employee'),
+                                  backgroundColor: const Color(0xFFF59E0B),
+                                ),
+                              );
+                            } else {
+                              if (ctx.mounted) Navigator.pop(ctx);
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(result['message'] ?? 'Failed'), backgroundColor: Colors.red),
+                              );
+                            }
+                          } finally {
+                            if (modalCtx.mounted) setModalState(() => isSaving = false);
+                          }
+                        },
+                  child: isSaving
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                        )
+                      : Text(isEdit ? 'Save Changes' : 'Add Employee',
+                          style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
                 ),
               ),
             ],
           ),
         ),
       ),
+        );
+      },
     );
   }
 

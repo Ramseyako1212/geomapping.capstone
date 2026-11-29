@@ -4,8 +4,9 @@ import '../../services/feedback_service.dart';
 class CustomerFeedbackScreen extends StatefulWidget {
   final String? serviceRecordId;
   final String? shopId;
+  final String? appointmentId;
   
-  const CustomerFeedbackScreen({super.key, this.serviceRecordId, this.shopId});
+  const CustomerFeedbackScreen({super.key, this.serviceRecordId, this.shopId, this.appointmentId});
 
   @override
   State<CustomerFeedbackScreen> createState() => _CustomerFeedbackScreenState();
@@ -16,6 +17,29 @@ class _CustomerFeedbackScreenState extends State<CustomerFeedbackScreen> {
   final TextEditingController _reviewController = TextEditingController();
   int _selectedStars = 5; // Standard 1 to 5 stars
   bool _isLoading = false;
+
+  @override
+  void dispose() {
+    _reviewController.dispose();
+    super.dispose();
+  }
+
+  String get _emojiRatingValue {
+    switch (_selectedStars) {
+      case 5:
+        return 'Excellent';
+      case 4:
+        return 'Good';
+      case 3:
+        return 'Neutral';
+      case 2:
+        return 'Poor';
+      case 1:
+        return 'Very Poor';
+      default:
+        return 'Excellent';
+    }
+  }
 
   String get _ratingLabel {
     switch (_selectedStars) {
@@ -234,9 +258,10 @@ class _CustomerFeedbackScreenState extends State<CustomerFeedbackScreen> {
     final result = await _service.submitFeedback(
       serviceRecordId: widget.serviceRecordId!,
       shopId: widget.shopId!,
-      emojiRating: '$_selectedStars',
+      emojiRating: _emojiRatingValue,
       overallRating: _selectedStars,
       reviewText: _reviewController.text.trim(),
+      appointmentId: widget.appointmentId,
     );
 
     if (!mounted) return;

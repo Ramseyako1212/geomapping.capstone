@@ -1440,19 +1440,21 @@ export default function ApprovalsPage() {
               >
                 Close
               </button>
-              <DecisionActions
-                className="w-auto self-end"
-                disabled={isMutating}
-                acceptDisabled={
-                  !isOwnerShopLocationAllowed(
-                    Number(detailsTarget.shop.latitude),
-                    Number(detailsTarget.shop.longitude),
-                  )
-                }
-                onAccept={() => applyDecision(detailsTarget, "accept")}
-                onReturn={() => applyDecision(detailsTarget, "return")}
-                onReject={() => applyDecision(detailsTarget, "reject")}
-              />
+              {detailsTarget.status !== "rejected" && detailsTarget.status !== "approved" && (
+                <DecisionActions
+                  className="w-auto self-end"
+                  disabled={isMutating}
+                  acceptDisabled={
+                    !isOwnerShopLocationAllowed(
+                      Number(detailsTarget.shop.latitude),
+                      Number(detailsTarget.shop.longitude),
+                    )
+                  }
+                  onAccept={() => applyDecision(detailsTarget, "accept")}
+                  onReturn={() => applyDecision(detailsTarget, "return")}
+                  onReject={() => applyDecision(detailsTarget, "reject")}
+                />
+              )}
             </div>
           </div>
         </div>
@@ -1503,6 +1505,11 @@ export default function ApprovalsPage() {
               This will authorize the shop on the map and give the owner full dashboard access.
               This action cannot be undone from this screen.
             </p>
+            {error && (
+              <div className="mb-4 p-3 rounded-lg bg-red-500/15 border border-red-500/30 text-xs text-red-200 font-semibold">
+                {error}
+              </div>
+            )}
             <div className="flex justify-end gap-2">
               <button
                 type="button"
@@ -1620,6 +1627,12 @@ export default function ApprovalsPage() {
                 className="dashboard-input w-full rounded-xl p-3.5 text-sm font-normal text-slate-100 placeholder:text-slate-500 min-h-[150px] resize-y leading-relaxed"
               />
             </div>
+
+            {error && (
+              <div className="mt-4 p-3 rounded-lg bg-red-500/15 border border-red-500/30 text-xs text-red-200 font-semibold">
+                {error}
+              </div>
+            )}
 
             <div className="mt-6 flex justify-end gap-3 pt-4 border-t border-slate-800">
               <button

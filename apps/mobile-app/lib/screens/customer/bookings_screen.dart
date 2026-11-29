@@ -379,37 +379,47 @@ class _BookingsScreenState extends State<BookingsScreen> {
     return (appt['arrival_status']?.toString() ?? 'pending').toLowerCase();
   }
 
+  final Set<String> _updatingArrivalIds = {};
+
   Future<void> _updateArrivalStatus(String appointmentId, String status, {Map<String, dynamic>? extra}) async {
-    final res = await _bookingService.updateArrivalStatus(
-      appointmentId: appointmentId,
-      arrivalStatus: status,
-      reason: extra?['reason'],
-      comments: extra?['comments'],
-      estimatedArrival: extra?['estimated_arrival'],
-      personContacted: extra?['person_contacted'],
-    );
-    if (!mounted) return;
-    if (res['status'] == 'success') {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(status == 'arrived'
-              ? 'Arrival confirmed! The shop has been notified.'
-              : (status == 'on_the_way'
-                  ? 'Status updated: You are on the way!'
-                  : 'Late notification sent to car wash.')),
-          backgroundColor: const Color(0xFF0D9488),
-          behavior: SnackBarBehavior.floating,
-        ),
+    if (_updatingArrivalIds.contains(appointmentId)) return;
+    setState(() => _updatingArrivalIds.add(appointmentId));
+    try {
+      final res = await _bookingService.updateArrivalStatus(
+        appointmentId: appointmentId,
+        arrivalStatus: status,
+        reason: extra?['reason'],
+        comments: extra?['comments'],
+        estimatedArrival: extra?['estimated_arrival'],
+        personContacted: extra?['person_contacted'],
       );
-      _loadBookings();
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(res['message'] ?? 'Failed to update arrival status'),
-          backgroundColor: const Color(0xFFEF4444),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+      if (!mounted) return;
+      if (res['status'] == 'success') {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(status == 'arrived'
+                ? 'Arrival confirmed! The shop has been notified.'
+                : (status == 'on_the_way'
+                    ? 'Status updated: You are on the way!'
+                    : 'Late notification sent to car wash.')),
+            backgroundColor: const Color(0xFF0D9488),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        _loadBookings();
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(res['message'] ?? 'Failed to update arrival status'),
+            backgroundColor: const Color(0xFFEF4444),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _updatingArrivalIds.remove(appointmentId));
+      }
     }
   }
 
@@ -625,31 +635,39 @@ class _BookingsScreenState extends State<BookingsScreen> {
   }
 
   Future<void> _arriveAtShop(String appointmentId) async {
-    var res = await _bookingService.arriveAtShop(appointmentId);
-    if (res['status'] != 'success') {
-      res = await _bookingService.updateArrivalStatus(
-        appointmentId: appointmentId,
-        arrivalStatus: 'arrived',
-      );
-    }
-    if (!mounted) return;
-    if (res['status'] == 'success') {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Arrival recorded — the shop has been notified'),
-          backgroundColor: Color(0xFF0D9488),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-      _loadBookings();
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(res['message'] ?? 'Failed to record arrival'),
-          backgroundColor: const Color(0xFFEF4444),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+    if (_updatingArrivalIds.contains(appointmentId)) return;
+    setState(() => _updatingArrivalIds.add(appointmentId));
+    try {
+      var res = await _bookingService.arriveAtShop(appointmentId);
+      if (res['status'] != 'success') {
+        res = await _bookingService.updateArrivalStatus(
+          appointmentId: appointmentId,
+          arrivalStatus: 'arrived',
+        );
+      }
+      if (!mounted) return;
+      if (res['status'] == 'success') {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Arrival recorded — the shop has been notified'),
+            backgroundColor: Color(0xFF0D9488),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        _loadBookings();
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(res['message'] ?? 'Failed to record arrival'),
+            backgroundColor: const Color(0xFFEF4444),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _updatingArrivalIds.remove(appointmentId));
+      }
     }
   }
 
@@ -784,37 +802,63 @@ class _BookingsScreenState extends State<BookingsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final bottomSafe = MediaQuery.of(context).padding.bottom;
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
-        title: const Text('Timeline',
-            style: TextStyle(fontWeight: FontWeight.w900, color: Color(0xFF0F172A), fontSize: 32)),
-        backgroundColor: Colors.transparent, elevation: 0, centerTitle: false,
-        toolbarHeight: 80,
+        titleSpacing: 16,
+        title: const Text(
+          'Timeline',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontWeight: FontWeight.w800,
+            color: Color(0xFF0F172A),
+            fontSize: 22,
+            letterSpacing: -0.3,
+          ),
+        ),
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        centerTitle: false,
+        toolbarHeight: 60,
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(1),
+          child: Container(height: 1, color: const Color(0xFFE2E8F0)),
+        ),
         actions: [
-          ElevatedButton.icon(
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => const BookingFormScreen(),
-                ),
-              ).then((_) => _loadBookings());
-            },
-            icon: const Icon(LucideIcons.sparkles, size: 14, color: Colors.white),
-            label: const Text('Book', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF0D9488),
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: ElevatedButton.icon(
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const BookingFormScreen(),
+                  ),
+                ).then((_) => _loadBookings());
+              },
+              icon: const Icon(LucideIcons.plus, size: 15, color: Colors.white),
+              label: const Text('Book', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF0D9488),
+                foregroundColor: Colors.white,
+                elevation: 0,
+                minimumSize: const Size(0, 40),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
             ),
           ),
+          const SizedBox(width: 4),
           IconButton(
-            icon: const Icon(LucideIcons.refreshCw, color: Color(0xFF64748B)),
+            tooltip: 'Refresh bookings',
+            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+            icon: const Icon(LucideIcons.refreshCw, size: 19, color: Color(0xFF475569)),
             onPressed: () => _loadBookings(),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
         ],
       ),
       body: _isLoading
@@ -826,35 +870,59 @@ class _BookingsScreenState extends State<BookingsScreen> {
                   onRefresh: () => _loadBookings(),
                   child: SingleChildScrollView(
                     physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.all(24.0),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      // Active bookings
-                      if (_active.isEmpty)
-                        _buildNoActiveBooking()
-                      else
-                        ..._active.map((a) => Padding(
-                          padding: const EdgeInsets.only(bottom: 16),
-                          child: _buildActiveCard(a),
-                        )),
+                    padding: EdgeInsets.fromLTRB(16, 14, 16, bottomSafe + 96),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 680),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            // Active bookings
+                            if (_active.isEmpty)
+                              _buildNoActiveBooking()
+                            else
+                              ..._active.map((a) => Padding(
+                                    padding: const EdgeInsets.only(bottom: 12),
+                                    child: _buildActiveCard(a),
+                                  )),
 
-                      const SizedBox(height: 32),
-                      // History
-                      const Text('HISTORY LOGS', style: TextStyle(
-                          fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 2.0, color: Color(0xFF94A3B8))),
-                      const SizedBox(height: 16),
-                      if (_history.isEmpty)
-                        Container(
-                          padding: const EdgeInsets.all(24),
-                          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16),
-                              border: Border.all(color: const Color(0xFFE2E8F0))),
-                          child: const Center(child: Text('No booking history yet.', style: TextStyle(color: Color(0xFF94A3B8)))),
-                        )
-                      else
-                        ..._history.map((a) => Padding(
-                          padding: const EdgeInsets.only(bottom: 16),
-                          child: _buildHistoryCard(a),
-                        )),
-                    ]),
+                            const SizedBox(height: 20),
+                            // History
+                            const Text(
+                              'HISTORY LOGS',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 1.4,
+                                color: Color(0xFF64748B),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            if (_history.isEmpty)
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(20),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                                ),
+                                child: const Center(
+                                  child: Text(
+                                    'No booking history yet.',
+                                    style: TextStyle(fontSize: 13, color: Color(0xFF94A3B8)),
+                                  ),
+                                ),
+                              )
+                            else
+                              ..._history.map((a) => Padding(
+                                    padding: const EdgeInsets.only(bottom: 12),
+                                    child: _buildHistoryCard(a),
+                                  )),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
                 ),
     );
@@ -910,21 +978,37 @@ class _BookingsScreenState extends State<BookingsScreen> {
   }
 
   Widget _buildNoActiveBooking() => Container(
-    padding: const EdgeInsets.all(28),
-    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(32),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 20, offset: const Offset(0, 10))]),
+    width: double.infinity,
+    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+    decoration: BoxDecoration(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(18),
+      border: Border.all(color: const Color(0xFFE2E8F0)),
+      boxShadow: [
+        BoxShadow(
+          color: Colors.black.withValues(alpha: 0.03),
+          blurRadius: 10,
+          offset: const Offset(0, 3),
+        ),
+      ],
+    ),
     child: Column(children: [
       Container(
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(color: const Color(0xFFF0FDF9), shape: BoxShape.circle),
-        child: const Icon(LucideIcons.calendarOff, size: 40, color: Color(0xFF94A3B8)),
+        padding: const EdgeInsets.all(14),
+        decoration: const BoxDecoration(color: Color(0xFFF0FDF9), shape: BoxShape.circle),
+        child: const Icon(LucideIcons.calendarOff, size: 28, color: Color(0xFF0D9488)),
       ),
-      const SizedBox(height: 16),
-      const Text('No Active Booking', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: Color(0xFF0F172A))),
-      const SizedBox(height: 8),
-      const Text('Find a shop on the map and book your appointment.',
-          textAlign: TextAlign.center, style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13)),
+      const SizedBox(height: 12),
+      const Text(
+        'No Active Booking',
+        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+      ),
+      const SizedBox(height: 4),
+      const Text(
+        'Find a shop on the map and book your appointment.',
+        textAlign: TextAlign.center,
+        style: TextStyle(color: Color(0xFF64748B), fontSize: 12.5),
+      ),
     ]),
   );
 
@@ -937,11 +1021,12 @@ class _BookingsScreenState extends State<BookingsScreen> {
     final canReschedule = _canReschedule(appt) && !isWithinOneHour;
     final showArriveUi = _shouldShowArriveUI(appt);
     final graceRemaining = showArriveUi ? _graceRemaining(appt) : null;
-    final plate = appt['plate_number'];
-    final vehicle = appt['vehicle_type'];
-    final vehicleModel = appt['vehicle_model'];
-    final vehicleColor = appt['vehicle_color'];
-    
+    final plate = appt['plate_number']?.toString().trim();
+    final vehicle = appt['vehicle_type']?.toString().trim();
+    final vehicleModel = appt['vehicle_model']?.toString().trim();
+    final vehicleColor = appt['vehicle_color']?.toString().trim();
+    final priceText = _price(appt);
+
     final queueData = appt['queue'];
     Map<String, dynamic>? currentQueue;
     if (queueData is List && queueData.isNotEmpty) {
@@ -950,194 +1035,345 @@ class _BookingsScreenState extends State<BookingsScreen> {
       currentQueue = queueData as Map<String, dynamic>;
     }
 
+    final bayLabel = appt['shop_bays'] is Map ? appt['shop_bays']['label']?.toString().trim() : null;
+    final vehicleDetails = [
+      if (vehicleModel != null && vehicleModel.isNotEmpty) vehicleModel,
+      if (vehicleColor != null && vehicleColor.isNotEmpty) vehicleColor,
+      if (vehicle != null && vehicle.isNotEmpty) vehicle,
+    ].join(' • ');
+
     return Container(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white, borderRadius: BorderRadius.circular(32),
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
         border: Border.all(color: const Color(0xFFE2E8F0)),
-        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 20, offset: const Offset(0, 10))],
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.03),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
       ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(_shopName(appt), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: Color(0xFF0F172A))),
-            Text(_serviceName(appt).toUpperCase(), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF94A3B8))),
-          ])),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            decoration: BoxDecoration(color: style['bg'], borderRadius: BorderRadius.circular(12)),
-            child: Text(style['label'], style: TextStyle(color: style['text'], fontSize: 10, fontWeight: FontWeight.w900)),
-          ),
-        ]),
-        const SizedBox(height: 16),
-        const Divider(color: Color(0xFFF1F5F9)),
-        const SizedBox(height: 12),
-        Row(children: [
-          const Icon(LucideIcons.calendar, size: 14, color: Color(0xFF94A3B8)),
-          const SizedBox(width: 6),
-          Expanded(child: Text(_fmtDatetime(appt['scheduled_datetime']?.toString()),
-              style: const TextStyle(fontSize: 12, color: Color(0xFF64748B), fontWeight: FontWeight.bold))),
-          if (_price(appt).isNotEmpty)
-            Text(_price(appt), style: const TextStyle(fontSize: 13, color: Color(0xFF0D9488), fontWeight: FontWeight.bold)),
-        ]),
-        if (vehicleModel != null || vehicleColor != null || vehicle != null || plate != null) ...[
-          const SizedBox(height: 8),
-          Row(children: [
-            const Icon(LucideIcons.car, size: 14, color: Color(0xFF94A3B8)),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                [
-                  if (vehicleModel != null && vehicleModel.toString().isNotEmpty) vehicleModel,
-                  if (vehicleColor != null && vehicleColor.toString().isNotEmpty) vehicleColor,
-                  if (vehicle != null && vehicle.toString().isNotEmpty) vehicle,
-                  if (plate != null && plate.toString().isNotEmpty) plate,
-                ].join(' • '),
-                style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
-              ),
-            ),
-          ]),
-        ],
-        if (showArriveUi && graceRemaining != null) ...[
-          const SizedBox(height: 16),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: graceRemaining == Duration.zero
-                  ? const Color(0xFFFEF2F2)
-                  : const Color(0xFFFFFBEB),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: graceRemaining == Duration.zero
-                    ? const Color(0xFFFECACA)
-                    : const Color(0xFFFDE68A),
-              ),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  graceRemaining == Duration.zero ? LucideIcons.alertCircle : LucideIcons.timer,
-                  size: 16,
-                  color: graceRemaining == Duration.zero
-                      ? const Color(0xFFDC2626)
-                      : const Color(0xFFD97706),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    graceRemaining == Duration.zero
-                        ? 'Grace period ended — marking as Missed / No-show'
-                        : 'Grace period: ${_formatGraceCountdown(graceRemaining)} remaining',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w800,
-                      color: graceRemaining == Duration.zero
-                          ? const Color(0xFFB91C1C)
-                          : const Color(0xFF92400E),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-        if (currentQueue != null && currentQueue['queue_position'] != null) ...[
-          const SizedBox(height: 16),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF0FDF4),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: const Color(0xFFBBF7D0)),
-            ),
-            child: Row(
-              children: [
-                const Icon(LucideIcons.users, size: 16, color: Color(0xFF16A34A)),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'You are #${currentQueue['queue_position']} in line${appt['shop_bays'] != null && appt['shop_bays']['label'] != null ? ' • ${appt['shop_bays']['label']}' : ''}',
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w900,
-                      color: Color(0xFF16A34A),
-                    ),
-                  ),
-                ),
-                if (currentQueue['queue_status'] == 'called')
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(color: const Color(0xFF16A34A), borderRadius: BorderRadius.circular(8)),
-                    child: const Text('YOUR TURN!', style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
-                  ),
-              ],
-            ),
-          ),
-        ],
-        // Customer Arrival Status & Immediate Action Row
-        if (isActionableStatus) ...[
-          const SizedBox(height: 16),
-          _buildArrivalStatusSection(appt),
-        ],
-        if (isActionableStatus) ...[
-          const SizedBox(height: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // 1. Car wash business name + booking status
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: canReschedule ? () => _openReschedule(appt) : null,
-                  icon: const Icon(LucideIcons.calendarClock, size: 14),
-                  label: const Text('Reschedule'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: canReschedule ? const Color(0xFF0D9488) : const Color(0xFF94A3B8),
-                    disabledForegroundColor: const Color(0xFF94A3B8),
-                    side: BorderSide(
-                      color: canReschedule ? const Color(0xFF0D9488) : const Color(0xFFE2E8F0),
-                    ),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Text(
+                  _shopName(appt),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF0F172A),
+                    height: 1.25,
                   ),
                 ),
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: canCancel ? () => _cancelBooking(appt['appointment_id']) : null,
-                  icon: const Icon(LucideIcons.xCircle, size: 14),
-                  label: const Text('Cancel'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: canCancel ? const Color(0xFFEF4444) : const Color(0xFF94A3B8),
-                    disabledForegroundColor: const Color(0xFF94A3B8),
-                    side: BorderSide(
-                      color: canCancel ? const Color(0xFFEF4444) : const Color(0xFFE2E8F0),
-                    ),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    padding: const EdgeInsets.symmetric(vertical: 12),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: style['bg'],
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  style['label'],
+                  style: TextStyle(
+                    color: style['text'],
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.3,
                   ),
                 ),
               ),
             ],
           ),
-          if (isWithinOneHour) ...[
-            const SizedBox(height: 8),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: const [
-                Icon(LucideIcons.lock, size: 12, color: Color(0xFF94A3B8)),
-                SizedBox(width: 4),
-                Text(
-                  'Reschedule and cancel are locked within 1 hour of appointment',
-                  style: TextStyle(
-                    fontSize: 11,
+
+          // 2. Selected service name
+          const SizedBox(height: 3),
+          Text(
+            _serviceName(appt),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: Color(0xFF0D9488),
+            ),
+          ),
+
+          const SizedBox(height: 10),
+          const Divider(height: 1, color: Color(0xFFF1F5F9)),
+          const SizedBox(height: 10),
+
+          // 3. Booking date and time
+          Row(
+            children: [
+              const Icon(LucideIcons.calendar, size: 14, color: Color(0xFF64748B)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _fmtDatetime(appt['scheduled_datetime']?.toString()),
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: Color(0xFF334155),
                     fontWeight: FontWeight.w600,
-                    color: Color(0xFF94A3B8),
+                  ),
+                ),
+              ),
+            ],
+          ),
+
+          // 4. Total booking price
+          if (priceText.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                const Icon(LucideIcons.banknote, size: 14, color: Color(0xFF0D9488)),
+                const SizedBox(width: 8),
+                const Text(
+                  'Total:',
+                  style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B), fontWeight: FontWeight.w500),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  priceText,
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    color: Color(0xFF0D9488),
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
               ],
             ),
           ],
+
+          // 5. Vehicle information and plate number
+          if (vehicleDetails.isNotEmpty || (plate != null && plate.isNotEmpty)) ...[
+            const SizedBox(height: 6),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                const Icon(LucideIcons.car, size: 14, color: Color(0xFF64748B)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    vehicleDetails.isNotEmpty ? vehicleDetails : 'Vehicle',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12.5, color: Color(0xFF475569)),
+                  ),
+                ),
+                if (plate != null && plate.isNotEmpty) ...[
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF1F5F9),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: Text(
+                      plate.toUpperCase(),
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF0F172A),
+                        letterSpacing: 0.4,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
+
+          // 6. Queue position and assigned bay
+          if ((currentQueue != null && currentQueue['queue_position'] != null) ||
+              (bayLabel != null && bayLabel.isNotEmpty)) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF0FDF4),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFFBBF7D0)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(LucideIcons.users, size: 15, color: Color(0xFF16A34A)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      currentQueue != null && currentQueue['queue_position'] != null
+                          ? 'Queue #${currentQueue['queue_position']}${bayLabel != null && bayLabel.isNotEmpty ? ' • $bayLabel' : ''}'
+                          : 'Assigned Bay: $bayLabel',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF15803D),
+                      ),
+                    ),
+                  ),
+                  if (currentQueue?['queue_status'] == 'called')
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF16A34A),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: const Text(
+                        'YOUR TURN',
+                        style: TextStyle(color: Colors.white, fontSize: 9.5, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+
+          // Grace period countdown (when active)
+          if (showArriveUi && graceRemaining != null) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: graceRemaining == Duration.zero
+                    ? const Color(0xFFFEF2F2)
+                    : const Color(0xFFFFFBEB),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: graceRemaining == Duration.zero
+                      ? const Color(0xFFFECACA)
+                      : const Color(0xFFFDE68A),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    graceRemaining == Duration.zero ? LucideIcons.alertCircle : LucideIcons.timer,
+                    size: 15,
+                    color: graceRemaining == Duration.zero
+                        ? const Color(0xFFDC2626)
+                        : const Color(0xFFD97706),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      graceRemaining == Duration.zero
+                          ? 'Grace period ended — marking as Missed / No-show'
+                          : 'Grace period: ${_formatGraceCountdown(graceRemaining)} remaining',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: graceRemaining == Duration.zero
+                            ? const Color(0xFFB91C1C)
+                            : const Color(0xFF92400E),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+
+          // 7. Booking Action Buttons
+          if (isActionableStatus) ...[
+            const SizedBox(height: 12),
+            _buildArrivalStatusSection(appt),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 44,
+                    child: OutlinedButton(
+                      onPressed: canReschedule ? () => _openReschedule(appt) : null,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: canReschedule ? const Color(0xFF0D9488) : const Color(0xFF94A3B8),
+                        disabledForegroundColor: const Color(0xFF94A3B8),
+                        side: BorderSide(
+                          color: canReschedule ? const Color(0xFF0D9488) : const Color(0xFFE2E8F0),
+                        ),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: const [
+                            Icon(LucideIcons.calendarClock, size: 14),
+                            SizedBox(width: 6),
+                            Text('Reschedule', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: SizedBox(
+                    height: 44,
+                    child: OutlinedButton(
+                      onPressed: canCancel ? () => _cancelBooking(appt['appointment_id']) : null,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: canCancel ? const Color(0xFFDC2626) : const Color(0xFF94A3B8),
+                        disabledForegroundColor: const Color(0xFF94A3B8),
+                        side: BorderSide(
+                          color: canCancel ? const Color(0xFFFCA5A5) : const Color(0xFFE2E8F0),
+                        ),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: const [
+                            Icon(LucideIcons.xCircle, size: 14),
+                            SizedBox(width: 6),
+                            Text('Cancel', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (isWithinOneHour) ...[
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: const [
+                  Icon(LucideIcons.lock, size: 12, color: Color(0xFF94A3B8)),
+                  SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      'Reschedule and cancel are locked within 1 hour of appointment',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF94A3B8),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
         ],
-      ]),
+      ),
     );
   }
 
@@ -1146,6 +1382,7 @@ class _BookingsScreenState extends State<BookingsScreen> {
     final apptId = appt['appointment_id']?.toString() ?? '';
     final lateReport = _getLateReport(appt);
     final graceEx = appt['grace_exception'] as Map<String, dynamic>?;
+    final isUpdating = _updatingArrivalIds.contains(apptId);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1153,20 +1390,20 @@ class _BookingsScreenState extends State<BookingsScreen> {
         // Status Banner
         if (arrival == 'arrived')
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
             decoration: BoxDecoration(
               color: const Color(0xFFF0FDF4),
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(10),
               border: Border.all(color: const Color(0xFFBBF7D0)),
             ),
             child: Row(
               children: const [
-                Icon(LucideIcons.checkCircle2, size: 16, color: Color(0xFF16A34A)),
+                Icon(LucideIcons.checkCircle2, size: 15, color: Color(0xFF16A34A)),
                 SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     'Arrived & Checked In. Your spot is confirmed and bay is queued!',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF166534)),
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF166534)),
                   ),
                 ),
               ],
@@ -1174,10 +1411,10 @@ class _BookingsScreenState extends State<BookingsScreen> {
           )
         else if (arrival == 'running_late' || lateReport != null)
           Container(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
               color: const Color(0xFFFFFBEB),
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(10),
               border: Border.all(color: const Color(0xFFFDE68A)),
             ),
             child: Column(
@@ -1185,12 +1422,12 @@ class _BookingsScreenState extends State<BookingsScreen> {
               children: [
                 Row(
                   children: [
-                    const Icon(LucideIcons.alertTriangle, size: 16, color: Color(0xFFD97706)),
+                    const Icon(LucideIcons.alertTriangle, size: 15, color: Color(0xFFD97706)),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
                         'Reported Running Late: ${lateReport?['reason'] ?? 'Delay'}',
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF92400E)),
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF92400E)),
                       ),
                     ),
                   ],
@@ -1243,7 +1480,7 @@ class _BookingsScreenState extends State<BookingsScreen> {
                         const SizedBox(width: 6),
                         Expanded(
                           child: Text(
-                            'Shop approved +${graceEx['approved_minutes']}m extension! Reason: ${graceEx['reason'] ?? 'Approved'}',
+                            'Shop approved +${graceEx['additional_minutes'] ?? graceEx['approved_minutes'] ?? 0}m extension! Reason: ${graceEx['reason'] ?? 'Approved'}',
                             style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF15803D)),
                           ),
                         ),
@@ -1262,71 +1499,109 @@ class _BookingsScreenState extends State<BookingsScreen> {
           )
         else if (arrival == 'on_the_way')
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
             decoration: BoxDecoration(
               color: const Color(0xFFEFF6FF),
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(10),
               border: Border.all(color: const Color(0xFFBFDBFE)),
             ),
             child: Row(
               children: const [
-                Icon(LucideIcons.navigation, size: 16, color: Color(0xFF2563EB)),
+                Icon(LucideIcons.navigation, size: 15, color: Color(0xFF2563EB)),
                 SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     'On the Way — Please tap "I\'ve Arrived" once you reach the shop.',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF1E40AF)),
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF1E40AF)),
                   ),
                 ),
               ],
             ),
           ),
 
-        // Action Buttons (if not yet arrived)
+        // Action Buttons (if not yet arrived) — single responsive row, consistent 44px height
         if (arrival != 'arrived') ...[
-          const SizedBox(height: 10),
+          if (arrival == 'on_the_way' || arrival == 'running_late' || lateReport != null)
+            const SizedBox(height: 8),
           Row(
             children: [
-              if (arrival != 'on_the_way')
+              if (arrival != 'on_the_way') ...[
                 Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () => _updateArrivalStatus(apptId, 'on_the_way'),
-                    icon: const Icon(LucideIcons.navigation, size: 13),
-                    label: const Text('On My Way', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: const Color(0xFF2563EB),
-                      side: const BorderSide(color: Color(0xFF93C5FD)),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: SizedBox(
+                    height: 44,
+                    child: OutlinedButton(
+                      onPressed: isUpdating ? null : () => _updateArrivalStatus(apptId, 'on_the_way'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF2563EB),
+                        side: const BorderSide(color: Color(0xFF93C5FD)),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                      ),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: const [
+                            Icon(LucideIcons.navigation, size: 13),
+                            SizedBox(width: 4),
+                            Text('On My Way', maxLines: 1, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              if (arrival != 'on_the_way') const SizedBox(width: 8),
+                const SizedBox(width: 6),
+              ],
               Expanded(
-                child: ElevatedButton.icon(
-                  onPressed: () => _arriveAtShop(apptId),
-                  icon: const Icon(LucideIcons.mapPin, size: 13),
-                  label: const Text("I've Arrived", style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF0D9488),
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    elevation: 0,
+                child: SizedBox(
+                  height: 44,
+                  child: ElevatedButton(
+                    onPressed: isUpdating ? null : () => _arriveAtShop(apptId),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF0D9488),
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      elevation: 0,
+                    ),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: const [
+                          Icon(LucideIcons.mapPin, size: 13),
+                          SizedBox(width: 4),
+                          Text("I've Arrived", maxLines: 1, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: () => _showRunningLateModal(appt),
-                  icon: const Icon(LucideIcons.alarmClock, size: 13),
-                  label: const Text('Running Late', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFFD97706),
-                    side: const BorderSide(color: Color(0xFFFCD34D)),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                    padding: const EdgeInsets.symmetric(vertical: 8),
+                child: SizedBox(
+                  height: 44,
+                  child: OutlinedButton(
+                    onPressed: isUpdating ? null : () => _showRunningLateModal(appt),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFB45309),
+                      side: const BorderSide(color: Color(0xFFFCD34D)),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                    ),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: const [
+                          Icon(LucideIcons.alarmClock, size: 13),
+                          SizedBox(width: 4),
+                          Text('Running Late', maxLines: 1, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -1381,139 +1656,196 @@ class _BookingsScreenState extends State<BookingsScreen> {
     final hasReceipt     = isCompleted && finalAmount != null;
 
     return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: const Color(0xFFE2E8F0))),
-      child: Column(children: [
-        Row(children: [
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(color: (style['bg'] as Color).withOpacity(0.5), shape: BoxShape.circle),
-            child: Icon(style['icon'] as IconData, color: style['text'] as Color, size: 20),
-          ),
-          const SizedBox(width: 16),
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(_shopName(appt), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: Color(0xFF0F172A))),
-            Text(_serviceName(appt).toUpperCase(), style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF94A3B8))),
-          ])),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: BoxDecoration(color: style['bg'], borderRadius: BorderRadius.circular(10)),
-            child: Text(style['label'], style: TextStyle(color: style['text'], fontSize: 10, fontWeight: FontWeight.w900)),
-          ),
-        ]),
-
-        // ── Service Summary receipt (only for completed services) ────────
-        if (hasReceipt) ...[
-          const SizedBox(height: 14),
-          _serviceSummaryCard(
-            originalPrice:  originalPrice,
-            discountAmount: hasDiscount ? discountAmount : null,
-            pointsRedeemed: hasDiscount ? pointsRedeemed : null,
-            finalAmount:    finalAmount,
-            pointsGranted:  (pointsGranted is num && pointsGranted > 0) ? pointsGranted : null,
-          ),
-        ] else if (finalAmount != null) ...[
-          // Fallback for non-completed records that still have a price (rare)
-          const SizedBox(height: 10),
-          Align(
-            alignment: Alignment.centerRight,
-            child: Text('₱${finalAmount.toString()}',
-                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: Color(0xFF0D9488))),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.025),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
           ),
         ],
-
-        const SizedBox(height: 14),
-        const Divider(color: Color(0xFFF1F5F9)),
-        const SizedBox(height: 10),
-        Row(children: [
-          const Icon(LucideIcons.calendar, size: 14, color: Color(0xFF94A3B8)),
-          const SizedBox(width: 6),
-          Text(_fmtDatetime(appt['scheduled_datetime']?.toString()),
-              style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.bold)),
-        ]),
-
-        // ── View Details (full booking + receipt summary) ───────────────
-        const SizedBox(height: 14),
-        SizedBox(
-          width: double.infinity,
-          child: OutlinedButton.icon(
-            onPressed: () => _showHistoryDetailsSheet(appt),
-            icon: const Icon(LucideIcons.fileText, size: 14),
-            label: const Text('View Details'),
-            style: OutlinedButton.styleFrom(
-              foregroundColor: const Color(0xFF0D9488),
-              side: const BorderSide(color: Color(0xFF0D9488)),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              padding: const EdgeInsets.symmetric(vertical: 10),
-              textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
-            ),
-          ),
-        ),
-        // ── Leave Review / Review Submitted ──────────────────────
-        if (isCompleted) ...[
-          const SizedBox(height: 16),
-          if (hasReview)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF0FDF4),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: const Color(0xFFBBF7D0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(9),
+                decoration: BoxDecoration(
+                  color: (style['bg'] as Color).withValues(alpha: 0.6),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(style['icon'] as IconData, color: style['text'] as Color, size: 17),
               ),
-              child: const Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(LucideIcons.checkCircle2, size: 16, color: Color(0xFF16A34A)),
-                  SizedBox(width: 8),
-                  Text('Review Submitted', style: TextStyle(color: Color(0xFF16A34A), fontWeight: FontWeight.bold, fontSize: 13)),
-                ],
-              ),
-            )
-          else
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                onPressed: () async {
-                  // Pass pending_ prefix so backend recovery logic triggers correctly.
-                  // If no service_record_id yet, construct one from the appointment_id.
-                  final String feedbackSvcId;
-                  if (serviceRecordId == null || serviceRecordId.startsWith('pending_')) {
-                    feedbackSvcId = 'pending_${appt['appointment_id']}';
-                  } else {
-                    feedbackSvcId = serviceRecordId;
-                  }
-
-                  final result = await Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => CustomerFeedbackScreen(
-                        serviceRecordId: feedbackSvcId,
-                        shopId: shopId,
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _shopName(appt),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF0F172A),
+                        height: 1.25,
                       ),
                     ),
-                  );
-                  if (result == true) {
-                    final apptId = appt['appointment_id']?.toString();
-                    if (apptId != null) _reviewedThisSession.add(apptId);
-                    // Optimistic update: mark immediately so UI doesn't flicker back
-                    setState(() => appt['has_feedback'] = true);
-                    _loadBookings();
-                  }
-                },
-                icon: const Icon(LucideIcons.star, size: 16),
-                label: const Text('Leave a Review'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF0D9488),
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  elevation: 0,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
+                    const SizedBox(height: 2),
+                    Text(
+                      _serviceName(appt),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF0D9488),
+                      ),
+                    ),
+                  ],
                 ),
               ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: style['bg'],
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  style['label'],
+                  style: TextStyle(color: style['text'], fontSize: 10, fontWeight: FontWeight.w800),
+                ),
+              ),
+            ],
+          ),
+
+          // ── Service Summary receipt (only for completed services) ────────
+          if (hasReceipt) ...[
+            const SizedBox(height: 10),
+            _serviceSummaryCard(
+              originalPrice:  originalPrice,
+              discountAmount: hasDiscount ? discountAmount : null,
+              pointsRedeemed: hasDiscount ? pointsRedeemed : null,
+              finalAmount:    finalAmount,
+              pointsGranted:  (pointsGranted is num && pointsGranted > 0) ? pointsGranted : null,
             ),
-        ],
+          ] else if (finalAmount != null) ...[
+            // Fallback for non-completed records that still have a price (rare)
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerRight,
+              child: Text(
+                '₱${finalAmount.toString()}',
+                style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: Color(0xFF0D9488)),
+              ),
+            ),
+          ],
+
+          const SizedBox(height: 10),
+          const Divider(height: 1, color: Color(0xFFF1F5F9)),
+          const SizedBox(height: 8),
+          Row(children: [
+            const Icon(LucideIcons.calendar, size: 13.5, color: Color(0xFF64748B)),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                _fmtDatetime(appt['scheduled_datetime']?.toString()),
+                style: const TextStyle(fontSize: 12, color: Color(0xFF475569), fontWeight: FontWeight.w600),
+              ),
+            ),
+          ]),
+
+          // ── View Details (full booking + receipt summary) ───────────────
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            height: 44,
+            child: OutlinedButton.icon(
+              onPressed: () => _showHistoryDetailsSheet(appt),
+              icon: const Icon(LucideIcons.fileText, size: 14),
+              label: const Text('View Details'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFF0D9488),
+                side: const BorderSide(color: Color(0xFF0D9488)),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ),
+          // ── Leave Review / Review Submitted ──────────────────────
+          if (isCompleted) ...[
+            const SizedBox(height: 8),
+            if (hasReview)
+              Container(
+                width: double.infinity,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF0FDF4),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFBBF7D0)),
+                ),
+                child: const Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(LucideIcons.checkCircle2, size: 15, color: Color(0xFF16A34A)),
+                    SizedBox(width: 6),
+                    Text('Review Submitted', style: TextStyle(color: Color(0xFF16A34A), fontWeight: FontWeight.w700, fontSize: 12.5)),
+                  ],
+                ),
+              )
+            else
+              SizedBox(
+                width: double.infinity,
+                height: 44,
+                child: ElevatedButton.icon(
+                  onPressed: () async {
+                    // Pass pending_ prefix so backend recovery logic triggers correctly.
+                    // If no service_record_id yet, construct one from the appointment_id.
+                    final String feedbackSvcId;
+                    if (serviceRecordId == null || serviceRecordId.startsWith('pending_')) {
+                      feedbackSvcId = 'pending_${appt['appointment_id']}';
+                    } else {
+                      feedbackSvcId = serviceRecordId;
+                    }
+
+                    final result = await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => CustomerFeedbackScreen(
+                          serviceRecordId: feedbackSvcId,
+                          shopId: shopId,
+                          appointmentId: appt['appointment_id']?.toString(),
+                        ),
+                      ),
+                    );
+                    if (result == true) {
+                      final apptId = appt['appointment_id']?.toString();
+                      if (apptId != null) _reviewedThisSession.add(apptId);
+                      // Optimistic update: mark immediately so UI doesn't flicker back
+                      setState(() => appt['has_feedback'] = true);
+                      _loadBookings();
+                    }
+                  },
+                  icon: const Icon(LucideIcons.star, size: 15),
+                  label: const Text('Leave a Review', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF0D9488),
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    elevation: 0,
+                  ),
+                ),
+              ),
+          ],
         if (appt['status'] == 'voided') ...[
           const SizedBox(height: 14),
           Container(

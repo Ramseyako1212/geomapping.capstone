@@ -2498,6 +2498,8 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
     setState(() {
       _isTop5FilterActive = true;
       _top5FilteredShopIds = matchedShops.map((s) => s.shopId).toSet();
+      _activeFilterPrefs = const CarWashFilterPreferences();
+      _prefShowOnlyOpen = false;
       _showCarWash = true;
       _showPeeStations = false;
       _showPisonet = false;
@@ -2550,6 +2552,8 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
   void _applyChecklistPreferences(CarWashFilterPreferences prefs) {
     setState(() {
       _activeFilterPrefs = prefs;
+      _isTop5FilterActive = false;
+      _top5FilteredShopIds = null;
       _prefUseCurrentLocation = prefs.useCurrentLocation;
       _prefLimit5Nearest = prefs.limit5Nearest;
       _prefSortNearestToFarthest = prefs.sortNearestToFarthest || prefs.sortBy == 'nearest';
@@ -2558,14 +2562,15 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
       _prefShowOnlyOpen = prefs.showOnlyOpen;
       _showCarWash = true;
 
-      if (!prefs.vehicleTypes.contains('All') && prefs.vehicleTypes.isNotEmpty) {
+      // Keep `_activeFilter` aligned without overriding multi-select vehicle or combined filters.
+      final hasVehicles = !prefs.vehicleTypes.contains('All') && prefs.vehicleTypes.isNotEmpty;
+      final hasService = prefs.serviceType != 'All' && prefs.serviceType.isNotEmpty;
+      if (hasVehicles && prefs.vehicleTypes.length == 1 && !hasService) {
         final firstV = prefs.vehicleTypes.first;
         _activeFilter = firstV == 'SUV' ? 'SUV Services' : firstV;
-      } else if (prefs.serviceType != 'All' && prefs.serviceType.isNotEmpty) {
-        _activeFilter = prefs.serviceType;
-      } else if (prefs.showOnlyOpen) {
+      } else if (!hasVehicles && !hasService && prefs.showOnlyOpen) {
         _activeFilter = 'Open now';
-      } else if (!prefs.showOnlyOpen && _activeFilter == 'Open now') {
+      } else {
         _activeFilter = 'All';
       }
     });
@@ -2696,16 +2701,49 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
           if (!matchesVeh) continue;
         }
 
-        // Service Type Filter
+        // Service Type Filter (matches exact, spaceless, and common synonyms)
         if (_activeFilterPrefs.serviceType != 'All' && _activeFilterPrefs.serviceType.isNotEmpty) {
-          final sLower = _activeFilterPrefs.serviceType.toLowerCase();
-          final matchesSvc = m.serviceNames.any((sn) => sn.toLowerCase().contains(sLower));
+          final sLower = _activeFilterPrefs.serviceType.toLowerCase().trim();
+          final sCompact = sLower.replaceAll(' ', '');
+          final List<String> keywords;
+          switch (sLower) {
+            case 'under wash':
+              keywords = ['under wash', 'underwash', 'underchassis', 'undercoat'];
+              break;
+            case 'body wash':
+              keywords = ['body wash', 'bodywash', 'exterior', 'basic wash', 'standard wash', 'quick wash', 'shine wash'];
+              break;
+            case 'foam wash':
+              keywords = ['foam', 'bubble', 'shampoo'];
+              break;
+            case 'interior detailing':
+              keywords = ['interior', 'vacuum', 'cabin', 'detailing', 'detail'];
+              break;
+            case 'ceramic coating':
+              keywords = ['ceramic', 'coating', 'gloss', 'wax', 'shield', 'polish'];
+              break;
+            case 'engine wash':
+              keywords = ['engine'];
+              break;
+            default:
+              keywords = [sLower, sCompact];
+          }
+          final matchesSvc = m.serviceNames.any((sn) {
+            final lower = sn.toLowerCase();
+            final compact = lower.replaceAll(' ', '');
+            return keywords.any((kw) => lower.contains(kw) || compact.contains(kw.replaceAll(' ', '')));
+          });
           if (!matchesSvc) continue;
         }
 
-        // Maximum Distance Filter
+        // Maximum Distance Filter (fallback to Bacolod center when GPS not granted yet)
         if (_activeFilterPrefs.maxDistanceKm != null) {
-          final dKm = _distanceKm(m.latitude, m.longitude);
+          final origin = _effectiveDistanceOrigin ?? const LatLng(10.6765, 122.9510);
+          final dKm = const Distance().as(
+            LengthUnit.Kilometer,
+            origin,
+            LatLng(m.latitude, m.longitude),
+          );
           if (dKm > _activeFilterPrefs.maxDistanceKm!) continue;
         }
 
@@ -4322,7 +4360,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
     try {
       final response = await http.get(
         Uri.parse(BackendConfig.getApiUrl(path: '/feedbacks/shop/$shopId')),
-        headers: {'Content-Type': 'application/json'},
+        headers: BackendConfig.jsonApiHeaders,
       );
       if (response.statusCode == 200) {
         return jsonDecode(response.body);
@@ -4337,7 +4375,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
     try {
       final response = await http.get(
         Uri.parse(BackendConfig.getApiUrl(path: '/maps/shops/$shopId/services')),
-        headers: {'Content-Type': 'application/json'},
+        headers: BackendConfig.jsonApiHeaders,
       );
         if (response.statusCode == 200) {
           final data = jsonDecode(response.body);
@@ -4395,10 +4433,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
       final url = BackendConfig.getApiUrl(path: '/customers/saved-shops/$shopId');
       final response = await http.post(
         Uri.parse(url),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
+        headers: BackendConfig.authHeaders(token),
       );
 
       if (response.statusCode == 200 || response.statusCode == 201) {
@@ -4410,9 +4445,29 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Saved shops updated!')),
         );
+      } else {
+        if (!mounted) return;
+        String errMsg = 'Failed to update saved shops';
+        try {
+          final parsed = jsonDecode(response.body);
+          if (parsed is Map && parsed['error'] != null) {
+            errMsg = parsed['error'].toString();
+          }
+        } catch (_) {}
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(errMsg), backgroundColor: Colors.red),
+        );
       }
     } catch (e) {
       debugPrint('Error saving shop: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Network error while updating saved shops.'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
     }
   }
 

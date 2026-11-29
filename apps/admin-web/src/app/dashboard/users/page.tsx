@@ -271,7 +271,7 @@ export default function PlatformUsersPage() {
         setCreateOwnerRejectionCheck({
           checking: false,
           checkedEmail: email,
-          data: result.data,
+          data: result.data ?? result,
         });
       } else {
         setCreateOwnerRejectionCheck({ checking: false, checkedEmail: email, data: null });
@@ -538,12 +538,13 @@ export default function PlatformUsersPage() {
   };
 
   const handleBypassPurge = async (target: PlatformUser) => {
-    if (!token) return;
+    if (!token || actionLoading) return;
     if (!window.confirm(`⚡ TESTING BYPASS: Permanently purge ${target.full_name} (${target.email}) and ALL related records immediately? This cannot be undone.`)) {
       return;
     }
     setActionLoading(true);
     setFormError(null);
+    setDetailError(null);
     try {
       const response = await apiFetch(`/admin/users/${target.user_id}?permanent=true`, {
         method: "DELETE",
@@ -551,7 +552,10 @@ export default function PlatformUsersPage() {
       });
       const data = await response.json();
       if (!response.ok || !data.success) {
-        setFormError(data.error || "Failed to purge user");
+        const msg = data.error || "Failed to purge user";
+        setFormError(msg);
+        setDetailError(msg);
+        setSaveNotice(`Error: ${msg}`);
         return;
       }
       setSaveNotice(`⚡ User ${target.email} permanently purged from database.`);
@@ -559,7 +563,10 @@ export default function PlatformUsersPage() {
       closeDetails();
       await fetchUsers();
     } catch {
-      setFormError("Network error while purging user");
+      const msg = "Network error while purging user";
+      setFormError(msg);
+      setDetailError(msg);
+      setSaveNotice(`Error: ${msg}`);
     } finally {
       setActionLoading(false);
     }
@@ -770,9 +777,10 @@ export default function PlatformUsersPage() {
                                 Delete
                               </button>
                               <button
+                                disabled={actionLoading}
                                 onClick={() => handleBypassPurge(user)}
                                 title="Testing Mode: Instant Bypass Purge (Deletes immediately without confirmation)"
-                                className="px-2 py-1.5 bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/40 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all"
+                                className="px-2 py-1.5 bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/40 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all disabled:opacity-50"
                               >
                                 ⚡ BYPASS
                               </button>
@@ -799,9 +807,10 @@ export default function PlatformUsersPage() {
                                 Delete
                               </button>
                               <button
+                                disabled={actionLoading}
                                 onClick={() => handleBypassPurge(user)}
                                 title="Testing Mode: Instant Bypass Purge (Deletes immediately without confirmation)"
-                                className="px-2 py-1.5 bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/40 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all"
+                                className="px-2 py-1.5 bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/40 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all disabled:opacity-50"
                               >
                                 ⚡ BYPASS
                               </button>
@@ -1245,8 +1254,9 @@ export default function PlatformUsersPage() {
                           )}
                           <button
                             type="button"
+                            disabled={actionLoading}
                             onClick={() => handleBypassPurge(selectedUser!)}
-                            className="w-full py-2.5 rounded-xl bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/40 text-[9px] font-black tracking-widest uppercase transition-all flex items-center justify-center gap-1.5"
+                            className="w-full py-2.5 rounded-xl bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/40 text-[9px] font-black tracking-widest uppercase transition-all flex items-center justify-center gap-1.5 disabled:opacity-50"
                           >
                             ⚡ TESTING BYPASS: FORCE PURGE ACCOUNT
                           </button>

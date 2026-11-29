@@ -442,7 +442,7 @@ router.get('/approvals/history', authMiddleware, roleMiddleware(['admin']), asyn
 
     if (dateFrom) query = query.gte('submission_date', dateFrom);
     if (dateTo) query = query.lte('submission_date', dateTo);
-    if (q) query = query.ilike('shop_name', `%${q}%`);
+    // Note: `q` is filtered after joining owner_profile so searching by either shop_name or owner_name works.
 
     const { data: rows, count, error } = await query
       .order('submission_date', { ascending: false })
@@ -2149,6 +2149,53 @@ router.delete('/users/:id', authMiddleware, roleMiddleware(['admin']), async (re
 });
 
 /**
+ * GET /api/admin/users/check-rejections
+ * Allows the Admin to preview previous rejections for an email or owner_id.
+ * Must be registered before `/users/:id` so Express does not treat "check-rejections" as a UUID.
+ */
+router.get('/users/check-rejections', authMiddleware, roleMiddleware(['admin']), async (req: Request, res: Response) => {
+  try {
+    const email = typeof req.query.email === 'string' ? req.query.email.trim().toLowerCase() : '';
+    const ownerIdParam = typeof req.query.owner_id === 'string' ? req.query.owner_id.trim() : '';
+
+    let targetOwnerId: string | null = ownerIdParam || null;
+    let userRow: any = null;
+
+    if (!targetOwnerId && email) {
+      const { data: u } = await supabase.from('users').select('user_id, email').eq('email', email).maybeSingle();
+      if (u) {
+        userRow = u;
+        const { data: op } = await supabase.from('owner_profile').select('owner_id').eq('user_id', u.user_id).maybeSingle();
+        if (op) {
+          targetOwnerId = op.owner_id;
+        }
+      }
+    }
+
+    if (!targetOwnerId) {
+      return res.json({
+        success: true,
+        rejection_count: 0,
+        rejections: [],
+        owner_id: null,
+      });
+    }
+
+    const summary = await getOwnerRejectionHistory(targetOwnerId);
+    res.json({
+      success: true,
+      owner_id: targetOwnerId,
+      user_id: userRow?.user_id || null,
+      rejection_count: summary.rejection_count,
+      rejections: summary.rejections,
+    });
+  } catch (error: any) {
+    console.error('Check rejections error:', error);
+    res.status(500).json({ error: error.message || 'Failed to check rejection history' });
+  }
+});
+
+/**
  * GET /api/admin/users/:id
  * Fetch a single user with role-specific profile, linked shops (for owners),
  * pending registrations, rewards (for customers), and lightweight aggregates
@@ -2391,6 +2438,7 @@ router.get('/users/:id', authMiddleware, roleMiddleware(['admin']), async (req: 
             approval_date: approvalByBusinessId.get(s.business_id) || null,
             service_count: serviceCountByShop.get(s.shop_id) || 0,
             staff_count: staffCountByShop.get(s.shop_id) || 0,
+            services: servicesByShop.get(s.shop_id) || [],
           }));
 
           if (detail.pending_shops && detail.shops) {
@@ -2511,52 +2559,6 @@ router.get('/users/:id', authMiddleware, roleMiddleware(['admin']), async (req: 
   } catch (error: any) {
     console.error('Admin fetch user detail error:', error);
     res.status(500).json({ error: error.message || 'Failed to fetch user detail' });
-  }
-});
-
-/**
- * GET /api/admin/users/check-rejections
- * Allows the Admin to preview previous rejections for an email or owner_id.
- */
-router.get('/users/check-rejections', authMiddleware, roleMiddleware(['admin']), async (req: Request, res: Response) => {
-  try {
-    const email = typeof req.query.email === 'string' ? req.query.email.trim().toLowerCase() : '';
-    const ownerIdParam = typeof req.query.owner_id === 'string' ? req.query.owner_id.trim() : '';
-
-    let targetOwnerId: string | null = ownerIdParam || null;
-    let userRow: any = null;
-
-    if (!targetOwnerId && email) {
-      const { data: u } = await supabase.from('users').select('user_id, email').eq('email', email).maybeSingle();
-      if (u) {
-        userRow = u;
-        const { data: op } = await supabase.from('owner_profile').select('owner_id').eq('user_id', u.user_id).maybeSingle();
-        if (op) {
-          targetOwnerId = op.owner_id;
-        }
-      }
-    }
-
-    if (!targetOwnerId) {
-      return res.json({
-        success: true,
-        rejection_count: 0,
-        rejections: [],
-        owner_id: null,
-      });
-    }
-
-    const summary = await getOwnerRejectionHistory(targetOwnerId);
-    res.json({
-      success: true,
-      owner_id: targetOwnerId,
-      user_id: userRow?.user_id || null,
-      rejection_count: summary.rejection_count,
-      rejections: summary.rejections,
-    });
-  } catch (error: any) {
-    console.error('Check rejections error:', error);
-    res.status(500).json({ error: error.message || 'Failed to check rejection history' });
   }
 });
 

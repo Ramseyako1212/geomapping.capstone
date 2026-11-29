@@ -457,6 +457,12 @@ export default function MaintenancePage() {
                 </div>
               </div>
 
+              {error && (
+                <div className="p-3 rounded-xl bg-red-500/15 border border-red-500/30 text-xs text-red-200 font-semibold">
+                  {error}
+                </div>
+              )}
+
               <div className="flex gap-4 pt-2">
                 <button
                   type="button"

@@ -12,6 +12,7 @@ import '../../utils/queue_helpers.dart';
 import '../../utils/web_image_picker.dart';
 import '../../utils/responsive.dart';
 import '../../utils/plate_number_formatter.dart';
+import '../common/notification_screen.dart';
 
 class UserDashboardScreen extends StatefulWidget {
   const UserDashboardScreen({super.key});
@@ -654,7 +655,12 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
           icon: LucideIcons.bell,
           title: 'Push Notifications',
           color: const Color(0xFFF1E4FF),
-          onTap: () => _showComingSoon('Notification Settings'),
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const NotificationScreen()),
+            );
+          },
         ),
         _PreferenceTile(
           icon: LucideIcons.messageSquare,
@@ -1526,8 +1532,14 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
     final modelCtrl = TextEditingController(text: existing?['vehicle_model']?.toString() ?? '');
     final colorCtrl = TextEditingController(text: existing?['vehicle_color']?.toString() ?? '');
 
-    String selectedType = existing?['vehicle_type']?.toString() ?? 'Sedan';
+    const vehicleTypes = ['Sedan', 'SUV', 'Hatchback', 'Pickup', 'Van', 'Motorcycle', 'Crossover'];
+    final rawType = existing?['vehicle_type']?.toString().trim() ?? 'Sedan';
+    String selectedType = vehicleTypes.firstWhere(
+      (t) => t.toLowerCase() == rawType.toLowerCase(),
+      orElse: () => 'Sedan',
+    );
     String selectedSize = existing?['vehicle_size']?.toString() ?? 'Medium';
+    bool isSaving = false;
 
     showModalBottomSheet(
       context: context,
@@ -1626,6 +1638,7 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                       DropdownMenuItem(value: 'Pickup', child: Text('Pickup')),
                       DropdownMenuItem(value: 'Van', child: Text('Van')),
                       DropdownMenuItem(value: 'Motorcycle', child: Text('Motorcycle')),
+                      DropdownMenuItem(value: 'Crossover', child: Text('Crossover')),
                     ],
                     onChanged: (val) {
                       if (val != null) {
@@ -1633,7 +1646,7 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                           selectedType = val;
                           if (val == 'Motorcycle' || val == 'Hatchback') {
                             selectedSize = 'Small';
-                          } else if (val == 'SUV' || val == 'Pickup' || val == 'Van') {
+                          } else if (val == 'SUV' || val == 'Pickup' || val == 'Van' || val == 'Crossover') {
                             selectedSize = 'Big';
                           } else {
                             selectedSize = 'Medium';
@@ -1674,53 +1687,70 @@ class _UserDashboardScreenState extends State<UserDashboardScreen> {
                     width: double.infinity,
                     height: 50,
                     child: ElevatedButton(
-                      onPressed: () async {
-                        final plate = plateCtrl.text.trim().toUpperCase();
-                        if (plate.isEmpty) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Please enter a plate number')),
-                          );
-                          return;
-                        }
+                      onPressed: isSaving
+                          ? null
+                          : () async {
+                              final plate = plateCtrl.text.trim().toUpperCase();
+                              if (plate.isEmpty) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('Please enter a plate number')),
+                                );
+                                return;
+                              }
 
-                        final vehicleMap = <String, dynamic>{
-                          if (existing != null && existing['id'] != null) 'id': existing['id'],
-                          'plate_number': plate,
-                          'nickname': nicknameCtrl.text.trim(),
-                          'vehicle_type': selectedType,
-                          'vehicle_size': selectedSize,
-                          'vehicle_model': modelCtrl.text.trim(),
-                          'vehicle_color': colorCtrl.text.trim(),
-                        };
+                              setModalState(() => isSaving = true);
+                              try {
+                                final vehicleMap = <String, dynamic>{
+                                  if (existing != null && existing['id'] != null) 'id': existing['id'],
+                                  'plate_number': plate,
+                                  'nickname': nicknameCtrl.text.trim(),
+                                  'vehicle_type': selectedType,
+                                  'vehicle_size': selectedSize,
+                                  'vehicle_model': modelCtrl.text.trim(),
+                                  'vehicle_color': colorCtrl.text.trim(),
+                                };
 
-                        final res = await _bookingService.saveVehicle(vehicleMap);
-                        if (res['status'] == 'success') {
-                          await _loadSavedVehicles();
-                          if (mounted) setState(() {});
-                          if (onSaved != null) onSaved();
-                          Navigator.pop(ctx);
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Vehicle saved! Auto-synced to your booking form.'),
-                              backgroundColor: Color(0xFF0D9488),
-                              behavior: SnackBarBehavior.floating,
-                            ),
-                          );
-                        } else {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text(res['message'] ?? 'Failed to save vehicle'), backgroundColor: Colors.red),
-                          );
-                        }
-                      },
+                                final res = await _bookingService.saveVehicle(vehicleMap);
+                                if (res['status'] == 'success') {
+                                  await _loadSavedVehicles();
+                                  if (mounted) setState(() {});
+                                  if (onSaved != null) onSaved();
+                                  if (ctx.mounted) Navigator.pop(ctx);
+                                  if (mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                        content: Text('Vehicle saved! Auto-synced to your booking form.'),
+                                        backgroundColor: Color(0xFF0D9488),
+                                        behavior: SnackBarBehavior.floating,
+                                      ),
+                                    );
+                                  }
+                                } else {
+                                  if (mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(content: Text(res['message'] ?? 'Failed to save vehicle'), backgroundColor: Colors.red),
+                                    );
+                                  }
+                                }
+                              } finally {
+                                if (ctx.mounted) setModalState(() => isSaving = false);
+                              }
+                            },
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF0D9488),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                         elevation: 0,
                       ),
-                      child: Text(
-                        isEditing ? 'Save Changes' : 'Save & Sync Vehicle',
-                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15),
-                      ),
+                      child: isSaving
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                            )
+                          : Text(
+                              isEditing ? 'Save Changes' : 'Save & Sync Vehicle',
+                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15),
+                            ),
                     ),
                   ),
                 ],

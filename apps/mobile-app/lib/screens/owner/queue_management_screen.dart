@@ -722,8 +722,16 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
     if (confirm != true) return;
 
     final result = await _service.removeFromQueue(queueId);
+    if (!mounted) return;
     if (result['status'] == 'success') {
       _loadData();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Entry removed from queue'), backgroundColor: Color(0xFF0D9488)),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(result['message'] ?? 'Failed to remove entry'), backgroundColor: Colors.red),
+      );
     }
   }
 
@@ -2691,12 +2699,21 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
         label: 'Complete Service',
         color: const Color(0xFF10B981),
       ));
-      items.add(createItem(
-        value: 'called',
-        icon: LucideIcons.mapPin,
-        label: 'Back to On Site',
-        color: const Color(0xFF3B82F6),
-      ));
+      if (status == 'drying') {
+        items.add(createItem(
+          value: 'in_service',
+          icon: LucideIcons.droplets,
+          label: 'Back to In Service',
+          color: const Color(0xFF3B82F6),
+        ));
+      } else {
+        items.add(createItem(
+          value: 'called',
+          icon: LucideIcons.mapPin,
+          label: 'Back to On Site',
+          color: const Color(0xFF3B82F6),
+        ));
+      }
     }
 
     items.add(const PopupMenuDivider(height: 8));

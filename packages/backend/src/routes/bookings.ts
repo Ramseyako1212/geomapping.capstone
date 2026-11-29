@@ -424,10 +424,30 @@ router.post(
         }];
       }
 
-      // Ensure every vehicle has at least one service
+      // Ensure every vehicle has at least one service and no duplicate vehicles exist in the same booking
+      const seenVehicleIds = new Set<string>();
+      const seenNormalizedPlates = new Set<string>();
       for (const v of vehiclesList) {
         if (!v.service_ids || v.service_ids.length === 0) {
           return res.status(400).json({ error: `Vehicle ${v.plate_number || 'selected'} must have at least one service` });
+        }
+        const vehicleId = typeof v.id === 'string' ? v.id.trim() : '';
+        if (vehicleId) {
+          if (seenVehicleIds.has(vehicleId)) {
+            return res.status(400).json({
+              error: 'Each registered vehicle can only be selected once per booking.',
+            });
+          }
+          seenVehicleIds.add(vehicleId);
+        }
+        const normalizedPlate = String(v.plate_number || '').trim().toUpperCase().replace(/\s+/g, '');
+        if (normalizedPlate) {
+          if (seenNormalizedPlates.has(normalizedPlate)) {
+            return res.status(400).json({
+              error: `Vehicle ${v.plate_number} is already selected in this booking. Each vehicle can only be selected once per booking.`,
+            });
+          }
+          seenNormalizedPlates.add(normalizedPlate);
         }
       }
 

@@ -634,16 +634,13 @@ class _CustomerLocationMapScreenState extends State<CustomerLocationMapScreen>
   }
 
   List<LatLng> get _polylinePoints {
-    if (_isCustomerNavigating) {
-      final route = _routePoints;
-      if (route.length < 2) return const [];
-      final customer = _customerLocation;
-      if (customer == null) return route;
-      final gap = const Distance().as(LengthUnit.Meter, route.first, customer);
-      if (gap > 20) return [customer, ...route];
-      return route;
-    }
-    return const [];
+    final route = _routePoints;
+    if (route.length < 2) return const [];
+    final customer = _customerLocation;
+    if (customer == null) return route;
+    final gap = const Distance().as(LengthUnit.Meter, route.first, customer);
+    if (gap > 20) return [customer, ...route];
+    return route;
   }
 
   List<Polyline> get _routePolylines {

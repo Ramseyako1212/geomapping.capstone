@@ -667,13 +667,24 @@ router.get(
       if (!ctx) return res.status(404).json({ error: 'No approved shop found' });
 
       const manualStatus = String((ctx.shop as any).manual_status || 'open').toLowerCase();
+      let displayRules = ctx.shop.rules_description || '';
+      if (displayRules && displayRules.trim().startsWith('{')) {
+        try {
+          const parsed = JSON.parse(displayRules);
+          if (parsed && typeof parsed === 'object') {
+            displayRules = typeof parsed.text === 'string' ? parsed.text : '';
+          }
+        } catch {
+          // Plain text rules_description
+        }
+      }
       const settings = {
         shop_id: ctx.shop.shop_id,
         shop_name: ctx.shop.shop_name,
         queue_capacity: getShopQueueCapacity(ctx.shop),
         washing_bays: ctx.shop.washing_bays ?? 1,
         bay_buffer_minutes: ctx.shop.bay_buffer_minutes ?? 5,
-        rules_description: ctx.shop.rules_description,
+        rules_description: displayRules,
         grants_reward_points: ctx.shop.grants_reward_points,
         accepts_point_redemption: ctx.shop.accepts_point_redemption,
         min_points_for_redemption: ctx.shop.min_points_for_redemption,
@@ -743,7 +754,25 @@ router.put(
         updates.bay_buffer_minutes = buffer;
       }
       if (rules_description !== undefined) {
-        updates.rules_description = rules_description?.trim() || null;
+        const cleanedText = typeof rules_description === 'string' ? rules_description.trim() : '';
+        const existingRaw = ctx.shop.rules_description;
+        let preservedObj: Record<string, any> | null = null;
+        if (existingRaw && existingRaw.trim().startsWith('{')) {
+          try {
+            const parsed = JSON.parse(existingRaw);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+              preservedObj = parsed;
+            }
+          } catch {
+            preservedObj = null;
+          }
+        }
+        if (preservedObj && preservedObj.catered_vehicles !== undefined) {
+          preservedObj.text = cleanedText;
+          updates.rules_description = JSON.stringify(preservedObj);
+        } else {
+          updates.rules_description = cleanedText || null;
+        }
       }
       if (grants_reward_points !== undefined) {
         updates.grants_reward_points = Boolean(grants_reward_points);

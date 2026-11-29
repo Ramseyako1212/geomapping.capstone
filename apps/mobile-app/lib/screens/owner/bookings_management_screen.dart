@@ -182,18 +182,26 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
     if (res['status'] == 'success') _load();
   }
 
+  final Set<String> _checkingInIds = {};
+
   Future<void> _checkIn(String appointmentId) async {
-    final res = await OwnerDashboardService().checkInAppointment(appointmentId);
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(res['status'] == 'success'
-          ? '✓ Customer added to queue!'
-          : (res['message'] ?? 'Failed to check in')),
-      backgroundColor: res['status'] == 'success' ? const Color(0xFF10B981) : const Color(0xFFEF4444),
-      behavior: SnackBarBehavior.floating,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-    ));
-    if (res['status'] == 'success') _load();
+    if (_checkingInIds.contains(appointmentId)) return;
+    setState(() => _checkingInIds.add(appointmentId));
+    try {
+      final res = await OwnerDashboardService().checkInAppointment(appointmentId);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(res['status'] == 'success'
+            ? '✓ Customer added to queue!'
+            : (res['message'] ?? 'Failed to check in')),
+        backgroundColor: res['status'] == 'success' ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ));
+      if (res['status'] == 'success') _load();
+    } finally {
+      if (mounted) setState(() => _checkingInIds.remove(appointmentId));
+    }
   }
 
   Future<void> _approveLatenessException(dynamic appt) async {
@@ -565,7 +573,7 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        'Exception Approved: +${graceEx['approved_minutes']}m extension granted',
+                        'Exception Approved: +${graceEx['additional_minutes'] ?? graceEx['approved_minutes'] ?? 0}m extension granted',
                         style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF15803D)),
                       ),
                     ),
@@ -808,8 +816,8 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
                 : TabBarView(
                     controller: _tabController,
                     children: [
-                      _buildList(_today, label: 'today', showPendingActions: false, showConfirmedActions: true),
-                      _buildList(_upcoming, label: 'upcoming', showPendingActions: false, showConfirmedActions: true),
+                      _buildList(_today, label: 'today', showPendingActions: true, showConfirmedActions: true),
+                      _buildList(_upcoming, label: 'upcoming', showPendingActions: true, showConfirmedActions: true),
                       _buildList(_history),
                     ],
                   ),

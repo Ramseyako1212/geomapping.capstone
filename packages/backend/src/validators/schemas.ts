@@ -132,7 +132,7 @@ export const SavedVehicleSchema = z.object({
 });
 
 export const BookingVehicleItemSchema = z.object({
-  id: z.string().optional(),
+  id: z.string().optional().nullable(),
   nickname: z.string().max(60).optional().nullable(),
   vehicle_name: z.string().max(60).optional().nullable(),
   plate_number: PlatePreprocess,
@@ -196,7 +196,38 @@ export const BookingSchema = z.object({
     return Boolean(data.service_id && data.vehicle_type && data.plate_number && data.vehicle_model && data.vehicle_color);
   },
   { message: 'Either vehicles array or single-vehicle details with service_id are required' }
-);
+).superRefine((data, ctx) => {
+  if (!data.vehicles || data.vehicles.length <= 1) return;
+  const seenIds = new Set<string>();
+  const seenPlates = new Set<string>();
+  for (let i = 0; i < data.vehicles.length; i++) {
+    const v = data.vehicles[i];
+    const vehicleId = typeof v.id === 'string' ? v.id.trim() : '';
+    if (vehicleId) {
+      if (seenIds.has(vehicleId)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['vehicles', i, 'id'],
+          message: 'Each registered vehicle can only be selected once per booking',
+        });
+        return;
+      }
+      seenIds.add(vehicleId);
+    }
+    const normalizedPlate = String(v.plate_number || '').trim().toUpperCase().replace(/\s+/g, '');
+    if (normalizedPlate) {
+      if (seenPlates.has(normalizedPlate)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['vehicles', i, 'plate_number'],
+          message: `Duplicate vehicle (${v.plate_number}) cannot be selected more than once in the same booking`,
+        });
+        return;
+      }
+      seenPlates.add(normalizedPlate);
+    }
+  }
+});
 
 export const RescheduleBookingSchema = z.object({
   scheduled_datetime: z.string()
@@ -231,7 +262,18 @@ export const AddShopGalleryPhotoSchema = z.object({
 export const SubmitFeedbackSchema = z.object({
   service_record_id: z.string().min(1, 'service_record_id is required'),
   shop_id: z.string().uuid('Invalid shop_id'),
-  emoji_rating: z.enum(['Very Poor', 'Poor', 'Neutral', 'Good', 'Excellent']).optional(),
+  emoji_rating: z.preprocess((val) => {
+    if (val === undefined || val === null || val === '') return undefined;
+    const raw = String(val).trim();
+    const starMap: Record<string, string> = {
+      '1': 'Very Poor',
+      '2': 'Poor',
+      '3': 'Neutral',
+      '4': 'Good',
+      '5': 'Excellent',
+    };
+    return starMap[raw] ?? raw;
+  }, z.enum(['Very Poor', 'Poor', 'Neutral', 'Good', 'Excellent']).optional()),
   overall_rating: z.number().min(1).max(5).optional(),
   review_text: z.string().max(5000).optional().nullable(),
   category_ratings: z.record(z.string(), z.number().min(1).max(5)).optional(),

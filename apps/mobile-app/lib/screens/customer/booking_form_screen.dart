@@ -208,13 +208,16 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
         final firstSaved = _savedVehicles.first;
         if (_vehicles.isNotEmpty) {
           final firstVeh = _vehicles.first;
-          firstVeh.savedVehicleId = firstSaved['id']?.toString();
-          firstVeh.nicknameCtrl.text = firstSaved['nickname']?.toString() ?? '';
-          firstVeh.plateCtrl.text = firstSaved['plate_number']?.toString() ?? '';
-          firstVeh.typeCtrl.text = firstSaved['vehicle_type']?.toString() ?? 'Sedan';
-          firstVeh.vehicleSize = _normalizeSize(firstSaved['vehicle_size']?.toString());
-          firstVeh.modelCtrl.text = firstSaved['vehicle_model']?.toString() ?? '';
-          firstVeh.colorCtrl.text = firstSaved['vehicle_color']?.toString() ?? '';
+          if ((firstVeh.savedVehicleId == null || firstVeh.savedVehicleId!.trim().isEmpty) &&
+              firstVeh.plateCtrl.text.trim().isEmpty) {
+            firstVeh.savedVehicleId = _savedVehicleUniqueId(firstSaved);
+            firstVeh.nicknameCtrl.text = firstSaved['nickname']?.toString() ?? '';
+            firstVeh.plateCtrl.text = firstSaved['plate_number']?.toString() ?? '';
+            firstVeh.typeCtrl.text = firstSaved['vehicle_type']?.toString() ?? 'Sedan';
+            firstVeh.vehicleSize = _normalizeSize(firstSaved['vehicle_size']?.toString());
+            firstVeh.modelCtrl.text = firstSaved['vehicle_model']?.toString() ?? '';
+            firstVeh.colorCtrl.text = firstSaved['vehicle_color']?.toString() ?? '';
+          }
         } else {
           final item = BookingVehicleItem(
             key: 'veh_${DateTime.now().millisecondsSinceEpoch}_0',
@@ -324,6 +327,52 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
     if (s == 'small') return 'Small';
     if (s == 'big' || s == 'large') return 'Big';
     return 'Medium';
+  }
+
+  String _savedVehicleUniqueId(Map<String, dynamic> sv) {
+    final rawId = sv['id']?.toString().trim() ?? '';
+    if (rawId.isNotEmpty) return rawId;
+    final plate = _normalizePlateKey(sv['plate_number']?.toString() ?? '');
+    return plate.isNotEmpty ? 'plate:$plate' : '';
+  }
+
+  String _normalizePlateKey(String raw) {
+    return raw.trim().toUpperCase().replaceAll(RegExp(r'\s+'), '');
+  }
+
+  Set<String> _selectedSavedVehicleIds({int? excludeIndex}) {
+    final ids = <String>{};
+    for (int i = 0; i < _vehicles.length; i++) {
+      if (excludeIndex != null && i == excludeIndex) continue;
+      final id = _vehicles[i].savedVehicleId?.trim() ?? '';
+      if (id.isNotEmpty) {
+        ids.add(id);
+      }
+    }
+    return ids;
+  }
+
+  String? _findDuplicateVehicleError() {
+    final seenIds = <String, int>{};
+    final seenPlates = <String, int>{};
+    for (int i = 0; i < _vehicles.length; i++) {
+      final v = _vehicles[i];
+      final id = v.savedVehicleId?.trim() ?? '';
+      if (id.isNotEmpty) {
+        if (seenIds.containsKey(id)) {
+          return 'Car ${i + 1}: This registered vehicle is already selected in Car ${seenIds[id]! + 1}. Each registered vehicle can only be selected once per booking.';
+        }
+        seenIds[id] = i;
+      }
+      final plateKey = _normalizePlateKey(v.plateCtrl.text);
+      if (plateKey.isNotEmpty) {
+        if (seenPlates.containsKey(plateKey)) {
+          return 'Car ${i + 1}: Vehicle ${v.plateCtrl.text.trim().toUpperCase()} is already selected in Car ${seenPlates[plateKey]! + 1}. Each vehicle can only be selected once per booking.';
+        }
+        seenPlates[plateKey] = i;
+      }
+    }
+    return null;
   }
 
   void _onVehicleFieldChanged() {
@@ -569,6 +618,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
       if (v.colorCtrl.text.trim().length < 2) return false;
       if (v.selectedServiceIds.isEmpty) return false;
     }
+    if (_findDuplicateVehicleError() != null) return false;
     return true;
   }
 
@@ -764,6 +814,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
     final typeCtrl = TextEditingController(text: 'Sedan');
     String chosenSize = 'Medium';
     bool saveToAccount = true;
+    bool isSaving = false;
 
     showModalBottomSheet(
       context: context,
@@ -892,43 +943,83 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                       width: double.infinity,
                       height: 50,
                       child: ElevatedButton(
-                        onPressed: () async {
-                          final plate = formatPhilippinePlate(plateCtrl.text.trim());
-                          if (plate.isEmpty || !isValidPhilippinePlate(plate)) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Please enter a valid Philippine plate number (e.g. ABC 1234)'), backgroundColor: Colors.red),
-                            );
-                            return;
-                          }
-                          if (modelCtrl.text.trim().length < 2 || colorCtrl.text.trim().length < 2 || typeCtrl.text.trim().length < 2) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Please complete vehicle model, color, and type'), backgroundColor: Colors.red),
-                            );
-                            return;
-                          }
+                        onPressed: isSaving
+                            ? null
+                            : () async {
+                                final plate = formatPhilippinePlate(plateCtrl.text.trim());
+                                if (plate.isEmpty || !isValidPhilippinePlate(plate)) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(content: Text('Please enter a valid Philippine plate number (e.g. ABC 1234)'), backgroundColor: Colors.red),
+                                  );
+                                  return;
+                                }
+                                if (modelCtrl.text.trim().length < 2 || colorCtrl.text.trim().length < 2 || typeCtrl.text.trim().length < 2) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(content: Text('Please complete vehicle model, color, and type'), backgroundColor: Colors.red),
+                                  );
+                                  return;
+                                }
 
-                          final vehicleMap = <String, dynamic>{
-                            'nickname': nickCtrl.text.trim(),
-                            'plate_number': plate,
-                            'vehicle_type': typeCtrl.text.trim(),
-                            'vehicle_size': chosenSize,
-                            'vehicle_model': modelCtrl.text.trim(),
-                            'vehicle_color': colorCtrl.text.trim(),
-                          };
+                                final normalizedPlate = _normalizePlateKey(plate);
+                                final alreadyInBooking = _vehicles.any(
+                                  (v) => _normalizePlateKey(v.plateCtrl.text) == normalizedPlate,
+                                );
+                                if (alreadyInBooking) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text('Vehicle $plate is already selected in this booking.'),
+                                      backgroundColor: Colors.red,
+                                    ),
+                                  );
+                                  return;
+                                }
 
-                          if (saveToAccount) {
-                            await _bookingService.saveVehicle(vehicleMap);
-                            await _loadSavedVehicles();
-                          }
+                                setModalState(() => isSaving = true);
+                                try {
+                                  final vehicleMap = <String, dynamic>{
+                                    'nickname': nickCtrl.text.trim(),
+                                    'plate_number': plate,
+                                    'vehicle_type': typeCtrl.text.trim(),
+                                    'vehicle_size': chosenSize,
+                                    'vehicle_model': modelCtrl.text.trim(),
+                                    'vehicle_color': colorCtrl.text.trim(),
+                                  };
 
-                          Navigator.pop(ctx);
-                          _addNewVehicle(prefill: vehicleMap);
-                        },
+                                  if (saveToAccount) {
+                                    final saveRes = await _bookingService.saveVehicle(vehicleMap);
+                                    if (saveRes['vehicles'] is List) {
+                                      final savedList = List<Map<String, dynamic>>.from(saveRes['vehicles']);
+                                      final matched = savedList.where(
+                                        (sv) => _normalizePlateKey(sv['plate_number']?.toString() ?? '') == normalizedPlate,
+                                      );
+                                      if (matched.isNotEmpty) {
+                                        final matchedId = _savedVehicleUniqueId(matched.first);
+                                        if (matchedId.isNotEmpty) {
+                                          vehicleMap['id'] = matchedId;
+                                        }
+                                      }
+                                    }
+                                    await _loadSavedVehicles();
+                                  }
+
+                                  if (!ctx.mounted) return;
+                                  Navigator.pop(ctx);
+                                  _addNewVehicle(prefill: vehicleMap);
+                                } finally {
+                                  if (ctx.mounted) setModalState(() => isSaving = false);
+                                }
+                              },
                         style: ElevatedButton.styleFrom(
                           backgroundColor: const Color(0xFF0D9488),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                         ),
-                        child: const Text('Add Vehicle', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
+                        child: isSaving
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                              )
+                            : const Text('Add Vehicle', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
                       ),
                     ),
                   ],
@@ -1009,6 +1100,12 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
         _err('Car ${i + 1} (${v.plateCtrl.text}): Only 1 service is allowed per car');
         return;
       }
+    }
+
+    final duplicateVehicleError = _findDuplicateVehicleError();
+    if (duplicateVehicleError != null) {
+      _err(duplicateVehicleError);
+      return;
     }
 
     final pointsToRedeem = _redeemEnabled ? _pointsToRedeem : 0;
@@ -1313,6 +1410,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
     setState(() => _isLoading = true);
 
     final vehiclesPayload = _vehicles.map((v) => {
+      if (v.savedVehicleId != null && v.savedVehicleId!.trim().isNotEmpty) 'id': v.savedVehicleId!.trim(),
       'nickname': v.nicknameCtrl.text.trim(),
       'plate_number': formatPhilippinePlate(v.plateCtrl.text.trim()),
       'vehicle_type': v.typeCtrl.text.trim(),
@@ -1558,6 +1656,15 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                               );
                               return;
                             }
+                          }
+                          final dupErr = _findDuplicateVehicleError();
+                          if (dupErr != null) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('⚠️ $dupErr'),
+                                backgroundColor: const Color(0xFFDC2626),
+                              ),
+                            );
                           }
                           return;
                         }
@@ -2275,15 +2382,32 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                         ],
                       ),
                     ),
-                    itemBuilder: (ctx) => _savedVehicles.map((sv) {
-                      return PopupMenuItem<Map<String, dynamic>>(
-                        value: sv,
-                        child: Text('${sv['plate_number']} (${sv['vehicle_model'] ?? sv['vehicle_type']})'),
-                      );
-                    }).toList(),
+                    itemBuilder: (ctx) {
+                      final otherSelectedIds = _selectedSavedVehicleIds(excludeIndex: index);
+                      return _savedVehicles.map((sv) {
+                        final svId = _savedVehicleUniqueId(sv);
+                        final isAlreadySelected = svId.isNotEmpty && otherSelectedIds.contains(svId);
+                        final label = '${sv['plate_number']} (${sv['vehicle_model'] ?? sv['vehicle_type']})';
+                        return PopupMenuItem<Map<String, dynamic>>(
+                          value: sv,
+                          enabled: !isAlreadySelected,
+                          child: Text(
+                            isAlreadySelected ? '$label — Already selected' : label,
+                            style: isAlreadySelected
+                                ? const TextStyle(color: Color(0xFF94A3B8))
+                                : null,
+                          ),
+                        );
+                      }).toList();
+                    },
                     onSelected: (sv) {
+                      final svId = _savedVehicleUniqueId(sv);
+                      if (svId.isNotEmpty && _selectedSavedVehicleIds(excludeIndex: index).contains(svId)) {
+                        _err('This registered vehicle is already selected in another car for this booking.');
+                        return;
+                      }
                       setState(() {
-                        vehicle.savedVehicleId = sv['id']?.toString();
+                        vehicle.savedVehicleId = svId.isNotEmpty ? svId : null;
                         vehicle.nicknameCtrl.text = sv['nickname']?.toString() ?? '';
                         vehicle.plateCtrl.text = sv['plate_number']?.toString() ?? '';
                         vehicle.typeCtrl.text = sv['vehicle_type']?.toString() ?? 'Sedan';
