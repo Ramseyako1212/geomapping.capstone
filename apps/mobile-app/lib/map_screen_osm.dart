@@ -362,6 +362,7 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) => AppMessenger.clear());
     // Hydrate the map's initial center from the last persisted fix BEFORE
     // FlutterMap is built. Reads SharedPreferences synchronously after the
     // first frame; if it's already initialized in another part of the app
@@ -884,15 +885,14 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
 
     final origin = await _ensureOriginForRoute();
     if (origin == null) {
-      _mapToast(
-        'Location needed for directions',
+      AppMessenger.showAlert(
+        title: 'Location needed for directions',
         body: kIsWeb
-            ? 'Allow location in your browser, or we can open Google Maps instead.'
-            : 'Turn on location services and tap the compass button, then try again.',
+            ? 'Allow browser location or open Google Maps.'
+            : 'Enable location services, then try again.',
+        actionLabel: kIsWeb ? 'Open Maps' : null,
+        onAction: kIsWeb ? () => openExternalDirections(destination: resolved) : null,
       );
-      if (kIsWeb) {
-        await openExternalDirections(destination: resolved);
-      }
       return;
     }
 
