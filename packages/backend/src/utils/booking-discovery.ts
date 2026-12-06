@@ -1,6 +1,8 @@
 import { SupabaseClient } from '@supabase/supabase-js';
 import {
   formatShopLocalTimeLabel,
+  DEFAULT_BOOKING_OPEN,
+  DEFAULT_BOOKING_CLOSE,
   getShopLocalDateStr,
   getShopLocalDayBounds,
   getShopLocalMinutesFromMidnight,
@@ -67,9 +69,6 @@ export async function getAvailableSlots(
     .eq('day_of_week', dayOfWeek)
     .maybeSingle();
 
-  const DEFAULT_OPEN = '08:00:00';
-  const DEFAULT_CLOSE = '18:00:00';
-
   if (hoursErr || !hours) {
     console.warn(
       `[booking-discovery] No operating_hours found for shop ${shopId} on day ${dayOfWeek}. Using default 08:00–18:00.`
@@ -78,8 +77,8 @@ export async function getAvailableSlots(
     return [];
   }
 
-  const effectiveOpen = hours?.open_time || hours?.opening_time || DEFAULT_OPEN;
-  const effectiveClose = hours?.close_time || hours?.closing_time || DEFAULT_CLOSE;
+  const effectiveOpen = hours?.open_time || hours?.opening_time || DEFAULT_BOOKING_OPEN;
+  const effectiveClose = hours?.close_time || hours?.closing_time || DEFAULT_BOOKING_CLOSE;
 
   // 2. Fetch Shop Capacity (same rule as POST /bookings)
   const { washingBays, bufferMinutes } = await getShopBaySettings(supabase, shopId);

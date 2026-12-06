@@ -289,7 +289,7 @@ app.get(
     });
   }
   res.setHeader('Content-Type', 'application/vnd.android.package-archive');
-  res.setHeader('Content-Disposition', 'attachment; filename="WashQueue-v2.0.1.apk"');
+  res.setHeader('Content-Disposition', 'attachment; filename="WashQueue-v2.0.2.apk"');
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   return res.sendFile(apk);
 });

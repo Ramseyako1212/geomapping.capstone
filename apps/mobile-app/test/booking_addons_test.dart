@@ -19,6 +19,7 @@ void main() {
           preselectedServiceId: 'basic',
           services: [
             {'service_id': 'basic', 'service_name': 'Basic Wash', 'price': 200},
+            {'service_id': 'exterior', 'service_name': 'Exterior Wash', 'price': 240},
             {
               'service_id': 'premium',
               'service_name': 'Premium Wash',
@@ -50,7 +51,7 @@ void main() {
 
       final waxing = find.widgetWithText(CheckboxListTile, 'Waxing');
       await tester.ensureVisible(waxing);
-      expect(find.text('Optional add-ons'), findsOneWidget);
+      expect(find.text('Add-ons'), findsOneWidget);
       expect(find.widgetWithText(CheckboxListTile, 'Polishing'), findsNothing);
       expect(tester.widget<CheckboxListTile>(waxing).value, isFalse);
 
@@ -58,11 +59,20 @@ void main() {
       await tester.pump();
       expect(tester.widget<CheckboxListTile>(waxing).value, isTrue);
 
+      final exterior = find.text('Exterior Wash');
+      await tester.ensureVisible(exterior);
+      await tester.tap(exterior);
+      await tester.pump();
+      expect(find.text('Add-ons'), findsOneWidget);
+      expect(find.text('No add-ons available for this service and vehicle size.'),
+          findsOneWidget);
+      expect(waxing, findsNothing);
+
       final clear = find.text('Clear');
       await tester.ensureVisible(clear);
       await tester.tap(clear);
       await tester.pump();
-      expect(find.text('Optional add-ons'), findsNothing);
+      expect(find.text('Add-ons'), findsNothing);
     },
         () => MockClient((request) async => http.Response(
               request.url.path.endsWith('/customers/vehicles')

@@ -2981,13 +2981,17 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
 
   Widget _buildAddonChecklist(BookingVehicleItem vehicle) {
     final addons = _availableAddons(vehicle);
-    if (addons.isEmpty) return const SizedBox.shrink();
+    if (vehicle.selectedServiceIds.isEmpty) return const SizedBox.shrink();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const SizedBox(height: 16),
-        const Text('Optional add-ons',
-            style: TextStyle(fontWeight: FontWeight.w700)),
+        const Text('Add-ons', style: TextStyle(fontWeight: FontWeight.w700)),
+        if (addons.isEmpty)
+          const Padding(
+            padding: EdgeInsets.only(top: 4),
+            child: Text('No add-ons available for this service and vehicle size.'),
+          ),
         for (final addon in addons)
           CheckboxListTile(
             contentPadding: EdgeInsets.zero,

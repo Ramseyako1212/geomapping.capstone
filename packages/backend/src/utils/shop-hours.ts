@@ -43,6 +43,40 @@ export function formatShopLocalTimeLabel(minutesFromMidnight: number): string {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
+export const DEFAULT_BOOKING_OPEN = '08:00:00';
+export const DEFAULT_BOOKING_CLOSE = '18:00:00';
+
+type BookingShopHours = {
+  is_closed?: boolean | null;
+  open_time?: string | null;
+  opening_time?: string | null;
+  close_time?: string | null;
+  closing_time?: string | null;
+};
+
+export function getBookingHoursError(
+  scheduledDate: Date,
+  durationMinutes: number,
+  hours: BookingShopHours | null
+): string | null {
+  if (hours?.is_closed) return 'Shop is closed on this day';
+
+  const open = hours?.open_time || hours?.opening_time || DEFAULT_BOOKING_OPEN;
+  const close = hours?.close_time || hours?.closing_time || DEFAULT_BOOKING_CLOSE;
+  const day = getShopLocalDateStr(scheduledDate);
+  const opensAt = parseShopLocalDateTime(`${day}T${open}`).getTime();
+  const closesAt = parseShopLocalDateTime(`${day}T${close}`).getTime();
+  const startsAt = scheduledDate.getTime();
+
+  if (startsAt < opensAt || startsAt >= closesAt) {
+    return `Shop is only open between ${open} and ${close}`;
+  }
+  if (startsAt + durationMinutes * 60_000 > closesAt) {
+    return `This booking would finish after the shop closes at ${close}. Choose an earlier time.`;
+  }
+  return null;
+}
+
 /** Concurrent wash limit for slot availability (matches booking POST validation). */
 export function getShopWashingCapacity(shop: {
   washing_bays?: number | null;

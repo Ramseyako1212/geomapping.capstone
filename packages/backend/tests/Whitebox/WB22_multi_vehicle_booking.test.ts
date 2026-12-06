@@ -6,6 +6,7 @@ import {
 } from '../../src/routes/customers';
 import { enrichAppointmentWithMultiServices } from '../../src/routes/bookings';
 import { getBookedServiceDuration, resolveServicePricingAndDuration } from '../../src/utils/service-catalog';
+import { getBookingHoursError, parseShopLocalDateTime } from '../../src/utils/shop-hours';
 
 describe('WB22 Multi-Vehicle and Multi-Service Booking', () => {
   test('WB22-1: Saved vehicle parsing and serialization preserves customer vehicles and address text', () => {
@@ -301,4 +302,17 @@ test('saved add-on duration is included in bay occupancy and rescheduling', () =
   expect(getBookedServiceDuration(notes, 30)).toBe(45);
   expect(getBookedServiceDuration('Legacy booking', 30)).toBe(30);
   expect(enrichAppointmentWithMultiServices({ notes }).services_list).toEqual(services);
+});
+
+
+test('completed service and add-on duration must fit before shop closing', () => {
+  const hours = { opening_time: '08:00:00', closing_time: '18:00:00' };
+  const startsAt = parseShopLocalDateTime('2026-12-07T17:00:00');
+  expect(getBookingHoursError(startsAt, 46, hours)).toBeNull();
+  expect(getBookingHoursError(startsAt, 60, hours)).toBeNull();
+  expect(getBookingHoursError(startsAt, 71, hours)).toContain('finish after');
+  expect(getBookingHoursError(startsAt, 71, null)).toContain('finish after');
+  expect(getBookingHoursError(startsAt, 46, { ...hours, is_closed: true })).toContain('closed');
+  const atClosing = parseShopLocalDateTime('2026-12-07T10:00:00Z');
+  expect(getBookingHoursError(atClosing, 15, hours)).toContain('only open');
 });

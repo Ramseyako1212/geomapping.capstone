@@ -19,6 +19,7 @@ import {
 } from '../utils/global-rewards';
 import {
   getShopLocalDayAndTime,
+  getBookingHoursError,
   getShopWashingCapacity,
   parseShopLocalDateTime,
   shopAcceptsBookings,
@@ -614,32 +615,15 @@ router.post(
       }
 
       // Operating Hours check
-      const { dayOfWeek, timeVal: scheduledTimeVal } = getShopLocalDayAndTime(scheduledDate);
-      const { data: hours } = await supabase
+      const { dayOfWeek } = getShopLocalDayAndTime(scheduledDate);
+      const { data: hours, error: hoursError } = await supabase
         .from('operating_hours')
         .select('*')
         .eq('shop_id', shop_id)
         .eq('day_of_week', dayOfWeek)
         .maybeSingle();
 
-      if (hours) {
-        if (hours.is_closed) {
-          return res.status(400).json({ error: 'Shop is closed on this day' });
-        }
-        const openRaw = hours.open_time || hours.opening_time;
-        const closeRaw = hours.close_time || hours.closing_time;
-        if (openRaw && closeRaw) {
-          const [openH, openM] = String(openRaw).split(':').map(Number);
-          const [closeH, closeM] = String(closeRaw).split(':').map(Number);
-          const openVal = openH * 100 + openM;
-          const closeVal = closeH * 100 + closeM;
-          if (scheduledTimeVal < openVal || scheduledTimeVal > closeVal) {
-            return res.status(400).json({
-              error: `Shop is only open between ${openRaw} and ${closeRaw}`,
-            });
-          }
-        }
-      }
+      if (hoursError) throw hoursError;
 
       // Capacity & composite duration calculation
       const { washingBays, bufferMinutes } = await getShopBaySettings(supabase, shop_id);
@@ -655,6 +639,9 @@ router.post(
       }
 
       const serviceDuration = compositeDuration;
+      const bookingHoursError = getBookingHoursError(scheduledDate, serviceDuration, hours);
+      if (bookingHoursError) return res.status(400).json({ error: bookingHoursError });
+
       const newStart = scheduledDate;
       const newEnd = holdEndForJob(newStart, serviceDuration, bufferMinutes);
 
@@ -1865,33 +1852,18 @@ router.patch(
         });
       }
 
-      const { dayOfWeek, timeVal: scheduledTimeVal } = getShopLocalDayAndTime(scheduledDate);
+      const { dayOfWeek } = getShopLocalDayAndTime(scheduledDate);
 
-      const { data: hours } = await supabase
+      const { data: hours, error: hoursError } = await supabase
         .from('operating_hours')
         .select('*')
         .eq('shop_id', shop_id)
         .eq('day_of_week', dayOfWeek)
         .maybeSingle();
 
-      if (hours) {
-        if (hours.is_closed) {
-          return res.status(400).json({ error: 'Shop is closed on this day' });
-        }
-        const openRaw = hours.open_time || hours.opening_time;
-        const closeRaw = hours.close_time || hours.closing_time;
-        if (openRaw && closeRaw) {
-          const [openH, openM] = String(openRaw).split(':').map(Number);
-          const [closeH, closeM] = String(closeRaw).split(':').map(Number);
-          const openVal = openH * 100 + openM;
-          const closeVal = closeH * 100 + closeM;
-          if (scheduledTimeVal < openVal || scheduledTimeVal > closeVal) {
-            return res.status(400).json({
-              error: `Shop is only open between ${openRaw} and ${closeRaw}`,
-            });
-          }
-        }
-      }
+      if (hoursError) throw hoursError;
+      const bookingHoursError = getBookingHoursError(scheduledDate, serviceDuration, hours);
+      if (bookingHoursError) return res.status(400).json({ error: bookingHoursError });
 
       const { washingBays, bufferMinutes } = await getShopBaySettings(supabase, shop_id);
       const newStart = scheduledDate;
