@@ -3996,7 +3996,9 @@ class _ExploreMapScreenState extends State<ExploreMapScreen>
                           FutureBuilder<List<Map<String, dynamic>>>(
                             future: _fetchShopServices(marker.shopId),
                             builder: (ctx, snap) {
-                              final svcList = snap.data ?? [];
+                              final svcList = (snap.data ?? [])
+                                  .where((service) => service['service_kind'] != 'addon')
+                                  .toList();
                               if (svcList.isEmpty) return const SizedBox.shrink();
                               final suggested = svcList.first;
                               final name = suggested['service_name']?.toString() ?? 'Car Wash';

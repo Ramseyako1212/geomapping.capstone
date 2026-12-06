@@ -229,6 +229,58 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
     );
   }
 
+  String _addonPackageLabel(Map<String, dynamic> addon) {
+    final linkedIds = addon['compatible_service_ids'] as List? ?? [];
+    final names = _services.where((service) =>
+        linkedIds.contains(service['service_id']) &&
+        service['is_active'] != false && service['service_kind'] != 'addon')
+        .map((service) => service['service_name']).join(', ');
+    return names.isEmpty ? 'Add-on: no active packages' : 'Add-on for $names';
+  }
+
+  Widget _serviceTypeFields({
+    required bool isAddon,
+    required Set<String> packageIds,
+    required ValueChanged<bool> onTypeChanged,
+    required void Function(String, bool) onPackageChanged,
+    String? editingId,
+  }) {
+    final packages = _services.where((service) =>
+        service['service_id'] != null &&
+        service['service_id'].toString() != editingId &&
+        service['service_kind'] != 'addon' &&
+        service['is_active'] != false);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        DropdownButtonFormField<bool>(
+          initialValue: isAddon,
+          decoration: _inputDecor('Service type'),
+          items: const [
+            DropdownMenuItem(value: false, child: Text('Main service')),
+            DropdownMenuItem(value: true, child: Text('Optional add-on')),
+          ],
+          onChanged: (value) => onTypeChanged(value ?? false),
+        ),
+        if (isAddon) ...[
+          const SizedBox(height: 12),
+          const Text('Offer this add-on with'),
+          if (packages.isEmpty) const Text('Create an active main service first.'),
+          for (final service in packages)
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(service['service_name']?.toString() ?? 'Service'),
+              value: packageIds.contains(service['service_id'].toString()),
+              onChanged: (value) =>
+                  onPackageChanged(service['service_id'].toString(), value ?? false),
+              controlAffinity: ListTileControlAffinity.leading,
+            ),
+        ],
+        const SizedBox(height: 12),
+      ],
+    );
+  }
+
   void _showAddServiceDialog() {
     final nameCtrl = TextEditingController();
     final descCtrl = TextEditingController();
@@ -241,6 +293,8 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
     final pointsCtrl = TextEditingController(text: '10');
     final customInclusionCtrl = TextEditingController();
     final selectedInclusions = <String>{};
+    var isAddon = false;
+    final packageIds = <String>{};
 
     showModalBottomSheet(
       context: context,
@@ -258,6 +312,18 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
               const SizedBox(height: 4),
               const Text('Configure inclusions and size tiers (Small, Medium, Big)', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
               const SizedBox(height: 16),
+              _serviceTypeFields(
+                isAddon: isAddon,
+                packageIds: packageIds,
+                onTypeChanged: (value) => setSheetState(() => isAddon = value),
+                onPackageChanged: (id, checked) => setSheetState(() {
+                  if (checked) {
+                    packageIds.add(id);
+                  } else {
+                    packageIds.remove(id);
+                  }
+                }),
+              ),
               TextField(controller: nameCtrl, decoration: _inputDecor('Service Name * (e.g. Basic Wash, Premium Detailing)')),
               const SizedBox(height: 12),
               TextField(controller: descCtrl, decoration: _inputDecor('Description'), maxLines: 2),
@@ -372,6 +438,12 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
               SizedBox(width: double.infinity, height: 50, child: ElevatedButton(
                 style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D9488), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
                 onPressed: () async {
+                  if (isAddon && packageIds.isEmpty) {
+                    ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(
+                      content: Text('Select at least one main service for this add-on'),
+                    ));
+                    return;
+                  }
                   final name = nameCtrl.text.trim();
                   if (name.isEmpty) {
                     ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('Service name is required')));
@@ -397,6 +469,8 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
                     'price': basePrice,
                     'estimated_duration_minutes': dMed,
                     'reward_points': int.tryParse(pointsCtrl.text.trim()) ?? 10,
+                    'service_kind': isAddon ? 'addon' : 'main',
+                    'compatible_service_ids': isAddon ? packageIds.toList() : <String>[],
                     'inclusions': selectedInclusions.toList(),
                     'price_small': pSmall > 0 ? pSmall : basePrice,
                     'duration_small': dSmall,
@@ -447,6 +521,14 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
     final pointsCtrl = TextEditingController(text: service['reward_points']?.toString() ?? '10');
     final customInclusionCtrl = TextEditingController();
     final selectedInclusions = <String>{};
+    var isAddon = service['service_kind'] == 'addon';
+    final packageIds = <String>{
+      for (final id in (service['compatible_service_ids'] as List? ?? []))
+        if (_services.any((main) =>
+            main['service_id'] == id && main['is_active'] != false &&
+            main['service_kind'] != 'addon' && id != service['service_id']))
+          id.toString(),
+    };
     if (service['inclusions'] is List) {
       for (final inc in service['inclusions']) {
         if (inc != null && inc.toString().trim().isNotEmpty) {
@@ -506,6 +588,19 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
                 ),
               ]),
               const SizedBox(height: 16),
+              _serviceTypeFields(
+                isAddon: isAddon,
+                packageIds: packageIds,
+                onTypeChanged: (value) => setSheetState(() => isAddon = value),
+                onPackageChanged: (id, checked) => setSheetState(() {
+                  if (checked) {
+                    packageIds.add(id);
+                  } else {
+                    packageIds.remove(id);
+                  }
+                }),
+                editingId: service['service_id'].toString(),
+              ),
               TextField(controller: nameCtrl, decoration: _inputDecor('Service Name *')),
               const SizedBox(height: 12),
               TextField(controller: descCtrl, decoration: _inputDecor('Description'), maxLines: 2),
@@ -633,6 +728,12 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
               SizedBox(width: double.infinity, height: 50, child: ElevatedButton(
                 style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D9488), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
                 onPressed: () async {
+                  if (isAddon && isActive && packageIds.isEmpty) {
+                    ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(
+                      content: Text('Select at least one main service for this add-on'),
+                    ));
+                    return;
+                  }
                   final name = nameCtrl.text.trim();
                   if (name.isEmpty) {
                     ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('Service name is required')));
@@ -655,6 +756,8 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
                     'estimated_duration_minutes': dMed,
                     'reward_points': int.tryParse(pointsCtrl.text.trim()) ?? 10,
                     'is_active': isActive,
+                    'service_kind': isAddon ? 'addon' : 'main',
+                    'compatible_service_ids': isAddon ? packageIds.toList() : <String>[],
                     'inclusions': selectedInclusions.toList(),
                     'price_small': pSmall > 0 ? pSmall : basePrice,
                     'duration_small': dSmall,
@@ -1211,6 +1314,11 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
                                 ),
                               ]),
 
+                              if (s['service_kind'] == 'addon')
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 8),
+                                  child: Text(_addonPackageLabel(s)),
+                                ),
                               if (inclusions.isNotEmpty) ...[
                                 const SizedBox(height: 8),
                                 Wrap(

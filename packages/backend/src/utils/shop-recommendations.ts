@@ -302,7 +302,8 @@ export async function getRecommendedShops(
   for (const shop of enrichedShopRows) {
     const business = businessById.get(shop.business_id);
     const owner = business ? ownerById.get(business.owner_id) : null;
-    const shopServices = servicesByShop.get(shop.shop_id) || [];
+    const availableServices = servicesByShop.get(shop.shop_id) || [];
+    const shopServices = availableServices.filter((service) => service.service_kind !== 'addon');
     const shopHours = hoursByShop.get(shop.shop_id) || [];
     const manualStatus = String(shop.manual_status || 'open').toLowerCase();
     const isOpen = computeEffectiveShopOpen(shopHours, manualStatus);
@@ -548,7 +549,7 @@ export async function getRecommendedShops(
       recommendation_reasons: reasons,
       match_score: matchScore,
       is_saved: savedShopIds.has(shop.shop_id),
-      available_services: shopServices,
+      available_services: availableServices,
     });
   }
 
@@ -653,6 +654,7 @@ export async function getGlobalServiceCatalog(): Promise<{
 
   (serviceRows || []).forEach((row) => {
     const parsed = parseServiceCatalog(row);
+    if (parsed.service_kind === 'addon') return;
     const key = normalizeServiceName(parsed.service_name || '');
     if (!key) return;
 

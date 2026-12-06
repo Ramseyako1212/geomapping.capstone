@@ -1205,10 +1205,19 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
     final lateReport = _getLateReport(appt);
     final arrival    = _getArrivalStatus(appt);
 
-    final basePrice  = (svcMap?['price'] is num)
-        ? (svcMap!['price'] as num).toDouble()
-        : 0.0;
-    final duration   = svcMap?['estimated_duration_minutes'] ?? 60;
+    final bookedServices = (appt['services_list'] as List? ?? [])
+        .whereType<Map>().toList();
+    final hasMultipleServices = bookedServices.length > 1;
+    final hasAddons = bookedServices.skip(1)
+        .every((service) => service['service_kind'] == 'addon');
+    final basePrice = hasMultipleServices
+        ? bookedServices.fold<double>(0, (sum, service) =>
+            sum + ((service['price'] as num?)?.toDouble() ?? 0))
+        : (svcMap?['price'] as num?)?.toDouble() ?? 0.0;
+    final duration = hasMultipleServices
+        ? bookedServices.fold<int>(0, (sum, service) =>
+            sum + ((service['duration_minutes'] as num?)?.toInt() ?? 0))
+        : svcMap?['estimated_duration_minutes'] ?? 60;
     final rawReward  = svcMap?['reward_points'];
     final servicePoints = (rawReward is num && rawReward > 0)
         ? rawReward.toInt()
@@ -1395,7 +1404,12 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
                 title: 'SERVICE',
                 icon: LucideIcons.settings,
                 rows: [
-                  _detailKv('Service', svcMap?['service_name']?.toString() ?? '—'),
+                  _detailKv('Service', hasMultipleServices
+                      ? bookedServices.first['service_name']?.toString() ?? 'Service'
+                      : svcMap?['service_name']?.toString() ?? 'Service'),
+                  if (hasMultipleServices)
+                    _detailKv(hasAddons ? 'Add-ons' : 'Additional services', bookedServices.skip(1)
+                        .map((service) => service['service_name'] ?? 'Service').join(', ')),
                   _detailKv('Base Price', '₱${basePrice.toStringAsFixed(2)}'),
                   _detailKv('Duration', '$duration min'),
                   _detailKv(

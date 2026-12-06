@@ -9,6 +9,7 @@ class RescheduleBookingSheet extends StatefulWidget {
   final String shopId;
   final String shopName;
   final String? serviceId;
+  final int? durationMinutes;
   final DateTime currentScheduled;
 
   const RescheduleBookingSheet({
@@ -17,6 +18,7 @@ class RescheduleBookingSheet extends StatefulWidget {
     required this.shopId,
     required this.shopName,
     required this.serviceId,
+    this.durationMinutes,
     required this.currentScheduled,
   });
 
@@ -26,6 +28,7 @@ class RescheduleBookingSheet extends StatefulWidget {
     required String shopId,
     required String shopName,
     required String? serviceId,
+    int? durationMinutes,
     required DateTime currentScheduled,
   }) {
     return showModalBottomSheet<String>(
@@ -37,6 +40,7 @@ class RescheduleBookingSheet extends StatefulWidget {
         shopId: shopId,
         shopName: shopName,
         serviceId: serviceId,
+        durationMinutes: durationMinutes,
         currentScheduled: currentScheduled,
       ),
     );
@@ -95,6 +99,7 @@ class _RescheduleBookingSheetState extends State<RescheduleBookingSheet> {
       widget.shopId,
       _selectedDate,
       serviceId: widget.serviceId,
+      durationMinutes: widget.durationMinutes,
       excludeAppointmentId: widget.appointmentId,
     );
 

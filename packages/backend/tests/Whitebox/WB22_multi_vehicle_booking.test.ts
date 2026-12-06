@@ -5,7 +5,7 @@ import {
   SavedVehicleRecord,
 } from '../../src/routes/customers';
 import { enrichAppointmentWithMultiServices } from '../../src/routes/bookings';
-import { resolveServicePricingAndDuration } from '../../src/utils/service-catalog';
+import { getBookedServiceDuration, resolveServicePricingAndDuration } from '../../src/utils/service-catalog';
 
 describe('WB22 Multi-Vehicle and Multi-Service Booking', () => {
   test('WB22-1: Saved vehicle parsing and serialization preserves customer vehicles and address text', () => {
@@ -84,6 +84,7 @@ describe('WB22 Multi-Vehicle and Multi-Service Booking', () => {
           vehicle_size: 'Medium',
           vehicle_model: 'Toyota Vios',
           vehicle_color: 'Red',
+          main_service_id: service1,
           service_ids: [service1, service2],
         },
         {
@@ -105,6 +106,7 @@ describe('WB22 Multi-Vehicle and Multi-Service Booking', () => {
       expect(result.data.vehicles![0].service_ids).toEqual([service1, service2]);
       expect(result.data.vehicles![1].service_ids).toEqual([service1]);
     }
+    expect(BookingSchema.parse(payload).vehicles?.[0].main_service_id).toBe(service1);
   });
 
   test('WB22-4: BookingSchema maintains backward compatibility for single-car legacy booking', () => {
@@ -286,4 +288,17 @@ describe('WB22 Multi-Vehicle and Multi-Service Booking', () => {
     };
     expect(BookingSchema.safeParse(distinctSameModelPayload).success).toBe(true);
   });
+});
+
+
+test('saved add-on duration is included in bay occupancy and rescheduling', () => {
+  const services = [
+    { service_name: 'Basic Wash', duration_minutes: 30 },
+    { service_name: 'Waxing [optional]', duration_minutes: 15 },
+  ];
+  const notes = '[Services: ' + JSON.stringify(services) + '] [ArrivalStatus: pending]';
+
+  expect(getBookedServiceDuration(notes, 30)).toBe(45);
+  expect(getBookedServiceDuration('Legacy booking', 30)).toBe(30);
+  expect(enrichAppointmentWithMultiServices({ notes }).services_list).toEqual(services);
 });

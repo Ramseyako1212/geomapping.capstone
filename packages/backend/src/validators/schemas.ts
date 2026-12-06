@@ -149,6 +149,7 @@ export const BookingVehicleItemSchema = z.object({
     (val) => (typeof val === 'string' ? val.trim() : val),
     z.string().min(2, 'Vehicle color is required').max(40, 'Vehicle color is too long')
   ),
+  main_service_id: z.string().min(1).optional(),
   service_ids: z.array(z.string().min(1)).min(1, 'At least one service is required for each vehicle'),
   bay_id: BayIdPreprocess,
 });

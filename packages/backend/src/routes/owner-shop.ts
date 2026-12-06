@@ -25,6 +25,7 @@ import { AuditService } from '../services/audit';
 import { resolveCateredVehicles } from '../utils/map-public';
 import {
   parseServiceCatalog,
+  normalizeCompatibleServiceIds,
   serializeServiceCatalog,
 } from '../utils/service-catalog';
 
@@ -379,6 +380,18 @@ router.get(
 // ───────────────────────────────────────────────────────────────────────────
 // POST /api/owner/shop/services  — add a new service
 // ───────────────────────────────────────────────────────────────────────────
+async function validateAddonPackages(shopId: string, packageIds: string[], ownId?: string) {
+  if (!packageIds.length || (ownId && packageIds.includes(ownId))) return false;
+  const { data, error } = await supabase.from('services')
+    .select('service_id, service_description')
+    .eq('shop_id', shopId)
+    .eq('is_active', true)
+    .in('service_id', packageIds);
+  if (error) throw error;
+  return data?.length === packageIds.length &&
+    data.every((service) => parseServiceCatalog(service).service_kind === 'main');
+}
+
 router.post(
   '/services',
   authMiddleware,
@@ -415,7 +428,18 @@ router.post(
         return res.status(400).json({ error: 'Service price is required' });
       }
 
+      const serviceKind = req.body.service_kind ?? 'main';
+      const packageIds = normalizeCompatibleServiceIds(req.body.compatible_service_ids);
+      if (serviceKind !== 'main' && serviceKind !== 'addon') {
+        return res.status(400).json({ error: 'Invalid service type' });
+      }
+      if (serviceKind === 'addon' && !(await validateAddonPackages(ctx.shop.shop_id, packageIds))) {
+        return res.status(400).json({ error: 'Select active main services from your shop for this add-on' });
+      }
+
       const catalog = serializeServiceCatalog({
+        service_kind: serviceKind,
+        compatible_service_ids: packageIds,
         description: description || service_description,
         inclusions,
         tiers: tiers || size_pricing,
@@ -501,6 +525,19 @@ router.put(
       if (!existingService) return res.status(404).json({ error: 'Service not found' });
 
       const parsedExisting = parseServiceCatalog(existingService);
+      const serviceKind = req.body.service_kind ?? parsedExisting.service_kind;
+      const packageIds = normalizeCompatibleServiceIds(
+        req.body.compatible_service_ids ?? parsedExisting.compatible_service_ids
+      );
+      if (serviceKind !== 'main' && serviceKind !== 'addon') {
+        return res.status(400).json({ error: 'Invalid service type' });
+      }
+      if (serviceKind === 'addon' && is_active !== false && (
+        req.body.service_kind !== undefined ||
+        req.body.compatible_service_ids !== undefined || is_active === true
+      ) && !(await validateAddonPackages(ctx.shop.shop_id, packageIds, String(service_id)))) {
+        return res.status(400).json({ error: 'Select active main services from your shop for this add-on' });
+      }
       const updates: any = {};
 
       if (service_name !== undefined) updates.service_name = service_name.trim();
@@ -508,6 +545,8 @@ router.put(
       if (is_active !== undefined) updates.is_active = Boolean(is_active);
 
       const hasCatalogFields =
+        req.body.service_kind !== undefined ||
+        req.body.compatible_service_ids !== undefined ||
         description !== undefined ||
         service_description !== undefined ||
         inclusions !== undefined ||
@@ -529,6 +568,8 @@ router.put(
           : (service_description !== undefined ? service_description : parsedExisting.description);
 
         const catalog = serializeServiceCatalog({
+          service_kind: serviceKind,
+          compatible_service_ids: packageIds,
           description: mergedDesc,
           inclusions: mergedInclusions,
           tiers: tiers || size_pricing || parsedExisting.tiers,

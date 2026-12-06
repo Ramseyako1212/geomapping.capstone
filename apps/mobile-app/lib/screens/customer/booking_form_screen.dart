@@ -17,6 +17,7 @@ class BookingVehicleItem {
   final TextEditingController colorCtrl;
   final Set<String> selectedServiceIds;
   final Set<String> selectedServiceNames;
+  final Set<String> selectedAddonIds = <String>{};
   String serviceFilter;
   String? assignedBayId;
   String? assignedBayLabel;
@@ -115,6 +116,45 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
   bool _isFetchingServices = false;
   bool _isFetchingSlots = false;
   List<Map<String, dynamic>> _localServices = [];
+  int _slotRequest = 0;
+
+  List<Map<String, dynamic>> get _mainServices => _localServices
+      .where((service) => service['service_kind'] != 'addon' &&
+          service['is_active'] != false)
+      .toList();
+
+  List<Map<String, dynamic>> _availableAddons(BookingVehicleItem vehicle) {
+    if (vehicle.selectedServiceIds.isEmpty) return [];
+    final mainId = vehicle.selectedServiceIds.first;
+    if (!_mainServices.any((service) => service['service_id']?.toString() == mainId)) {
+      return [];
+    }
+    final size = vehicle.vehicleSize.toLowerCase();
+    return _localServices.where((service) {
+      final packages = service['compatible_service_ids'];
+      final tiers = service['size_pricing'] ?? service['tiers'];
+      final tier = tiers is Map ? (tiers[size] ?? tiers[vehicle.vehicleSize]) : null;
+      return service['service_kind'] == 'addon' &&
+          service['is_active'] != false &&
+          service['service_id'] != null &&
+          packages is List && packages.contains(mainId) &&
+          (tier is! Map || tier['enabled'] != false);
+    }).toList();
+  }
+
+  List<String> _bookingServiceIds(BookingVehicleItem vehicle) => [
+        ...vehicle.selectedServiceIds,
+        ...vehicle.selectedAddonIds,
+      ];
+
+  String _bookingServiceNames(BookingVehicleItem vehicle) =>
+      _bookingServiceIds(vehicle).map((id) {
+        final service = _localServices.firstWhere(
+          (item) => item['service_id']?.toString() == id,
+          orElse: () => {},
+        );
+        return service['service_name']?.toString() ?? 'Service';
+      }).join(', ');
   List<dynamic> _availableSlots = [];
   List<Map<String, dynamic>> _savedVehicles = [];
 
@@ -169,9 +209,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
     _fetchGlobalCatalog();
 
     if (_currentShopId != null && _currentShopId!.isNotEmpty) {
-      if (_localServices.isEmpty) {
-        _fetchServices();
-      }
+      _fetchServices();
       _fetchSlots();
       _fetchPointsBalance();
     }
@@ -230,17 +268,17 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
             color: firstSaved['vehicle_color']?.toString() ?? '',
             initialServiceIds: widget.preselectedServiceId != null && widget.preselectedServiceId!.isNotEmpty
                 ? {widget.preselectedServiceId!}
-                : (_localServices.isNotEmpty
-                    ? {_localServices.first['service_id'].toString()}
+                : (_mainServices.isNotEmpty
+                    ? {_mainServices.first['service_id'].toString()}
                     : {}),
-            initialServiceNames: _localServices.isNotEmpty
+            initialServiceNames: _mainServices.isNotEmpty
                 ? {
                     widget.preselectedServiceId != null
-                        ? (_localServices.firstWhere(
+                        ? (_mainServices.firstWhere(
                             (s) => s['service_id']?.toString() == widget.preselectedServiceId || s['id']?.toString() == widget.preselectedServiceId,
-                            orElse: () => _localServices.first,
-                          )['service_name']?.toString() ?? _localServices.first['service_name'].toString())
-                        : _localServices.first['service_name'].toString()
+                            orElse: () => _mainServices.first,
+                          )['service_name']?.toString() ?? _mainServices.first['service_name'].toString())
+                        : _mainServices.first['service_name'].toString()
                   }
                 : {},
           );
@@ -263,7 +301,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
     if (_workflowMode == 'serviceFirst' && _serviceFirstSelectedNames.isNotEmpty) {
       initialSvcNames.addAll(_serviceFirstSelectedNames);
       for (final sName in _serviceFirstSelectedNames) {
-        final found = _localServices.firstWhere(
+        final found = _mainServices.firstWhere(
           (s) => s['service_name']?.toString().toLowerCase() == sName.toLowerCase(),
           orElse: () => {},
         );
@@ -273,16 +311,16 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
       }
     } else if (widget.preselectedServiceId != null && widget.preselectedServiceId!.isNotEmpty && _vehicles.isEmpty) {
       initialSvcIds.add(widget.preselectedServiceId!);
-      final found = _localServices.firstWhere(
+      final found = _mainServices.firstWhere(
         (s) => s['service_id']?.toString() == widget.preselectedServiceId || s['id']?.toString() == widget.preselectedServiceId,
         orElse: () => {},
       );
       if (found.isNotEmpty && found['service_name'] != null) {
         initialSvcNames.add(found['service_name'].toString());
       }
-    } else if (_localServices.isNotEmpty) {
-      initialSvcIds.add(_localServices.first['service_id'].toString());
-      initialSvcNames.add(_localServices.first['service_name'].toString());
+    } else if (_mainServices.isNotEmpty) {
+      initialSvcIds.add(_mainServices.first['service_id'].toString());
+      initialSvcNames.add(_mainServices.first['service_name'].toString());
     }
 
     final item = BookingVehicleItem(
@@ -412,7 +450,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
     final vehiclesPayload = _vehicles.map((v) {
       final names = <String>[];
       for (final sId in v.selectedServiceIds) {
-        final match = _localServices.firstWhere((s) => s['service_id']?.toString() == sId, orElse: () => {});
+        final match = _mainServices.firstWhere((s) => s['service_id']?.toString() == sId, orElse: () => {});
         if (match.isNotEmpty && match['service_name'] != null) {
           names.add(match['service_name'].toString());
         }
@@ -468,8 +506,27 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
     });
   }
 
+  void _clearShopSelections() {
+    for (final vehicle in _vehicles) {
+      vehicle.selectedServiceIds.clear();
+      vehicle.selectedServiceNames.clear();
+      vehicle.selectedAddonIds.clear();
+    }
+    _localServices = [];
+    _isFetchingServices = false;
+    _slotRequest++;
+    _availableSlots = [];
+    _selectedTime = null;
+    _selectedBayId = null;
+  }
+
   void _selectShop(Map<String, dynamic> shop) {
+    final changingShop = _currentShopId != null &&
+        _currentShopId != shop['shop_id']?.toString();
     setState(() {
+      if (changingShop) {
+        _clearShopSelections();
+      }
       _currentShopId = shop['shop_id']?.toString();
       _currentShopName = shop['shop_name']?.toString() ?? 'Car Wash';
       _currentShopAddress = shop['shop_address']?.toString();
@@ -481,18 +538,19 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
       if (shop['available_services'] is List) {
         _localServices = List<Map<String, dynamic>>.from(shop['available_services']);
       }
+      _syncVehicleServicesWithShop();
     });
-    _syncVehicleServicesWithShop();
+    if (shop['available_services'] is! List) _fetchServices();
     _fetchSlots();
     _fetchPointsBalance();
   }
 
   void _syncVehicleServicesWithShop() {
     for (final v in _vehicles) {
-      final validIds = _localServices.map((s) => s['service_id']?.toString()).toSet();
+      final validIds = _mainServices.map((s) => s['service_id']?.toString()).toSet();
       v.selectedServiceIds.retainWhere((id) => validIds.contains(id));
       for (final sName in v.selectedServiceNames) {
-        final match = _localServices.firstWhere(
+        final match = _mainServices.firstWhere(
           (s) => s['service_name']?.toString().toLowerCase() == sName.toLowerCase(),
           orElse: () => {},
         );
@@ -500,7 +558,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
           v.selectedServiceIds.add(match['service_id'].toString());
         }
       }
-      // Strictly 1 service per vehicle
+      // Keep one main service per vehicle.
       if (v.selectedServiceIds.length > 1) {
         final firstId = v.selectedServiceIds.first;
         v.selectedServiceIds.clear();
@@ -550,7 +608,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
 
   double _getVehicleSubtotal(BookingVehicleItem v) {
     double total = 0.0;
-    for (final sId in v.selectedServiceIds) {
+    for (final sId in _bookingServiceIds(v)) {
       final svc = _localServices.firstWhere(
         (s) => s['service_id']?.toString() == sId,
         orElse: () => <String, dynamic>{},
@@ -564,7 +622,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
 
   int _getVehicleDuration(BookingVehicleItem v) {
     int total = 0;
-    for (final sId in v.selectedServiceIds) {
+    for (final sId in _bookingServiceIds(v)) {
       final svc = _localServices.firstWhere(
         (s) => s['service_id']?.toString() == sId,
         orElse: () => <String, dynamic>{},
@@ -589,22 +647,15 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
     final durations = _vehicles.map((v) => _getVehicleDuration(v)).toList();
     final bays = _currentShopBays > 0 ? _currentShopBays : 1;
 
-    if (bays >= durations.length) {
-      // Parallel wash
-      final maxDur = durations.fold(0, (max, d) => d > max ? d : max);
-      return (maxDur > 0 ? maxDur : 30) + 5;
-    } else {
-      // Sequential/waves
-      final waves = (durations.length / bays).ceil();
-      final avg = durations.reduce((a, b) => a + b) / durations.length;
-      return ((waves * avg).round()) + 5;
-    }
+    final longestVehicle = durations.fold(30, (max, d) => d > max ? d : max);
+    final waves = (durations.length / bays).ceil();
+    return longestVehicle * waves;
   }
 
   int get _totalSelectedServicesCount {
     int count = 0;
     for (final v in _vehicles) {
-      count += v.selectedServiceIds.length;
+      count += _bookingServiceIds(v).length;
     }
     return count;
   }
@@ -658,22 +709,30 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
   Future<void> _fetchServices() async {
     if (_currentShopId == null || _currentShopId!.isEmpty) return;
     setState(() => _isFetchingServices = true);
-    final res = await _bookingService.getShopServices(_currentShopId!);
-    if (!mounted) return;
+    final shopId = _currentShopId!;
+    final res = await _bookingService.getShopServices(shopId);
+    if (!mounted || shopId != _currentShopId) return;
     setState(() {
       _isFetchingServices = false;
       if (res['status'] == 'success') {
         _localServices = List<Map<String, dynamic>>.from(res['services']);
         _syncVehicleServicesWithShop();
-        _fetchSlots();
       }
     });
+    _fetchSlots();
   }
 
   Future<void> _fetchSlots() async {
     if (_currentShopId == null || _currentShopId!.isEmpty) return;
+    final request = ++_slotRequest;
     setState(() {
+      for (final vehicle in _vehicles) {
+        final validAddons = _availableAddons(vehicle)
+            .map((service) => service['service_id'].toString()).toSet();
+        vehicle.selectedAddonIds.retainAll(validAddons);
+      }
       _isFetchingSlots = true;
+      _availableSlots = [];
       _selectedTime = null;
       _selectedBayId = null;
       for (final v in _vehicles) {
@@ -682,7 +741,10 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
       }
     });
 
-    final primaryServiceId = _localServices.isNotEmpty ? _localServices.first['service_id']?.toString() : null;
+    final primaryServiceId = _vehicles.isNotEmpty &&
+            _vehicles.first.selectedServiceIds.isNotEmpty
+        ? _vehicles.first.selectedServiceIds.first
+        : (_mainServices.isNotEmpty ? _mainServices.first['service_id']?.toString() : null);
     final primarySize = _vehicles.isNotEmpty ? _vehicles.first.vehicleSize : 'Medium';
 
     final res = await _bookingService.getAvailability(
@@ -693,7 +755,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
       durationMinutes: _compositeDuration,
     );
 
-    if (!mounted) return;
+    if (!mounted || request != _slotRequest) return;
     setState(() {
       _isFetchingSlots = false;
       if (res['status'] == 'success') {
@@ -1254,10 +1316,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                           final v = entry.value;
                           final vSub = _getVehicleSubtotal(v);
                           final vDur = _getVehicleDuration(v);
-                          final serviceNames = v.selectedServiceIds.map((sId) {
-                            final svc = _localServices.firstWhere((s) => s['service_id']?.toString() == sId, orElse: () => {});
-                            return svc['service_name']?.toString() ?? 'Service';
-                          }).join(', ');
+                          final serviceNames = _bookingServiceNames(v);
                           final desc = '${v.modelCtrl.text.isNotEmpty ? v.modelCtrl.text : v.typeCtrl.text}${v.colorCtrl.text.isNotEmpty ? ' (${v.colorCtrl.text})' : ''} · ${v.vehicleSize}';
 
                           return Container(
@@ -1417,19 +1476,20 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
       'vehicle_size': v.vehicleSize,
       'vehicle_model': v.modelCtrl.text.trim(),
       'vehicle_color': v.colorCtrl.text.trim(),
-      'service_ids': v.selectedServiceIds.toList(),
+      'main_service_id': v.selectedServiceIds.first,
+      'service_ids': _bookingServiceIds(v),
       if (v.assignedBayId != null && v.assignedBayId!.isNotEmpty) 'bay_id': v.assignedBayId,
     }).toList();
 
     final primaryVehicle = _vehicles.first;
     final primaryServiceId = primaryVehicle.selectedServiceIds.isNotEmpty
         ? primaryVehicle.selectedServiceIds.first
-        : (_localServices.isNotEmpty ? _localServices.first['service_id']?.toString() : null);
+        : (_mainServices.isNotEmpty ? _mainServices.first['service_id']?.toString() : null);
 
     final res = await _bookingService.createBooking(
       shopId: _currentShopId!,
       serviceId: primaryServiceId,
-      serviceIds: primaryVehicle.selectedServiceIds.toList(),
+      serviceIds: _bookingServiceIds(primaryVehicle),
       vehicleType: primaryVehicle.typeCtrl.text.trim().isNotEmpty ? primaryVehicle.typeCtrl.text.trim() : 'Sedan',
       vehicleSize: primaryVehicle.vehicleSize,
       vehicleModel: primaryVehicle.modelCtrl.text.trim().isNotEmpty ? primaryVehicle.modelCtrl.text.trim() : 'Standard',
@@ -1450,6 +1510,9 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
       _showSuccess();
     } else {
       _err(res['message'] ?? 'Failed to create booking');
+      if (res['code'] == 'BOOKING_SERVICES_UNAVAILABLE') {
+        _fetchServices();
+      }
     }
   }
 
@@ -1744,32 +1807,37 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(6),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF0D9488).withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(8),
+              Expanded(
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0D9488).withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Icon(LucideIcons.store, size: 16, color: Color(0xFF0D9488)),
                     ),
-                    child: const Icon(LucideIcons.store, size: 16, color: Color(0xFF0D9488)),
-                  ),
-                  const SizedBox(width: 8),
-                  const Text(
-                    'SELECTED CAR WASH',
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 0.8,
-                      color: Color(0xFF0D9488),
+                    const SizedBox(width: 8),
+                    const Flexible(
+                      child: Text(
+                        'SELECTED CAR WASH',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 0.8,
+                          color: Color(0xFF0D9488),
+                        ),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               InkWell(
                 onTap: () {
                   setState(() {
+                    _clearShopSelections();
                     _currentShopId = null;
                     _currentShopName = null;
                   });
@@ -2619,6 +2687,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                         onTap: () {
                           setState(() {
                             vehicle.selectedServiceIds.clear();
+                            vehicle.selectedAddonIds.clear();
                             vehicle.selectedServiceNames.clear();
                           });
                           _fetchSmartRecommendations();
@@ -2639,7 +2708,9 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                 ),
                 const SizedBox(height: 10),
 
-                if (_localServices.isEmpty)
+                if (_isFetchingServices && _mainServices.isEmpty)
+                  const LinearProgressIndicator()
+                else if (_mainServices.isEmpty)
                   Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
@@ -2659,15 +2730,15 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                   Builder(
                     builder: (ctx) {
                       final vTypeLower = vehicle.typeCtrl.text.toLowerCase().trim();
-                      Map<String, dynamic> topSvc = _localServices.first;
+                      Map<String, dynamic> topSvc = _mainServices.first;
                       if (vTypeLower.isNotEmpty) {
-                        final vehicleMatch = _localServices.firstWhere(
+                        final vehicleMatch = _mainServices.firstWhere(
                           (s) {
                             final n = (s['service_name'] ?? '').toString().toLowerCase();
                             final d = (s['service_description'] ?? '').toString().toLowerCase();
                             return n.contains(vTypeLower) || d.contains(vTypeLower);
                           },
-                          orElse: () => _localServices.first,
+                          orElse: () => _mainServices.first,
                         );
                         if (vehicleMatch.isNotEmpty) {
                           topSvc = vehicleMatch;
@@ -2746,9 +2817,11 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                                 setState(() {
                                   if (isSuggestedAdded) {
                                     vehicle.selectedServiceIds.clear();
+                                    vehicle.selectedAddonIds.clear();
                                     vehicle.selectedServiceNames.clear();
                                   } else {
                                     vehicle.selectedServiceIds.clear();
+                                    vehicle.selectedAddonIds.clear();
                                     vehicle.selectedServiceNames.clear();
                                     vehicle.selectedServiceIds.add(topId);
                                     vehicle.selectedServiceNames.add(topName);
@@ -2802,7 +2875,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                           .replaceAll(' services', '')
                           .trim();
 
-                      final matchedServices = _localServices.where((svc) {
+                      final matchedServices = _mainServices.where((svc) {
                         if (filter == 'All') return true;
                         final name = (svc['service_name'] ?? '').toString().toLowerCase();
                         final desc = (svc['service_description'] ?? '').toString().toLowerCase();
@@ -2828,7 +2901,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                       }).toList();
 
                       final bool hasDirectMatches = matchedServices.isNotEmpty;
-                      final displayedServices = hasDirectMatches ? matchedServices : _localServices;
+                      final displayedServices = hasDirectMatches ? matchedServices : _mainServices;
 
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -2892,6 +2965,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                             ),
                           // Embedded Service Selector
                           _buildVehicleServiceDropdown(vehicle: vehicle, displayedServices: displayedServices),
+                          _buildAddonChecklist(vehicle),
                         ],
                       );
                     },
@@ -2902,6 +2976,41 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildAddonChecklist(BookingVehicleItem vehicle) {
+    final addons = _availableAddons(vehicle);
+    if (addons.isEmpty) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 16),
+        const Text('Optional add-ons',
+            style: TextStyle(fontWeight: FontWeight.w700)),
+        for (final addon in addons)
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: Text(addon['service_name']?.toString() ?? 'Add-on'),
+            subtitle: Text(
+              '₱${_getServicePriceForSize(addon, vehicle.vehicleSize).toStringAsFixed(2)}'
+              ' + ${_getServiceDurationForSize(addon, vehicle.vehicleSize)} min',
+            ),
+            value: vehicle.selectedAddonIds.contains(addon['service_id'].toString()),
+            onChanged: (checked) {
+              final id = addon['service_id'].toString();
+              setState(() {
+                if (checked == true) {
+                  vehicle.selectedAddonIds.add(id);
+                } else {
+                  vehicle.selectedAddonIds.remove(id);
+                }
+              });
+              _fetchSlots();
+            },
+          ),
+      ],
     );
   }
 
@@ -2930,13 +3039,13 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
     if (validVal != null) {
       selectedService = displayedServices.firstWhere(
         (s) => s['service_id']?.toString() == validVal,
-        orElse: () => _localServices.firstWhere(
+        orElse: () => _mainServices.firstWhere(
           (s) => s['service_id']?.toString() == validVal,
           orElse: () => <String, dynamic>{},
         ),
       );
     } else if (currentId != null) {
-      selectedService = _localServices.firstWhere(
+      selectedService = _mainServices.firstWhere(
         (s) => s['service_id']?.toString() == currentId,
         orElse: () => <String, dynamic>{},
       );
@@ -2992,9 +3101,11 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                             setState(() {
                               if (isSelected) {
                                 vehicle.selectedServiceIds.clear();
+                                vehicle.selectedAddonIds.clear();
                                 vehicle.selectedServiceNames.clear();
                               } else {
                                 vehicle.selectedServiceIds.clear();
+                                vehicle.selectedAddonIds.clear();
                                 vehicle.selectedServiceNames.clear();
                                 vehicle.selectedServiceIds.add(id);
                                 vehicle.selectedServiceNames.add(name);
@@ -3102,9 +3213,11 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                           children: [
                             const Icon(LucideIcons.clock, size: 12, color: Color(0xFF64748B)),
                             const SizedBox(width: 4),
-                            Text(
-                              '~$sDur mins · ${vehicle.vehicleSize} tier pricing',
-                              style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                            Flexible(
+                              child: Text(
+                                '~$sDur mins · ${vehicle.vehicleSize} tier pricing',
+                                style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                              ),
                             ),
                           ],
                         ),
@@ -3741,7 +3854,13 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text('CONSOLIDATED BOOKING SUMMARY', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 0.8, color: Color(0xFF0D9488))),
+              const Expanded(
+                child: Text(
+                  'CONSOLIDATED BOOKING SUMMARY',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 0.8, color: Color(0xFF0D9488)),
+                ),
+              ),
+              const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
@@ -3804,7 +3923,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
             final plate = v.plateCtrl.text.isNotEmpty ? v.plateCtrl.text : 'Car ${idx + 1}';
             final hasSvc = v.selectedServiceIds.isNotEmpty;
             final svcDesc = hasSvc
-                ? (v.selectedServiceNames.isNotEmpty ? v.selectedServiceNames.first : '1 Service')
+                ? _bookingServiceNames(v)
                 : 'No service selected';
             return Padding(
               padding: const EdgeInsets.only(bottom: 6),

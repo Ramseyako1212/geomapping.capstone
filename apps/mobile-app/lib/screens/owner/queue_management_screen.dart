@@ -67,7 +67,7 @@ class _QueueManagementScreenState extends State<QueueManagementScreen> {
       }
       if (results[2]['status'] == 'success') {
         _services = ((results[2]['data'] as Map)['services'] ?? [])
-            .where((s) => s['is_active'] == true)
+            .where((s) => s['is_active'] == true && s['service_kind'] != 'addon')
             .toList();
       }
       if (results[3]['status'] == 'success') {

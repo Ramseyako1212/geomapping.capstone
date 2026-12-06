@@ -134,6 +134,8 @@ export function parseServiceCatalog(service: any): any {
   const basePrice = Math.max(0, Number(service.price ?? 0));
   const baseDuration = Math.max(10, Number(service.estimated_duration_minutes ?? 45));
 
+  let serviceKind: 'main' | 'addon' = 'main';
+  let compatibleServiceIds: string[] = [];
   let cleanDescription = '';
   let inclusions: string[] = [];
   let tiers: ServiceTiers = {
@@ -159,6 +161,10 @@ export function parseServiceCatalog(service: any): any {
     if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
       try {
         const parsed = JSON.parse(trimmed);
+        if (parsed.service_kind === 'addon') {
+          serviceKind = 'addon';
+          compatibleServiceIds = normalizeCompatibleServiceIds(parsed.compatible_service_ids);
+        }
         if (typeof parsed.description === 'string') {
           cleanDescription = parsed.description;
         }
@@ -210,7 +216,7 @@ export function parseServiceCatalog(service: any): any {
   }
 
   // If no inclusions were parsed, check sample defaults based on service name
-  if (inclusions.length === 0) {
+  if (inclusions.length === 0 && serviceKind === 'main') {
     const sName = String(service.service_name || '');
     if (sName.toLowerCase().includes('basic')) {
       inclusions = [...SAMPLE_SERVICE_INCLUSIONS['Basic Wash']];
@@ -226,6 +232,8 @@ export function parseServiceCatalog(service: any): any {
     service_description: cleanDescription || (service.service_name ?? 'Car Wash Service'),
     description: cleanDescription || (service.service_name ?? 'Car Wash Service'),
     inclusions,
+    service_kind: serviceKind,
+    compatible_service_ids: compatibleServiceIds,
     tiers: {
       Small: tiers.small,
       Medium: tiers.medium,
@@ -244,11 +252,44 @@ export function parseServiceCatalog(service: any): any {
   };
 }
 
-/**
- * Serialize user-provided description, inclusions, and size tiers
- * into a JSON string to store in the `service_description` column.
- */
+export function readBookedServices(notes: unknown): Record<string, unknown>[] {
+  const tags = String(notes ?? '').matchAll(/\[Services:\s*(\[(?:[^"\]]|"(?:\\.|[^"\\])*")*\])\]/g);
+  const tag = Array.from(tags).at(-1);
+  if (!tag) return [];
+  try {
+    const services = JSON.parse(tag[1]);
+    return Array.isArray(services)
+      ? services.filter((service) => service && typeof service === 'object')
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function getBookedServiceDuration(notes: unknown, fallback: number): number {
+  const duration = readBookedServices(notes).reduce((sum, service) => {
+    const minutes = Number(service.duration_minutes);
+    return Number.isFinite(minutes) && minutes > 0 ? sum + minutes : sum;
+  }, 0);
+  return duration || fallback;
+}
+
+export function isCompatibleAddon(addon: any, mainServiceId: string, vehicleSize: VehicleSizeCategory): boolean {
+  return addon.service_kind === 'addon' &&
+    addon.compatible_service_ids.includes(mainServiceId) &&
+    addon.size_pricing[vehicleSize.toLowerCase()]?.enabled !== false;
+}
+
+export function normalizeCompatibleServiceIds(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.filter((id): id is string => typeof id === 'string')
+    .map((id) => id.trim()).filter(Boolean))];
+}
+
+/** Store catalog options alongside the existing service description metadata. */
 export function serializeServiceCatalog(input: {
+  service_kind?: 'main' | 'addon';
+  compatible_service_ids?: string[];
   description?: string | null;
   service_description?: string | null;
   inclusions?: string[] | null;
@@ -316,6 +357,10 @@ export function serializeServiceCatalog(input: {
   const catalogPayload = {
     description: desc,
     inclusions: rawInclusions,
+    ...(input.service_kind === 'addon' ? {
+      service_kind: 'addon',
+      compatible_service_ids: normalizeCompatibleServiceIds(input.compatible_service_ids),
+    } : {}),
     tiers: {
       small: { price: smallPrice, duration_minutes: smallDuration, enabled: smallEnabled },
       medium: { price: mediumPrice, duration_minutes: mediumDuration, enabled: mediumEnabled },

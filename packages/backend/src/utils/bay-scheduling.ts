@@ -1,5 +1,6 @@
 import { SupabaseClient } from '@supabase/supabase-js';
 import { getShopWashingCapacity } from './shop-hours';
+import { getBookedServiceDuration } from './service-catalog';
 import {
   applySchedulingBuffer,
   countOverlappingBlocks,
@@ -158,6 +159,7 @@ export async function collectBayOccupancy(
       scheduled_datetime,
       bay_id,
       status,
+      notes,
       customer_profile ( full_name ),
       services ( service_name, estimated_duration_minutes )
     `
@@ -172,7 +174,8 @@ export async function collectBayOccupancy(
   for (const row of appts ?? []) {
     if (exclude?.appointment_id && row.appointment_id === exclude.appointment_id) continue;
     const start = new Date(row.scheduled_datetime);
-    const duration = (row as any).services?.estimated_duration_minutes ?? 60;
+    const service = Array.isArray(row.services) ? row.services[0] : row.services;
+    const duration = getBookedServiceDuration(row.notes, service?.estimated_duration_minutes ?? 60);
     const end = new Date(start.getTime() + duration * 60000);
     if (end < windowStart || start > windowEnd) continue;
     blocks.push({

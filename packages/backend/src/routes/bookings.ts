@@ -38,6 +38,9 @@ import {
 import {
   resolveServicePricingAndDuration,
   parseServiceCatalog,
+  isCompatibleAddon,
+  readBookedServices,
+  getBookedServiceDuration,
   inferVehicleSize,
 } from '../utils/service-catalog';
 import {
@@ -314,18 +317,13 @@ export function enrichAppointmentWithMultiServices(appt: any) {
     }
   }
 
-  const servicesMatch = notesStr.match(/\[Services:\s*(\[.*?\])\]/);
-  if (servicesMatch) {
-    try {
-      const parsed = JSON.parse(servicesMatch[1]);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        appt.services_list = parsed;
-        const calcPrice = parsed.reduce((sum: number, s: any) => sum + (Number(s.price) || 0), 0);
-        if (calcPrice > 0 && !appt.multi_service_total_price) {
-          appt.multi_service_total_price = calcPrice;
-        }
-      }
-    } catch (_) {}
+  const bookedServices = readBookedServices(notesStr);
+  if (bookedServices.length) {
+    appt.services_list = bookedServices;
+    const calcPrice = bookedServices.reduce((sum, service) => sum + (Number(service.price) || 0), 0);
+    if (calcPrice > 0 && !appt.multi_service_total_price) {
+      appt.multi_service_total_price = calcPrice;
+    }
   }
   enrichAppointmentWithLatenessPolicy(appt);
   return appt;
@@ -386,6 +384,7 @@ router.post(
         vehicle_model: string;
         vehicle_color: string;
         service_ids: string[];
+        main_service_id?: string;
         bay_id?: string | null;
       }> = [];
 
@@ -398,6 +397,7 @@ router.post(
           vehicle_size: String(v.vehicle_size || requestedVehicleSize || 'Medium').trim(),
           vehicle_model: String(v.vehicle_model || '').trim(),
           vehicle_color: String(v.vehicle_color || '').trim(),
+          main_service_id: typeof v.main_service_id === 'string' ? v.main_service_id : undefined,
           service_ids: Array.from(new Set((Array.isArray(v.service_ids) ? v.service_ids : []).map(String).filter(Boolean))),
           bay_id: v.bay_id || null,
         }));
@@ -515,17 +515,49 @@ router.post(
 
       // Validate all services belong to the shop and are active
       const allServiceIds = Array.from(new Set(vehiclesList.flatMap((v) => v.service_ids)));
-      const { data: servicesRows } = await supabase
+      const { data: servicesRows, error: servicesError } = await supabase
         .from('services')
         .select('service_id, service_name, price, estimated_duration_minutes, service_description, reward_points')
         .in('service_id', allServiceIds)
         .eq('shop_id', shop_id)
         .eq('is_active', true);
 
+      if (servicesError) throw servicesError;
       const serviceMap = new Map<string, any>((servicesRows || []).map((s) => [s.service_id, s]));
       for (const sId of allServiceIds) {
         if (!serviceMap.has(sId)) {
-          return res.status(404).json({ error: `Service ${sId} not found or inactive at this shop` });
+          return res.status(404).json({
+            code: 'BOOKING_SERVICES_UNAVAILABLE',
+            error: 'A selected service is no longer available. Review your service selection.',
+          });
+        }
+      }
+
+      const catalogById = new Map(servicesRows?.map((row) =>
+        [row.service_id, parseServiceCatalog(row)]) ?? []);
+      for (const vehicle of vehiclesList) {
+        const [mainId, ...extraIds] = vehicle.service_ids;
+        const main = catalogById.get(mainId);
+        if (main.service_kind === 'addon' ||
+            (vehicle.main_service_id !== undefined && vehicle.main_service_id !== mainId)) {
+          return res.status(400).json({
+            code: 'BOOKING_SERVICES_UNAVAILABLE',
+            error: 'Select a main service before adding optional services',
+          });
+        }
+        for (const extraId of extraIds) {
+          const extra = catalogById.get(extraId);
+          // Older clients can still submit the original multi-service format.
+          if (extra.service_kind === 'main' && vehicle.main_service_id === undefined) continue;
+          const size = resolveServicePricingAndDuration(
+            serviceMap.get(extraId), vehicle.vehicle_size, vehicle.vehicle_type, vehicle.vehicle_model
+          ).vehicle_size;
+          if (!isCompatibleAddon(extra, mainId, size)) {
+            return res.status(400).json({
+              code: 'BOOKING_SERVICES_UNAVAILABLE',
+              error: 'An add-on is no longer available. Review your service selection.',
+            });
+          }
         }
       }
 
@@ -546,6 +578,7 @@ router.post(
           return {
             service_id: sId,
             service_name: svc.service_name,
+            service_kind: catalogById.get(sId).service_kind,
             price,
             duration_minutes,
             vehicle_size,
@@ -746,6 +779,7 @@ router.post(
             const servicesJson = JSON.stringify(vItem.services.map((s) => ({
               service_id: s.service_id,
               service_name: s.service_name,
+              service_kind: s.service_kind,
               price: s.price,
               duration_minutes: s.duration_minutes,
               reward_points: s.reward_points ?? 1,
@@ -1756,6 +1790,7 @@ router.patch(
           payment_method,
           points_spent,
           points_to_redeem,
+          notes,
           services ( service_id, service_name, estimated_duration_minutes ),
           shop_profiles ( shop_id, shop_name )
         `)
@@ -1805,7 +1840,7 @@ router.patch(
         : (existing as any).services;
       const shopName =
         (existing as any).shop_profiles?.shop_name ?? 'the car wash';
-      const serviceDuration = service?.estimated_duration_minutes ?? 60;
+      const serviceDuration = getBookedServiceDuration(existing.notes, service?.estimated_duration_minutes ?? 60);
 
       const scheduledDate = parseShopLocalDateTime(scheduled_datetime);
       if (Number.isNaN(scheduledDate.getTime())) {

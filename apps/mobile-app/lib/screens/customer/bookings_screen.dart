@@ -700,12 +700,18 @@ class _BookingsScreenState extends State<BookingsScreen> {
     final currentScheduled = DateTime.tryParse(rawScheduled);
     if (currentScheduled == null) return;
 
+    final bookedDuration = (appt['services_list'] as List? ?? [])
+        .whereType<Map>()
+        .fold<int>(0, (sum, service) =>
+            sum + ((service['duration_minutes'] as num?)?.toInt() ?? 0));
+
     final message = await RescheduleBookingSheet.show(
       context,
       appointmentId: appointmentId,
       shopId: shopId,
       shopName: _shopName(appt),
       serviceId: _serviceId(appt),
+      durationMinutes: bookedDuration > 0 ? bookedDuration : null,
       currentScheduled: currentScheduled,
     );
 
@@ -725,8 +731,7 @@ class _BookingsScreenState extends State<BookingsScreen> {
     if (appt['services_list'] is List && (appt['services_list'] as List).isNotEmpty) {
       final list = appt['services_list'] as List;
       final names = list.map((s) => s['service_name']?.toString() ?? 'Service').toList();
-      if (names.length == 1) return names[0];
-      return '${names[0]} (+${names.length - 1} more)';
+      return names.join(', ');
     }
     final svc = appt['services'];
     if (svc is List && svc.isNotEmpty) return svc[0]['service_name'] ?? 'Service';
@@ -1918,8 +1923,19 @@ class _BookingsScreenState extends State<BookingsScreen> {
     final plate       = (appt['plate_number'] ?? 'No plate').toString();
     final vehicleType = (appt['vehicle_type'] ?? '—').toString();
 
-    final basePrice    = (svcMap?['price'] is num) ? (svcMap!['price'] as num).toDouble() : 0.0;
-    final duration     = svcMap?['estimated_duration_minutes'] ?? 60;
+    final bookedServices = (appt['services_list'] as List? ?? [])
+        .whereType<Map>().toList();
+    final hasMultipleServices = bookedServices.length > 1;
+    final hasAddons = bookedServices.skip(1)
+        .every((service) => service['service_kind'] == 'addon');
+    final basePrice = hasMultipleServices
+        ? bookedServices.fold<double>(0, (sum, service) =>
+            sum + ((service['price'] as num?)?.toDouble() ?? 0))
+        : (svcMap?['price'] as num?)?.toDouble() ?? 0.0;
+    final duration = hasMultipleServices
+        ? bookedServices.fold<int>(0, (sum, service) =>
+            sum + ((service['duration_minutes'] as num?)?.toInt() ?? 0))
+        : svcMap?['estimated_duration_minutes'] ?? 60;
     final rawReward    = svcMap?['reward_points'];
     final servicePoints = (rawReward is num && rawReward > 0)
         ? rawReward.toInt()
@@ -2133,7 +2149,12 @@ class _BookingsScreenState extends State<BookingsScreen> {
                 title: 'SERVICE',
                 icon: LucideIcons.settings,
                 rows: [
-                  _detailKv('Service', svcMap?['service_name']?.toString() ?? '—'),
+                  _detailKv('Service', hasMultipleServices
+                      ? bookedServices.first['service_name']?.toString() ?? 'Service'
+                      : svcMap?['service_name']?.toString() ?? 'Service'),
+                  if (hasMultipleServices)
+                    _detailKv(hasAddons ? 'Add-ons' : 'Additional services', bookedServices.skip(1)
+                        .map((service) => service['service_name'] ?? 'Service').join(', ')),
                   _detailKv('Base Price', '₱${basePrice.toStringAsFixed(2)}'),
                   _detailKv('Duration', '$duration min'),
                   _detailKv(

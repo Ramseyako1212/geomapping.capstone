@@ -67,10 +67,14 @@ class BookingService {
         'vehicles': response.body!['vehicles'],
       };
     }
-    return ApiClient.toErrorMap(
-      response,
-      fallback: response.body?['message']?.toString() ?? response.body?['error']?.toString() ?? 'Failed to create booking',
-    );
+    return {
+      ...ApiClient.toErrorMap(
+        response,
+        fallback: response.body?['message']?.toString() ??
+            response.body?['error']?.toString() ?? 'Failed to create booking',
+      ),
+      if (response.body?['code'] != null) 'code': response.body!['code'],
+    };
   }
 
   Future<List<Map<String, dynamic>>> getSavedVehicles() async {
@@ -391,7 +395,10 @@ class BookingService {
     final recommended = <Map<String, dynamic>>[];
     for (final s in shopMaps) {
       final shopId = (s['shop_id'] ?? s['id']).toString();
-      final shopServices = serviceMap[shopId] ?? const <Map<String, dynamic>>[];
+      final availableServices = serviceMap[shopId] ?? const <Map<String, dynamic>>[];
+      final shopServices = availableServices
+          .where((service) => service['service_kind'] != 'addon')
+          .toList();
       if (shopServices.isEmpty) continue;
 
       final sLat = num.tryParse((s['latitude'] ?? '').toString())?.toDouble();
@@ -477,6 +484,7 @@ class BookingService {
         'badges': badges,
         'recommendation_reasons': reasons,
         'services': shopServices,
+        'available_services': availableServices,
       });
     }
 

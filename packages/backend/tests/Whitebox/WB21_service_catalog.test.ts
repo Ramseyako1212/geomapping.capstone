@@ -9,6 +9,7 @@ import {
   serializeServiceCatalog,
   resolveServicePricingAndDuration,
   inferVehicleSize,
+  isCompatibleAddon,
 } from '../../src/utils/service-catalog';
 
 test('WB21: serializeServiceCatalog & parseServiceCatalog round-trip', () => {
@@ -52,6 +53,8 @@ test('WB21: parseServiceCatalog handles legacy plaintext descriptions cleanly', 
     estimated_duration_minutes: 35,
   });
 
+  assert.equal(legacy.service_kind, 'main');
+  assert.deepEqual(legacy.compatible_service_ids, []);
   assert.equal(legacy.service_description, 'Standard car wash and vacuum');
   assert.ok(legacy.inclusions.length > 0);
   // Default tiers derived from base price & duration
@@ -104,4 +107,29 @@ test('WB21: resolveServicePricingAndDuration resolves explicit size tier', () =>
   assert.equal(resolvedInferred.resolved_size, 'Big');
   assert.equal(resolvedInferred.price, 400);
   assert.equal(resolvedInferred.estimated_duration_minutes, 60);
+});
+
+
+test('owner add-ons preserve package links and vehicle tiers through catalog serialization', () => {
+  const catalog = serializeServiceCatalog({
+    service_kind: 'addon',
+    compatible_service_ids: ['basic-wash', ' basic-wash '],
+    tiers: {
+      small: { price: 80, duration_minutes: 10, enabled: true },
+      medium: { price: 100, duration_minutes: 15, enabled: true },
+      big: { price: 140, duration_minutes: 20, enabled: false },
+    },
+  });
+  const row = { service_name: 'Waxing', service_description: catalog.serialized };
+  const addon = parseServiceCatalog(row);
+
+  assert.equal(addon.service_kind, 'addon');
+  assert.deepEqual(addon.compatible_service_ids, ['basic-wash']);
+  assert.deepEqual(addon.inclusions, []);
+  assert.equal(isCompatibleAddon(addon, 'basic-wash', 'Medium'), true);
+  assert.equal(isCompatibleAddon(addon, 'wash-and-wax', 'Medium'), false);
+  assert.equal(isCompatibleAddon(addon, 'basic-wash', 'Big'), false);
+  const pricing = resolveServicePricingAndDuration(row, 'Medium');
+  assert.equal(pricing.price, 100);
+  assert.equal(pricing.duration_minutes, 15);
 });
