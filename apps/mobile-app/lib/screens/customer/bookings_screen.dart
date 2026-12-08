@@ -1632,7 +1632,14 @@ class _BookingsScreenState extends State<BookingsScreen> {
     // creation was added there — we fall back to the customer-locked
     // redemption choice on the appointment so the discount still appears.
     final svcMap = _serviceMap(appt);
-    final basePrice = (svcMap?['price'] as num?)?.toDouble()
+    final bookedList = (appt['services_list'] as List? ?? []).whereType<Map>().toList();
+    final multiPrice = (appt['multi_service_total_price'] is num && (appt['multi_service_total_price'] as num) > 0)
+        ? (appt['multi_service_total_price'] as num).toDouble()
+        : (bookedList.isNotEmpty
+            ? bookedList.fold<double>(0, (sum, s) => sum + ((s['price'] as num?)?.toDouble() ?? 0))
+            : null);
+    final basePrice = (multiPrice != null && multiPrice > 0 ? multiPrice : null)
+        ?? (svcMap?['price'] as num?)?.toDouble()
         ?? (appt['original_price'] is num ? (appt['original_price'] as num).toDouble() : null);
     final lockedRedeem = (appt['points_to_redeem'] is num)
         ? (appt['points_to_redeem'] as num).toInt()
@@ -1648,7 +1655,7 @@ class _BookingsScreenState extends State<BookingsScreen> {
         ? svcRewardRaw.toInt()
         : 1;
 
-    final originalPrice  = appt['original_price'] ?? svcMap?['price'];
+    final originalPrice  = appt['original_price'] ?? basePrice ?? svcMap?['price'];
     final finalAmount    = appt['final_amount_paid']
         ?? (isCompleted ? fallbackFinal : null);
     final discountAmount = appt['discount_amount']
@@ -1928,11 +1935,11 @@ class _BookingsScreenState extends State<BookingsScreen> {
     final hasMultipleServices = bookedServices.length > 1;
     final hasAddons = bookedServices.skip(1)
         .every((service) => service['service_kind'] == 'addon');
-    final basePrice = hasMultipleServices
+    final basePrice = bookedServices.isNotEmpty
         ? bookedServices.fold<double>(0, (sum, service) =>
             sum + ((service['price'] as num?)?.toDouble() ?? 0))
         : (svcMap?['price'] as num?)?.toDouble() ?? 0.0;
-    final duration = hasMultipleServices
+    final duration = bookedServices.isNotEmpty
         ? bookedServices.fold<int>(0, (sum, service) =>
             sum + ((service['duration_minutes'] as num?)?.toInt() ?? 0))
         : svcMap?['estimated_duration_minutes'] ?? 60;

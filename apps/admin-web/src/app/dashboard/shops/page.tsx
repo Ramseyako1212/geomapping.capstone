@@ -257,7 +257,7 @@ export default function ShopsPage() {
                       )}
 
                       {/* Vehicle Size Breakdown */}
-                      <div className="grid grid-cols-3 gap-2.5 pt-1">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
                         <div className="p-2.5 rounded-lg border border-gray-200 bg-gray-50/50">
                           <div className="text-[11px] font-bold uppercase tracking-wider text-gray-600">
                             Small Vehicle

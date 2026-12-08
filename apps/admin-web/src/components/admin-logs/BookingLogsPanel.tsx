@@ -15,6 +15,14 @@ import DashboardSelect from "@/components/DashboardSelect";
 
 type BookingSource = "appointment" | "walkin";
 
+interface BookingServiceItem {
+  service_id?: string;
+  service_name: string;
+  price?: number;
+  duration?: number;
+  service_kind?: "main" | "addon";
+}
+
 interface BookingRow {
   id: string;
   source: BookingSource;
@@ -25,6 +33,9 @@ interface BookingRow {
   shop_address: string | null;
   service_name: string | null;
   service_price: number | null;
+  services_list?: BookingServiceItem[];
+  multi_service_total_price?: number | null;
+  multi_service_total_duration?: number | null;
   status: string;
   scheduled_at: string;
   created_at: string;
@@ -195,17 +206,22 @@ export default function BookingLogsPanel({ embedded = false }: { embedded?: bool
   const exportCsv = () => {
     if (rows.length === 0) return;
     const header = [
-      "source", "status", "customer", "contact", "shop", "service", "price",
+      "source", "status", "customer", "contact", "shop", "service", "addons", "total_price",
       "scheduled_at", "created_at", "payment_method", "points", "plate",
     ];
-    const csvRows = rows.map((r) =>
-      [
+    const csvRows = rows.map((r) => {
+      const addons = (r.services_list ?? [])
+        .filter((s, idx) => s.service_kind === "addon" || (idx > 0 && s.service_kind !== "main"))
+        .map((s) => s.service_name)
+        .join("; ");
+      const totalPrice = r.multi_service_total_price ?? r.service_price ?? "";
+      return [
         r.source, r.status, r.customer_name, r.customer_contact ?? "",
-        r.shop_name, r.service_name ?? "", r.service_price ?? "",
+        r.shop_name, r.service_name ?? "", addons, totalPrice,
         r.scheduled_at, r.created_at, r.payment_method ?? "",
         r.points_to_redeem ?? 0, r.plate_number ?? "",
-      ].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")
-    );
+      ].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",");
+    });
     const csv = [header.join(","), ...csvRows].join("\n");
     const blob = new Blob([csv], { type: "text/csv" });
     const url = URL.createObjectURL(blob);
@@ -476,6 +492,25 @@ export default function BookingLogsPanel({ embedded = false }: { embedded?: bool
                     </td>
                     <td className="px-6 py-5 align-top">
                       <div className="text-[12px] font-bold text-white/80">{row.service_name || "—"}</div>
+                      {(() => {
+                        const addons = (row.services_list ?? []).filter(
+                          (s, idx) => s.service_kind === "addon" || (idx > 0 && s.service_kind !== "main")
+                        );
+                        if (addons.length === 0) return null;
+                        return (
+                          <div className="flex flex-wrap gap-1 mt-1">
+                            {addons.map((addon, idx) => (
+                              <span
+                                key={`${addon.service_id ?? addon.service_name}-${idx}`}
+                                className="inline-flex items-center px-1.5 py-0.5 rounded bg-teal-500/15 border border-teal-400/25 text-[9px] font-semibold text-teal-300"
+                              >
+                                + {addon.service_name}
+                                {addon.price != null ? ` (₱${Number(addon.price).toLocaleString()})` : ""}
+                              </span>
+                            ))}
+                          </div>
+                        );
+                      })()}
                       <div className="text-[9px] text-white/30 mt-0.5">
                         {row.service_price != null ? `₱${Number(row.service_price).toLocaleString()}` : ""}
                         {row.points_to_redeem > 0 ? ` · ${row.points_to_redeem} pts` : ""}

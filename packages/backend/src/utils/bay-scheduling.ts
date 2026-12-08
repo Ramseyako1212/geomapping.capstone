@@ -199,6 +199,7 @@ export async function collectBayOccupancy(
       customer_name,
       entry_datetime,
       scheduled_start,
+      notes,
       services ( service_name, estimated_duration_minutes )
     `
     )
@@ -212,7 +213,10 @@ export async function collectBayOccupancy(
     if (exclude?.walkin_id && row.walkin_id === exclude.walkin_id) continue;
     const startRaw = row.scheduled_start ?? row.entry_datetime;
     const start = new Date(startRaw);
-    const duration = (row as any).services?.estimated_duration_minutes ?? 60;
+    const duration = getBookedServiceDuration(
+      (row as any).notes,
+      (row as any).services?.estimated_duration_minutes ?? 60
+    );
     const end = new Date(start.getTime() + duration * 60000);
     if (end < windowStart || start > windowEnd) continue;
     blocks.push({

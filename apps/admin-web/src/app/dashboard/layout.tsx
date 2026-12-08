@@ -48,13 +48,7 @@ export default function DashboardLayout({
   useEffect(() => {
     if (isLoading) return;
     if (isAuthenticated) return;
-    const hasStoredSession =
-      typeof window !== "undefined" &&
-      !!localStorage.getItem("admin_token") &&
-      !!localStorage.getItem("admin_user");
-    if (!hasStoredSession) {
-      router.replace("/");
-    }
+    router.replace("/");
   }, [isLoading, isAuthenticated, router]);
 
   const activeNavHref = (() => {

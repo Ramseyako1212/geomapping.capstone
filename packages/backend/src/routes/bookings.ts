@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import supabase from '../config/supabase';
 import { authMiddleware, roleMiddleware } from '../middleware/auth';
+import { verifyToken } from '../utils/auth';
 import { validateRequest } from '../middleware/validation';
 import { BookingSchema, RescheduleBookingSchema, UpdateArrivalStatusSchema, ApproveLatenessExceptionSchema } from '../validators/schemas';
 import { createNotification } from './notifications';
@@ -178,7 +179,7 @@ async function enrichHistoryWithServiceSummary(appt: any): Promise<void> {
   }
 
   if (appt.status === 'completed') {
-    const basePrice = Number(appt.services?.price) || 0;
+    const basePrice = Number(appt.multi_service_total_price) || Number(appt.services?.price) || 0;
     const lockedRedeem = isWalkin
       ? 0
       : Math.min(Number(appt.points_to_redeem) || 0, 100);
@@ -2077,8 +2078,8 @@ router.post('/recommendations', async (req: Request, res: Response) => {
     if (authHeader) {
       try {
         const token = authHeader.replace(/^Bearer\s+/i, '');
-        const { data: { user } } = await supabase.auth.getUser(token);
-        userId = user?.id || null;
+        const decoded = verifyToken(token);
+        userId = decoded?.user_id || null;
       } catch {}
     }
 

@@ -21,7 +21,7 @@ import {
   validatePassword,
   verifyRefreshToken,
 } from '../utils/auth';
-import { authMiddleware } from '../middleware/auth';
+import { authMiddleware, roleMiddleware } from '../middleware/auth';
 import {
   rateLimitLogin,
   rateLimitRegister,
@@ -2058,7 +2058,7 @@ router.post('/forgot-password', rateLimitPasswordReset, async (req: Request, res
  * GET /api/auth/test-email
  * Diagnostic endpoint to verify SMTP connection from the live server
  */
-router.get('/test-email', async (req: Request, res: Response) => {
+router.get('/test-email', authMiddleware, roleMiddleware(['admin']), async (req: Request, res: Response) => {
   const target = (req.query.email as string) || 'ramsey.insoma@chmsu.edu.ph';
   try {
     const isResend = Boolean(resendApiKey());

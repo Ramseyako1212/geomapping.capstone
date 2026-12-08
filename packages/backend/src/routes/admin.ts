@@ -33,6 +33,7 @@ import {
   getBatchOwnerRejections,
   formatRejectionReason,
 } from '../utils/rejection-history';
+import { enrichAppointmentWithMultiServices } from './bookings';
 import { parseServiceCatalog } from '../utils/service-catalog';
 
 const router = Router();
@@ -3430,6 +3431,9 @@ router.get('/bookings', authMiddleware, roleMiddleware(['admin']), async (req: R
         payment_method,
         points_spent,
         points_to_redeem,
+        notes,
+        plate_number,
+        vehicle_type,
         created_at,
         updated_at,
         customer_profile ( customer_id, full_name, contact_number ),
@@ -3468,6 +3472,12 @@ router.get('/bookings', authMiddleware, roleMiddleware(['admin']), async (req: R
       const customer = embedOne(row.customer_profile);
       const shop = embedOne(row.shop_profiles);
       const service = embedOne(row.services);
+      const enriched = enrichAppointmentWithMultiServices(row);
+      const servicesList = Array.isArray(enriched.services_list) ? enriched.services_list : [];
+      const totalPrice =
+        typeof enriched.multi_service_total_price === 'number' && enriched.multi_service_total_price > 0
+          ? enriched.multi_service_total_price
+          : (service?.price ?? null);
       return {
         id: row.appointment_id,
         source: 'appointment' as const,
@@ -3477,7 +3487,10 @@ router.get('/bookings', authMiddleware, roleMiddleware(['admin']), async (req: R
         shop_name: shop?.shop_name || 'Unknown shop',
         shop_address: shop?.shop_address || null,
         service_name: service?.service_name || null,
-        service_price: service?.price ?? null,
+        service_price: totalPrice,
+        services_list: servicesList,
+        multi_service_total_price: enriched.multi_service_total_price ?? null,
+        multi_service_total_duration: enriched.multi_service_total_duration ?? null,
         status: row.status,
         scheduled_at: row.scheduled_datetime,
         created_at: row.created_at,

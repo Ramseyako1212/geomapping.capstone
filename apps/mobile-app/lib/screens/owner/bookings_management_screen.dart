@@ -673,6 +673,15 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
   }
 
   String _serviceName(dynamic a) {
+    final servicesList = a['services_list'];
+    if (servicesList is List && servicesList.isNotEmpty) {
+      final names = servicesList
+          .whereType<Map>()
+          .map((s) => (s['service_name'] ?? '').toString().trim())
+          .where((n) => n.isNotEmpty)
+          .toList();
+      if (names.isNotEmpty) return names.join(' + ');
+    }
     final svc = a['services'];
     if (svc is List && svc.isNotEmpty) return svc[0]['service_name'] ?? 'Service';
     if (svc is Map) return svc['service_name'] ?? 'Service';
@@ -693,12 +702,34 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
     return null;
   }
 
-  String _price(dynamic a) {
+  double? _totalServicePrice(dynamic a) {
+    final multiTotal = a['multi_service_total_price'];
+    if (multiTotal is num && multiTotal > 0) return multiTotal.toDouble();
+    final servicesList = a['services_list'];
+    if (servicesList is List && servicesList.isNotEmpty) {
+      final sum = servicesList.whereType<Map>().fold<double>(
+        0,
+        (acc, item) => acc + ((item['price'] as num?)?.toDouble() ?? 0),
+      );
+      if (sum > 0) return sum;
+    }
     final svc = a['services'];
-    dynamic p;
-    if (svc is List && svc.isNotEmpty) p = svc[0]['price'];
-    else if (svc is Map) p = svc['price'];
-    return p != null ? '₱$p' : '';
+    if (svc is List && svc.isNotEmpty && svc[0]['price'] is num) {
+      return (svc[0]['price'] as num).toDouble();
+    }
+    if (svc is Map && svc['price'] is num) {
+      return (svc['price'] as num).toDouble();
+    }
+    return null;
+  }
+
+  String _price(dynamic a) {
+    final total = _totalServicePrice(a);
+    if (total != null) {
+      final display = total == total.truncateToDouble() ? total.toInt() : total;
+      return '₱$display';
+    }
+    return '';
   }
 
   String _fmtDatetime(String? raw) {
@@ -935,7 +966,7 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
     // saved on the appointment (`points_to_redeem`) so the receipt still
     // reflects the discount the customer agreed to at booking time.
     final svcMap     = _serviceMap(appt);
-    final basePrice  = (svcMap?['price'] as num?)?.toDouble()
+    final basePrice  = _totalServicePrice(appt)
                      ?? (appt['original_price'] is num ? (appt['original_price'] as num).toDouble() : null);
     final fallbackRedeem = (appt['points_to_redeem'] is num)
         ? (appt['points_to_redeem'] as num).toInt()
@@ -951,7 +982,7 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
         ? fallbackGrantedRaw.toInt()
         : 1;
 
-    final originalPrice  = appt['original_price'] ?? svcMap?['price'];
+    final originalPrice  = appt['original_price'] ?? basePrice ?? svcMap?['price'];
     final finalAmount    = appt['final_amount_paid']
         ?? (isCompletedRow ? fallbackFinal : null);
     final discountAmount = appt['discount_amount']
@@ -1210,11 +1241,11 @@ class _BookingsManagementScreenState extends State<BookingsManagementScreen>
     final hasMultipleServices = bookedServices.length > 1;
     final hasAddons = bookedServices.skip(1)
         .every((service) => service['service_kind'] == 'addon');
-    final basePrice = hasMultipleServices
+    final basePrice = bookedServices.isNotEmpty
         ? bookedServices.fold<double>(0, (sum, service) =>
             sum + ((service['price'] as num?)?.toDouble() ?? 0))
         : (svcMap?['price'] as num?)?.toDouble() ?? 0.0;
-    final duration = hasMultipleServices
+    final duration = bookedServices.isNotEmpty
         ? bookedServices.fold<int>(0, (sum, service) =>
             sum + ((service['duration_minutes'] as num?)?.toInt() ?? 0))
         : svcMap?['estimated_duration_minutes'] ?? 60;

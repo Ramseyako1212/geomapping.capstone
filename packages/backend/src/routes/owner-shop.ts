@@ -633,15 +633,23 @@ router.delete(
 
       const { service_id } = req.params;
 
-      // Check for active queue entries using this service
-      const { count: activeQueueCount } = await supabase
-        .from('appointments')
-        .select('appointment_id', { count: 'exact', head: true })
-        .eq('service_id', service_id)
-        .eq('shop_id', ctx.shop.shop_id)
-        .in('status', ['booked', 'confirmed', 'in_progress']);
+      // Check for active appointments using this service (primary or add-on in notes)
+      const [{ count: activePrimaryCount }, { count: activeAddonCount }] = await Promise.all([
+        supabase
+          .from('appointments')
+          .select('appointment_id', { count: 'exact', head: true })
+          .eq('service_id', service_id)
+          .eq('shop_id', ctx.shop.shop_id)
+          .in('status', ['booked', 'confirmed', 'in_progress']),
+        supabase
+          .from('appointments')
+          .select('appointment_id', { count: 'exact', head: true })
+          .eq('shop_id', ctx.shop.shop_id)
+          .in('status', ['booked', 'confirmed', 'in_progress'])
+          .ilike('notes', `%${service_id}%`),
+      ]);
 
-      if (activeQueueCount && activeQueueCount > 0) {
+      if ((activePrimaryCount && activePrimaryCount > 0) || (activeAddonCount && activeAddonCount > 0)) {
         return res.status(409).json({
           error: 'Cannot delete service with active appointments. Deactivate instead.',
         });

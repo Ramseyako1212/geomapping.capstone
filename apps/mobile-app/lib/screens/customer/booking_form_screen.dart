@@ -785,7 +785,6 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
       setState(() => _selectedDate = d);
       _fetchSlots();
       _fetchSmartRecommendations();
-    _fetchSlots();
     }
   }
 
